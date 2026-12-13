@@ -3,12 +3,16 @@
   "version": "0.0.1",
   "platforms": ["windows", "linux", "macos"],
   "testSources": [
-    "tests/test_ext.ll"
+    "tests/test_ext.ll",
+    "tests/test_img.ll"
   ],
   "devDependencies": {
     "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/math": "github:lml-pkg/lml-std@main#math",
+    "lml/compress": "github:lml-pkg/lml-std@main#compress",
     "lml/test": "github:lml-pkg/lml-std@main#test",
-    "lml-ext/gfx": "path:gfx"
+    "lml-ext/gfx": "path:gfx",
+    "lml-ext/img": "path:img"
   },
   "targets": {
     "windows": {

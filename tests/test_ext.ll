@@ -28,6 +28,7 @@ declare void @lml_place_near_point(ptr, i32, i32, i32, i32, i32, i32, ptr, ptr)
 
 ; Platform-specific extra tests (implemented in test_win.ll / test_linux.ll / test_macos.ll)
 declare void @test_ext_platform_extra()
+declare void @test_img_all()
 
 @t_gfx_col = private unnamed_addr constant [18 x i8] c"gfx/color_and_lum\00", align 1
 @t_gfx_sdf = private unnamed_addr constant [23 x i8] c"gfx/sdf_canvas_clipped\00", align 1
@@ -151,6 +152,7 @@ define dso_local i32 @ext_test_run() minsize optsize nounwind {
 entry:
   call void @lml_test_reset()
   call void @test_gfx()
+  call void @test_img_all()
   call void @test_ext_platform_extra()
   %rc = call i32 @lml_test_finish()
   ret i32 %rc

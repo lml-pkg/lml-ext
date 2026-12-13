@@ -9,6 +9,7 @@ Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `l
 | Package | Platforms | Description |
 |---|---|---|
 | [`lml-ext/gfx`](gfx/README.md) | Windows, Linux, macOS | Zero-CRT software SDF 2D canvas & placement math (`gfx_canvas`, `gfx_place`); Windows GDI DIB double-buffer & multi-DPI font cache (`gfx_win`) |
+| [`lml-ext/img`](img/README.md) | Windows, Linux, macOS | Zero-CRT pure-IR image buffer and PNG, QOI, PFM, and Radiance RGBE (`.hdr`) codecs |
 | [`lml-ext/cairo`](cairo/README.md) | Linux | Cairo HiDPI backing surface (paired with `lml-ext/gfx`) & PangoCairo UTF-8/UTF-16 text measurement and drawing |
 | [`lml-ext/win`](win/README.md) | Windows | Zero-CRT Windows desktop helpers: single-instance mutex, DPI, monitors, theme/accent, DWM, startup, foreground |
 | [`lml-ext/linux`](linux/README.md) | Linux | Linux desktop helpers: non-blocking single-instance Unix socket IPC & XDG Autostart `.desktop` management |

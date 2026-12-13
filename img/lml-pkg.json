@@ -1,0 +1,12 @@
+{
+  "name": "lml-ext/img",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT pure LLVM IR image buffer and PNG, QOI, PFM, and Radiance HDR codecs",
+  "platforms": ["windows", "linux", "macos"],
+  "sources": ["img.ll", "png.ll", "pfm_qoi_hdr.ll"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/math": "github:lml-pkg/lml-std@main#math",
+    "lml/compress": "github:lml-pkg/lml-std@main#compress"
+  }
+}

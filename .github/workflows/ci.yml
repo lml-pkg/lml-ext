@@ -38,12 +38,16 @@ jobs:
             $objDir = "build\obj-$Arch"
             New-Item -ItemType Directory -Force -Path $objDir | Out-Null
             $srcs = @(
-              "_lml-std\core\core.ll", "_lml-std\core\core_win.ll", $CoreArch,
+              "_lml-std\core\core.ll", "_lml-std\core\fmt.ll", "_lml-std\core\arena.ll", "_lml-std\core\hash.ll", "_lml-std\core\rng.ll",
+              "_lml-std\core\core_win.ll", $CoreArch,
+              "_lml-std\math\libm_f64.ll", "_lml-std\math\libm_f32.ll", "_lml-std\math\float_bits.ll",
+              "_lml-std\compress\deflate.ll",
               "_lml-std\test\test.ll",
               "gfx\gfx_canvas.ll", "gfx\gfx_place.ll", "gfx\gfx_win.ll",
+              "img\img.ll", "img\png.ll", "img\pfm_qoi_hdr.ll",
               "win\win.ll",
               "tray\tray.ll",
-              "tests\test_ext.ll", "tests\test_win.ll"
+              "tests\test_ext.ll", "tests\test_img.ll", "tests\test_win.ll"
             )
             $bcs = @()
             for ($i = 0; $i -lt $srcs.Count; $i++) {
@@ -109,7 +113,7 @@ jobs:
             mkdir -p "build/obj-$arch"
             local bcs=""
             local idx=0
-            for src in _lml-std/core/core.ll _lml-std/core/core_linux.ll "$core_arch" _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll tests/test_ext.ll tests/test_linux.ll "$test_arch"; do
+            for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_linux.ll "$core_arch" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/compress/deflate.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll tests/test_ext.ll tests/test_img.ll tests/test_linux.ll "$test_arch"; do
               local bc="build/obj-$arch/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"
@@ -192,7 +196,7 @@ jobs:
             mkdir -p "build/obj-macos-$arch"
             local bcs=""
             local idx=0
-            for src in _lml-std/core/core.ll _lml-std/core/core_macos.ll "$core_arch" _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll tests/test_ext.ll tests/test_macos.ll; do
+            for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_macos.ll "$core_arch" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/compress/deflate.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll tests/test_ext.ll tests/test_img.ll tests/test_macos.ll; do
               local bc="build/obj-macos-$arch/${idx}_$(basename "$src" .ll).bc"
               clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
               bcs="$bcs $bc"
