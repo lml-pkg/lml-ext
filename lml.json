@@ -1,0 +1,47 @@
+{
+  "name": "lml-ext",
+  "version": "0.0.1",
+  "platforms": ["windows", "linux", "macos"],
+  "testSources": [
+    "tests/test_ext.ll"
+  ],
+  "devDependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/test": "github:lml-pkg/lml-std@main#test",
+    "lml-ext/gfx": "path:gfx"
+  },
+  "targets": {
+    "windows": {
+      "testSources": [
+        "tests/test_win.ll"
+      ],
+      "winLibs": [
+        "kernel32.lib"
+      ],
+      "devDependencies": {
+        "lml-ext/win": "path:win",
+        "lml-ext/tray": "path:tray"
+      }
+    },
+    "linux": {
+      "testSources": [
+        "tests/test_linux.ll"
+      ]
+    },
+    "linux-x86_64": {
+      "testSources": [
+        "tests/test_linux_x64.ll"
+      ]
+    },
+    "linux-aarch64": {
+      "testSources": [
+        "tests/test_linux_arm64.ll"
+      ]
+    },
+    "macos": {
+      "testSources": [
+        "tests/test_macos.ll"
+      ]
+    }
+  }
+}

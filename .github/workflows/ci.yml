@@ -1,0 +1,219 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Checkout lml-std
+        uses: actions/checkout@v7
+        with:
+          repository: lml-pkg/lml-std
+          path: _lml-std
+
+      - name: Build, zero-CRT check & run extension tests (Windows x64) + cross-link Windows ARM64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "C:\Program Files (x86)\Windows Kits\10\Lib"
+
+          function Build-WinTarget([string]$Arch, [string]$Triple, [string]$Machine, [string]$CoreArch, [bool]$RunExe) {
+            $sdkLib = (Get-ChildItem -Directory $base | Sort-Object Name -Descending | ForEach-Object {
+              $um = Join-Path $_.FullName "um\$Arch"
+              if (Test-Path (Join-Path $um "kernel32.lib")) { $um }
+            } | Select-Object -First 1)
+            if (-not $sdkLib) { throw "Windows SDK um\$Arch not found" }
+
+            $objDir = "build\obj-$Arch"
+            New-Item -ItemType Directory -Force -Path $objDir | Out-Null
+            $srcs = @(
+              "_lml-std\core\core.ll", "_lml-std\core\core_win.ll", $CoreArch,
+              "_lml-std\test\test.ll",
+              "gfx\gfx_canvas.ll", "gfx\gfx_place.ll", "gfx\gfx_win.ll",
+              "win\win.ll",
+              "tray\tray.ll",
+              "tests\test_ext.ll", "tests\test_win.ll"
+            )
+            $bcs = @()
+            for ($i = 0; $i -lt $srcs.Count; $i++) {
+              $bc = "$objDir\${i}_$([IO.Path]::GetFileNameWithoutExtension($srcs[$i])).bc"
+              clang -target $Triple -O1 -flto -fno-stack-protector -Wno-override-module -c $srcs[$i] -o $bc
+              if ($LASTEXITCODE -ne 0) { throw "clang failed on $($srcs[$i]) ($Triple)" }
+              $bcs += $bc
+            }
+            $outExe = "build\test_ext_$Arch.exe"
+            $args = @(
+              "/NOLOGO", "/MACHINE:$Machine", "/NODEFAULTLIB",
+              "/SUBSYSTEM:CONSOLE", "/ENTRY:mainCRTStartup",
+              "/OUT:$outExe", "/LIBPATH:$sdkLib"
+            ) + $bcs + @(
+              "kernel32.lib", "user32.lib", "gdi32.lib", "advapi32.lib",
+              "shell32.lib", "shcore.lib", "dwmapi.lib"
+            )
+            lld-link @args
+            if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($Arch)" }
+
+            $imports = (llvm-readobj --coff-imports $outExe | Out-String)
+            if ($imports -match '(?i)(ucrt|vcruntime|msvcrt|api-ms-win-crt)') {
+              throw "ERROR: $outExe imports forbidden CRT DLL!"
+            }
+            Write-Host "Built $outExe ($((Get-Item $outExe).Length) bytes, zero-CRT OK)"
+            if ($RunExe) {
+              & ".\$outExe"
+              if ($LASTEXITCODE -ne 0) { throw "Windows $Arch extension tests failed" }
+            }
+          }
+
+          Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "_lml-std\core\core_win_x64.ll"   $true
+          Build-WinTarget "arm64" "aarch64-pc-windows-msvc" "ARM64" "_lml-std\core\core_win_arm64.ll" $false
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Checkout lml-std
+        uses: actions/checkout@v7
+        with:
+          repository: lml-pkg/lml-std
+          path: _lml-std
+
+      - name: Install LLVM toolchain, desktop dev libs & qemu-user (aarch64)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm qemu-user \
+            libcairo2-dev libpango1.0-dev libglib2.0-dev libwayland-dev
+
+      - name: Build, zero-libc check & run static gfx tests (Linux x86_64 & aarch64)
+        run: |
+          set -eu
+          run_target() {
+            local arch="$1"
+            local triple="$2"
+            local core_arch="$3"
+            local test_arch="$4"
+            local runner="$5"
+
+            mkdir -p "build/obj-$arch"
+            local bcs=""
+            local idx=0
+            for src in _lml-std/core/core.ll _lml-std/core/core_linux.ll "$core_arch" _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll tests/test_ext.ll tests/test_linux.ll "$test_arch"; do
+              local bc="build/obj-$arch/${idx}_$(basename "$src" .ll).bc"
+              clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
+              bcs="$bcs $bc"
+              idx=$((idx + 1))
+            done
+            # shellcheck disable=SC2086
+            ld.lld -static -e _start -o "build/test_ext_$arch" $bcs
+
+            local needed
+            needed=$(llvm-readobj --needed-libs "build/test_ext_$arch" | awk '/NeededLibraries/,0' | tr '[:upper:]' '[:lower:]')
+            if printf '%s\n' "$needed" | grep -Eq '(libc\.|libstdc\+\+|libgcc|ld-linux)'; then
+              echo "ERROR: build/test_ext_$arch links forbidden C/C++ runtime!" >&2
+              exit 1
+            fi
+
+            echo "=== Running static extension tests ($arch) ==="
+            if [ -n "$runner" ]; then
+              "$runner" "./build/test_ext_$arch"
+            else
+              "./build/test_ext_$arch"
+            fi
+          }
+
+          run_target x86_64 x86_64-unknown-linux-gnu _lml-std/core/core_linux_x64.ll tests/test_linux_x64.ll ""
+          run_target aarch64 aarch64-unknown-linux-gnu _lml-std/core/core_linux_arm64.ll tests/test_linux_arm64.ll "qemu-aarch64"
+
+      - name: Build & run Linux dynamic desktop extension tests (x86_64) + aarch64 compile check
+        run: |
+          set -eu
+          mkdir -p build/obj-dyn
+          bcs=""
+          idx=0
+          for src in \
+            _lml-std/core/core.ll _lml-std/core/core_linux.ll _lml-std/core/core_linux_x64.ll \
+            _lml-std/fs/fs_linux.ll _lml-std/test/test.ll \
+            gfx/gfx_canvas.ll gfx/gfx_place.ll \
+            linux/linux_app.ll cairo/cairo.ll tray/tray_linux.ll \
+            portal/portal.ll secret/secret_linux.ll wayland/wayland_datacontrol.ll \
+            tests/test_linux_dyn.ll; do
+            bc="build/obj-dyn/${idx}_$(basename "$src" .ll).bc"
+            clang -target x86_64-unknown-linux-gnu -O1 -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
+            bcs="$bcs $bc"
+            idx=$((idx + 1))
+          done
+          # shellcheck disable=SC2086
+          clang -target x86_64-unknown-linux-gnu -O1 -o build/test_linux_dyn $bcs \
+            -lcairo -lpango-1.0 -lpangocairo-1.0 -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lwayland-client
+
+          echo "=== Running Linux dynamic extension tests (x86_64) ==="
+          ./build/test_linux_dyn
+
+          # Verify all Linux desktop modules compile cleanly for aarch64 too
+          mkdir -p build/obj-arm64-chk
+          for src in linux/linux_app.ll cairo/cairo.ll tray/tray_linux.ll portal/portal.ll secret/secret_linux.ll wayland/wayland_datacontrol.ll; do
+            clang -target aarch64-unknown-linux-gnu -O1 -fno-stack-protector -Wno-override-module -c "$src" \
+              -o "build/obj-arm64-chk/$(basename "$src" .ll).o"
+          done
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Checkout lml-std
+        uses: actions/checkout@v7
+        with:
+          repository: lml-pkg/lml-std
+          path: _lml-std
+
+      - name: Build, libSystem-only check & run extension tests (macOS arm64 & x86_64)
+        run: |
+          set -eu
+          run_macos() {
+            local arch="$1"
+            local triple="$2"
+            local core_arch="$3"
+            local run_it="$4"
+
+            mkdir -p "build/obj-macos-$arch"
+            local bcs=""
+            local idx=0
+            for src in _lml-std/core/core.ll _lml-std/core/core_macos.ll "$core_arch" _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll tests/test_ext.ll tests/test_macos.ll; do
+              local bc="build/obj-macos-$arch/${idx}_$(basename "$src" .ll).bc"
+              clang -target "$triple" -O1 -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
+              bcs="$bcs $bc"
+              idx=$((idx + 1))
+            done
+            # shellcheck disable=SC2086
+            clang -target "$triple" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "build/test_ext_macos_$arch" $bcs -lSystem
+
+            file "build/test_ext_macos_$arch"
+            otool -L "build/test_ext_macos_$arch"
+            local libs
+            libs=$(otool -L "build/test_ext_macos_$arch" | tail -n +2 | tr '[:upper:]' '[:lower:]')
+            if printf '%s\n' "$libs" | grep -Eq '(libc\+\+|libstdc\+\+|libgcc|/opt/homebrew|/usr/local)'; then
+              echo "ERROR: build/test_ext_macos_$arch links forbidden library!" >&2
+              exit 1
+            fi
+            if [ "$run_it" = "1" ]; then
+              echo "=== Running extension tests (macOS $arch) ==="
+              "./build/test_ext_macos_$arch"
+            fi
+          }
+
+          run_macos arm64  arm64-apple-macos11  _lml-std/core/core_macos_arm64.ll 1
+          run_macos x86_64 x86_64-apple-macos11 _lml-std/core/core_macos_x64.ll   0

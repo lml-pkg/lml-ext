@@ -1,0 +1,540 @@
+; lml-ext/cairo -- Linux Cairo RGB24 HiDPI backing surface (paired with lml-ext/gfx
+; software SDF canvas) and PangoCairo UTF-8 / UTF-16 text measurement & rendering.
+
+%struct.LmlCanvas = type { ptr, i32, i32, i32, i32, i32, i32, i32 }
+; 0: cairo_surface_t*, 1: cairo_t*, 2: w (px), 3: h (px), 4: scale (1..4)
+%struct.LmlCairoSurface = type { ptr, ptr, i32, i32, i32 }
+
+; lml/core & lml-ext/gfx imports
+declare i32 @lml_iclamp(i32, i32, i32)
+declare i32 @lml_wstr_len(ptr)
+declare i32 @lml_utf16_to_utf8_buf(ptr, i32, ptr, i32)
+declare void @lml_canvas_init(ptr, ptr, i32, i32, i32)
+
+; Cairo imports
+declare ptr @cairo_image_surface_create(i32, i32, i32)
+declare ptr @cairo_image_surface_get_data(ptr)
+declare i32 @cairo_image_surface_get_stride(ptr)
+declare void @cairo_surface_flush(ptr)
+declare void @cairo_surface_mark_dirty(ptr)
+declare void @cairo_surface_destroy(ptr)
+declare ptr @cairo_create(ptr)
+declare ptr @cairo_get_target(ptr)
+declare void @cairo_destroy(ptr)
+declare void @cairo_save(ptr)
+declare void @cairo_restore(ptr)
+declare void @cairo_translate(ptr, double, double)
+declare void @cairo_scale(ptr, double, double)
+declare void @cairo_set_source_rgb(ptr, double, double, double)
+declare void @cairo_set_source_surface(ptr, ptr, double, double)
+declare void @cairo_set_operator(ptr, i32)
+declare void @cairo_paint(ptr)
+declare void @cairo_rectangle(ptr, double, double, double, double)
+declare void @cairo_clip(ptr)
+declare void @cairo_new_sub_path(ptr)
+declare void @cairo_close_path(ptr)
+declare void @cairo_arc(ptr, double, double, double, double, double)
+declare void @cairo_move_to(ptr, double, double)
+declare void @cairo_set_line_width(ptr, double)
+declare void @cairo_stroke(ptr)
+
+; Pango / PangoCairo / GObject imports
+declare ptr @pango_cairo_create_layout(ptr)
+declare void @pango_cairo_show_layout(ptr, ptr)
+declare ptr @pango_font_description_new()
+declare void @pango_font_description_free(ptr)
+declare void @pango_font_description_set_family(ptr, ptr)
+declare void @pango_font_description_set_weight(ptr, i32)
+declare void @pango_font_description_set_absolute_size(ptr, double)
+declare void @pango_layout_set_font_description(ptr, ptr)
+declare void @pango_layout_set_text(ptr, ptr, i32)
+declare void @pango_layout_set_width(ptr, i32)
+declare void @pango_layout_set_wrap(ptr, i32)
+declare void @pango_layout_set_alignment(ptr, i32)
+declare void @pango_layout_set_ellipsize(ptr, i32)
+declare void @pango_layout_get_pixel_size(ptr, ptr, ptr)
+declare void @g_object_unref(ptr)
+
+@s_cairo_def_font = private unnamed_addr constant [5 x i8] c"Sans\00", align 1
+
+; Shared 1x1 off-paint measurement surface
+@g_cairo_meas_surf = internal global ptr null, align 8
+@g_cairo_meas_cr = internal global ptr null, align 8
+
+; ============================================================================
+; Backing Surface Lifecycle & HiDPI Blit
+; ============================================================================
+
+define internal ptr @ensure_meas_cr() minsize optsize {
+entry:
+  %c = load ptr, ptr @g_cairo_meas_cr, align 8
+  %ok = icmp ne ptr %c, null
+  br i1 %ok, label %ret_c, label %mk
+mk:
+  %s = call ptr @cairo_image_surface_create(i32 1, i32 1, i32 1) ; CAIRO_FORMAT_RGB24 = 1
+  %nc = call ptr @cairo_create(ptr %s)
+  store ptr %s, ptr @g_cairo_meas_surf, align 8
+  store ptr %nc, ptr @g_cairo_meas_cr, align 8
+  ret ptr %nc
+ret_c:
+  ret ptr %c
+}
+
+define dso_local void @lml_cairo_surface_init(ptr %cs) minsize optsize {
+entry:
+  %p0 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 0
+  %p1 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 1
+  %p2 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 4
+  store ptr null, ptr %p0, align 8
+  store ptr null, ptr %p1, align 8
+  store i32 0, ptr %p2, align 4
+  store i32 0, ptr %p3, align 4
+  store i32 1, ptr %p4, align 4
+  ret void
+}
+
+define dso_local void @lml_cairo_surface_destroy(ptr %cs) minsize optsize {
+entry:
+  %ok = icmp ne ptr %cs, null
+  br i1 %ok, label %chk_cr, label %done
+chk_cr:
+  %p0 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 0
+  %p1 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 1
+  %p2 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 4
+  %c = load ptr, ptr %p1, align 8
+  %hc = icmp ne ptr %c, null
+  br i1 %hc, label %del_c, label %chk_s
+del_c:
+  call void @cairo_destroy(ptr %c)
+  store ptr null, ptr %p1, align 8
+  br label %chk_s
+chk_s:
+  %s = load ptr, ptr %p0, align 8
+  %hs = icmp ne ptr %s, null
+  br i1 %hs, label %del_s, label %zero_sz
+del_s:
+  call void @cairo_surface_destroy(ptr %s)
+  store ptr null, ptr %p0, align 8
+  br label %zero_sz
+zero_sz:
+  store i32 0, ptr %p2, align 4
+  store i32 0, ptr %p3, align 4
+  store i32 1, ptr %p4, align 4
+  br label %done
+done:
+  ret void
+}
+
+define dso_local void @lml_cairo_shutdown() minsize optsize {
+entry:
+  %mc = load ptr, ptr @g_cairo_meas_cr, align 8
+  %hmc = icmp ne ptr %mc, null
+  br i1 %hmc, label %del_mc, label %chk_ms
+del_mc:
+  call void @cairo_destroy(ptr %mc)
+  store ptr null, ptr @g_cairo_meas_cr, align 8
+  br label %chk_ms
+chk_ms:
+  %ms = load ptr, ptr @g_cairo_meas_surf, align 8
+  %hms = icmp ne ptr %ms, null
+  br i1 %hms, label %del_ms, label %done
+del_ms:
+  call void @cairo_surface_destroy(ptr %ms)
+  store ptr null, ptr @g_cairo_meas_surf, align 8
+  br label %done
+done:
+  ret void
+}
+
+define dso_local ptr @lml_cairo_surface_begin(ptr %cs, i32 %w, i32 %h, i32 %dpi, ptr %out_canvas) minsize optsize {
+entry:
+  %ok0 = icmp ne ptr %cs, null
+  %ok1 = icmp sgt i32 %w, 0
+  %ok2 = icmp sgt i32 %h, 0
+  %a1 = and i1 %ok0, %ok1
+  %ok = and i1 %a1, %ok2
+  br i1 %ok, label %chk_cur, label %ret_null
+chk_cur:
+  %p0 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 0
+  %p1 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 1
+  %p2 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 4
+  %s0 = load ptr, ptr %p0, align 8
+  %cw = load i32, ptr %p2, align 4
+  %ch = load i32, ptr %p3, align 4
+  %hs = icmp ne ptr %s0, null
+  %eqw = icmp eq i32 %cw, %w
+  %eqh = icmp eq i32 %ch, %h
+  %r1 = and i1 %hs, %eqw
+  %reuse = and i1 %r1, %eqh
+  br i1 %reuse, label %prep, label %recreate
+recreate:
+  call void @lml_cairo_surface_destroy(ptr %cs)
+  %ns = call ptr @cairo_image_surface_create(i32 1, i32 %w, i32 %h) ; RGB24
+  %nc = call ptr @cairo_create(ptr %ns)
+  store ptr %ns, ptr %p0, align 8
+  store ptr %nc, ptr %p1, align 8
+  store i32 %w, ptr %p2, align 4
+  store i32 %h, ptr %p3, align 4
+  br label %prep
+prep:
+  %d_cl = call i32 @lml_iclamp(i32 %dpi, i32 96, i32 384)
+  %sf0 = sdiv i32 %d_cl, 96
+  %sf = call i32 @lml_iclamp(i32 %sf0, i32 1, i32 4)
+  store i32 %sf, ptr %p4, align 4
+  %surf = load ptr, ptr %p0, align 8
+  %cr = load ptr, ptr %p1, align 8
+  call void @cairo_surface_flush(ptr %surf)
+  %px = call ptr @cairo_image_surface_get_data(ptr %surf)
+  %sb = call i32 @cairo_image_surface_get_stride(ptr %surf)
+  %sp = ashr i32 %sb, 2
+  %has_cv = icmp ne ptr %out_canvas, null
+  br i1 %has_cv, label %init_cv, label %ret_cr
+init_cv:
+  call void @lml_canvas_init(ptr %out_canvas, ptr %px, i32 %w, i32 %h, i32 %sp)
+  br label %ret_cr
+ret_cr:
+  ret ptr %cr
+ret_null:
+  ret ptr null
+}
+
+define dso_local void @lml_cairo_surface_blit(ptr %cs, ptr %dst_cr) minsize optsize {
+entry:
+  %ok0 = icmp ne ptr %cs, null
+  %ok1 = icmp ne ptr %dst_cr, null
+  %ok = and i1 %ok0, %ok1
+  br i1 %ok, label %chk_s, label %done
+chk_s:
+  %p0 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 0
+  %p4 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 4
+  %surf = load ptr, ptr %p0, align 8
+  %hs = icmp ne ptr %surf, null
+  br i1 %hs, label %blit, label %done
+blit:
+  call void @cairo_surface_mark_dirty(ptr %surf)
+  %sf = load i32, ptr %p4, align 4
+  %sfd = sitofp i32 %sf to double
+  %inv = fdiv double 1.0, %sfd
+  call void @cairo_save(ptr %dst_cr)
+  call void @cairo_scale(ptr %dst_cr, double %inv, double %inv)
+  call void @cairo_set_source_surface(ptr %dst_cr, ptr %surf, double 0.0, double 0.0)
+  call void @cairo_paint(ptr %dst_cr)
+  call void @cairo_restore(ptr %dst_cr)
+  br label %done
+done:
+  ret void
+}
+
+define internal void @stroke_rrect_border(ptr %dst_cr, double %dx, double %dy, double %wd, double %hd, double %rad, i32 %border_rgb) minsize optsize {
+entry:
+  call void @cairo_save(ptr %dst_cr)
+  call void @cairo_translate(ptr %dst_cr, double %dx, double %dy)
+  %r8 = lshr i32 %border_rgb, 16
+  %rv = and i32 %r8, 255
+  %g8 = lshr i32 %border_rgb, 8
+  %gv = and i32 %g8, 255
+  %bv = and i32 %border_rgb, 255
+  %rd0 = sitofp i32 %rv to double
+  %gd0 = sitofp i32 %gv to double
+  %bd0 = sitofp i32 %bv to double
+  %rd = fdiv double %rd0, 2.550000e+02
+  %gd = fdiv double %gd0, 2.550000e+02
+  %bd = fdiv double %bd0, 2.550000e+02
+  call void @cairo_set_source_rgb(ptr %dst_cr, double %rd, double %gd, double %bd)
+  call void @cairo_set_line_width(ptr %dst_cr, double 1.0)
+  %rb = fsub double %rad, 5.000000e-01
+  %x0 = fadd double 5.000000e-01, %rb
+  %y0 = fadd double 5.000000e-01, %rb
+  %x1 = fsub double %wd, %x0
+  %y1 = fsub double %hd, %y0
+  call void @cairo_new_sub_path(ptr %dst_cr)
+  call void @cairo_arc(ptr %dst_cr, double %x1, double %y0, double %rb, double -1.5707963267948966, double 0.0)
+  call void @cairo_arc(ptr %dst_cr, double %x1, double %y1, double %rb, double 0.0, double 1.5707963267948966)
+  call void @cairo_arc(ptr %dst_cr, double %x0, double %y1, double %rb, double 1.5707963267948966, double 3.141592653589793)
+  call void @cairo_arc(ptr %dst_cr, double %x0, double %y0, double %rb, double 3.141592653589793, double 4.71238898038469)
+  call void @cairo_close_path(ptr %dst_cr)
+  call void @cairo_stroke(ptr %dst_cr)
+  call void @cairo_restore(ptr %dst_cr)
+  ret void
+}
+
+define dso_local void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dst_cr, double %dx, double %dy, i32 %w, i32 %h, double %rad, i32 %has_border, i32 %border_rgb) minsize optsize {
+entry:
+  %ok0 = icmp ne ptr %cs, null
+  %ok1 = icmp ne ptr %dst_cr, null
+  %ok = and i1 %ok0, %ok1
+  br i1 %ok, label %chk_s, label %done
+chk_s:
+  %p0 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 0
+  %p4 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 4
+  %surf = load ptr, ptr %p0, align 8
+  %hs = icmp ne ptr %surf, null
+  br i1 %hs, label %draw, label %done
+draw:
+  call void @cairo_surface_mark_dirty(ptr %surf)
+  %sf = load i32, ptr %p4, align 4
+  %sfd = sitofp i32 %sf to double
+  %inv = fdiv double 1.0, %sfd
+  %wd = sitofp i32 %w to double
+  %hd = sitofp i32 %h to double
+
+  call void @cairo_save(ptr %dst_cr)
+  call void @cairo_translate(ptr %dst_cr, double %dx, double %dy)
+  call void @cairo_new_sub_path(ptr %dst_cr)
+  %xr = fsub double %wd, %rad
+  %yb = fsub double %hd, %rad
+  call void @cairo_arc(ptr %dst_cr, double %xr, double %rad, double %rad, double -1.5707963267948966, double 0.0)
+  call void @cairo_arc(ptr %dst_cr, double %xr, double %yb, double %rad, double 0.0, double 1.5707963267948966)
+  call void @cairo_arc(ptr %dst_cr, double %rad, double %yb, double %rad, double 1.5707963267948966, double 3.141592653589793)
+  call void @cairo_arc(ptr %dst_cr, double %rad, double %rad, double %rad, double 3.141592653589793, double 4.71238898038469)
+  call void @cairo_close_path(ptr %dst_cr)
+  call void @cairo_clip(ptr %dst_cr)
+  call void @cairo_scale(ptr %dst_cr, double %inv, double %inv)
+  call void @cairo_set_source_surface(ptr %dst_cr, ptr %surf, double 0.0, double 0.0)
+  call void @cairo_paint(ptr %dst_cr)
+  call void @cairo_restore(ptr %dst_cr)
+
+  %hb = icmp ne i32 %has_border, 0
+  br i1 %hb, label %draw_bdr, label %done
+draw_bdr:
+  call void @stroke_rrect_border(ptr %dst_cr, double %dx, double %dy, double %wd, double %hd, double %rad, i32 %border_rgb)
+  br label %done
+done:
+  ret void
+}
+
+define dso_local void @lml_cairo_surface_blit_rounded(ptr %cs, ptr %dst_cr, i32 %w, i32 %h, double %rad, i32 %border_rgb) minsize optsize {
+entry:
+  %ok = icmp ne ptr %dst_cr, null
+  br i1 %ok, label %do_clr, label %done
+do_clr:
+  call void @cairo_save(ptr %dst_cr)
+  call void @cairo_set_operator(ptr %dst_cr, i32 0) ; CAIRO_OPERATOR_CLEAR
+  call void @cairo_paint(ptr %dst_cr)
+  call void @cairo_restore(ptr %dst_cr)
+  call void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dst_cr, double 0.0, double 0.0, i32 %w, i32 %h, double %rad, i32 1, i32 %border_rgb)
+  br label %done
+done:
+  ret void
+}
+
+define dso_local void @lml_cairo_clip_push(ptr %cr, i32 %l, i32 %t, i32 %r, i32 %b) minsize optsize {
+entry:
+  call void @cairo_save(ptr %cr)
+  %ld = sitofp i32 %l to double
+  %td = sitofp i32 %t to double
+  %wi = sub i32 %r, %l
+  %hi = sub i32 %b, %t
+  %wd = sitofp i32 %wi to double
+  %hd = sitofp i32 %hi to double
+  call void @cairo_rectangle(ptr %cr, double %ld, double %td, double %wd, double %hd)
+  call void @cairo_clip(ptr %cr)
+  ret void
+}
+
+define dso_local void @lml_cairo_clip_pop(ptr %cr) minsize optsize {
+entry:
+  call void @cairo_restore(ptr %cr)
+  ret void
+}
+
+; ============================================================================
+; PangoCairo Text Measurement & Rendering (UTF-8 & UTF-16)
+; ============================================================================
+
+define internal ptr @make_font_desc(ptr %family_u8, double %px_size, i32 %weight) minsize optsize {
+entry:
+  %fd = call ptr @pango_font_description_new()
+  %has_f = icmp ne ptr %family_u8, null
+  %fam = select i1 %has_f, ptr %family_u8, ptr @s_cairo_def_font
+  call void @pango_font_description_set_family(ptr %fd, ptr %fam)
+  %has_w = icmp sgt i32 %weight, 0
+  %w = select i1 %has_w, i32 %weight, i32 400
+  call void @pango_font_description_set_weight(ptr %fd, i32 %w)
+  %pango_sz = fmul double %px_size, 1.024000e+03 ; PANGO_SCALE = 1024
+  call void @pango_font_description_set_absolute_size(ptr %fd, double %pango_sz)
+  ret ptr %fd
+}
+
+define dso_local void @lml_cairo_measure_text_u8(ptr %cr_in, ptr %family_u8, double %px_size, i32 %weight, ptr %u8, i32 %u8len, i32 %max_w, ptr %out_w, ptr %out_h) minsize optsize {
+entry:
+  %ok1 = icmp ne ptr %u8, null
+  %ok2 = icmp sgt i32 %u8len, 0
+  %ok = and i1 %ok1, %ok2
+  br i1 %ok, label %prep, label %zero
+zero:
+  store i32 0, ptr %out_w, align 4
+  store i32 0, ptr %out_h, align 4
+  ret void
+prep:
+  %has_cr = icmp ne ptr %cr_in, null
+  br i1 %has_cr, label %use_cr, label %get_mcr
+get_mcr:
+  %mcr = call ptr @ensure_meas_cr()
+  br label %use_cr
+use_cr:
+  %cr = phi ptr [ %cr_in, %prep ], [ %mcr, %get_mcr ]
+  %lay = call ptr @pango_cairo_create_layout(ptr %cr)
+  %fd = call ptr @make_font_desc(ptr %family_u8, double %px_size, i32 %weight)
+  call void @pango_layout_set_font_description(ptr %lay, ptr %fd)
+  call void @pango_layout_set_text(ptr %lay, ptr %u8, i32 %u8len)
+  %wrap = icmp sgt i32 %max_w, 0
+  br i1 %wrap, label %set_wrap, label %meas
+set_wrap:
+  %mw_p = mul i32 %max_w, 1024
+  call void @pango_layout_set_width(ptr %lay, i32 %mw_p)
+  call void @pango_layout_set_wrap(ptr %lay, i32 2) ; PANGO_WRAP_WORD_CHAR
+  br label %meas
+meas:
+  call void @pango_layout_get_pixel_size(ptr %lay, ptr %out_w, ptr %out_h)
+  call void @pango_font_description_free(ptr %fd)
+  call void @g_object_unref(ptr %lay)
+  ret void
+}
+
+define dso_local void @lml_cairo_measure_text_w(ptr %cr_in, ptr %family_u8, double %px_size, i32 %weight, ptr %wstr, i32 %max_w, ptr %out_w, ptr %out_h) minsize optsize {
+entry:
+  %u8_stk = alloca [2048 x i8], align 1
+  %has = icmp ne ptr %wstr, null
+  br i1 %has, label %conv, label %zero
+zero:
+  store i32 0, ptr %out_w, align 4
+  store i32 0, ptr %out_h, align 4
+  ret void
+conv:
+  %wlen = call i32 @lml_wstr_len(ptr %wstr)
+  %pos = icmp sgt i32 %wlen, 0
+  br i1 %pos, label %do_m, label %zero
+do_m:
+  %u8len = call i32 @lml_utf16_to_utf8_buf(ptr %wstr, i32 %wlen, ptr %u8_stk, i32 2048)
+  call void @lml_cairo_measure_text_u8(ptr %cr_in, ptr %family_u8, double %px_size, i32 %weight, ptr %u8_stk, i32 %u8len, i32 %max_w, ptr %out_w, ptr %out_h)
+  ret void
+}
+
+define dso_local void @lml_cairo_draw_text_u8(ptr %cr, ptr %family_u8, double %px_size, i32 %weight, ptr %u8, i32 %u8len, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) minsize optsize {
+entry:
+  %pw = alloca i32, align 4
+  %ph = alloca i32, align 4
+  %ok0 = icmp ne ptr %cr, null
+  %ok1 = icmp ne ptr %u8, null
+  %ok2 = icmp sgt i32 %u8len, 0
+  %ok3 = icmp sgt i32 %r, %l
+  %ok4 = icmp sgt i32 %b, %t
+  %a1 = and i1 %ok0, %ok1
+  %a2 = and i1 %ok2, %ok3
+  %a3 = and i1 %a1, %a2
+  %ok = and i1 %a3, %ok4
+  br i1 %ok, label %draw, label %done
+draw:
+  %surf = call ptr @cairo_get_target(ptr %cr)
+  %hs = icmp ne ptr %surf, null
+  br i1 %hs, label %mark_d, label %mk_lay
+mark_d:
+  call void @cairo_surface_mark_dirty(ptr %surf)
+  br label %mk_lay
+mk_lay:
+  %lay = call ptr @pango_cairo_create_layout(ptr %cr)
+  %fd = call ptr @make_font_desc(ptr %family_u8, double %px_size, i32 %weight)
+  call void @pango_layout_set_font_description(ptr %lay, ptr %fd)
+  call void @pango_layout_set_text(ptr %lay, ptr %u8, i32 %u8len)
+
+  %box_w = sub i32 %r, %l
+  %box_h = sub i32 %b, %t
+  %bw_p = mul i32 %box_w, 1024
+
+  ; DT_END_ELLIPSIS = 32768
+  %f_ell = and i32 %flags, 32768
+  %has_ell = icmp ne i32 %f_ell, 0
+  br i1 %has_ell, label %do_ell, label %chk_wb
+do_ell:
+  call void @pango_layout_set_width(ptr %lay, i32 %bw_p)
+  call void @pango_layout_set_ellipsize(ptr %lay, i32 3) ; PANGO_ELLIPSIZE_END
+  br label %chk_ctr
+chk_wb:
+  ; DT_WORDBREAK = 16
+  %f_wb = and i32 %flags, 16
+  %has_wb = icmp ne i32 %f_wb, 0
+  br i1 %has_wb, label %do_wb, label %chk_ctr
+do_wb:
+  call void @pango_layout_set_width(ptr %lay, i32 %bw_p)
+  call void @pango_layout_set_wrap(ptr %lay, i32 2)
+  br label %chk_ctr
+chk_ctr:
+  ; DT_CENTER = 1
+  %f_ctr = and i32 %flags, 1
+  %has_ctr = icmp ne i32 %f_ctr, 0
+  br i1 %has_ctr, label %do_ctr, label %pos_y
+do_ctr:
+  call void @pango_layout_set_width(ptr %lay, i32 %bw_p)
+  call void @pango_layout_set_alignment(ptr %lay, i32 1) ; PANGO_ALIGN_CENTER
+  br label %pos_y
+pos_y:
+  store i32 0, ptr %pw, align 4
+  store i32 0, ptr %ph, align 4
+  call void @pango_layout_get_pixel_size(ptr %lay, ptr %pw, ptr %ph)
+  %phv = load i32, ptr %ph, align 4
+  ; DT_VCENTER = 4
+  %f_vc = and i32 %flags, 4
+  %has_vc = icmp ne i32 %f_vc, 0
+  %dy0 = sub i32 %box_h, %phv
+  %dy1 = sdiv i32 %dy0, 2
+  %dy = select i1 %has_vc, i32 %dy1, i32 0
+  %yi = add i32 %t, %dy
+
+  call void @cairo_save(ptr %cr)
+  %ld = sitofp i32 %l to double
+  %td = sitofp i32 %t to double
+  %wd = sitofp i32 %box_w to double
+  %hd = sitofp i32 %box_h to double
+  call void @cairo_rectangle(ptr %cr, double %ld, double %td, double %wd, double %hd)
+  call void @cairo_clip(ptr %cr)
+
+  %r8 = lshr i32 %rgb, 16
+  %rv = and i32 %r8, 255
+  %g8 = lshr i32 %rgb, 8
+  %gv = and i32 %g8, 255
+  %bv = and i32 %rgb, 255
+  %rd0 = sitofp i32 %rv to double
+  %gd0 = sitofp i32 %gv to double
+  %bd0 = sitofp i32 %bv to double
+  %rd = fdiv double %rd0, 2.550000e+02
+  %gd = fdiv double %gd0, 2.550000e+02
+  %bd = fdiv double %bd0, 2.550000e+02
+  call void @cairo_set_source_rgb(ptr %cr, double %rd, double %gd, double %bd)
+  %yd = sitofp i32 %yi to double
+  call void @cairo_move_to(ptr %cr, double %ld, double %yd)
+  call void @pango_cairo_show_layout(ptr %cr, ptr %lay)
+  call void @cairo_restore(ptr %cr)
+
+  call void @pango_font_description_free(ptr %fd)
+  call void @g_object_unref(ptr %lay)
+  br i1 %hs, label %do_flush, label %done
+do_flush:
+  call void @cairo_surface_flush(ptr %surf)
+  br label %done
+done:
+  ret void
+}
+
+define dso_local void @lml_cairo_draw_text_w(ptr %cr, ptr %family_u8, double %px_size, i32 %weight, ptr %wstr, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) minsize optsize {
+entry:
+  %u8_stk = alloca [2048 x i8], align 1
+  %has = icmp ne ptr %wstr, null
+  br i1 %has, label %conv, label %done
+conv:
+  %wlen = call i32 @lml_wstr_len(ptr %wstr)
+  %pos = icmp sgt i32 %wlen, 0
+  br i1 %pos, label %do_d, label %done
+do_d:
+  %u8len = call i32 @lml_utf16_to_utf8_buf(ptr %wstr, i32 %wlen, ptr %u8_stk, i32 2048)
+  call void @lml_cairo_draw_text_u8(ptr %cr, ptr %family_u8, double %px_size, i32 %weight, ptr %u8_stk, i32 %u8len, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags)
+  br label %done
+done:
+  ret void
+}

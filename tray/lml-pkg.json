@@ -1,0 +1,19 @@
+{
+  "name": "lml-ext/tray",
+  "version": "0.0.1",
+  "description": "System tray icon (NOTIFYICONDATAW v4 on Windows, StatusNotifierItem + DBusMenu over GDBus on Linux)",
+  "platforms": ["windows", "linux"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core"
+  },
+  "targets": {
+    "windows": {
+      "sources": ["tray.ll"],
+      "winLibs": ["user32.lib", "shell32.lib"]
+    },
+    "linux": {
+      "sources": ["tray_linux.ll"],
+      "libs": ["-lgio-2.0", "-lgobject-2.0", "-lglib-2.0"]
+    }
+  }
+}

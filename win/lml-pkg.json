@@ -1,0 +1,12 @@
+{
+  "name": "lml-ext/win",
+  "version": "0.0.1",
+  "description": "Zero-CRT Windows desktop helpers: single-instance, DPI, monitors, theme/accent, DWM, startup, and foreground",
+  "platforms": ["windows"],
+  "sources": ["win.ll"],
+  "winLibs": ["kernel32.lib", "user32.lib", "advapi32.lib", "shcore.lib", "dwmapi.lib"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml-ext/gfx": "path:../gfx"
+  }
+}

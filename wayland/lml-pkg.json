@@ -1,0 +1,11 @@
+{
+  "name": "lml-ext/wayland",
+  "version": "0.0.1",
+  "description": "Pure-IR libwayland-client ext_data_control_v1 / zwlr_data_control_v1 clipboard & primary-selection reader and trigger capture",
+  "platforms": ["linux"],
+  "sources": ["wayland_datacontrol.ll"],
+  "libs": ["-lwayland-client"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core"
+  }
+}

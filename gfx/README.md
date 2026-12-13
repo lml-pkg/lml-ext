@@ -1,0 +1,22 @@
+# lml-ext/gfx
+
+Portable software SDF 2D canvas, color math, and window placement math, with Windows GDI double-buffering and multi-DPI font rendering.
+
+- **Spec**: `github:lml-pkg/lml-ext@main#gfx`
+- **Platforms**: Windows, Linux, macOS (`gfx_canvas.ll`, `gfx_place.ll`); Windows adds `gfx_win.ll` (`gdi32.lib`, `user32.lib`)
+- **Dependencies**: `lml/core` (`github:lml-pkg/lml-std@main#core`)
+
+## Portable Canvas & Placement (`gfx_canvas.ll`, `gfx_place.ll`)
+
+- **Types**: `%struct.LmlCanvas` (40 B), `%struct.LmlRect` (16 B), `%struct.LmlWorkArea` (24 B)
+- **Color & sRGB**: `@lml_color_to_colorref`, `@lml_color_scaled`, `@lml_color_over`, `@lml_blend_pixel`, `@lml_srgb_linear`, `@lml_relative_luminance`
+- **Drawing**: `@lml_rounded_box_sdf`, `@lml_canvas_init`, `@lml_canvas_set_clip`, `@lml_canvas_reset_clip`, `@lml_canvas_clear`, `@lml_canvas_fill_rect`, `@lml_canvas_fill_rrect`, `@lml_canvas_stroke_rrect`, `@lml_canvas_fill_circle`, `@lml_canvas_stroke_circle`
+- **Placement**: `@lml_point_in_rect`, `@lml_place_shift_into`, `@lml_place_center`, `@lml_place_near_point`
+
+## Windows GDI Backend (`gfx_win.ll`)
+
+- **Types**: `%struct.LmlDib`, `%struct.LmlFontSpec`, `%struct.LmlFontSet`, `%struct.LmlFontCache`
+- **32-bit top-down DIB**: `@lml_dib_init`, `@lml_dib_destroy`, `@lml_dib_ensure`, `@lml_dib_begin_canvas`, `@lml_dib_present`
+- **Fonts & ClearType text**: `@lml_icon_font_family`, `@lml_font_create`, `@lml_font_cache_init` / `_destroy` / `_get`, `@lml_measure_text`, `@lml_draw_text`, `@lml_draw_glyph`
+
+For Linux Cairo/Pango rendering, pair `lml-ext/gfx` with [`lml-ext/cairo`](../cairo/README.md).

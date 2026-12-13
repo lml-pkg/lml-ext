@@ -1,0 +1,11 @@
+{
+  "name": "lml-ext/linux",
+  "version": "0.0.1",
+  "description": "Linux desktop app helpers: non-blocking single-instance Unix socket IPC and XDG Autostart .desktop management",
+  "platforms": ["linux"],
+  "sources": ["linux_app.ll"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/fs": "github:lml-pkg/lml-std@main#fs"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "lml-ext/portal",
+  "version": "0.0.1",
+  "description": "Linux xdg-desktop-portal client over GDBus: Settings (color-scheme), GlobalShortcuts, and RemoteDesktop v2 keyboard",
+  "platforms": ["linux"],
+  "sources": ["portal.ll"],
+  "libs": ["-lgio-2.0", "-lgobject-2.0", "-lglib-2.0"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core"
+  }
+}

@@ -1,0 +1,486 @@
+; lml/gfx (Windows GDI backend) -- 32-bit top-down DIB double-buffer,
+; 4-slot multi-DPI GDI ClearType font cache, and text/glyph rendering.
+
+%struct.LmlRect = type { i32, i32, i32, i32 }
+%struct.LmlCanvas = type { ptr, i32, i32, i32, i32, i32, i32, i32 }
+%struct.LmlDib = type { ptr, ptr, ptr, ptr, i32, i32 }
+%struct.LmlFontSpec = type { ptr, float, i32 }
+%struct.LmlFontSet = type { i32, [8 x ptr] }
+%struct.LmlFontCache = type { i32, i32, [4 x %struct.LmlFontSet] }
+
+; lml/core & lml/gfx (canvas) imports
+declare ptr @memset(ptr, i32, i64)
+declare i32 @lml_iclamp(i32, i32, i32)
+declare i32 @lml_round_i32(float)
+declare i32 @lml_wstr_copy(ptr, i32, ptr)
+declare i32 @lml_color_to_colorref(i32)
+declare void @lml_canvas_init(ptr, ptr, i32, i32, i32)
+
+; Win32 GDI & User32 imports
+declare dllimport ptr @CreateCompatibleDC(ptr)
+declare dllimport i32 @DeleteDC(ptr)
+declare dllimport ptr @CreateDIBSection(ptr, ptr, i32, ptr, ptr, i32)
+declare dllimport ptr @SelectObject(ptr, ptr)
+declare dllimport i32 @DeleteObject(ptr)
+declare dllimport i32 @BitBlt(ptr, i32, i32, i32, i32, ptr, i32, i32, i32)
+declare dllimport ptr @CreateFontW(i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr)
+declare dllimport i32 @EnumFontFamiliesExW(ptr, ptr, ptr, i64, i32)
+declare dllimport i32 @GdiFlush()
+declare dllimport i32 @SetBkMode(ptr, i32)
+declare dllimport i32 @SetTextColor(ptr, i32)
+declare dllimport i32 @DrawTextW(ptr, ptr, i32, ptr, i32)
+
+; Internal icon-font detection cache
+@g_lml_icon_checked = internal global i32 0, align 4
+@g_lml_icon_fluent = internal global i32 0, align 4
+
+; "Segoe UI"
+@w_lml_segoe_ui = private unnamed_addr constant [9 x i16] [i16 83, i16 101, i16 103, i16 111, i16 101, i16 32, i16 85, i16 73, i16 0], align 2
+; "Segoe Fluent Icons"
+@w_lml_fluent_icons = private unnamed_addr constant [19 x i16] [i16 83, i16 101, i16 103, i16 111, i16 101, i16 32, i16 70, i16 108, i16 117, i16 101, i16 110, i16 116, i16 32, i16 73, i16 99, i16 111, i16 110, i16 115, i16 0], align 2
+; "Segoe MDL2 Assets"
+@w_lml_mdl2_icons = private unnamed_addr constant [18 x i16] [i16 83, i16 101, i16 103, i16 111, i16 101, i16 32, i16 77, i16 68, i16 76, i16 50, i16 32, i16 65, i16 115, i16 115, i16 101, i16 116, i16 115, i16 0], align 2
+; ============================================================================
+; 32-bit Top-Down DIB Double-Buffer Lifecycle
+; ============================================================================
+
+define dso_local void @lml_dib_init(ptr %dib) minsize optsize {
+entry:
+  %z = call ptr @memset(ptr %dib, i32 0, i64 40)
+  ret void
+}
+
+define dso_local void @lml_dib_destroy(ptr %dib) minsize optsize {
+entry:
+  %p0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
+  %p1 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 1
+  %p2 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 2
+  %dc = load ptr, ptr %p0, align 8
+  %bmp = load ptr, ptr %p1, align 8
+  %old = load ptr, ptr %p2, align 8
+  %has_dc = icmp ne ptr %dc, null
+  %has_old = icmp ne ptr %old, null
+  %do_sel = and i1 %has_dc, %has_old
+  br i1 %do_sel, label %sel_old, label %del_bmp
+sel_old:
+  %s = call ptr @SelectObject(ptr %dc, ptr %old)
+  br label %del_bmp
+del_bmp:
+  %has_bmp = icmp ne ptr %bmp, null
+  br i1 %has_bmp, label %do_del_bmp, label %del_dc
+do_del_bmp:
+  %db = call i32 @DeleteObject(ptr %bmp)
+  br label %del_dc
+del_dc:
+  br i1 %has_dc, label %do_del_dc, label %clear
+do_del_dc:
+  %dd = call i32 @DeleteDC(ptr %dc)
+  br label %clear
+clear:
+  call void @lml_dib_init(ptr %dib)
+  ret void
+}
+
+define dso_local i32 @lml_dib_ensure(ptr %dib, i32 %w, i32 %h, i32 %grow_only) minsize optsize {
+entry:
+  %bmi = alloca [44 x i8], align 4
+  %raw_bits = alloca ptr, align 8
+  %bad1 = icmp sle i32 %w, 0
+  %bad2 = icmp sle i32 %h, 0
+  %bad = or i1 %bad1, %bad2
+  br i1 %bad, label %ret0, label %chk_cur
+chk_cur:
+  %p0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
+  %p4 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 4
+  %p5 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 5
+  %cur_dc = load ptr, ptr %p0, align 8
+  %cur_w = load i32, ptr %p4, align 4
+  %cur_h = load i32, ptr %p5, align 4
+  %ok_dc = icmp ne ptr %cur_dc, null
+  %grow = icmp ne i32 %grow_only, 0
+  br i1 %grow, label %chk_grow, label %chk_exact
+chk_grow:
+  %gw = icmp sge i32 %cur_w, %w
+  %gh = icmp sge i32 %cur_h, %h
+  %g1 = and i1 %ok_dc, %gw
+  %gfits = and i1 %g1, %gh
+  br i1 %gfits, label %ret1, label %calc_grow
+calc_grow:
+  %gtw = icmp sgt i32 %w, %cur_w
+  %gth = icmp sgt i32 %h, %cur_h
+  %nw_g = select i1 %gtw, i32 %w, i32 %cur_w
+  %nh_g = select i1 %gth, i32 %h, i32 %cur_h
+  br label %recreate
+chk_exact:
+  %ew = icmp eq i32 %cur_w, %w
+  %eh = icmp eq i32 %cur_h, %h
+  %e1 = and i1 %ok_dc, %ew
+  %efits = and i1 %e1, %eh
+  br i1 %efits, label %ret1, label %recreate
+recreate:
+  %nw = phi i32 [ %nw_g, %calc_grow ], [ %w, %chk_exact ]
+  %nh = phi i32 [ %nh_g, %calc_grow ], [ %h, %chk_exact ]
+  call void @lml_dib_destroy(ptr %dib)
+  %dc = call ptr @CreateCompatibleDC(ptr null)
+  %dc_null = icmp eq ptr %dc, null
+  br i1 %dc_null, label %ret0, label %create_dib
+create_dib:
+  %z = call ptr @memset(ptr %bmi, i32 0, i64 44)
+  store i32 40, ptr %bmi, align 4
+  %b4 = getelementptr i8, ptr %bmi, i64 4
+  store i32 %nw, ptr %b4, align 4
+  %neg_h = sub i32 0, %nh
+  %b8 = getelementptr i8, ptr %bmi, i64 8
+  store i32 %neg_h, ptr %b8, align 4
+  %b12 = getelementptr i8, ptr %bmi, i64 12
+  store i16 1, ptr %b12, align 2
+  %b14 = getelementptr i8, ptr %bmi, i64 14
+  store i16 32, ptr %b14, align 2
+  store ptr null, ptr %raw_bits, align 8
+  %bmp = call ptr @CreateDIBSection(ptr %dc, ptr %bmi, i32 0, ptr %raw_bits, ptr null, i32 0)
+  %bits = load ptr, ptr %raw_bits, align 8
+  %b_ok = icmp ne ptr %bmp, null
+  %p_ok = icmp ne ptr %bits, null
+  %both = and i1 %b_ok, %p_ok
+  br i1 %both, label %bind, label %fail_dib
+fail_dib:
+  br i1 %b_ok, label %del_b, label %del_d
+del_b:
+  %db = call i32 @DeleteObject(ptr %bmp)
+  br label %del_d
+del_d:
+  %dd = call i32 @DeleteDC(ptr %dc)
+  ret i32 0
+bind:
+  %old = call ptr @SelectObject(ptr %dc, ptr %bmp)
+  %bm = call i32 @SetBkMode(ptr %dc, i32 1) ; TRANSPARENT
+  %d0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
+  %d1 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 1
+  %d2 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 2
+  %d3 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 3
+  %d4 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 4
+  %d5 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 5
+  store ptr %dc, ptr %d0, align 8
+  store ptr %bmp, ptr %d1, align 8
+  store ptr %old, ptr %d2, align 8
+  store ptr %bits, ptr %d3, align 8
+  store i32 %nw, ptr %d4, align 4
+  store i32 %nh, ptr %d5, align 4
+  ret i32 1
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+define dso_local void @lml_dib_begin_canvas(ptr %dib, ptr %canvas, i32 %w, i32 %h) minsize optsize {
+entry:
+  %p3 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 4
+  %bits = load ptr, ptr %p3, align 8
+  %stride = load i32, ptr %p4, align 4
+  call void @lml_canvas_init(ptr %canvas, ptr %bits, i32 %w, i32 %h, i32 %stride)
+  ret void
+}
+
+define dso_local i32 @lml_dib_present(ptr %dib, ptr %dst_dc, i32 %w, i32 %h) minsize optsize {
+entry:
+  %p0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
+  %src_dc = load ptr, ptr %p0, align 8
+  %ok = icmp ne ptr %src_dc, null
+  br i1 %ok, label %blit, label %ret0
+blit:
+  %fl = call i32 @GdiFlush()
+  ; SRCCOPY = 0x00CC0020 (13369376)
+  %r = call i32 @BitBlt(ptr %dst_dc, i32 0, i32 0, i32 %w, i32 %h, ptr %src_dc, i32 0, i32 0, i32 13369376)
+  %res_b = icmp ne i32 %r, 0
+  %res = zext i1 %res_b to i32
+  ret i32 %res
+ret0:
+  ret i32 0
+}
+
+; ============================================================================
+; Multi-DPI GDI ClearType Fonts & Text Drawing
+; ============================================================================
+
+define internal i32 @lml_enum_font_cb(ptr %lf, ptr %tm, i32 %ft, i64 %lparam) minsize optsize {
+entry:
+  %p = inttoptr i64 %lparam to ptr
+  store i32 1, ptr %p, align 4
+  ret i32 0
+}
+
+define dso_local ptr @lml_icon_font_family(ptr %dc) minsize optsize {
+entry:
+  %lf = alloca [92 x i8], align 4
+  %found = alloca i32, align 4
+  %chk = load i32, ptr @g_lml_icon_checked, align 4
+  %done = icmp ne i32 %chk, 0
+  br i1 %done, label %pick, label %probe
+probe:
+  store i32 1, ptr @g_lml_icon_checked, align 4
+  %need_dc = icmp eq ptr %dc, null
+  br i1 %need_dc, label %mk_dc, label %have_dc
+mk_dc:
+  %ndc = call ptr @CreateCompatibleDC(ptr null)
+  br label %have_dc
+have_dc:
+  %use_dc = phi ptr [ %dc, %probe ], [ %ndc, %mk_dc ]
+  %z = call ptr @memset(ptr %lf, i32 0, i64 92)
+  %csp = getelementptr i8, ptr %lf, i64 23
+  store i8 1, ptr %csp, align 1 ; DEFAULT_CHARSET
+  %face = getelementptr i8, ptr %lf, i64 28
+  %c = call i32 @lml_wstr_copy(ptr %face, i32 32, ptr @w_lml_fluent_icons)
+  store i32 0, ptr %found, align 4
+  %fp = ptrtoint ptr %found to i64
+  %er = call i32 @EnumFontFamiliesExW(ptr %use_dc, ptr %lf, ptr @lml_enum_font_cb, i64 %fp, i32 0)
+  %f = load i32, ptr %found, align 4
+  store i32 %f, ptr @g_lml_icon_fluent, align 4
+  br i1 %need_dc, label %del_dc, label %pick
+del_dc:
+  %dd = call i32 @DeleteDC(ptr %use_dc)
+  br label %pick
+pick:
+  %fl = load i32, ptr @g_lml_icon_fluent, align 4
+  %has = icmp ne i32 %fl, 0
+  %fam = select i1 %has, ptr @w_lml_fluent_icons, ptr @w_lml_mdl2_icons
+  ret ptr %fam
+}
+
+define dso_local ptr @lml_font_create(ptr %family_w, float %dip_size, i32 %weight, i32 %dpi) minsize optsize {
+entry:
+  %dpif = sitofp i32 %dpi to float
+  %sc = fdiv float %dpif, 9.600000e+01
+  %px = fmul float %dip_size, %sc
+  %ri0 = call i32 @lml_round_i32(float %px)
+  %ri = call i32 @lml_iclamp(i32 %ri0, i32 1, i32 400)
+  %neg = sub i32 0, %ri
+  %is_null = icmp eq ptr %family_w, null
+  %fam = select i1 %is_null, ptr @w_lml_segoe_ui, ptr %family_w
+  ; CLEARTYPE_QUALITY = 5, DEFAULT_CHARSET = 1
+  %f = call ptr @CreateFontW(i32 %neg, i32 0, i32 0, i32 0, i32 %weight, i32 0, i32 0, i32 0, i32 1, i32 0, i32 0, i32 5, i32 0, ptr %fam)
+  ret ptr %f
+}
+
+define dso_local void @lml_font_cache_init(ptr %fc) minsize optsize {
+entry:
+  ; sizeof(LmlFontCache): i32(4) + i32(4) + 4 * (i32(4)+pad(4)+8*8(64) = 72) = 296 bytes
+  %z = call ptr @memset(ptr %fc, i32 0, i64 296)
+  ret void
+}
+
+define internal void @lml_font_cache_destroy_slot(ptr %fc, i32 %slot) minsize optsize {
+entry:
+  %s64 = zext i32 %slot to i64
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
+  %i64 = zext i32 %i to i64
+  %fp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %s64, i32 1, i64 %i64
+  %f = load ptr, ptr %fp, align 8
+  %has = icmp ne ptr %f, null
+  br i1 %has, label %del, label %next
+del:
+  %r = call i32 @DeleteObject(ptr %f)
+  store ptr null, ptr %fp, align 8
+  br label %next
+next:
+  %i1 = add i32 %i, 1
+  %more = icmp slt i32 %i1, 8
+  br i1 %more, label %loop, label %done
+done:
+  %dp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %s64, i32 0
+  store i32 0, ptr %dp, align 4
+  ret void
+}
+
+define dso_local void @lml_font_cache_destroy(ptr %fc) minsize optsize {
+entry:
+  br label %loop
+loop:
+  %s = phi i32 [ 0, %entry ], [ %s1, %loop ]
+  call void @lml_font_cache_destroy_slot(ptr %fc, i32 %s)
+  %s1 = add i32 %s, 1
+  %more = icmp slt i32 %s1, 4
+  br i1 %more, label %loop, label %done
+done:
+  %p0 = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 0
+  %p1 = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 1
+  store i32 0, ptr %p0, align 4
+  store i32 0, ptr %p1, align 4
+  ret void
+}
+
+define dso_local ptr @lml_font_cache_get(ptr %fc, ptr %dc, i32 %dpi_in, ptr %specs, i32 %spec_count_in, i32 %slot_idx) minsize optsize {
+entry:
+  %sc_ok = call i32 @lml_iclamp(i32 %spec_count_in, i32 0, i32 8)
+  %bad1 = icmp slt i32 %slot_idx, 0
+  %bad2 = icmp sge i32 %slot_idx, %sc_ok
+  %bad = or i1 %bad1, %bad2
+  br i1 %bad, label %ret_null, label %search
+search:
+  %dpi = call i32 @lml_iclamp(i32 %dpi_in, i32 96, i32 384)
+  %cntp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 0
+  %scp0 = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 1
+  %cnt0 = load i32, ptr %cntp, align 4
+  %stored_sc = load i32, ptr %scp0, align 4
+  %has_any0 = icmp sgt i32 %cnt0, 0
+  %sc_diff = icmp ne i32 %stored_sc, %sc_ok
+  %need_rst = and i1 %has_any0, %sc_diff
+  br i1 %need_rst, label %reset_cache, label %chk_scan
+reset_cache:
+  call void @lml_font_cache_destroy(ptr %fc)
+  br label %chk_scan
+chk_scan:
+  %cnt = phi i32 [ %cnt0, %search ], [ 0, %reset_cache ]
+  %has_any = icmp sgt i32 %cnt, 0
+  br i1 %has_any, label %scan, label %alloc_slot
+scan:
+  %si = phi i32 [ 0, %chk_scan ], [ %si1, %scan_next ]
+  %si64 = zext i32 %si to i64
+  %dp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %si64, i32 0
+  %sdpi = load i32, ptr %dp, align 4
+  %hit = icmp eq i32 %sdpi, %dpi
+  br i1 %hit, label %ret_slot, label %scan_next
+scan_next:
+  %si1 = add i32 %si, 1
+  %more = icmp slt i32 %si1, %cnt
+  br i1 %more, label %scan, label %alloc_slot
+alloc_slot:
+  %has_room = icmp slt i32 %cnt, 4
+  br i1 %has_room, label %take_new, label %evict0
+take_new:
+  %cnt1 = add i32 %cnt, 1
+  store i32 %cnt1, ptr %cntp, align 4
+  br label %build
+evict0:
+  call void @lml_font_cache_destroy_slot(ptr %fc, i32 0)
+  br label %build
+build:
+  %b_slot = phi i32 [ %cnt, %take_new ], [ 0, %evict0 ]
+  %bs64 = zext i32 %b_slot to i64
+  %bdp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %bs64, i32 0
+  store i32 %dpi, ptr %bdp, align 4
+  %scp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 1
+  store i32 %sc_ok, ptr %scp, align 4
+  br label %build_loop
+build_loop:
+  %fi = phi i32 [ 0, %build ], [ %fi1, %build_store ]
+  %fi64 = zext i32 %fi to i64
+  %sp_el = getelementptr %struct.LmlFontSpec, ptr %specs, i64 %fi64
+  %sp_fam_p = getelementptr %struct.LmlFontSpec, ptr %sp_el, i64 0, i32 0
+  %sp_sz_p = getelementptr %struct.LmlFontSpec, ptr %sp_el, i64 0, i32 1
+  %sp_wt_p = getelementptr %struct.LmlFontSpec, ptr %sp_el, i64 0, i32 2
+  %raw_fam = load ptr, ptr %sp_fam_p, align 8
+  %dip_sz = load float, ptr %sp_sz_p, align 4
+  %wt = load i32, ptr %sp_wt_p, align 4
+  %is_icon = icmp eq ptr %raw_fam, inttoptr (i64 1 to ptr)
+  br i1 %is_icon, label %resolve_icon, label %mk_font
+resolve_icon:
+  %ic_fam = call ptr @lml_icon_font_family(ptr %dc)
+  br label %mk_font
+mk_font:
+  %use_fam = phi ptr [ %raw_fam, %build_loop ], [ %ic_fam, %resolve_icon ]
+  %hf = call ptr @lml_font_create(ptr %use_fam, float %dip_sz, i32 %wt, i32 %dpi)
+  br label %build_store
+build_store:
+  %dst_fp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %bs64, i32 1, i64 %fi64
+  store ptr %hf, ptr %dst_fp, align 8
+  %fi1 = add i32 %fi, 1
+  %fmore = icmp slt i32 %fi1, %sc_ok
+  br i1 %fmore, label %build_loop, label %ret_slot
+ret_slot:
+  %res_slot = phi i32 [ %si, %scan ], [ %b_slot, %build_store ]
+  %rs64 = zext i32 %res_slot to i64
+  %idx64 = zext i32 %slot_idx to i64
+  %fp_out = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %rs64, i32 1, i64 %idx64
+  %res = load ptr, ptr %fp_out, align 8
+  ret ptr %res
+ret_null:
+  ret ptr null
+}
+
+define dso_local void @lml_measure_text(ptr %dc, ptr %hfont, ptr %text_w, i32 %max_w, i32 %flags, ptr %out_w, ptr %out_h) minsize optsize {
+entry:
+  %rc = alloca %struct.LmlRect, align 4
+  %need_dc = icmp eq ptr %dc, null
+  br i1 %need_dc, label %mk_dc, label %have_dc
+mk_dc:
+  %ndc = call ptr @CreateCompatibleDC(ptr null)
+  br label %have_dc
+have_dc:
+  %use_dc = phi ptr [ %dc, %entry ], [ %ndc, %mk_dc ]
+  %old = call ptr @SelectObject(ptr %use_dc, ptr %hfont)
+  %r0 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 0
+  %r1 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 1
+  %r2 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 2
+  %r3 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 3
+  store i32 0, ptr %r0, align 4
+  store i32 0, ptr %r1, align 4
+  store i32 %max_w, ptr %r2, align 4
+  store i32 0, ptr %r3, align 4
+  ; DT_CALCRECT = 0x400 (1024), DT_NOPREFIX = 0x800 (2048)
+  %fl = or i32 %flags, 3072
+  %dh = call i32 @DrawTextW(ptr %use_dc, ptr %text_w, i32 -1, ptr %rc, i32 %fl)
+  %restore = call ptr @SelectObject(ptr %use_dc, ptr %old)
+  br i1 %need_dc, label %del_dc, label %store_out
+del_dc:
+  %dd = call i32 @DeleteDC(ptr %use_dc)
+  br label %store_out
+store_out:
+  %w = load i32, ptr %r2, align 4
+  %h = load i32, ptr %r3, align 4
+  %has_ow = icmp ne ptr %out_w, null
+  br i1 %has_ow, label %st_w, label %chk_h
+st_w:
+  store i32 %w, ptr %out_w, align 4
+  br label %chk_h
+chk_h:
+  %has_oh = icmp ne ptr %out_h, null
+  br i1 %has_oh, label %st_h, label %done
+st_h:
+  store i32 %h, ptr %out_h, align 4
+  br label %done
+done:
+  ret void
+}
+
+define dso_local void @lml_draw_text(ptr %dc, ptr %hfont, ptr %text_w, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) minsize optsize {
+entry:
+  %rc = alloca %struct.LmlRect, align 4
+  %ok1 = icmp ne ptr %dc, null
+  %ok2 = icmp ne ptr %text_w, null
+  %ok = and i1 %ok1, %ok2
+  br i1 %ok, label %draw, label %done
+draw:
+  %r0 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 0
+  %r1 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 1
+  %r2 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 2
+  %r3 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 3
+  store i32 %l, ptr %r0, align 4
+  store i32 %t, ptr %r1, align 4
+  store i32 %r, ptr %r2, align 4
+  store i32 %b, ptr %r3, align 4
+  %old = call ptr @SelectObject(ptr %dc, ptr %hfont)
+  %cref = call i32 @lml_color_to_colorref(i32 %rgb)
+  %tc = call i32 @SetTextColor(ptr %dc, i32 %cref)
+  %bm = call i32 @SetBkMode(ptr %dc, i32 1) ; TRANSPARENT
+  %fl = or i32 %flags, 2048 ; DT_NOPREFIX
+  %dr = call i32 @DrawTextW(ptr %dc, ptr %text_w, i32 -1, ptr %rc, i32 %fl)
+  %rest = call ptr @SelectObject(ptr %dc, ptr %old)
+  br label %done
+done:
+  ret void
+}
+
+define dso_local void @lml_draw_glyph(ptr %dc, ptr %hfont, i16 %codepoint, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb) minsize optsize {
+entry:
+  %buf = alloca [2 x i16], align 2
+  store i16 %codepoint, ptr %buf, align 2
+  %p1 = getelementptr i16, ptr %buf, i64 1
+  store i16 0, ptr %p1, align 2
+  ; DT_CENTER(1) | DT_VCENTER(4) | DT_SINGLELINE(32) = 37
+  call void @lml_draw_text(ptr %dc, ptr %hfont, ptr %buf, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 37)
+  ret void
+}

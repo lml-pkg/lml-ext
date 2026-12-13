@@ -1,0 +1,16 @@
+{
+  "name": "lml-ext/gfx",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT software SDF 2D canvas and placement math, plus Windows GDI DIB double-buffer and multi-DPI fonts",
+  "platforms": ["windows", "linux", "macos"],
+  "sources": ["gfx_canvas.ll", "gfx_place.ll"],
+  "targets": {
+    "windows": {
+      "sources": ["gfx_win.ll"],
+      "winLibs": ["gdi32.lib", "user32.lib"]
+    }
+  },
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core"
+  }
+}

@@ -1,0 +1,13 @@
+# lml-ext/tray
+
+System tray icon wrapper (`NOTIFYICONDATAW` v4 with taskbar recovery on Windows; KDE `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` over GDBus on Linux).
+
+- **Spec**: `github:lml-pkg/lml-ext@main#tray`
+- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`)
+- **Dependencies**: `lml/core` (`github:lml-pkg/lml-std@main#core`)
+- **System libraries**: `user32.lib`, `shell32.lib` (Windows); `-lgio-2.0`, `-lgobject-2.0`, `-lglib-2.0` (Linux)
+
+## Key Types & APIs
+
+- **Windows**: `%struct.LmlRect`, `%struct.LmlTray`, `@lml_tray_init`, `@lml_tray_add`, `@lml_tray_remove`, `@lml_tray_set_icon`, `@lml_tray_set_tooltip`, `@lml_tray_get_rect`, `@lml_tray_register_taskbar_msg`
+- **Linux**: `%struct.LmlTrayMenuItem`, `@lml_tray_linux_create`, `@lml_tray_linux_destroy`, `@lml_tray_linux_set_icon_argb_be`, `@lml_tray_linux_set_tooltip`, `@lml_tray_linux_set_menu` (flat top-level DBusMenu items & separators)

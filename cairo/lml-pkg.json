@@ -1,0 +1,12 @@
+{
+  "name": "lml-ext/cairo",
+  "version": "0.0.1",
+  "description": "Linux Cairo HiDPI backing surface (paired with lml-ext/gfx SDF canvas) and PangoCairo UTF-8/UTF-16 text rendering",
+  "platforms": ["linux"],
+  "sources": ["cairo.ll"],
+  "libs": ["-lcairo", "-lpango-1.0", "-lpangocairo-1.0", "-lgobject-2.0"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml-ext/gfx": "path:../gfx"
+  }
+}
