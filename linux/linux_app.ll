@@ -52,7 +52,7 @@ declare i32 @close(i32)
 ; Single-Instance Unix Domain Socket IPC
 ; ============================================================================
 
-define dso_local void @lml_linux_ipc_sock_path(ptr %app_id, ptr %out_path, i32 %cap) minsize optsize {
+define dso_local void @lml_linux_ipc_sock_path(ptr %app_id, ptr %out_path, i32 %cap) minsize optsize nounwind {
 entry:
   %rdir = alloca [256 x i8], align 1
   %ubuf = alloca %struct.LmlByteBuf, align 8
@@ -90,7 +90,7 @@ done:
   ret void
 }
 
-define dso_local i32 @lml_linux_ipc_try_send(ptr %app_id, ptr %cmd_u8) minsize optsize {
+define dso_local i32 @lml_linux_ipc_try_send(ptr %app_id, ptr %cmd_u8) minsize optsize nounwind {
 entry:
   %sa = alloca [110 x i8], align 2
   %ok1 = icmp ne ptr %app_id, null
@@ -123,7 +123,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_linux_ipc_listen(ptr %app_id, ptr %out_sock_path, i32 %path_cap) minsize optsize {
+define dso_local i32 @lml_linux_ipc_listen(ptr %app_id, ptr %out_sock_path, i32 %path_cap) minsize optsize nounwind {
 entry:
   %sa = alloca [110 x i8], align 2
   %ok1 = icmp ne ptr %app_id, null
@@ -163,7 +163,7 @@ ret_neg:
   ret i32 -1
 }
 
-define dso_local i32 @lml_linux_ipc_accept_cmd(i32 %listen_fd, ptr %out_buf, i32 %buf_cap, i32 %timeout_ms) minsize optsize {
+define dso_local i32 @lml_linux_ipc_accept_cmd(i32 %listen_fd, ptr %out_buf, i32 %buf_cap, i32 %timeout_ms) minsize optsize nounwind {
 entry:
   %pfd = alloca %struct.PollFd, align 4
   %ok1 = icmp sge i32 %listen_fd, 0
@@ -209,7 +209,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local void @lml_linux_ipc_close(i32 %listen_fd, ptr %sock_path) minsize optsize {
+define dso_local void @lml_linux_ipc_close(i32 %listen_fd, ptr %sock_path) minsize optsize nounwind {
 entry:
   %has_fd = icmp sge i32 %listen_fd, 0
   br i1 %has_fd, label %do_cl, label %chk_path
@@ -234,7 +234,7 @@ done:
 ; XDG Autostart .desktop Entry
 ; ============================================================================
 
-define internal i32 @build_autostart_paths(ptr %app_id, ptr %dir, i32 %dcap, ptr %file, i32 %fcap) minsize optsize {
+define internal i32 @build_autostart_paths(ptr %app_id, ptr %dir, i32 %dcap, ptr %file, i32 %fcap) minsize optsize nounwind {
 entry:
   %ok1 = icmp ne ptr %app_id, null
   br i1 %ok1, label %get_cfg, label %ret0
@@ -257,7 +257,7 @@ ret0:
 
 ; Escapes an executable path for a double-quoted Exec="..." argument per the
 ; freedesktop Desktop Entry Specification (string-value + quoted-arg escaping).
-define internal i32 @push_desktop_exec_escaped(ptr %buf, ptr %exe) minsize optsize {
+define internal i32 @push_desktop_exec_escaped(ptr %buf, ptr %exe) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -308,7 +308,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_linux_startup_is_enabled(ptr %app_id) minsize optsize {
+define dso_local i32 @lml_linux_startup_is_enabled(ptr %app_id) minsize optsize nounwind {
 entry:
   %dir = alloca [1024 x i8], align 1
   %file = alloca [1024 x i8], align 1
@@ -322,7 +322,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_linux_startup_set_enabled(ptr %app_id, ptr %app_name, i32 %enable) minsize optsize {
+define dso_local i32 @lml_linux_startup_set_enabled(ptr %app_id, ptr %app_name, i32 %enable) minsize optsize nounwind {
 entry:
   %dir = alloca [1024 x i8], align 1
   %file = alloca [1024 x i8], align 1

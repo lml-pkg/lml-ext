@@ -23,7 +23,7 @@ declare float @llvm.fabs.f32(float)
 ; ============================================================================
 
 ; Convert packed 0x00RRGGBB to Win32 COLORREF (0x00BBGGRR).
-define dso_local i32 @lml_color_to_colorref(i32 %rgb) minsize optsize {
+define dso_local i32 @lml_color_to_colorref(i32 %rgb) minsize optsize nounwind {
 entry:
   %r = lshr i32 %rgb, 16
   %r8 = and i32 %r, 255
@@ -37,7 +37,7 @@ entry:
   ret i32 %res
 }
 
-define dso_local i32 @lml_color_scaled(i32 %rgb, float %factor) minsize optsize {
+define dso_local i32 @lml_color_scaled(i32 %rgb, float %factor) minsize optsize nounwind {
 entry:
   %r0 = lshr i32 %rgb, 16
   %r8 = and i32 %r0, 255
@@ -65,7 +65,7 @@ entry:
   ret i32 %res
 }
 
-define dso_local i32 @lml_color_over(i32 %fg_rgb, float %fg_a, i32 %bg_rgb) minsize optsize {
+define dso_local i32 @lml_color_over(i32 %fg_rgb, float %fg_a, i32 %bg_rgb) minsize optsize nounwind {
 entry:
   %a = call float @lml_fclamp(float %fg_a, float 0.0, float 1.0)
   %inv = fsub float 1.0, %a
@@ -117,7 +117,7 @@ entry:
   ret i32 %res
 }
 
-define dso_local i32 @lml_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov) minsize optsize {
+define dso_local i32 @lml_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov) minsize optsize nounwind {
 entry:
   %a0 = fmul float %col_a, %cov
   %a = call float @lml_fclamp(float %a0, float 0.0, float 1.0)
@@ -182,7 +182,7 @@ blend:
 }
 
 ; CRT-free sRGB channel linearization using sqrtss (no powf)
-define dso_local float @lml_srgb_linear(i32 %c) minsize optsize {
+define dso_local float @lml_srgb_linear(i32 %c) minsize optsize nounwind {
 entry:
   %cc = call i32 @lml_iclamp(i32 %c, i32 0, i32 255)
   %cf = sitofp i32 %cc to float
@@ -205,7 +205,7 @@ pow_approx:
   ret float %r2
 }
 
-define dso_local float @lml_relative_luminance(i32 %rgb) minsize optsize {
+define dso_local float @lml_relative_luminance(i32 %rgb) minsize optsize nounwind {
 entry:
   %r0 = lshr i32 %rgb, 16
   %r = and i32 %r0, 255
@@ -227,7 +227,7 @@ entry:
 ; SDF Primitives & Software Canvas
 ; ============================================================================
 
-define dso_local float @lml_rounded_box_sdf(float %dx, float %dy, float %radius) minsize optsize {
+define dso_local float @lml_rounded_box_sdf(float %dx, float %dy, float %radius) minsize optsize nounwind {
 entry:
   %px = fcmp ogt float %dx, 0.0
   %py = fcmp ogt float %dy, 0.0
@@ -246,7 +246,7 @@ do_edge:
   ret float %r2
 }
 
-define dso_local void @lml_canvas_init(ptr %c, ptr %pixels, i32 %w, i32 %h, i32 %stride) minsize optsize {
+define dso_local void @lml_canvas_init(ptr %c, ptr %pixels, i32 %w, i32 %h, i32 %stride) minsize optsize nounwind {
 entry:
   %p0 = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 0
   %p1 = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 1
@@ -267,7 +267,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_canvas_set_clip(ptr %c, i32 %l, i32 %t, i32 %r, i32 %b) minsize optsize {
+define dso_local void @lml_canvas_set_clip(ptr %c, i32 %l, i32 %t, i32 %r, i32 %b) minsize optsize nounwind {
 entry:
   %wp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 1
   %hp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 2
@@ -288,7 +288,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_canvas_reset_clip(ptr %c) minsize optsize {
+define dso_local void @lml_canvas_reset_clip(ptr %c) minsize optsize nounwind {
 entry:
   %wp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 1
   %hp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 2
@@ -298,7 +298,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_canvas_clear(ptr %c, i32 %rgb) minsize optsize {
+define dso_local void @lml_canvas_clear(ptr %c, i32 %rgb) minsize optsize nounwind {
 entry:
   %pp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 0
   %wp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 1
@@ -338,7 +338,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_canvas_fill_rect(ptr %c, float %rl, float %rt, float %rr, float %rb, i32 %rgb, float %col_a) minsize optsize {
+define dso_local void @lml_canvas_fill_rect(ptr %c, float %rl, float %rt, float %rr, float %rb, i32 %rgb, float %col_a) minsize optsize nounwind {
 entry:
   %rw = fsub float %rr, %rl
   %rh = fsub float %rb, %rt
@@ -414,7 +414,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_canvas_fill_rrect(ptr %c, float %rl, float %rt, float %rr, float %rb, float %radius, i32 %rgb, float %col_a) minsize optsize {
+define dso_local void @lml_canvas_fill_rrect(ptr %c, float %rl, float %rt, float %rr, float %rb, float %radius, i32 %rgb, float %col_a) minsize optsize nounwind {
 entry:
   %rw = fsub float %rr, %rl
   %rh = fsub float %rb, %rt
@@ -509,7 +509,7 @@ done:
 }
 
 ; Fast perimeter-only rounded rectangle stroke (skips hollow interior bit-exact)
-define dso_local void @lml_canvas_stroke_rrect(ptr %c, float %rl, float %rt, float %rr, float %rb, float %radius, float %stroke_w, i32 %rgb, float %col_a) minsize optsize {
+define dso_local void @lml_canvas_stroke_rrect(ptr %c, float %rl, float %rt, float %rr, float %rb, float %radius, float %stroke_w, i32 %rgb, float %col_a) minsize optsize nounwind {
 entry:
   %rw = fsub float %rr, %rl
   %rh = fsub float %rb, %rt
@@ -672,7 +672,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_canvas_fill_circle(ptr %c, float %cx, float %cy, float %radius, i32 %rgb, float %col_a) minsize optsize {
+define dso_local void @lml_canvas_fill_circle(ptr %c, float %cx, float %cy, float %radius, i32 %rgb, float %col_a) minsize optsize nounwind {
 entry:
   %bad1 = fcmp ole float %radius, 0.0
   %bad2 = fcmp ole float %col_a, 0.0
@@ -753,7 +753,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_canvas_stroke_circle(ptr %c, float %cx, float %cy, float %radius, float %stroke_w, i32 %rgb, float %col_a) minsize optsize {
+define dso_local void @lml_canvas_stroke_circle(ptr %c, float %cx, float %cy, float %radius, float %stroke_w, i32 %rgb, float %col_a) minsize optsize nounwind {
 entry:
   %bad1 = fcmp ole float %radius, 0.0
   %bad2 = fcmp ole float %stroke_w, 0.0

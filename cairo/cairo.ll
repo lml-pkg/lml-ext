@@ -65,7 +65,7 @@ declare void @g_object_unref(ptr)
 ; Backing Surface Lifecycle & HiDPI Blit
 ; ============================================================================
 
-define internal ptr @ensure_meas_cr() minsize optsize {
+define internal ptr @ensure_meas_cr() minsize optsize nounwind {
 entry:
   %c = load ptr, ptr @g_cairo_meas_cr, align 8
   %ok = icmp ne ptr %c, null
@@ -80,7 +80,7 @@ ret_c:
   ret ptr %c
 }
 
-define dso_local void @lml_cairo_surface_init(ptr %cs) minsize optsize {
+define dso_local void @lml_cairo_surface_init(ptr %cs) minsize optsize nounwind {
 entry:
   %p0 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 0
   %p1 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 1
@@ -95,7 +95,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_cairo_surface_destroy(ptr %cs) minsize optsize {
+define dso_local void @lml_cairo_surface_destroy(ptr %cs) minsize optsize nounwind {
 entry:
   %ok = icmp ne ptr %cs, null
   br i1 %ok, label %chk_cr, label %done
@@ -129,7 +129,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_cairo_shutdown() minsize optsize {
+define dso_local void @lml_cairo_shutdown() minsize optsize nounwind {
 entry:
   %mc = load ptr, ptr @g_cairo_meas_cr, align 8
   %hmc = icmp ne ptr %mc, null
@@ -150,7 +150,7 @@ done:
   ret void
 }
 
-define dso_local ptr @lml_cairo_surface_begin(ptr %cs, i32 %w, i32 %h, i32 %dpi, ptr %out_canvas) minsize optsize {
+define dso_local ptr @lml_cairo_surface_begin(ptr %cs, i32 %w, i32 %h, i32 %dpi, ptr %out_canvas) minsize optsize nounwind {
 entry:
   %ok0 = icmp ne ptr %cs, null
   %ok1 = icmp sgt i32 %w, 0
@@ -204,7 +204,7 @@ ret_null:
   ret ptr null
 }
 
-define dso_local void @lml_cairo_surface_blit(ptr %cs, ptr %dst_cr) minsize optsize {
+define dso_local void @lml_cairo_surface_blit(ptr %cs, ptr %dst_cr) minsize optsize nounwind {
 entry:
   %ok0 = icmp ne ptr %cs, null
   %ok1 = icmp ne ptr %dst_cr, null
@@ -231,7 +231,7 @@ done:
   ret void
 }
 
-define internal void @stroke_rrect_border(ptr %dst_cr, double %dx, double %dy, double %wd, double %hd, double %rad, i32 %border_rgb) minsize optsize {
+define internal void @stroke_rrect_border(ptr %dst_cr, double %dx, double %dy, double %wd, double %hd, double %rad, i32 %border_rgb) minsize optsize nounwind {
 entry:
   call void @cairo_save(ptr %dst_cr)
   call void @cairo_translate(ptr %dst_cr, double %dx, double %dy)
@@ -264,7 +264,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dst_cr, double %dx, double %dy, i32 %w, i32 %h, double %rad, i32 %has_border, i32 %border_rgb) minsize optsize {
+define dso_local void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dst_cr, double %dx, double %dy, i32 %w, i32 %h, double %rad, i32 %has_border, i32 %border_rgb) minsize optsize nounwind {
 entry:
   %ok0 = icmp ne ptr %cs, null
   %ok1 = icmp ne ptr %dst_cr, null
@@ -309,7 +309,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_cairo_surface_blit_rounded(ptr %cs, ptr %dst_cr, i32 %w, i32 %h, double %rad, i32 %border_rgb) minsize optsize {
+define dso_local void @lml_cairo_surface_blit_rounded(ptr %cs, ptr %dst_cr, i32 %w, i32 %h, double %rad, i32 %border_rgb) minsize optsize nounwind {
 entry:
   %ok = icmp ne ptr %dst_cr, null
   br i1 %ok, label %do_clr, label %done
@@ -324,7 +324,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_cairo_clip_push(ptr %cr, i32 %l, i32 %t, i32 %r, i32 %b) minsize optsize {
+define dso_local void @lml_cairo_clip_push(ptr %cr, i32 %l, i32 %t, i32 %r, i32 %b) minsize optsize nounwind {
 entry:
   call void @cairo_save(ptr %cr)
   %ld = sitofp i32 %l to double
@@ -338,7 +338,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_cairo_clip_pop(ptr %cr) minsize optsize {
+define dso_local void @lml_cairo_clip_pop(ptr %cr) minsize optsize nounwind {
 entry:
   call void @cairo_restore(ptr %cr)
   ret void
@@ -348,7 +348,7 @@ entry:
 ; PangoCairo Text Measurement & Rendering (UTF-8 & UTF-16)
 ; ============================================================================
 
-define internal ptr @make_font_desc(ptr %family_u8, double %px_size, i32 %weight) minsize optsize {
+define internal ptr @make_font_desc(ptr %family_u8, double %px_size, i32 %weight) minsize optsize nounwind {
 entry:
   %fd = call ptr @pango_font_description_new()
   %has_f = icmp ne ptr %family_u8, null
@@ -362,7 +362,7 @@ entry:
   ret ptr %fd
 }
 
-define dso_local void @lml_cairo_measure_text_u8(ptr %cr_in, ptr %family_u8, double %px_size, i32 %weight, ptr %u8, i32 %u8len, i32 %max_w, ptr %out_w, ptr %out_h) minsize optsize {
+define dso_local void @lml_cairo_measure_text_u8(ptr %cr_in, ptr %family_u8, double %px_size, i32 %weight, ptr %u8, i32 %u8len, i32 %max_w, ptr %out_w, ptr %out_h) minsize optsize nounwind {
 entry:
   %ok1 = icmp ne ptr %u8, null
   %ok2 = icmp sgt i32 %u8len, 0
@@ -398,7 +398,7 @@ meas:
   ret void
 }
 
-define dso_local void @lml_cairo_measure_text_w(ptr %cr_in, ptr %family_u8, double %px_size, i32 %weight, ptr %wstr, i32 %max_w, ptr %out_w, ptr %out_h) minsize optsize {
+define dso_local void @lml_cairo_measure_text_w(ptr %cr_in, ptr %family_u8, double %px_size, i32 %weight, ptr %wstr, i32 %max_w, ptr %out_w, ptr %out_h) minsize optsize nounwind {
 entry:
   %u8_stk = alloca [2048 x i8], align 1
   %has = icmp ne ptr %wstr, null
@@ -417,7 +417,7 @@ do_m:
   ret void
 }
 
-define dso_local void @lml_cairo_draw_text_u8(ptr %cr, ptr %family_u8, double %px_size, i32 %weight, ptr %u8, i32 %u8len, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) minsize optsize {
+define dso_local void @lml_cairo_draw_text_u8(ptr %cr, ptr %family_u8, double %px_size, i32 %weight, ptr %u8, i32 %u8len, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) minsize optsize nounwind {
 entry:
   %pw = alloca i32, align 4
   %ph = alloca i32, align 4
@@ -522,7 +522,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_cairo_draw_text_w(ptr %cr, ptr %family_u8, double %px_size, i32 %weight, ptr %wstr, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) minsize optsize {
+define dso_local void @lml_cairo_draw_text_w(ptr %cr, ptr %family_u8, double %px_size, i32 %weight, ptr %wstr, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) minsize optsize nounwind {
 entry:
   %u8_stk = alloca [2048 x i8], align 1
   %has = icmp ne ptr %wstr, null

@@ -7,7 +7,7 @@
 
 declare i32 @lml_iclamp(i32, i32, i32)
 
-define dso_local i32 @lml_point_in_rect(i32 %x, i32 %y, ptr %rect) minsize optsize {
+define dso_local i32 @lml_point_in_rect(i32 %x, i32 %y, ptr %rect) minsize optsize nounwind {
 entry:
   %pl = getelementptr %struct.LmlRect, ptr %rect, i64 0, i32 0
   %pt = getelementptr %struct.LmlRect, ptr %rect, i64 0, i32 1
@@ -28,7 +28,7 @@ entry:
   ret i32 %res
 }
 
-define dso_local void @lml_place_shift_into(ptr %wa, i32 %x, i32 %y, i32 %w, i32 %h, i32 %margin, ptr %out_x, ptr %out_y) minsize optsize {
+define dso_local void @lml_place_shift_into(ptr %wa, i32 %x, i32 %y, i32 %w, i32 %h, i32 %margin, ptr %out_x, ptr %out_y) minsize optsize nounwind {
 entry:
   %pl = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 0
   %pt = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 1
@@ -58,7 +58,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_place_center(ptr %wa, i32 %w, i32 %h, ptr %out_x, ptr %out_y) minsize optsize {
+define dso_local void @lml_place_center(ptr %wa, i32 %w, i32 %h, ptr %out_x, ptr %out_y) minsize optsize nounwind {
 entry:
   %pl = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 0
   %pt = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 1
@@ -81,7 +81,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_place_near_point(ptr %wa, i32 %ax, i32 %ay, i32 %w, i32 %h, i32 %gap, i32 %margin, ptr %out_x, ptr %out_y) minsize optsize {
+define dso_local void @lml_place_near_point(ptr %wa, i32 %ax, i32 %ay, i32 %w, i32 %h, i32 %gap, i32 %margin, ptr %out_x, ptr %out_y) minsize optsize nounwind {
 entry:
   %pt = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 1
   %pb = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 3

@@ -42,7 +42,7 @@ declare i32 @lml_tray_register_taskbar_msg(ptr)
   i16 52, i16 55, i16 57, i16 54, i16 50, i16 98, i16 55, i16 98, i16 49, i16 0
 ], align 2
 
-define dso_local void @test_ext_platform_extra() minsize optsize {
+define dso_local void @test_ext_platform_extra() minsize optsize nounwind {
 entry:
   %dib = alloca %struct.LmlDib, align 8
   %fc = alloca %struct.LmlFontCache, align 8
@@ -136,7 +136,7 @@ entry:
   ret void
 }
 
-define dso_local void @mainCRTStartup() minsize optsize {
+define dso_local void @mainCRTStartup() minsize optsize nounwind {
 entry:
   %cp = call i32 @SetConsoleOutputCP(i32 65001)
   %rc = call i32 @ext_test_run()

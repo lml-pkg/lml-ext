@@ -137,7 +137,7 @@ declare void @wl_proxy_destroy(ptr)
 ; Wayland Listener Callbacks
 ; ============================================================================
 
-define internal void @wl_on_reg_global(ptr %data, ptr %reg, i32 %name, ptr %iface, i32 %ver) minsize optsize {
+define internal void @wl_on_reg_global(ptr %data, ptr %reg, i32 %name, ptr %iface, i32 %ver) minsize optsize nounwind {
 entry:
   %is_seat = call i32 @lml_str_eq(ptr %iface, ptr @s_wl_seat)
   %bs = icmp ne i32 %is_seat, 0
@@ -180,12 +180,12 @@ done:
   ret void
 }
 
-define internal void @wl_on_reg_remove(ptr %data, ptr %reg, i32 %name) minsize optsize {
+define internal void @wl_on_reg_remove(ptr %data, ptr %reg, i32 %name) minsize optsize nounwind {
 entry:
   ret void
 }
 
-define internal void @wl_on_offer_mime(ptr %data, ptr %offer, ptr %mime) minsize optsize {
+define internal void @wl_on_offer_mime(ptr %data, ptr %offer, ptr %mime) minsize optsize nounwind {
 entry:
   %e3 = call i32 @lml_str_eq(ptr %mime, ptr @s_mime_utf8)
   %b3 = icmp ne i32 %e3, 0
@@ -230,7 +230,7 @@ done:
   ret void
 }
 
-define internal void @wl_on_dev_offer(ptr %data, ptr %dev, ptr %offer) minsize optsize {
+define internal void @wl_on_dev_offer(ptr %data, ptr %dev, ptr %offer) minsize optsize nounwind {
 entry:
   %cnt_p = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 7
   %cnt = load i32, ptr %cnt_p, align 4
@@ -250,7 +250,7 @@ done:
   ret void
 }
 
-define internal void @wl_on_dev_sel(ptr %data, ptr %dev, ptr %offer) minsize optsize {
+define internal void @wl_on_dev_sel(ptr %data, ptr %dev, ptr %offer) minsize optsize nounwind {
 entry:
   %sp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 9
   store ptr %offer, ptr %sp, align 8
@@ -264,12 +264,12 @@ done:
   ret void
 }
 
-define internal void @wl_on_dev_fin(ptr %data, ptr %dev) minsize optsize {
+define internal void @wl_on_dev_fin(ptr %data, ptr %dev) minsize optsize nounwind {
 entry:
   ret void
 }
 
-define internal void @wl_on_dev_prim(ptr %data, ptr %dev, ptr %offer) minsize optsize {
+define internal void @wl_on_dev_prim(ptr %data, ptr %dev, ptr %offer) minsize optsize nounwind {
 entry:
   %pp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 8
   store ptr %offer, ptr %pp, align 8
@@ -280,7 +280,7 @@ entry:
 ; Internal Offer Receive & Common Session Driver
 ; ============================================================================
 
-define internal ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %offer, i32 %ver, ptr %out_len) minsize optsize {
+define internal ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %offer, i32 %ver, ptr %out_len) minsize optsize nounwind {
 entry:
   %fds = alloca [2 x i32], align 4
   %pfd = alloca %struct.PollFd, align 4
@@ -383,7 +383,7 @@ ret_null:
 }
 
 ; mode: 0 = read clipboard, 1 = read primary selection, 2 = snapshot + trigger + wait for new clipboard
-define internal ptr @wl_run_session(i32 %mode, ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len) minsize optsize {
+define internal ptr @wl_run_session(i32 %mode, ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len) minsize optsize nounwind {
 entry:
   %st = alloca %struct.WlCapState, align 8
   %pfd = alloca %struct.PollFd, align 4
@@ -592,7 +592,7 @@ ret_null:
 ; Public API
 ; ============================================================================
 
-define dso_local ptr @lml_wl_clipboard_read_u8(i32 %primary, ptr %out_len) minsize optsize {
+define dso_local ptr @lml_wl_clipboard_read_u8(i32 %primary, ptr %out_len) minsize optsize nounwind {
 entry:
   %is_p = icmp ne i32 %primary, 0
   %mode = select i1 %is_p, i32 1, i32 0
@@ -600,7 +600,7 @@ entry:
   ret ptr %r
 }
 
-define dso_local ptr @lml_wl_clipboard_capture_trigger_u8(ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len) minsize optsize {
+define dso_local ptr @lml_wl_clipboard_capture_trigger_u8(ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len) minsize optsize nounwind {
 entry:
   %r = call ptr @wl_run_session(i32 2, ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len)
   ret ptr %r

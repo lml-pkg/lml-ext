@@ -52,7 +52,7 @@ declare void @g_variant_unref(ptr)
 @vt_ss_ass = private unnamed_addr constant [6 x i8] c"a{ss}\00", align 1
 @vt_ss_asv = private unnamed_addr constant [6 x i8] c"a{sv}\00", align 1
 
-define internal ptr @ss_build_attrs(ptr %service_u8, ptr %account_u8) minsize optsize {
+define internal ptr @ss_build_attrs(ptr %service_u8, ptr %account_u8) minsize optsize nounwind {
 entry:
   %b = alloca [128 x i8], align 8
   call void @g_variant_builder_init(ptr %b, ptr @vt_ss_ass)
@@ -68,7 +68,7 @@ entry:
   ret ptr %res
 }
 
-define internal i32 @ss_open_session(ptr %conn, ptr %out_sess, i32 %cap) minsize optsize {
+define internal i32 @ss_open_session(ptr %conn, ptr %out_sess, i32 %cap) minsize optsize nounwind {
 entry:
   %args = alloca [2 x ptr], align 8
   %va = call ptr @g_variant_new_string(ptr @s_ss_plain)
@@ -95,7 +95,7 @@ ret0:
   ret i32 0
 }
 
-define internal void @ss_close_session(ptr %conn, ptr %sess_path) minsize optsize {
+define internal void @ss_close_session(ptr %conn, ptr %sess_path) minsize optsize nounwind {
 entry:
   %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_ss_bus, ptr %sess_path, ptr @s_ss_if_sess, ptr @s_ss_m_close, ptr null, ptr null, i32 0, i32 1000, ptr null, ptr null)
   %ok = icmp ne ptr %rep, null
@@ -107,7 +107,7 @@ done:
   ret void
 }
 
-define internal i32 @ss_find_item(ptr %conn, ptr %service_u8, ptr %account_u8, ptr %out_item, i32 %cap) minsize optsize {
+define internal i32 @ss_find_item(ptr %conn, ptr %service_u8, ptr %account_u8, ptr %out_item, i32 %cap) minsize optsize nounwind {
 entry:
   %arg1 = alloca [1 x ptr], align 8
   %b_ao = alloca [128 x i8], align 8
@@ -169,7 +169,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_secret_load(ptr %service_u8, ptr %account_u8, ptr %out_u8, i32 %cap) minsize optsize {
+define dso_local i32 @lml_secret_load(ptr %service_u8, ptr %account_u8, ptr %out_u8, i32 %cap) minsize optsize nounwind {
 entry:
   %sess = alloca [256 x i8], align 1
   %item = alloca [256 x i8], align 1
@@ -259,7 +259,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_secret_save(ptr %service_u8, ptr %account_u8, ptr %label_u8, ptr %secret_u8, i32 %secret_len) minsize optsize {
+define dso_local i32 @lml_secret_save(ptr %service_u8, ptr %account_u8, ptr %label_u8, ptr %secret_u8, i32 %secret_len) minsize optsize nounwind {
 entry:
   %sess = alloca [256 x i8], align 1
   %b_props = alloca [128 x i8], align 8
@@ -347,7 +347,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_secret_delete(ptr %service_u8, ptr %account_u8) minsize optsize {
+define dso_local i32 @lml_secret_delete(ptr %service_u8, ptr %account_u8) minsize optsize nounwind {
 entry:
   %item = alloca [256 x i8], align 1
   %ok1 = icmp ne ptr %service_u8, null

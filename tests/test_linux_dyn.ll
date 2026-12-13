@@ -92,7 +92,7 @@ declare ptr @lml_wl_clipboard_capture_trigger_u8(ptr, ptr, i32, ptr, ptr)
 @s_hello = private unnamed_addr constant [12 x i8] c"Hello Cairo\00", align 1
 @w_hi = private unnamed_addr constant [3 x i16] [i16 72, i16 105, i16 0], align 2
 
-define internal void @test_linux_ipc() minsize optsize {
+define internal void @test_linux_ipc() minsize optsize nounwind {
 entry:
   %sock_path = alloca [256 x i8], align 1
   %rbuf = alloca [64 x i8], align 1
@@ -139,7 +139,7 @@ fail:
   ret void
 }
 
-define internal void @test_linux_autostart(ptr %tmp_dir) minsize optsize {
+define internal void @test_linux_autostart(ptr %tmp_dir) minsize optsize nounwind {
 entry:
   %fpath = alloca [512 x i8], align 1
   %adir = alloca [512 x i8], align 1
@@ -201,7 +201,7 @@ after_read:
   ret void
 }
 
-define internal void @test_cairo() minsize optsize {
+define internal void @test_cairo() minsize optsize nounwind {
 entry:
   %cs = alloca %struct.LmlCairoSurface, align 8
   %cv = alloca %struct.LmlCanvas, align 8
@@ -257,7 +257,7 @@ fail:
   ret void
 }
 
-define internal void @test_desktop_symbols() minsize optsize {
+define internal void @test_desktop_symbols() minsize optsize nounwind {
 entry:
   call void @lml_tray_linux_set_icon_argb_be(ptr null, i32 0, i32 0, ptr null)
   call void @lml_tray_linux_destroy(ptr null)
@@ -280,7 +280,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @main(i32 %argc, ptr %argv) minsize optsize {
+define dso_local i32 @main(i32 %argc, ptr %argv) minsize optsize nounwind {
 entry:
   %tbuf = alloca %struct.LmlByteBuf, align 8
   %tmp_dir = alloca [256 x i8], align 1
