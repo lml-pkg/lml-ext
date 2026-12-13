@@ -65,7 +65,10 @@ declare void @lml_cairo_shutdown()
 
 ; lml-ext/tray (Linux), portal, secret, wayland
 declare void @lml_tray_linux_set_icon_argb_be(ptr, i32, i32, ptr)
+declare void @lml_tray_linux_set_scroll_cb(ptr, ptr)
 declare void @lml_tray_linux_destroy(ptr)
+declare i32 @lml_portal_accent_color_rgb(i32)
+declare void @lml_portal_watch_accent_color(ptr, ptr)
 declare i32 @lml_portal_rd_is_ready()
 declare void @lml_portal_stop()
 declare i32 @lml_secret_load(ptr, ptr, ptr, i32)
@@ -223,6 +226,7 @@ draw:
   call void @lml_cairo_clip_push(ptr %cr, i32 0, i32 0, i32 80, i32 40)
   call void @lml_cairo_draw_text_u8(ptr %cr, ptr @s_sans, double 1.400000e+01, i32 400, ptr @s_hello, i32 11, i32 4, i32 4, i32 76, i32 36, i32 0, i32 0)
   call void @lml_cairo_draw_text_w(ptr %cr, ptr @s_sans, double 1.400000e+01, i32 700, ptr @w_hi, i32 4, i32 4, i32 76, i32 36, i32 0, i32 5)
+  call void @lml_cairo_draw_text_w(ptr %cr, ptr @s_sans, double 1.400000e+01, i32 400, ptr @w_hi, i32 4, i32 4, i32 76, i32 36, i32 0, i32 6)
   call void @lml_cairo_clip_pop(ptr %cr)
 
   %ds = call ptr @cairo_image_surface_create(i32 0, i32 80, i32 40)
@@ -260,6 +264,7 @@ fail:
 define internal void @test_desktop_symbols() minsize optsize nounwind {
 entry:
   call void @lml_tray_linux_set_icon_argb_be(ptr null, i32 0, i32 0, ptr null)
+  call void @lml_tray_linux_set_scroll_cb(ptr null, ptr null)
   call void @lml_tray_linux_destroy(ptr null)
   %rd0 = call i32 @lml_portal_rd_is_ready()
   call void @lml_portal_stop()
@@ -270,11 +275,15 @@ entry:
   %p4 = icmp ne ptr @lml_wl_clipboard_read_u8, null
   %p5 = icmp ne ptr @lml_wl_clipboard_capture_trigger_u8, null
   %p6 = icmp eq i32 %rd0, 0
+  %p7 = icmp ne ptr @lml_portal_accent_color_rgb, null
+  %p8 = icmp ne ptr @lml_portal_watch_accent_color, null
   %a1 = and i1 %p1, %p2
   %a2 = and i1 %p3, %p4
   %a3 = and i1 %p5, %p6
+  %a4 = and i1 %p7, %p8
   %a12 = and i1 %a1, %a2
-  %ok = and i1 %a12, %a3
+  %a34 = and i1 %a3, %a4
+  %ok = and i1 %a12, %a34
   %oki = zext i1 %ok to i32
   call void @lml_test_record(ptr @t_syms, i32 %oki)
   ret void

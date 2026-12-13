@@ -35,6 +35,7 @@ declare ptr @g_variant_lookup_value(ptr, ptr, ptr)
 declare i32 @g_variant_is_of_type(ptr, ptr)
 declare ptr @g_variant_get_string(ptr, ptr)
 declare i32 @g_variant_get_uint32(ptr)
+declare double @g_variant_get_double(ptr)
 declare void @g_variant_unref(ptr)
 
 ; D-Bus names & strings
@@ -63,6 +64,7 @@ declare void @g_variant_unref(ptr)
 
 @s_ns_appear = private unnamed_addr constant [27 x i8] c"org.freedesktop.appearance\00", align 1
 @s_k_scheme = private unnamed_addr constant [13 x i8] c"color-scheme\00", align 1
+@s_k_accent = private unnamed_addr constant [13 x i8] c"accent-color\00", align 1
 @s_k_htok = private unnamed_addr constant [13 x i8] c"handle_token\00", align 1
 @s_k_stok = private unnamed_addr constant [21 x i8] c"session_handle_token\00", align 1
 @s_k_shnd = private unnamed_addr constant [15 x i8] c"session_handle\00", align 1
@@ -89,6 +91,7 @@ declare void @g_variant_unref(ptr)
 @vt_v = private unnamed_addr constant [2 x i8] c"v\00", align 1
 @vt_u = private unnamed_addr constant [2 x i8] c"u\00", align 1
 @vt_s = private unnamed_addr constant [2 x i8] c"s\00", align 1
+@vt_ddd = private unnamed_addr constant [6 x i8] c"(ddd)\00", align 1
 @vt_asv = private unnamed_addr constant [6 x i8] c"a{sv}\00", align 1
 @vt_gs_arr = private unnamed_addr constant [10 x i8] c"a(sa{sv})\00", align 1
 
@@ -97,6 +100,8 @@ declare void @g_variant_unref(ptr)
 @g_theme_sub = internal global i32 0, align 4
 @g_theme_cb = internal global ptr null, align 8
 @g_theme_ud = internal global ptr null, align 8
+@g_accent_cb = internal global ptr null, align 8
+@g_accent_ud = internal global ptr null, align 8
 
 ; GlobalShortcuts state
 @g_gs_act_sub = internal global i32 0, align 4
@@ -260,20 +265,152 @@ ret0:
   ret i32 0
 }
 
+define internal i32 @chan_d_to_u8(double %d, ptr %out_ok) minsize optsize nounwind {
+entry:
+  %ge0 = fcmp oge double %d, 0.0
+  %le1 = fcmp ole double %d, 1.0
+  %ok = and i1 %ge0, %le1
+  br i1 %ok, label %conv, label %bad
+conv:
+  store i32 1, ptr %out_ok, align 4
+  %s0 = fmul double %d, 2.550000e+02
+  %s1 = fadd double %s0, 5.000000e-01
+  %vi = fptosi double %s1 to i32
+  %lt0 = icmp slt i32 %vi, 0
+  %v0 = select i1 %lt0, i32 0, i32 %vi
+  %gt255 = icmp sgt i32 %v0, 255
+  %v1 = select i1 %gt255, i32 255, i32 %v0
+  ret i32 %v1
+bad:
+  store i32 0, ptr %out_ok, align 4
+  ret i32 0
+}
+
+define internal i32 @unwrap_accent_rgb(ptr %v_in, ptr %out_rgb) minsize optsize nounwind {
+entry:
+  %ok_r = alloca i32, align 4
+  %ok_g = alloca i32, align 4
+  %ok_b = alloca i32, align 4
+  br label %loop
+loop:
+  %cur = phi ptr [ %v_in, %entry ], [ %inner, %unwrap ], [ %inner, %unref_prev ]
+  %owned = phi i32 [ 0, %entry ], [ 1, %unwrap ], [ 1, %unref_prev ]
+  %is_v = call i32 @g_variant_is_of_type(ptr %cur, ptr @vt_v)
+  %vb = icmp ne i32 %is_v, 0
+  br i1 %vb, label %unwrap, label %chk_t
+unwrap:
+  %inner = call ptr @g_variant_get_variant(ptr %cur)
+  %was_own = icmp ne i32 %owned, 0
+  br i1 %was_own, label %unref_prev, label %loop
+unref_prev:
+  call void @g_variant_unref(ptr %cur)
+  br label %loop
+chk_t:
+  %is_t = call i32 @g_variant_is_of_type(ptr %cur, ptr @vt_ddd)
+  %tb = icmp ne i32 %is_t, 0
+  br i1 %tb, label %read_t, label %fin_fail
+read_t:
+  %c0 = call ptr @g_variant_get_child_value(ptr %cur, i64 0)
+  %c1 = call ptr @g_variant_get_child_value(ptr %cur, i64 1)
+  %c2 = call ptr @g_variant_get_child_value(ptr %cur, i64 2)
+  %dr = call double @g_variant_get_double(ptr %c0)
+  %dg = call double @g_variant_get_double(ptr %c1)
+  %db = call double @g_variant_get_double(ptr %c2)
+  call void @g_variant_unref(ptr %c0)
+  call void @g_variant_unref(ptr %c1)
+  call void @g_variant_unref(ptr %c2)
+  %rv = call i32 @chan_d_to_u8(double %dr, ptr %ok_r)
+  %gv = call i32 @chan_d_to_u8(double %dg, ptr %ok_g)
+  %bv = call i32 @chan_d_to_u8(double %db, ptr %ok_b)
+  %or1 = load i32, ptr %ok_r, align 4
+  %og1 = load i32, ptr %ok_g, align 4
+  %ob1 = load i32, ptr %ok_b, align 4
+  %o12 = and i32 %or1, %og1
+  %o123 = and i32 %o12, %ob1
+  %valid = icmp ne i32 %o123, 0
+  br i1 %valid, label %store_rgb, label %fin_fail
+store_rgb:
+  %rs = shl i32 %rv, 16
+  %gs = shl i32 %gv, 8
+  %rg = or i32 %rs, %gs
+  %rgb = or i32 %rg, %bv
+  store i32 %rgb, ptr %out_rgb, align 4
+  br label %fin
+fin_fail:
+  br label %fin
+fin:
+  %res = phi i32 [ 1, %store_rgb ], [ 0, %fin_fail ]
+  %own_end = icmp ne i32 %owned, 0
+  br i1 %own_end, label %unref_end, label %ret_res
+unref_end:
+  call void @g_variant_unref(ptr %cur)
+  br label %ret_res
+ret_res:
+  ret i32 %res
+}
+
+define dso_local i32 @lml_portal_accent_color_rgb(i32 %dark_mode) minsize optsize nounwind {
+entry:
+  %args = alloca [2 x ptr], align 8
+  %rgb = alloca i32, align 4
+  %is_d = icmp ne i32 %dark_mode, 0
+  %def_rgb = select i1 %is_d, i32 5030655, i32 26560 ; #4CC2FF dark / #0067C0 light
+  %conn = call ptr @ensure_conn()
+  %cok = icmp ne ptr %conn, null
+  br i1 %cok, label %call_p, label %ret_def
+call_p:
+  %v1 = call ptr @g_variant_new_string(ptr @s_ns_appear)
+  %v2 = call ptr @g_variant_new_string(ptr @s_k_accent)
+  %a0 = getelementptr [2 x ptr], ptr %args, i64 0, i64 0
+  %a1 = getelementptr [2 x ptr], ptr %args, i64 0, i64 1
+  store ptr %v1, ptr %a0, align 8
+  store ptr %v2, ptr %a1, align 8
+  %tup = call ptr @g_variant_new_tuple(ptr %args, i64 2)
+  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_set, ptr @s_m_readone, ptr %tup, ptr null, i32 0, i32 1500, ptr null, ptr null)
+  %rok = icmp ne ptr %rep, null
+  br i1 %rok, label %parse, label %try_read
+try_read:
+  %v1b = call ptr @g_variant_new_string(ptr @s_ns_appear)
+  %v2b = call ptr @g_variant_new_string(ptr @s_k_accent)
+  store ptr %v1b, ptr %a0, align 8
+  store ptr %v2b, ptr %a1, align 8
+  %tup2 = call ptr @g_variant_new_tuple(ptr %args, i64 2)
+  %rep2 = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_set, ptr @s_m_read, ptr %tup2, ptr null, i32 0, i32 1500, ptr null, ptr null)
+  %r2ok = icmp ne ptr %rep2, null
+  br i1 %r2ok, label %parse, label %ret_def
+parse:
+  %r = phi ptr [ %rep, %call_p ], [ %rep2, %try_read ]
+  %c0 = call ptr @g_variant_get_child_value(ptr %r, i64 0)
+  store i32 %def_rgb, ptr %rgb, align 4
+  %ok_u = call i32 @unwrap_accent_rgb(ptr %c0, ptr %rgb)
+  call void @g_variant_unref(ptr %c0)
+  call void @g_variant_unref(ptr %r)
+  %got = icmp ne i32 %ok_u, 0
+  %rv = load i32, ptr %rgb, align 4
+  %out = select i1 %got, i32 %rv, i32 %def_rgb
+  ret i32 %out
+ret_def:
+  ret i32 %def_rgb
+}
+
 define internal void @on_setting_changed(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
 entry:
+  %rgb = alloca i32, align 4
   %c0 = call ptr @g_variant_get_child_value(ptr %params, i64 0)
   %c1 = call ptr @g_variant_get_child_value(ptr %params, i64 1)
   %ns = call ptr @g_variant_get_string(ptr %c0, ptr null)
   %key = call ptr @g_variant_get_string(ptr %c1, ptr null)
-  %m1 = call i32 @lml_str_eq(ptr %ns, ptr @s_ns_appear)
-  %m2 = call i32 @lml_str_eq(ptr %key, ptr @s_k_scheme)
+  %m_ns = call i32 @lml_str_eq(ptr %ns, ptr @s_ns_appear)
+  %m_sc = call i32 @lml_str_eq(ptr %key, ptr @s_k_scheme)
+  %m_ac = call i32 @lml_str_eq(ptr %key, ptr @s_k_accent)
   call void @g_variant_unref(ptr %c0)
   call void @g_variant_unref(ptr %c1)
-  %both = and i32 %m1, %m2
-  %match = icmp ne i32 %both, 0
-  br i1 %match, label %fire, label %done
-fire:
+  %is_ns = icmp ne i32 %m_ns, 0
+  br i1 %is_ns, label %chk_sc, label %done
+chk_sc:
+  %is_sc = icmp ne i32 %m_sc, 0
+  br i1 %is_sc, label %fire_sc, label %chk_ac
+fire_sc:
   %c2 = call ptr @g_variant_get_child_value(ptr %params, i64 2)
   %dark = call i32 @unwrap_color_scheme(ptr %c2)
   call void @g_variant_unref(ptr %c2)
@@ -284,14 +421,30 @@ call_cb:
   %u = load ptr, ptr @g_theme_ud, align 8
   call void %cb(i32 %dark, ptr %u)
   br label %done
+chk_ac:
+  %is_ac = icmp ne i32 %m_ac, 0
+  br i1 %is_ac, label %fire_ac, label %done
+fire_ac:
+  %c2a = call ptr @g_variant_get_child_value(ptr %params, i64 2)
+  store i32 0, ptr %rgb, align 4
+  %ok_ac = call i32 @unwrap_accent_rgb(ptr %c2a, ptr %rgb)
+  call void @g_variant_unref(ptr %c2a)
+  %acb = load ptr, ptr @g_accent_cb, align 8
+  %h1 = icmp ne i32 %ok_ac, 0
+  %h2 = icmp ne ptr %acb, null
+  %do_ac = and i1 %h1, %h2
+  br i1 %do_ac, label %call_acb, label %done
+call_acb:
+  %rv = load i32, ptr %rgb, align 4
+  %au = load ptr, ptr @g_accent_ud, align 8
+  call void %acb(i32 %rv, ptr %au)
+  br label %done
 done:
   ret void
 }
 
-define dso_local void @lml_portal_watch_color_scheme(ptr %on_dark_cb, ptr %userdata) minsize optsize nounwind {
+define internal void @ensure_settings_sub() minsize optsize nounwind {
 entry:
-  store ptr %on_dark_cb, ptr @g_theme_cb, align 8
-  store ptr %userdata, ptr @g_theme_ud, align 8
   %conn = call ptr @ensure_conn()
   %cok = icmp ne ptr %conn, null
   br i1 %cok, label %chk_old, label %done
@@ -304,6 +457,22 @@ sub:
   store i32 %sid, ptr @g_theme_sub, align 4
   br label %done
 done:
+  ret void
+}
+
+define dso_local void @lml_portal_watch_color_scheme(ptr %on_dark_cb, ptr %userdata) minsize optsize nounwind {
+entry:
+  store ptr %on_dark_cb, ptr @g_theme_cb, align 8
+  store ptr %userdata, ptr @g_theme_ud, align 8
+  call void @ensure_settings_sub()
+  ret void
+}
+
+define dso_local void @lml_portal_watch_accent_color(ptr %on_accent_cb, ptr %userdata) minsize optsize nounwind {
+entry:
+  store ptr %on_accent_cb, ptr @g_accent_cb, align 8
+  store ptr %userdata, ptr @g_accent_ud, align 8
+  call void @ensure_settings_sub()
   ret void
 }
 

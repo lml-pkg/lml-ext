@@ -469,10 +469,19 @@ chk_ctr:
   ; DT_CENTER = 1
   %f_ctr = and i32 %flags, 1
   %has_ctr = icmp ne i32 %f_ctr, 0
-  br i1 %has_ctr, label %do_ctr, label %pos_y
+  br i1 %has_ctr, label %do_ctr, label %chk_rgt
 do_ctr:
   call void @pango_layout_set_width(ptr %lay, i32 %bw_p)
   call void @pango_layout_set_alignment(ptr %lay, i32 1) ; PANGO_ALIGN_CENTER
+  br label %pos_y
+chk_rgt:
+  ; DT_RIGHT = 2
+  %f_rgt = and i32 %flags, 2
+  %has_rgt = icmp ne i32 %f_rgt, 0
+  br i1 %has_rgt, label %do_rgt, label %pos_y
+do_rgt:
+  call void @pango_layout_set_width(ptr %lay, i32 %bw_p)
+  call void @pango_layout_set_alignment(ptr %lay, i32 2) ; PANGO_ALIGN_RIGHT
   br label %pos_y
 pos_y:
   store i32 0, ptr %pw, align 4

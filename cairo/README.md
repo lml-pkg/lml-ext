@@ -17,7 +17,7 @@ Linux Cairo HiDPI backing surface (paired with [`lml-ext/gfx`](../gfx/README.md)
   - `@lml_cairo_surface_blit_rounded(cs, dst_cr, log_w, log_h, rad, border_rgb)`
   - `@lml_cairo_surface_blit_rounded_at(cs, dst_cr, dx, dy, log_w, log_h, rad, has_border, border_rgb)`
 - **Clipping**: `@lml_cairo_clip_push`, `@lml_cairo_clip_pop`
-- **PangoCairo text** (`flags`: bit 0 = center, bit 2 = vcenter, bit 4 = word-wrap, bit 15 = end-ellipsis):
+- **PangoCairo text** (`flags`: bit 0 = center, bit 1 = right, bit 2 = vcenter, bit 4 = word-wrap, bit 15 = end-ellipsis):
   - `@lml_cairo_measure_text_u8`, `@lml_cairo_measure_text_w`
   - `@lml_cairo_draw_text_u8`, `@lml_cairo_draw_text_w`
   - `@lml_cairo_shutdown` (releases shared 1x1 off-paint measurement surface)

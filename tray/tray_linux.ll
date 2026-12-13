@@ -11,14 +11,16 @@
 ; 7: on_activate (void(*)(ptr)), 8: on_menu (void(*)(i32, ptr)), 9: userdata,
 ; 10: icon_w, 11: icon_h, 12: icon_px (heap copy, w*h*4 bytes ARGB big-endian),
 ; 13: item_cnt, 14: items[16], 15: labels[16][128],
-; 16: id_u8[128], 17: title_u8[128], 18: tip_u8[256]
+; 16: id_u8[128], 17: title_u8[128], 18: tip_u8[256],
+; 19: on_scroll (void(*)(i32 delta, i32 is_vertical, ptr userdata))
 %struct.LmlTrayLinux = type {
   ptr, ptr, ptr,
   i32, i32, i32, i32,
   ptr, ptr, ptr,
   i32, i32, ptr,
   i32, [16 x %struct.LmlTrayMenuItem], [16 x [128 x i8]],
-  [128 x i8], [128 x i8], [256 x i8]
+  [128 x i8], [128 x i8], [256 x i8],
+  ptr
 }
 
 ; GDBusInterfaceVTable (88 bytes: 3 fn ptrs + 8 ptr padding)
@@ -97,6 +99,7 @@ declare void @g_variant_unref(ptr)
 @s_p_is_menu = private unnamed_addr constant [11 x i8] c"ItemIsMenu\00", align 1
 @s_p_menu = private unnamed_addr constant [5 x i8] c"Menu\00", align 1
 @s_m_activate = private unnamed_addr constant [9 x i8] c"Activate\00", align 1
+@s_m_scroll = private unnamed_addr constant [7 x i8] c"Scroll\00", align 1
 
 @s_mp_ver = private unnamed_addr constant [8 x i8] c"Version\00", align 1
 @s_mp_dir = private unnamed_addr constant [14 x i8] c"TextDirection\00", align 1
@@ -238,7 +241,7 @@ define internal void @sni_method_call(ptr %conn, ptr %sender, ptr %path, ptr %if
 entry:
   %is_act = call i32 @lml_str_eq(ptr %method, ptr @s_m_activate)
   %act_b = icmp ne i32 %is_act, 0
-  br i1 %act_b, label %do_act, label %reply
+  br i1 %act_b, label %do_act, label %chk_scr
 do_act:
   %cbp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 7
   %cb = load ptr, ptr %cbp, align 8
@@ -248,6 +251,36 @@ invoke_cb:
   %udp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 9
   %user = load ptr, ptr %udp, align 8
   call void %cb(ptr %user)
+  br label %reply
+chk_scr:
+  %is_scr = call i32 @lml_str_eq(ptr %method, ptr @s_m_scroll)
+  %scr_b = icmp ne i32 %is_scr, 0
+  br i1 %scr_b, label %do_scr, label %reply
+do_scr:
+  %scbp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 19
+  %scb = load ptr, ptr %scbp, align 8
+  %has_scb = icmp ne ptr %scb, null
+  br i1 %has_scb, label %parse_scr, label %reply
+parse_scr:
+  %nc = call i64 @g_variant_n_children(ptr %params)
+  %has2 = icmp uge i64 %nc, 2
+  br i1 %has2, label %read_scr, label %reply
+read_scr:
+  %c0 = call ptr @g_variant_get_child_value(ptr %params, i64 0)
+  %c1 = call ptr @g_variant_get_child_value(ptr %params, i64 1)
+  %delta = call i32 @g_variant_get_int32(ptr %c0)
+  %os = call ptr @g_variant_get_string(ptr %c1, ptr null)
+  %b0 = load i8, ptr %os, align 1
+  call void @g_variant_unref(ptr %c0)
+  call void @g_variant_unref(ptr %c1)
+  %is_lh = icmp eq i8 %b0, 104 ; 'h'
+  %is_uh = icmp eq i8 %b0, 72  ; 'H'
+  %is_h = or i1 %is_lh, %is_uh
+  %is_v = xor i1 %is_h, true
+  %vert_i = zext i1 %is_v to i32
+  %sudp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 9
+  %suser = load ptr, ptr %sudp, align 8
+  call void %scb(i32 %delta, i32 %vert_i, ptr %suser)
   br label %reply
 reply:
   call void @g_dbus_method_invocation_return_value(ptr %inv, ptr null)
@@ -795,6 +828,18 @@ emit:
   store ptr %vp, ptr %t1, align 8
   %vt = call ptr @g_variant_new_tuple(ptr %sig_t, i64 2)
   %em = call i32 @g_dbus_connection_emit_signal(ptr %conn, ptr null, ptr @s_menu_path, ptr @s_menu_iface, ptr @s_sig_layout, ptr %vt, ptr null)
+  br label %done
+done:
+  ret void
+}
+
+define dso_local void @lml_tray_linux_set_scroll_cb(ptr %tray, ptr %on_scroll_cb) minsize optsize nounwind {
+entry:
+  %ok = icmp ne ptr %tray, null
+  br i1 %ok, label %set, label %done
+set:
+  %p = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 19
+  store ptr %on_scroll_cb, ptr %p, align 8
   br label %done
 done:
   ret void
