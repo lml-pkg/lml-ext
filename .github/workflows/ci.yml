@@ -149,7 +149,7 @@ jobs:
             linux/linux_app.ll cairo/cairo.ll tray/tray_linux.ll \
             portal/portal.ll secret/secret_linux.ll wayland/wayland_datacontrol.ll \
             tests/test_linux_dyn.ll; do
-            bc="build/obj-dyn/${idx}_$(basename "$src" .ll).bc"
+            bc="build/obj-dyn/${idx}_$(basename "$src" .ll).o"
             clang -target x86_64-unknown-linux-gnu -O1 -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
             bcs="$bcs $bc"
             idx=$((idx + 1))

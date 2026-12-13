@@ -189,8 +189,8 @@ define internal i32 @unwrap_color_scheme(ptr %v_in) minsize optsize {
 entry:
   br label %loop
 loop:
-  %cur = phi ptr [ %v_in, %entry ], [ %inner, %unwrap ]
-  %owned = phi i32 [ 0, %entry ], [ 1, %unwrap ]
+  %cur = phi ptr [ %v_in, %entry ], [ %inner, %unwrap ], [ %inner, %unref_prev ]
+  %owned = phi i32 [ 0, %entry ], [ 1, %unwrap ], [ 1, %unref_prev ]
   %is_v = call i32 @g_variant_is_of_type(ptr %cur, ptr @vt_v)
   %vb = icmp ne i32 %is_v, 0
   br i1 %vb, label %unwrap, label %chk_u
