@@ -16,6 +16,7 @@ declare i32 @lml_png_decode(ptr, i64, ptr)
 declare i32 @lml_qoi_decode(ptr, i64, ptr)
 declare i32 @lml_pfm_decode(ptr, i64, ptr)
 declare i32 @lml_hdr_decode(ptr, i64, ptr)
+declare float @lml_srgb_to_linear(float)
 declare float @llvm.fabs.f32(float)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 
@@ -38,6 +39,7 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 @t_img_ext_m4 = private unnamed_addr constant [29 x i8] c"img/ext_m4_png_ct4_gray_rgba\00", align 1
 @t_img_ext_m9 = private unnamed_addr constant [31 x i8] c"img/ext_m9_hdr_old_rle_fmt_exp\00", align 1
 @t_img_ext_l1_l7 = private unnamed_addr constant [32 x i8] c"img/ext_l1_png_ord_l7_remap_i64\00", align 1
+@t_img_srgb_lut = private unnamed_addr constant [22 x i8] c"img/srgb_u8_lut_exact\00", align 1
 
 @s_bad_magic = private unnamed_addr constant [8 x i8] c"NOTIMG!\00", align 1
 
@@ -801,6 +803,102 @@ entry:
   ret i32 %res
 }
 
+; Verify all 256 U8 sRGB LUT reads match @lml_srgb_to_linear(i / 255.0) bit-for-bit,
+; while linear U8 and sRGB RGBA alpha stay bit-exact linear (i / 255.0).
+define internal i32 @test_srgb_u8_lut() nounwind {
+entry:
+  %im_s = alloca %struct.LmlImage, align 8
+  %im_l = alloca %struct.LmlImage, align 8
+  %im_a = alloca %struct.LmlImage, align 8
+
+  %is = call i32 @lml_img_init(ptr %im_s, i32 256, i32 1, i32 1, i32 0, i32 1)
+  %is_ok = icmp ne i32 %is, 0
+  br i1 %is_ok, label %init_l, label %fail
+init_l:
+  %il = call i32 @lml_img_init(ptr %im_l, i32 256, i32 1, i32 1, i32 0, i32 0)
+  %il_ok = icmp ne i32 %il, 0
+  br i1 %il_ok, label %init_a, label %fail_s
+init_a:
+  %ia = call i32 @lml_img_init(ptr %im_a, i32 256, i32 1, i32 4, i32 0, i32 1)
+  %ia_ok = icmp ne i32 %ia, 0
+  br i1 %ia_ok, label %fill_prep, label %fail_sl
+
+fill_prep:
+  %ps_p = getelementptr %struct.LmlImage, ptr %im_s, i64 0, i32 6
+  %pl_p = getelementptr %struct.LmlImage, ptr %im_l, i64 0, i32 6
+  %pa_p = getelementptr %struct.LmlImage, ptr %im_a, i64 0, i32 6
+  %ps = load ptr, ptr %ps_p, align 8
+  %pl = load ptr, ptr %pl_p, align 8
+  %pa = load ptr, ptr %pa_p, align 8
+  br label %fill_loop
+fill_loop:
+  %fi = phi i64 [ 0, %fill_prep ], [ %fi1, %fill_loop ]
+  %fb = trunc i64 %fi to i8
+  %sp = getelementptr i8, ptr %ps, i64 %fi
+  %lp = getelementptr i8, ptr %pl, i64 %fi
+  store i8 %fb, ptr %sp, align 1
+  store i8 %fb, ptr %lp, align 1
+  %a0_off = shl i64 %fi, 2
+  %a1_off = add i64 %a0_off, 1
+  %a2_off = add i64 %a0_off, 2
+  %a3_off = add i64 %a0_off, 3
+  %ap0 = getelementptr i8, ptr %pa, i64 %a0_off
+  %ap1 = getelementptr i8, ptr %pa, i64 %a1_off
+  %ap2 = getelementptr i8, ptr %pa, i64 %a2_off
+  %ap3 = getelementptr i8, ptr %pa, i64 %a3_off
+  store i8 %fb, ptr %ap0, align 1
+  store i8 %fb, ptr %ap1, align 1
+  store i8 %fb, ptr %ap2, align 1
+  store i8 %fb, ptr %ap3, align 1
+  %fi1 = add i64 %fi, 1
+  %fmore = icmp slt i64 %fi1, 256
+  br i1 %fmore, label %fill_loop, label %chk_loop
+
+chk_loop:
+  %i = phi i32 [ 0, %fill_loop ], [ %i1, %chk_loop ]
+  %ok_acc = phi i1 [ true, %fill_loop ], [ %ok_n, %chk_loop ]
+  %vf = sitofp i32 %i to float
+  %vn = fdiv float %vf, 255.0
+  %exp_srgb = call float @lml_srgb_to_linear(float %vn)
+  %got_s = call float @lml_img_get_channel(ptr %im_s, i32 %i, i32 0, i32 0, i32 1)
+  %got_l = call float @lml_img_get_channel(ptr %im_l, i32 %i, i32 0, i32 0, i32 1)
+  %got_ar = call float @lml_img_get_channel(ptr %im_a, i32 %i, i32 0, i32 0, i32 1)
+  %got_aa = call float @lml_img_get_channel(ptr %im_a, i32 %i, i32 0, i32 3, i32 1)
+  %b_exp_s = bitcast float %exp_srgb to i32
+  %b_exp_l = bitcast float %vn to i32
+  %b_got_s = bitcast float %got_s to i32
+  %b_got_l = bitcast float %got_l to i32
+  %b_got_ar = bitcast float %got_ar to i32
+  %b_got_aa = bitcast float %got_aa to i32
+  %k0 = icmp eq i32 %b_got_s, %b_exp_s
+  %k1 = icmp eq i32 %b_got_l, %b_exp_l
+  %k2 = icmp eq i32 %b_got_ar, %b_exp_s
+  %k3 = icmp eq i32 %b_got_aa, %b_exp_l
+  %ka = and i1 %k0, %k1
+  %kb = and i1 %k2, %k3
+  %ki = and i1 %ka, %kb
+  %ok_n = and i1 %ok_acc, %ki
+  %i1 = add i32 %i, 1
+  %more = icmp slt i32 %i1, 256
+  br i1 %more, label %chk_loop, label %done
+
+done:
+  call void @lml_img_free(ptr %im_a)
+  call void @lml_img_free(ptr %im_l)
+  call void @lml_img_free(ptr %im_s)
+  %res = zext i1 %ok_n to i32
+  ret i32 %res
+
+fail_sl:
+  call void @lml_img_free(ptr %im_l)
+  br label %fail_s
+fail_s:
+  call void @lml_img_free(ptr %im_s)
+  br label %fail
+fail:
+  ret i32 0
+}
+
 define dso_local void @test_img_all() nounwind {
 entry:
   %im = alloca %struct.LmlImage, align 8
@@ -952,6 +1050,10 @@ entry:
   call void @lml_test_record(ptr @t_img_ext_m9, i32 %em9)
   %el17 = call i32 @test_ext_l1_l7()
   call void @lml_test_record(ptr @t_img_ext_l1_l7, i32 %el17)
+
+  ; Verify 256-entry U8 sRGB LUT matches @lml_srgb_to_linear bit-for-bit
+  %slut = call i32 @test_srgb_u8_lut()
+  call void @lml_test_record(ptr @t_img_srgb_lut, i32 %slut)
 
   ret void
 }
