@@ -217,23 +217,35 @@ zero_out:
   br i1 %id_ok, label %chk_xdg, label %done
 chk_xdg:
   %hx = call i32 @lml_fs_get_env(ptr @s_env_xdg_run, ptr %rdir, i32 256)
-  %is_x = icmp ne i32 %hx, 0
-  br i1 %is_x, label %use_xdg, label %use_tmp
-use_xdg:
-  %c1 = call i32 @lml_str_copy(ptr %out_path, i32 %cap, ptr %rdir)
-  %a2 = call i32 @lml_str_append(ptr %out_path, i32 %cap, ptr @s_slash)
-  %a3 = call i32 @lml_str_append(ptr %out_path, i32 %cap, ptr %app_id)
-  %a4 = call i32 @lml_str_append(ptr %out_path, i32 %cap, ptr @s_dot_sock)
-  br label %done
+  %is_x0 = icmp ne i32 %hx, 0
+  br i1 %is_x0, label %chk_xdg_ne, label %use_tmp
+chk_xdg_ne:
+  %rx0 = load i8, ptr %rdir, align 1
+  %is_x = icmp ne i8 %rx0, 0
+  br i1 %is_x, label %fmt_path, label %use_tmp
 use_tmp:
   %tok = call i32 @build_tmp_ipc_dir(ptr %tdir, i32 64)
   %ht = icmp ne i32 %tok, 0
-  br i1 %ht, label %fmt_tmp, label %done
-fmt_tmp:
-  %c2 = call i32 @lml_str_copy(ptr %out_path, i32 %cap, ptr %tdir)
-  %t2 = call i32 @lml_str_append(ptr %out_path, i32 %cap, ptr @s_slash)
-  %t3 = call i32 @lml_str_append(ptr %out_path, i32 %cap, ptr %app_id)
-  %t4 = call i32 @lml_str_append(ptr %out_path, i32 %cap, ptr @s_dot_sock)
+  br i1 %ht, label %fmt_path, label %done
+fmt_path:
+  %dir_p = phi ptr [ %rdir, %chk_xdg_ne ], [ %tdir, %use_tmp ]
+  ; Reject paths exceeding sizeof(sockaddr_un.sun_path)-1 (107 bytes) or caller cap-1
+  %dlen = call i32 @lml_str_len(ptr %dir_p)
+  %ilen = call i32 @lml_str_len(ptr %app_id)
+  %dl64 = sext i32 %dlen to i64
+  %il64 = sext i32 %ilen to i64
+  %cap64 = sext i32 %cap to i64
+  %tot0 = add i64 %dl64, %il64
+  %tot = add i64 %tot0, 6 ; "/" (1) + ".sock" (5)
+  %fit_sun = icmp sle i64 %tot, 107
+  %fit_cap = icmp slt i64 %tot, %cap64
+  %fits = and i1 %fit_sun, %fit_cap
+  br i1 %fits, label %do_fmt, label %done
+do_fmt:
+  %c1 = call i32 @lml_str_copy(ptr %out_path, i32 %cap, ptr %dir_p)
+  %a2 = call i32 @lml_str_append(ptr %out_path, i32 %cap, ptr @s_slash)
+  %a3 = call i32 @lml_str_append(ptr %out_path, i32 %cap, ptr %app_id)
+  %a4 = call i32 @lml_str_append(ptr %out_path, i32 %cap, ptr @s_dot_sock)
   br label %done
 done:
   ret void
@@ -316,7 +328,11 @@ entry:
   br i1 %ok1, label %chk_dir, label %ret_neg
 chk_dir:
   %hx = call i32 @lml_fs_get_env(ptr @s_env_xdg_run, ptr %rdir, i32 256)
-  %is_x = icmp ne i32 %hx, 0
+  %is_x0 = icmp ne i32 %hx, 0
+  br i1 %is_x0, label %chk_dir_ne, label %mk_tmp_dir
+chk_dir_ne:
+  %rd0 = load i8, ptr %rdir, align 1
+  %is_x = icmp ne i8 %rd0, 0
   br i1 %is_x, label %prep, label %mk_tmp_dir
 mk_tmp_dir:
   %dok = call i32 @ensure_tmp_ipc_dir()
@@ -351,9 +367,21 @@ probe_live:
   br i1 %pok, label %do_probe, label %fail_cl
 do_probe:
   %pcr = call i32 @connect(i32 %pfd, ptr %sa, i32 110)
-  %pcl = call i32 @close(i32 %pfd)
   %is_live = icmp eq i32 %pcr, 0
-  br i1 %is_live, label %fail_cl, label %chk_sym_stale
+  br i1 %is_live, label %probe_live_close, label %probe_err
+probe_live_close:
+  %pcl_l = call i32 @close(i32 %pfd)
+  br label %fail_cl
+probe_err:
+  %pep = call ptr @__errno_location()
+  %pev = load i32, ptr %pep, align 4
+  %p_intr = icmp eq i32 %pev, 4 ; EINTR
+  br i1 %p_intr, label %do_probe, label %probe_done_err
+probe_done_err:
+  %pcl = call i32 @close(i32 %pfd)
+  ; Only unlink when connect() definitively returned ECONNREFUSED (111)
+  %is_refused = icmp eq i32 %pev, 111
+  br i1 %is_refused, label %chk_sym_stale, label %fail_cl
 chk_sym_stale:
   %rr = call i64 @readlink(ptr %sp, ptr %rl, i64 1)
   %is_sym = icmp sge i64 %rr, 0
@@ -416,60 +444,90 @@ wait_init:
   %to64 = sext i32 %to to i64
   %t0 = call i64 @monotonic_ms()
   %dead = add i64 %t0, %to64
+  %max32 = sub i32 %buf_cap, 1
+  %max64 = sext i32 %max32 to i64
   %pf_fd = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
   %pf_ev = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
   %pf_re = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
   br label %wait_rd
 wait_rd:
-  %rem_ms = phi i32 [ %to, %wait_init ], [ %rem32, %poll_retry ]
+  %tot_w = phi i64 [ 0, %wait_init ], [ %tot_w, %poll_retry ], [ %tot_r, %rd_wait_more ]
+  %now = call i64 @monotonic_ms()
+  %diff = sub i64 %dead, %now
+  %still = icmp sgt i64 %diff, 0
+  br i1 %still, label %do_poll, label %rd_finish
+do_poll:
+  %too_big = icmp sgt i64 %diff, 2147483647
+  %diff_c = select i1 %too_big, i64 2147483647, i64 %diff
+  %rem32 = trunc i64 %diff_c to i32
   store i32 %cfd, ptr %pf_fd, align 4
   store i16 1, ptr %pf_ev, align 2 ; POLLIN
   store i16 0, ptr %pf_re, align 2
-  %pv = call i32 @poll(ptr %pfd, i64 1, i32 %rem_ms)
+  %pv = call i32 @poll(ptr %pfd, i64 1, i32 %rem32)
   %ready = icmp sgt i32 %pv, 0
-  br i1 %ready, label %rd, label %chk_poll_err
+  br i1 %ready, label %rd_loop, label %chk_poll_err
 chk_poll_err:
   %p_neg = icmp slt i32 %pv, 0
-  br i1 %p_neg, label %chk_poll_eintr, label %close_idle
+  br i1 %p_neg, label %chk_poll_eintr, label %rd_finish
 chk_poll_eintr:
   %pep = call ptr @__errno_location()
   %pev = load i32, ptr %pep, align 4
   %p_intr = icmp eq i32 %pev, 4 ; EINTR
-  br i1 %p_intr, label %recalc_rem, label %close_idle
-recalc_rem:
-  %now = call i64 @monotonic_ms()
-  %diff = sub i64 %dead, %now
-  %still = icmp sgt i64 %diff, 0
-  br i1 %still, label %poll_retry, label %close_idle
+  br i1 %p_intr, label %poll_retry, label %rd_finish
 poll_retry:
-  %too_big = icmp sgt i64 %diff, 2147483647
-  %diff_c = select i1 %too_big, i64 2147483647, i64 %diff
-  %rem32 = trunc i64 %diff_c to i32
   br label %wait_rd
-close_idle:
-  %cl0 = call i32 @close(i32 %cfd)
-  br label %ret0
-rd:
-  %max32 = sub i32 %buf_cap, 1
-  %max64 = sext i32 %max32 to i64
-  br label %rd_loop
 rd_loop:
-  %n = call i64 @read(i32 %cfd, ptr %out_buf, i64 %max64)
+  %tot_r = phi i64 [ %tot_w, %do_poll ], [ %tot_next, %rd_cont ], [ %tot_r, %rd_eintr ]
+  %rem_b = sub i64 %max64, %tot_r
+  %has_room = icmp sgt i64 %rem_b, 0
+  br i1 %has_room, label %do_rd, label %rd_finish
+do_rd:
+  %dst_p = getelementptr i8, ptr %out_buf, i64 %tot_r
+  %n = call i64 @read(i32 %cfd, ptr %dst_p, i64 %rem_b)
+  %n_pos = icmp sgt i64 %n, 0
+  br i1 %n_pos, label %scan_nl_init, label %chk_rd_end
+scan_nl_init:
+  %tot_next = add i64 %tot_r, %n
+  br label %scan_nl
+scan_nl:
+  %si = phi i64 [ 0, %scan_nl_init ], [ %si1, %scan_nl_step ]
+  %sp_c = getelementptr i8, ptr %dst_p, i64 %si
+  %sc_b = load i8, ptr %sp_c, align 1
+  %is_nl = icmp eq i8 %sc_b, 10 ; '\n'
+  br i1 %is_nl, label %rd_finish, label %scan_nl_step
+scan_nl_step:
+  %si1 = add i64 %si, 1
+  %smore = icmp slt i64 %si1, %n
+  br i1 %smore, label %scan_nl, label %chk_cap_full
+chk_cap_full:
+  %full = icmp sge i64 %tot_next, %max64
+  br i1 %full, label %rd_finish, label %rd_cont
+rd_cont:
+  br label %rd_loop
+chk_rd_end:
   %r_neg = icmp slt i64 %n, 0
-  br i1 %r_neg, label %chk_rd_eintr, label %rd_done
-chk_rd_eintr:
+  br i1 %r_neg, label %chk_rd_err, label %rd_finish
+chk_rd_err:
   %rep = call ptr @__errno_location()
   %rev = load i32, ptr %rep, align 4
   %r_intr = icmp eq i32 %rev, 4 ; EINTR
-  br i1 %r_intr, label %rd_loop, label %rd_done
-rd_done:
+  br i1 %r_intr, label %rd_eintr, label %chk_rd_eagain
+rd_eintr:
+  br label %rd_loop
+chk_rd_eagain:
+  %r_ag = icmp eq i32 %rev, 11 ; EAGAIN/EWOULDBLOCK
+  br i1 %r_ag, label %rd_wait_more, label %rd_finish
+rd_wait_more:
+  br label %wait_rd
+rd_finish:
+  %tot_fin = phi i64 [ %tot_w, %wait_rd ], [ %tot_w, %chk_poll_err ], [ %tot_w, %chk_poll_eintr ], [ %tot_r, %rd_loop ], [ %tot_next, %scan_nl ], [ %tot_next, %chk_cap_full ], [ %tot_r, %chk_rd_end ], [ %tot_r, %chk_rd_eagain ]
   %cl1 = call i32 @close(i32 %cfd)
-  %pos = icmp sgt i64 %n, 0
+  %pos = icmp sgt i64 %tot_fin, 0
   br i1 %pos, label %term, label %ret0
 term:
-  %np = getelementptr i8, ptr %out_buf, i64 %n
+  %np = getelementptr i8, ptr %out_buf, i64 %tot_fin
   store i8 0, ptr %np, align 1
-  %n32 = trunc i64 %n to i32
+  %n32 = trunc i64 %tot_fin to i32
   ret i32 %n32
 ret0:
   ret i32 0

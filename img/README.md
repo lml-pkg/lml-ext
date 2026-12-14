@@ -19,5 +19,6 @@ Cross-platform zero-CRT / zero-libc image buffer and memory-based codecs for **P
   - `@lml_img_decode(ptr %data, i64 %len, ptr %out_img) -> i32` (magic-byte auto-detection for PNG, QOI, PFM, HDR)
   - `@lml_img_encode(ptr %img, i32 %fmt_id, ptr %out_buf, ptr %out_len) -> i32` (`0`=PNG, `1`=QOI, `2`=PFM, `3`=HDR; free `*out_buf` with `@lml_free`)
 - **Direct codecs**: `@lml_png_decode` / `@lml_png_encode`, `@lml_qoi_decode` / `@lml_qoi_encode`, `@lml_pfm_decode` / `@lml_pfm_encode`, `@lml_hdr_decode` / `@lml_hdr_encode`
+  - **PNG output channels**: Gray (`ct=0`) -> 1ch, RGB/Indexed (`ct=2`/`3`) -> 3ch, Gray+Alpha (`ct=4`, 8-bit/16-bit) -> 4ch RGBA `(Y, Y, Y, A)` with linear alpha, RGBA (`ct=6`) and `tRNS`-active images -> 4ch RGBA with linear alpha.
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.

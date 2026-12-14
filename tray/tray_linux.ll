@@ -63,6 +63,7 @@ declare ptr @g_variant_new_fixed_array(ptr, ptr, i64, i64)
 declare void @g_variant_builder_init(ptr, ptr)
 declare void @g_variant_builder_add_value(ptr, ptr)
 declare ptr @g_variant_builder_end(ptr)
+declare i32 @g_variant_is_of_type(ptr, ptr)
 declare ptr @g_variant_get_child_value(ptr, i64)
 declare i32 @g_variant_get_int32(ptr)
 declare ptr @g_variant_get_string(ptr, ptr)
@@ -127,8 +128,13 @@ declare void @g_variant_unref(ptr)
 @s_v_clicked = private unnamed_addr constant [8 x i8] c"clicked\00", align 1
 
 @vt_y = private unnamed_addr constant [2 x i8] c"y\00", align 1
+@vt_i = private unnamed_addr constant [2 x i8] c"i\00", align 1
+@vt_s = private unnamed_addr constant [2 x i8] c"s\00", align 1
+@vt_r = private unnamed_addr constant [2 x i8] c"r\00", align 1
+@vt_ai = private unnamed_addr constant [3 x i8] c"ai\00", align 1
 @vt_as = private unnamed_addr constant [3 x i8] c"as\00", align 1
 @vt_av = private unnamed_addr constant [3 x i8] c"av\00", align 1
+@vt_tup_is = private unnamed_addr constant [5 x i8] c"(is)\00", align 1
 @vt_asv = private unnamed_addr constant [6 x i8] c"a{sv}\00", align 1
 @vt_pixmap = private unnamed_addr constant [8 x i8] c"a(iiay)\00", align 1
 @vt_gprops = private unnamed_addr constant [10 x i8] c"a(ia{sv})\00", align 1
@@ -369,14 +375,20 @@ do_scr:
   %has_scb = icmp ne ptr %scb, null
   br i1 %has_scb, label %parse_scr, label %reply
 parse_scr:
-  %nc = call i64 @g_variant_n_children(ptr %params)
-  %has2 = icmp uge i64 %nc, 2
-  br i1 %has2, label %read_scr, label %reply
+  %has_p = icmp ne ptr %params, null
+  br i1 %has_p, label %chk_scr_ty, label %reply
+chk_scr_ty:
+  %scr_ty = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_tup_is)
+  %scr_ok = icmp ne i32 %scr_ty, 0
+  br i1 %scr_ok, label %read_scr, label %reply
 read_scr:
   %c0 = call ptr @g_variant_get_child_value(ptr %params, i64 0)
   %c1 = call ptr @g_variant_get_child_value(ptr %params, i64 1)
   %delta = call i32 @g_variant_get_int32(ptr %c0)
   %os = call ptr @g_variant_get_string(ptr %c1, ptr null)
+  %has_os = icmp ne ptr %os, null
+  br i1 %has_os, label %load_os, label %scr_unref_reply
+load_os:
   %b0 = load i8, ptr %os, align 1
   call void @g_variant_unref(ptr %c0)
   call void @g_variant_unref(ptr %c1)
@@ -388,6 +400,10 @@ read_scr:
   %sudp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 9
   %suser = load ptr, ptr %sudp, align 8
   call void %scb(i32 %delta, i32 %vert_i, ptr %suser)
+  br label %reply
+scr_unref_reply:
+  call void @g_variant_unref(ptr %c0)
+  call void @g_variant_unref(ptr %c1)
   br label %reply
 reply:
   call void @g_dbus_method_invocation_return_value(ptr %inv, ptr null)
@@ -565,20 +581,38 @@ entry:
   br i1 %b1, label %do_layout, label %chk_group
 
 do_layout:
+  %l_hp = icmp ne ptr %params, null
+  br i1 %l_hp, label %l_chk_r, label %have_largs
+l_chk_r:
+  %l_is_r = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_r)
+  %l_rok = icmp ne i32 %l_is_r, 0
+  br i1 %l_rok, label %l_chk_nc, label %have_largs
+l_chk_nc:
   %l_nc = call i64 @g_variant_n_children(ptr %params)
   %l_has2 = icmp uge i64 %l_nc, 2
   br i1 %l_has2, label %read_largs, label %have_largs
 read_largs:
   %c_pid = call ptr @g_variant_get_child_value(ptr %params, i64 0)
   %c_dep = call ptr @g_variant_get_child_value(ptr %params, i64 1)
+  %t_pid = call i32 @g_variant_is_of_type(ptr %c_pid, ptr @vt_i)
+  %t_dep = call i32 @g_variant_is_of_type(ptr %c_dep, ptr @vt_i)
+  %b_pid = icmp ne i32 %t_pid, 0
+  %b_dep = icmp ne i32 %t_dep, 0
+  %l_tok = and i1 %b_pid, %b_dep
+  br i1 %l_tok, label %read_lvals, label %unref_largs_bad
+read_lvals:
   %pid_v = call i32 @g_variant_get_int32(ptr %c_pid)
   %dep_v = call i32 @g_variant_get_int32(ptr %c_dep)
   call void @g_variant_unref(ptr %c_pid)
   call void @g_variant_unref(ptr %c_dep)
   br label %have_largs
+unref_largs_bad:
+  call void @g_variant_unref(ptr %c_pid)
+  call void @g_variant_unref(ptr %c_dep)
+  br label %have_largs
 have_largs:
-  %parent_id = phi i32 [ 0, %do_layout ], [ %pid_v, %read_largs ]
-  %rec_depth = phi i32 [ -1, %do_layout ], [ %dep_v, %read_largs ]
+  %parent_id = phi i32 [ 0, %do_layout ], [ 0, %l_chk_r ], [ 0, %l_chk_nc ], [ 0, %unref_largs_bad ], [ %pid_v, %read_lvals ]
+  %rec_depth = phi i32 [ -1, %do_layout ], [ -1, %l_chk_r ], [ -1, %l_chk_nc ], [ -1, %unref_largs_bad ], [ %dep_v, %read_lvals ]
   call void @g_variant_builder_init(ptr %b_children, ptr @vt_av)
   %is_root = icmp eq i32 %parent_id, 0
   br i1 %is_root, label %layout_root, label %layout_child
@@ -658,17 +692,28 @@ do_group:
   call void @g_variant_builder_init(ptr %b_gprops, ptr @vt_gprops)
   %gp0 = getelementptr [2 x ptr], ptr %gp_tup, i64 0, i64 0
   %gp1 = getelementptr [2 x ptr], ptr %gp_tup, i64 0, i64 1
+  %g_hp = icmp ne ptr %params, null
+  br i1 %g_hp, label %g_chk_r, label %gp_all_root
+g_chk_r:
+  %g_is_r = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_r)
+  %g_rok = icmp ne i32 %g_is_r, 0
+  br i1 %g_rok, label %g_chk_nc, label %gp_all_root
+g_chk_nc:
   %g_nc = call i64 @g_variant_n_children(ptr %params)
   %g_has1 = icmp uge i64 %g_nc, 1
   br i1 %g_has1, label %gp_get_ids, label %gp_all_root
 gp_get_ids:
   %c_ids = call ptr @g_variant_get_child_value(ptr %params, i64 0)
+  %ids_ai = call i32 @g_variant_is_of_type(ptr %c_ids, ptr @vt_ai)
+  %ids_ok = icmp ne i32 %ids_ai, 0
+  br i1 %ids_ok, label %gp_chk_nids, label %gp_unref_all
+gp_chk_nids:
   %n_ids = call i64 @g_variant_n_children(ptr %c_ids)
   %has_filter = icmp ugt i64 %n_ids, 0
   br i1 %has_filter, label %gp_filt_loop, label %gp_unref_all
 
 gp_filt_loop:
-  %fi = phi i64 [ 0, %gp_get_ids ], [ %fi1, %gp_filt_next ]
+  %fi = phi i64 [ 0, %gp_chk_nids ], [ %fi1, %gp_filt_next ]
   %c_id_el = call ptr @g_variant_get_child_value(ptr %c_ids, i64 %fi)
   %req_id = call i32 @g_variant_get_int32(ptr %c_id_el)
   call void @g_variant_unref(ptr %c_id_el)
@@ -744,8 +789,26 @@ chk_event:
   br i1 %b3, label %do_event, label %chk_about
 
 do_event:
+  %ev_hp = icmp ne ptr %params, null
+  br i1 %ev_hp, label %ev_chk_r, label %ev_reply
+ev_chk_r:
+  %ev_is_r = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_r)
+  %ev_rok = icmp ne i32 %ev_is_r, 0
+  br i1 %ev_rok, label %ev_chk_nc, label %ev_reply
+ev_chk_nc:
+  %ev_nc = call i64 @g_variant_n_children(ptr %params)
+  %ev_has2 = icmp uge i64 %ev_nc, 2
+  br i1 %ev_has2, label %ev_get_ch, label %ev_reply
+ev_get_ch:
   %c_id = call ptr @g_variant_get_child_value(ptr %params, i64 0)
   %c_ev = call ptr @g_variant_get_child_value(ptr %params, i64 1)
+  %t_eid = call i32 @g_variant_is_of_type(ptr %c_id, ptr @vt_i)
+  %t_eev = call i32 @g_variant_is_of_type(ptr %c_ev, ptr @vt_s)
+  %b_eid = icmp ne i32 %t_eid, 0
+  %b_eev = icmp ne i32 %t_eev, 0
+  %ev_tok = and i1 %b_eid, %b_eev
+  br i1 %ev_tok, label %ev_read, label %ev_unref_bad
+ev_read:
   %ev_id = call i32 @g_variant_get_int32(ptr %c_id)
   %ev_str = call ptr @g_variant_get_string(ptr %c_ev, ptr null)
   %is_clk = call i32 @lml_str_eq(ptr %ev_str, ptr @s_v_clicked)
@@ -753,6 +816,10 @@ do_event:
   call void @g_variant_unref(ptr %c_ev)
   %clk_b = icmp ne i32 %is_clk, 0
   br i1 %clk_b, label %fire_menu, label %ev_reply
+ev_unref_bad:
+  call void @g_variant_unref(ptr %c_id)
+  call void @g_variant_unref(ptr %c_ev)
+  br label %ev_reply
 fire_menu:
   %mcbp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 8
   %mcb = load ptr, ptr %mcbp, align 8

@@ -37,6 +37,32 @@ declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
 @s_hdr_head = private unnamed_addr constant [39 x i8] c"#?RADIANCE\0AFORMAT=32-bit_rle_rgbe\0A\0A-Y \00", align 1
 @s_hdr_mid = private unnamed_addr constant [5 x i8] c" +X \00", align 1
 @s_nl = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
+@s_hdr_fmt_pfx = private unnamed_addr constant [7 x i8] c"FORMAT=", align 1
+@s_hdr_fmt_rgbe = private unnamed_addr constant [15 x i8] c"32-bit_rle_rgbe", align 1
+@s_hdr_exp_pfx = private unnamed_addr constant [9 x i8] c"EXPOSURE=", align 1
+
+define internal i32 @bytes_eq_n(ptr captures(none) %a, ptr captures(none) %b, i64 %n) nounwind memory(read) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i1, %step ]
+  %done = icmp sge i64 %i, %n
+  br i1 %done, label %ret1, label %cmp
+cmp:
+  %pa = getelementptr i8, ptr %a, i64 %i
+  %pb = getelementptr i8, ptr %b, i64 %i
+  %va = load i8, ptr %pa, align 1
+  %vb = load i8, ptr %pb, align 1
+  %eq = icmp eq i8 %va, %vb
+  br i1 %eq, label %step, label %ret0
+step:
+  %i1 = add i64 %i, 1
+  br label %loop
+ret1:
+  ret i32 1
+ret0:
+  ret i32 0
+}
 
 ; ============================================================================
 ; PFM Decoder & Encoder (bottom-to-top rows matching pbrt-v4)
@@ -480,7 +506,31 @@ read_hdr:
   %v1 = and i1 %wh_ok, %h_ok
   %v2 = and i1 %v0, %v1
   %vok = and i1 %v2, %cs_ok
-  br i1 %vok, label %init_im, label %fail
+  br i1 %vok, label %chk_qoi_sz, label %fail
+
+chk_qoi_sz:
+  ; Pre-decode OOM guard: check overflow, 256 MiB output cap, and max QOI pixel expansion (62 px/byte)
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %ch64 = zext i32 %ch to i64
+  %np_ov = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %w64, i64 %h64)
+  %npix = extractvalue { i64, i1 } %np_ov, 0
+  %ov1 = extractvalue { i64, i1 } %np_ov, 1
+  %ib_ov = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %npix, i64 %ch64)
+  %img_bytes = extractvalue { i64, i1 } %ib_ov, 0
+  %ov2 = extractvalue { i64, i1 } %ib_ov, 1
+  %any_ov = or i1 %ov1, %ov2
+  %no_ov = xor i1 %any_ov, true
+  %cap_ok = icmp ule i64 %img_bytes, 268435456 ; 256 MiB
+  %payload = sub i64 %end_src, 14
+  %mp_ov = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %payload, i64 62)
+  %max_pix = extractvalue { i64, i1 } %mp_ov, 0
+  %ov_mp = extractvalue { i64, i1 } %mp_ov, 1
+  %pix_fit = icmp ule i64 %npix, %max_pix
+  %pay_ok = or i1 %ov_mp, %pix_fit
+  %sz0 = and i1 %no_ov, %cap_ok
+  %sz_ok = and i1 %sz0, %pay_ok
+  br i1 %sz_ok, label %init_im, label %fail
 
 init_im:
   %iok = call i32 @lml_img_init(ptr %out_img, i32 %w, i32 %h, i32 %ch, i32 0, i32 %enc_v)
@@ -491,10 +541,6 @@ prep:
   call void @llvm.memset.p0.i8.i64(ptr %idx_arr, i8 0, i64 256, i1 false)
   %pixp = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 6
   %dst = load ptr, ptr %pixp, align 8
-  %w64 = zext i32 %w to i64
-  %h64 = zext i32 %h to i64
-  %npix = mul i64 %w64, %h64
-  %ch64 = zext i32 %ch to i64
   br label %loop
 
 loop:
@@ -631,14 +677,15 @@ op_luma:
 op_run:
   %rl = and i8 %b1, 63
   %run_v = zext i8 %rl to i32
-  br label %store_px
+  br label %upd_idx
 
 upd_idx:
-  %ur = phi i8 [ %r_rgb, %op_rgb ], [ %r_rgba, %op_rgba ], [ %r_ix, %op_idx ], [ %r_df, %op_diff ], [ %r_lm, %op_luma ]
-  %ug = phi i8 [ %g_rgb, %op_rgb ], [ %g_rgba, %op_rgba ], [ %g_ix, %op_idx ], [ %g_df, %op_diff ], [ %g_lm, %op_luma ]
-  %ub = phi i8 [ %b_rgb, %op_rgb ], [ %b_rgba, %op_rgba ], [ %b_ix, %op_idx ], [ %b_df, %op_diff ], [ %b_lm, %op_luma ]
-  %ua = phi i8 [ %pa, %op_rgb ], [ %a_rgba, %op_rgba ], [ %a_ix, %op_idx ], [ %pa, %op_diff ], [ %pa, %op_luma ]
-  %sp_u = phi i64 [ %sp_rgb, %op_rgb ], [ %sp_rgba, %op_rgba ], [ %sp1, %op_idx ], [ %sp1, %op_diff ], [ %sp_luma, %op_luma ]
+  %ur = phi i8 [ %r_rgb, %op_rgb ], [ %r_rgba, %op_rgba ], [ %r_ix, %op_idx ], [ %r_df, %op_diff ], [ %r_lm, %op_luma ], [ %pr, %op_run ]
+  %ug = phi i8 [ %g_rgb, %op_rgb ], [ %g_rgba, %op_rgba ], [ %g_ix, %op_idx ], [ %g_df, %op_diff ], [ %g_lm, %op_luma ], [ %pg, %op_run ]
+  %ub = phi i8 [ %b_rgb, %op_rgb ], [ %b_rgba, %op_rgba ], [ %b_ix, %op_idx ], [ %b_df, %op_diff ], [ %b_lm, %op_luma ], [ %pb, %op_run ]
+  %ua = phi i8 [ %pa, %op_rgb ], [ %a_rgba, %op_rgba ], [ %a_ix, %op_idx ], [ %pa, %op_diff ], [ %pa, %op_luma ], [ %pa, %op_run ]
+  %sp_u = phi i64 [ %sp_rgb, %op_rgb ], [ %sp_rgba, %op_rgba ], [ %sp1, %op_idx ], [ %sp1, %op_diff ], [ %sp_luma, %op_luma ], [ %sp1, %op_run ]
+  %run_u = phi i32 [ 0, %op_rgb ], [ 0, %op_rgba ], [ 0, %op_idx ], [ 0, %op_diff ], [ 0, %op_luma ], [ %run_v, %op_run ]
   %hidx = call i32 @qoi_hash(i8 %ur, i8 %ug, i8 %ub, i8 %ua)
   %hidx64 = zext i32 %hidx to i64
   %ur32 = zext i8 %ur to i32
@@ -656,12 +703,12 @@ upd_idx:
   br label %store_px
 
 store_px:
-  %nr = phi i8 [ %pr, %dec_run ], [ %pr, %op_run ], [ %ur, %upd_idx ]
-  %ng = phi i8 [ %pg, %dec_run ], [ %pg, %op_run ], [ %ug, %upd_idx ]
-  %nb = phi i8 [ %pb, %dec_run ], [ %pb, %op_run ], [ %ub, %upd_idx ]
-  %na = phi i8 [ %pa, %dec_run ], [ %pa, %op_run ], [ %ua, %upd_idx ]
-  %sp_n = phi i64 [ %sp, %dec_run ], [ %sp1, %op_run ], [ %sp_u, %upd_idx ]
-  %run_n = phi i32 [ %run_m1, %dec_run ], [ %run_v, %op_run ], [ 0, %upd_idx ]
+  %nr = phi i8 [ %pr, %dec_run ], [ %ur, %upd_idx ]
+  %ng = phi i8 [ %pg, %dec_run ], [ %ug, %upd_idx ]
+  %nb = phi i8 [ %pb, %dec_run ], [ %ub, %upd_idx ]
+  %na = phi i8 [ %pa, %dec_run ], [ %ua, %upd_idx ]
+  %sp_n = phi i64 [ %sp, %dec_run ], [ %sp_u, %upd_idx ]
+  %run_n = phi i32 [ %run_m1, %dec_run ], [ %run_u, %upd_idx ]
 
   %doff = mul i64 %pi, %ch64
   %d0 = getelementptr i8, ptr %dst, i64 %doff
@@ -695,6 +742,12 @@ fail_img:
   call void @lml_img_free(ptr %out_img)
   ret i32 0
 fail:
+  %has_o_f = icmp ne ptr %out_img, null
+  br i1 %has_o_f, label %zero_o_f, label %ret0_f
+zero_o_f:
+  call void @llvm.memset.p0.i8.i64(ptr %out_img, i8 0, i64 40, i1 false)
+  br label %ret0_f
+ret0_f:
   ret i32 0
 }
 
@@ -947,6 +1000,7 @@ define dso_local i32 @lml_hdr_decode(ptr %buf, i64 %len, ptr %out_img) nounwind 
 entry:
   %h_val = alloca i64, align 8
   %w_val = alloca i64, align 8
+  %exp_val = alloca double, align 8
   %end_p = alloca ptr, align 8
   %null_b = icmp eq ptr %buf, null
   %null_o = icmp eq ptr %out_img, null
@@ -962,42 +1016,174 @@ chk_magic:
   %is_h0 = icmp eq i8 %m0, 35 ; '#'
   %is_h1 = icmp eq i8 %m1, 63 ; '?'
   %magic_ok = and i1 %is_h0, %is_h1
-  br i1 %magic_ok, label %find_hdr, label %fail
+  %buf_i = ptrtoint ptr %buf to i64
+  br i1 %magic_ok, label %hdr_line, label %fail
 
-find_hdr:
-  ; Find blank line ("\n\n", "\r\n\r\n", "\n\r\n", "\r\n\n") separating header from resolution line
-  %i = phi i64 [ 0, %chk_magic ], [ %i1, %find_hdr_next ]
-  %i1 = add i64 %i, 1
-  %oob = icmp sge i64 %i1, %len
-  br i1 %oob, label %fail, label %chk_nl
-chk_nl:
-  %p0 = getelementptr i8, ptr %buf, i64 %i
-  %c0 = load i8, ptr %p0, align 1
-  %is0 = icmp eq i8 %c0, 10
-  br i1 %is0, label %chk_nl2, label %find_hdr_next
-chk_nl2:
-  %p1 = getelementptr i8, ptr %buf, i64 %i1
-  %c1 = load i8, ptr %p1, align 1
-  %is_lflf = icmp eq i8 %c1, 10
-  %res_lf = add i64 %i, 2
-  br i1 %is_lflf, label %parse_res, label %chk_cr
-chk_cr:
-  %is_cr = icmp eq i8 %c1, 13
-  %i2 = add i64 %i, 2
-  %has_i2 = icmp slt i64 %i2, %len
-  %try_crlf = and i1 %is_cr, %has_i2
-  br i1 %try_crlf, label %chk_crlf2, label %find_hdr_next
-chk_crlf2:
-  %p2 = getelementptr i8, ptr %buf, i64 %i2
-  %c2 = load i8, ptr %p2, align 1
-  %is_lf2 = icmp eq i8 %c2, 10
-  %res_crlf = add i64 %i, 3
-  br i1 %is_lf2, label %parse_res, label %find_hdr_next
-find_hdr_next:
-  br label %find_hdr
+hdr_line:
+  ; Parse Radiance header lines until blank line; validate FORMAT= and accumulate EXPOSURE=
+  %lstart = phi i64 [ 0, %chk_magic ], [ %lnext, %hdr_next ]
+  %exp_acc = phi double [ 1.0, %chk_magic ], [ %exp_acc_n, %hdr_next ]
+  %ls_in = icmp slt i64 %lstart, %len
+  br i1 %ls_in, label %scan_eol, label %fail
+scan_eol:
+  %si = phi i64 [ %lstart, %hdr_line ], [ %si1, %scan_eol_step ]
+  %si_in = icmp slt i64 %si, %len
+  br i1 %si_in, label %scan_eol_ld, label %fail
+scan_eol_ld:
+  %sp_e = getelementptr i8, ptr %buf, i64 %si
+  %sc_e = load i8, ptr %sp_e, align 1
+  %is_nl = icmp eq i8 %sc_e, 10
+  br i1 %is_nl, label %got_line, label %scan_eol_step
+scan_eol_step:
+  %si1 = add i64 %si, 1
+  br label %scan_eol
+
+got_line:
+  %lnext = add i64 %si, 1
+  %has_prev = icmp sgt i64 %si, %lstart
+  br i1 %has_prev, label %chk_cr_eol, label %no_cr_eol
+chk_cr_eol:
+  %sim1 = sub i64 %si, 1
+  %crp = getelementptr i8, ptr %buf, i64 %sim1
+  %crc = load i8, ptr %crp, align 1
+  %is_cr = icmp eq i8 %crc, 13
+  %lce_cr = select i1 %is_cr, i64 %sim1, i64 %si
+  br label %line_ready
+no_cr_eol:
+  br label %line_ready
+line_ready:
+  %lce = phi i64 [ %lce_cr, %chk_cr_eol ], [ %si, %no_cr_eol ]
+  %llen = sub i64 %lce, %lstart
+  %is_blank = icmp eq i64 %llen, 0
+  br i1 %is_blank, label %hdr_done, label %chk_fmt_pfx
+
+chk_fmt_pfx:
+  %ge7 = icmp sge i64 %llen, 7
+  br i1 %ge7, label %cmp_fmt_pfx, label %chk_exp_pfx
+cmp_fmt_pfx:
+  %lp_f = getelementptr i8, ptr %buf, i64 %lstart
+  %eq_fp = call i32 @bytes_eq_n(ptr %lp_f, ptr @s_hdr_fmt_pfx, i64 7)
+  %is_fp = icmp ne i32 %eq_fp, 0
+  br i1 %is_fp, label %parse_fmt_skip, label %chk_exp_pfx
+
+parse_fmt_skip:
+  %fs0 = add i64 %lstart, 7
+  br label %fmt_ltrim
+fmt_ltrim:
+  %fs = phi i64 [ %fs0, %parse_fmt_skip ], [ %fs1, %fmt_ltrim_adv ]
+  %fs_in = icmp slt i64 %fs, %lce
+  br i1 %fs_in, label %fmt_ltrim_ld, label %fmt_rtrim
+fmt_ltrim_ld:
+  %fsp = getelementptr i8, ptr %buf, i64 %fs
+  %fsc = load i8, ptr %fsp, align 1
+  %f_sp = icmp eq i8 %fsc, 32
+  %f_tb = icmp eq i8 %fsc, 9
+  %f_ws = or i1 %f_sp, %f_tb
+  br i1 %f_ws, label %fmt_ltrim_adv, label %fmt_rtrim
+fmt_ltrim_adv:
+  %fs1 = add i64 %fs, 1
+  br label %fmt_ltrim
+fmt_rtrim:
+  %fe = phi i64 [ %lce, %fmt_ltrim ], [ %lce, %fmt_ltrim_ld ], [ %fe1, %fmt_rtrim_adv ]
+  %fe_gt = icmp sgt i64 %fe, %fs
+  br i1 %fe_gt, label %fmt_rtrim_ld, label %fmt_cmp
+fmt_rtrim_ld:
+  %fe1 = sub i64 %fe, 1
+  %fep = getelementptr i8, ptr %buf, i64 %fe1
+  %fec = load i8, ptr %fep, align 1
+  %fr_sp = icmp eq i8 %fec, 32
+  %fr_tb = icmp eq i8 %fec, 9
+  %fr_ws = or i1 %fr_sp, %fr_tb
+  br i1 %fr_ws, label %fmt_rtrim_adv, label %fmt_cmp
+fmt_rtrim_adv:
+  br label %fmt_rtrim
+fmt_cmp:
+  %flen = sub i64 %fe, %fs
+  %flen15 = icmp eq i64 %flen, 15
+  br i1 %flen15, label %fmt_cmp_str, label %fail
+fmt_cmp_str:
+  %fvp = getelementptr i8, ptr %buf, i64 %fs
+  %feq = call i32 @bytes_eq_n(ptr %fvp, ptr @s_hdr_fmt_rgbe, i64 15)
+  %f_ok = icmp ne i32 %feq, 0
+  br i1 %f_ok, label %hdr_next, label %fail
+
+chk_exp_pfx:
+  %ge9 = icmp sge i64 %llen, 9
+  br i1 %ge9, label %cmp_exp_pfx, label %hdr_next
+cmp_exp_pfx:
+  %lp_e = getelementptr i8, ptr %buf, i64 %lstart
+  %eq_ep = call i32 @bytes_eq_n(ptr %lp_e, ptr @s_hdr_exp_pfx, i64 9)
+  %is_ep = icmp ne i32 %eq_ep, 0
+  br i1 %is_ep, label %parse_exp_skip, label %hdr_next
+
+parse_exp_skip:
+  %es0 = add i64 %lstart, 9
+  br label %exp_ltrim
+exp_ltrim:
+  %es = phi i64 [ %es0, %parse_exp_skip ], [ %es1, %exp_ltrim_adv ]
+  %es_in = icmp slt i64 %es, %lce
+  br i1 %es_in, label %exp_ltrim_ld, label %fail
+exp_ltrim_ld:
+  %esp = getelementptr i8, ptr %buf, i64 %es
+  %esc = load i8, ptr %esp, align 1
+  %e_sp = icmp eq i8 %esc, 32
+  %e_tb = icmp eq i8 %esc, 9
+  %e_ws = or i1 %e_sp, %e_tb
+  br i1 %e_ws, label %exp_ltrim_adv, label %parse_exp_num
+exp_ltrim_adv:
+  %es1 = add i64 %es, 1
+  br label %exp_ltrim
+parse_exp_num:
+  %erem = sub i64 %lce, %es
+  %evp = getelementptr i8, ptr %buf, i64 %es
+  %eok = call i32 @lml_parse_f64_n(ptr %evp, i64 %erem, ptr %end_p, ptr %exp_val)
+  %e_ok = icmp ne i32 %eok, 0
+  br i1 %e_ok, label %exp_tail_init, label %fail
+exp_tail_init:
+  %eep = load ptr, ptr %end_p, align 8
+  %eep_i = ptrtoint ptr %eep to i64
+  %eoff = sub i64 %eep_i, %buf_i
+  br label %exp_tail
+exp_tail:
+  %et = phi i64 [ %eoff, %exp_tail_init ], [ %et1, %exp_tail_adv ]
+  %et_in = icmp slt i64 %et, %lce
+  br i1 %et_in, label %exp_tail_ld, label %exp_apply
+exp_tail_ld:
+  %etp = getelementptr i8, ptr %buf, i64 %et
+  %etc = load i8, ptr %etp, align 1
+  %et_sp = icmp eq i8 %etc, 32
+  %et_tb = icmp eq i8 %etc, 9
+  %et_ws = or i1 %et_sp, %et_tb
+  br i1 %et_ws, label %exp_tail_adv, label %fail
+exp_tail_adv:
+  %et1 = add i64 %et, 1
+  br label %exp_tail
+exp_apply:
+  %ev = load double, ptr %exp_val, align 8
+  %ev_pos = fcmp ogt double %ev, 0.0
+  %ev_fin = fcmp olt double %ev, 0x7FF0000000000000
+  %ev_ok = and i1 %ev_pos, %ev_fin
+  %exp_mul = fmul double %exp_acc, %ev
+  %em_pos = fcmp ogt double %exp_mul, 0.0
+  %em_fin = fcmp olt double %exp_mul, 0x7FF0000000000000
+  %em_ok = and i1 %em_pos, %em_fin
+  %exp_all_ok = and i1 %ev_ok, %em_ok
+  br i1 %exp_all_ok, label %hdr_next, label %fail
+
+hdr_next:
+  %exp_acc_n = phi double [ %exp_acc, %fmt_cmp_str ], [ %exp_acc, %chk_exp_pfx ], [ %exp_acc, %cmp_exp_pfx ], [ %exp_mul, %exp_apply ]
+  br label %hdr_line
+
+hdr_done:
+  %inv_exp_d = fdiv double 1.0, %exp_acc
+  %inv_exp = fptrunc double %inv_exp_d to float
+  %ie_pos = fcmp ogt float %inv_exp, 0.0
+  %ie_fin = fcmp olt float %inv_exp, 0x7FF0000000000000
+  %ie_ok = and i1 %ie_pos, %ie_fin
+  br i1 %ie_ok, label %parse_res, label %fail
 
 parse_res:
-  %res_pos = phi i64 [ %res_lf, %chk_nl2 ], [ %res_crlf, %chk_crlf2 ]
+  %res_pos = add i64 %si, 1
   ; Validate "-Y <H> +X <W>\n" (or "\r\n")
   %pos_h0 = add i64 %res_pos, 3
   %ok_p = icmp slt i64 %pos_h0, %len
@@ -1019,7 +1205,6 @@ chk_neg_y:
   br i1 %y_ok, label %do_parse_h, label %fail
 
 do_parse_h:
-  %buf_i = ptrtoint ptr %buf to i64
   %rem_h = sub i64 %len, %pos_h0
   %hp = getelementptr i8, ptr %buf, i64 %pos_h0
   %hok = call i32 @lml_parse_i64_n(ptr %hp, i64 %rem_h, ptr %end_p, ptr %h_val)
@@ -1116,6 +1301,38 @@ init_hdr:
   br i1 %hdr_vok, label %init_hdr_ok, label %fail
 
 init_hdr_ok:
+  ; Pre-decode OOM guard: check w*h*12 overflow, 256 MiB cap, and sound minimum row bytes
+  %np_ov = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %w64, i64 %h64)
+  %npix_h = extractvalue { i64, i1 } %np_ov, 0
+  %ov_h1 = extractvalue { i64, i1 } %np_ov, 1
+  %ib_ov = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %npix_h, i64 12)
+  %img_b_h = extractvalue { i64, i1 } %ib_ov, 0
+  %ov_h2 = extractvalue { i64, i1 } %ib_ov, 1
+  %scan_bytes = shl i64 %w64, 2
+  %cap_h_ok = icmp ule i64 %img_b_h, 268435456 ; 256 MiB
+  %sb_ok = icmp ule i64 %scan_bytes, 268435456
+  ; Sound minimum bytes/row across flat, old-style RLE, and new-style RLE:
+  ;   w == 1: 4 B; 2..256: 8 B; 257..65536: 12 B; >65536: 16 B
+  %w_gt1 = icmp ugt i64 %w64, 1
+  %w_gt256 = icmp ugt i64 %w64, 256
+  %w_gt64k = icmp ugt i64 %w64, 65536
+  %mrb0 = select i1 %w_gt1, i64 8, i64 4
+  %mrb1 = select i1 %w_gt256, i64 12, i64 %mrb0
+  %min_row_b = select i1 %w_gt64k, i64 16, i64 %mrb1
+  %mt_ov = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %min_row_b, i64 %h64)
+  %min_tot_b = extractvalue { i64, i1 } %mt_ov, 0
+  %ov_h3 = extractvalue { i64, i1 } %mt_ov, 1
+  %rem_hdr_d = sub i64 %len, %data_pos0
+  %rem_hdr_ok = icmp ule i64 %min_tot_b, %rem_hdr_d
+  %ov_h12 = or i1 %ov_h1, %ov_h2
+  %ov_hall = or i1 %ov_h12, %ov_h3
+  %no_ov_h = xor i1 %ov_hall, true
+  %hc0 = and i1 %no_ov_h, %cap_h_ok
+  %hc1 = and i1 %sb_ok, %rem_hdr_ok
+  %hdr_sz_ok = and i1 %hc0, %hc1
+  br i1 %hdr_sz_ok, label %do_hdr_init, label %fail
+
+do_hdr_init:
   %w32 = trunc i64 %w64 to i32
   %h32 = trunc i64 %h64 to i32
   %iok = call i32 @lml_img_init(ptr %out_img, i32 %w32, i32 %h32, i32 3, i32 2, i32 0)
@@ -1123,7 +1340,6 @@ init_hdr_ok:
   br i1 %ok_i, label %alloc_scan, label %fail
 
 alloc_scan:
-  %scan_bytes = shl i64 %w64, 2
   %scan = call ptr @lml_alloc_zero(i64 %scan_bytes)
   %scan_null = icmp eq ptr %scan, null
   br i1 %scan_null, label %fail_img, label %setup_hdr
@@ -1174,33 +1390,73 @@ chk_rle:
   br i1 %is_new_rle, label %dec_rle, label %dec_flat
 
 dec_flat:
-  %rem_fl = sub i64 %len, %sp
-  %ok_fl = icmp ule i64 %scan_bytes, %rem_fl
-  %end_fl = add i64 %sp, %scan_bytes
-  br i1 %ok_fl, label %copy_fl, label %fail_free
-copy_fl:
+  ; Flat uncompressed scanlines AND Radiance old-style RLE (1, 1, 1, count)
+  %w2_f = shl i64 %w64, 1
+  %w3_f = add i64 %w2_f, %w64
   br label %fl_loop
 fl_loop:
-  %fx = phi i64 [ 0, %copy_fl ], [ %fx1, %fl_loop ]
-  %fx4 = shl i64 %fx, 2
-  %s0 = add i64 %sp, %fx4
-  %s1 = add i64 %s0, 1
-  %s2 = add i64 %s0, 2
-  %s3 = add i64 %s0, 3
-  %fp0 = getelementptr i8, ptr %buf, i64 %s0
-  %fp1 = getelementptr i8, ptr %buf, i64 %s1
-  %fp2 = getelementptr i8, ptr %buf, i64 %s2
-  %fp3 = getelementptr i8, ptr %buf, i64 %s3
+  %fx = phi i64 [ 0, %dec_flat ], [ %fx_next, %fl_step_done ]
+  %fl_sp = phi i64 [ %sp, %dec_flat ], [ %fl_sp4, %fl_step_done ]
+  %rshift = phi i32 [ 0, %dec_flat ], [ %rshift_next, %fl_step_done ]
+  %pr_f = phi i8 [ 0, %dec_flat ], [ %pr_next, %fl_step_done ]
+  %pg_f = phi i8 [ 0, %dec_flat ], [ %pg_next, %fl_step_done ]
+  %pb_f = phi i8 [ 0, %dec_flat ], [ %pb_next, %fl_step_done ]
+  %pe_f = phi i8 [ 0, %dec_flat ], [ %pe_next, %fl_step_done ]
+  %fl_sp4 = add i64 %fl_sp, 4
+  %ok_f4 = icmp sle i64 %fl_sp4, %len
+  br i1 %ok_f4, label %fl_ld, label %fail_free
+fl_ld:
+  %fl_s1 = add i64 %fl_sp, 1
+  %fl_s2 = add i64 %fl_sp, 2
+  %fl_s3 = add i64 %fl_sp, 3
+  %fp0 = getelementptr i8, ptr %buf, i64 %fl_sp
+  %fp1 = getelementptr i8, ptr %buf, i64 %fl_s1
+  %fp2 = getelementptr i8, ptr %buf, i64 %fl_s2
+  %fp3 = getelementptr i8, ptr %buf, i64 %fl_s3
   %v0 = load i8, ptr %fp0, align 1
   %v1 = load i8, ptr %fp1, align 1
   %v2 = load i8, ptr %fp2, align 1
   %v3 = load i8, ptr %fp3, align 1
+  %o1_0 = icmp eq i8 %v0, 1
+  %o1_1 = icmp eq i8 %v1, 1
+  %o1_2 = icmp eq i8 %v2, 1
+  %o1_01 = and i1 %o1_0, %o1_1
+  %is_old_rle = and i1 %o1_01, %o1_2
+  br i1 %is_old_rle, label %fl_old_rle, label %fl_lit
+fl_old_rle:
+  %has_prev_px = icmp sgt i64 %fx, 0
+  %rsh_ok = icmp ult i32 %rshift, 32
+  %orle_pre = and i1 %has_prev_px, %rsh_ok
+  br i1 %orle_pre, label %fl_old_rle_calc, label %fail_free
+fl_old_rle_calc:
+  %v3_64 = zext i8 %v3 to i64
+  %rsh64 = zext i32 %rshift to i64
+  %rcnt_f = shl i64 %v3_64, %rsh64
+  %fx_r = add i64 %fx, %rcnt_f
+  %fit_r = icmp ule i64 %fx_r, %w64
+  br i1 %fit_r, label %fl_old_rle_chk0, label %fail_free
+fl_old_rle_chk0:
+  %rshift_r = add i32 %rshift, 8
+  %rcnt_nz = icmp ugt i64 %rcnt_f, 0
+  br i1 %rcnt_nz, label %fl_old_rle_fill, label %fl_step_done
+fl_old_rle_fill:
+  %ro1 = add i64 %fx, %w64
+  %ro2 = add i64 %fx, %w2_f
+  %ro3 = add i64 %fx, %w3_f
+  %rsc0 = getelementptr i8, ptr %scan, i64 %fx
+  %rsc1 = getelementptr i8, ptr %scan, i64 %ro1
+  %rsc2 = getelementptr i8, ptr %scan, i64 %ro2
+  %rsc3 = getelementptr i8, ptr %scan, i64 %ro3
+  call void @llvm.memset.p0.i8.i64(ptr %rsc0, i8 %pr_f, i64 %rcnt_f, i1 false)
+  call void @llvm.memset.p0.i8.i64(ptr %rsc1, i8 %pg_f, i64 %rcnt_f, i1 false)
+  call void @llvm.memset.p0.i8.i64(ptr %rsc2, i8 %pb_f, i64 %rcnt_f, i1 false)
+  call void @llvm.memset.p0.i8.i64(ptr %rsc3, i8 %pe_f, i64 %rcnt_f, i1 false)
+  br label %fl_step_done
+fl_lit:
   %sc0 = getelementptr i8, ptr %scan, i64 %fx
   %o1 = add i64 %fx, %w64
-  %w2 = shl i64 %w64, 1
-  %o2 = add i64 %fx, %w2
-  %w3 = add i64 %w2, %w64
-  %o3 = add i64 %fx, %w3
+  %o2 = add i64 %fx, %w2_f
+  %o3 = add i64 %fx, %w3_f
   %sc1 = getelementptr i8, ptr %scan, i64 %o1
   %sc2 = getelementptr i8, ptr %scan, i64 %o2
   %sc3 = getelementptr i8, ptr %scan, i64 %o3
@@ -1208,8 +1464,16 @@ fl_loop:
   store i8 %v1, ptr %sc1, align 1
   store i8 %v2, ptr %sc2, align 1
   store i8 %v3, ptr %sc3, align 1
-  %fx1 = add i64 %fx, 1
-  %fmore = icmp slt i64 %fx1, %w64
+  %fx_l = add i64 %fx, 1
+  br label %fl_step_done
+fl_step_done:
+  %fx_next = phi i64 [ %fx_r, %fl_old_rle_chk0 ], [ %fx_r, %fl_old_rle_fill ], [ %fx_l, %fl_lit ]
+  %rshift_next = phi i32 [ %rshift_r, %fl_old_rle_chk0 ], [ %rshift_r, %fl_old_rle_fill ], [ 0, %fl_lit ]
+  %pr_next = phi i8 [ %pr_f, %fl_old_rle_chk0 ], [ %pr_f, %fl_old_rle_fill ], [ %v0, %fl_lit ]
+  %pg_next = phi i8 [ %pg_f, %fl_old_rle_chk0 ], [ %pg_f, %fl_old_rle_fill ], [ %v1, %fl_lit ]
+  %pb_next = phi i8 [ %pb_f, %fl_old_rle_chk0 ], [ %pb_f, %fl_old_rle_fill ], [ %v2, %fl_lit ]
+  %pe_next = phi i8 [ %pe_f, %fl_old_rle_chk0 ], [ %pe_f, %fl_old_rle_fill ], [ %v3, %fl_lit ]
+  %fmore = icmp slt i64 %fx_next, %w64
   br i1 %fmore, label %fl_loop, label %row_conv
 
 dec_rle:
@@ -1276,7 +1540,7 @@ rle_ch_next:
   br label %rle_ch
 
 row_conv:
-  %sp_after = phi i64 [ %end_fl, %fl_loop ], [ %rsp, %rle_ch ]
+  %sp_after = phi i64 [ %fl_sp4, %fl_step_done ], [ %rsp, %rle_ch ]
   %w2_c = shl i64 %w64, 1
   %w3_c = add i64 %w2_c, %w64
   br label %conv_x
@@ -1296,7 +1560,7 @@ conv_x:
   %ez = icmp eq i8 %be, 0
   %e32 = zext i8 %be to i32
   %exp = sub i32 %e32, 136 ; e - 128 - 8
-  %sc_f = call float @lml_ldexpf(float 1.0, i32 %exp)
+  %sc_f = call float @lml_ldexpf(float %inv_exp, i32 %exp)
   %r_i = zext i8 %br to i32
   %g_i = zext i8 %bg to i32
   %b_i = zext i8 %bb to i32
@@ -1338,6 +1602,12 @@ fail_img:
   call void @lml_img_free(ptr %out_img)
   ret i32 0
 fail:
+  %has_o_hf = icmp ne ptr %out_img, null
+  br i1 %has_o_hf, label %zero_o_hf, label %ret0_hf
+zero_o_hf:
+  call void @llvm.memset.p0.i8.i64(ptr %out_img, i8 0, i64 40, i1 false)
+  br label %ret0_hf
+ret0_hf:
   ret i32 0
 }
 

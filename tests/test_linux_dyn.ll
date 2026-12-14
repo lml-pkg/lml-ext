@@ -49,6 +49,8 @@ declare i32 @socket(i32, i32, i32)
 declare i32 @accept4(i32, ptr, ptr, i32)
 declare i32 @connect(i32, ptr, i32)
 declare i32 @poll(ptr, i64, i32)
+declare i64 @send(i32, ptr, i64, i32)
+declare i32 @usleep(i32)
 declare i32 @close(i32)
 declare i32 @chmod(ptr, i32)
 declare i32 @rmdir(ptr)
@@ -133,6 +135,8 @@ declare ptr @lml_wl_clipboard_capture_trigger_u8(ptr, ptr, i32, ptr, ptr)
 @t_cairo = private unnamed_addr constant [25 x i8] c"cairo/surface_pango_blit\00", align 1
 @t_cairo_reg = private unnamed_addr constant [35 x i8] c"cairo/null_out_r0_border_hidpi_144\00", align 1
 @t_tray_reg = private unnamed_addr constant [31 x i8] c"tray/null_items_and_utf8_trunc\00", align 1
+@t_cairo_ext = private unnamed_addr constant [37 x i8] c"cairo/ext_m2_dpi2_m3_40k_l2_long_wch\00", align 1
+@t_ipc_ext = private unnamed_addr constant [35 x i8] c"linux/ext_m6_sunpath_l4_multichunk\00", align 1
 @t_syms = private unnamed_addr constant [26 x i8] c"ext/linux_desktop_symbols\00", align 1
 
 @s_tmp_pfx = private unnamed_addr constant [18 x i8] c"/tmp/lml-ext-dyn-\00", align 1
@@ -140,7 +144,11 @@ declare ptr @lml_wl_clipboard_capture_trigger_u8(ptr, ptr, i32, ptr, ptr)
 @s_env_run = private unnamed_addr constant [17 x i8] c"XDG_RUNTIME_DIR=\00", align 1
 @s_app_ipc = private unnamed_addr constant [8 x i8] c"ext-ipc\00", align 1
 @s_app_pipe = private unnamed_addr constant [13 x i8] c"ext-ipc-pipe\00", align 1
+@s_app_chunk = private unnamed_addr constant [14 x i8] c"ext-ipc-chunk\00", align 1
 @s_cmd_tog = private unnamed_addr constant [7 x i8] c"toggle\00", align 1
+@s_chunk_p1 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
+@s_chunk_p2 = private unnamed_addr constant [6 x i8] c"world\00", align 1
+@s_chunk_all = private unnamed_addr constant [11 x i8] c"helloworld\00", align 1
 @s_app_auto = private unnamed_addr constant [9 x i8] c"ext-auto\00", align 1
 @s_app_name = private unnamed_addr constant [9 x i8] c"Ext Auto\00", align 1
 @s_app_pct = private unnamed_addr constant [8 x i8] c"ext-pct\00", align 1
@@ -907,15 +915,207 @@ entry:
   ret void
 }
 
+; Regression (EXT-M2, EXT-M3, EXT-L2): legacy DPI=2 scale, 40000x40000 error surface,
+; max_w*1024 overflow clamp, w<=0 blit_rounded_at guard, and >2048B UTF-16 text measurement/draw.
+define internal void @test_cairo_ext_audit() minsize optsize nounwind {
+entry:
+  %cs = alloca %struct.LmlCairoSurface, align 8
+  %cv = alloca %struct.LmlCanvas, align 8
+  %long_w = alloca [801 x i16], align 2
+  %mw_big = alloca i32, align 4
+  %mh_big = alloca i32, align 4
+  %mw_l = alloca i32, align 4
+  %mh_l = alloca i32, align 4
+
+  ; 1. EXT-M2: legacy integer scale dpi=2 (160x80 -> 80x40 logical; physical x=[120..160) -> logical x=[60..80))
+  call void @lml_cairo_surface_init(ptr %cs)
+  %cr2 = call ptr @lml_cairo_surface_begin(ptr %cs, i32 160, i32 80, i32 2, ptr %cv)
+  %cr2_ok = icmp ne ptr %cr2, null
+  br i1 %cr2_ok, label %chk_m2, label %fail
+chk_m2:
+  call void @lml_canvas_clear(ptr %cv, i32 0)
+  call void @lml_canvas_fill_rect(ptr %cv, float 1.200000e+02, float 0.0, float 1.600000e+02, float 8.000000e+01, i32 65280, float 1.0)
+  %dpi_p = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 4
+  %dpi_v = load i32, ptr %dpi_p, align 4
+  %ds = call ptr @cairo_image_surface_create(i32 0, i32 80, i32 40)
+  %dcr = call ptr @cairo_create(ptr %ds)
+  call void @lml_cairo_surface_blit(ptr %cs, ptr %dcr)
+  ; EXT-L2: w<=0 / h<=0 blit_rounded_at must be a safe no-op
+  call void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dcr, double 0.0, double 0.0, i32 0, i32 40, double 8.0, i32 1, i32 16711680)
+  call void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dcr, double 0.0, double 0.0, i32 40, i32 -5, double 8.0, i32 1, i32 16711680)
+  call void @cairo_surface_flush(ptr %ds)
+  %d_ptr = call ptr @cairo_image_surface_get_data(ptr %ds)
+  %d_st = call i32 @cairo_image_surface_get_stride(ptr %ds)
+  %st64 = sext i32 %d_st to i64
+  %row20_b = mul i64 %st64, 20
+  %row20_p = getelementptr i8, ptr %d_ptr, i64 %row20_b
+  %p50 = getelementptr i32, ptr %row20_p, i64 50
+  %p70 = getelementptr i32, ptr %row20_p, i64 70
+  %px50 = load i32, ptr %p50, align 4
+  %px70 = load i32, ptr %p70, align 4
+  call void @cairo_destroy(ptr %dcr)
+  call void @cairo_surface_destroy(ptr %ds)
+
+  ; 2. EXT-L2: max_w = INT32_MAX must not wrap negative in Pango width; long >2048B UTF-16 string
+  store i32 0, ptr %mw_big, align 4
+  store i32 0, ptr %mh_big, align 4
+  call void @lml_cairo_measure_text_u8(ptr %cr2, ptr @s_sans, double 1.400000e+01, i32 400, ptr @s_hello, i32 11, i32 2147483647, ptr %mw_big, ptr %mh_big)
+  %wb = load i32, ptr %mw_big, align 4
+  br label %fill_lw
+fill_lw:
+  %wi = phi i32 [ 0, %chk_m2 ], [ %wi1, %fill_lw ]
+  %wi64 = zext i32 %wi to i64
+  %wp = getelementptr [801 x i16], ptr %long_w, i64 0, i64 %wi64
+  ; U+AC00 ('가') = 3 UTF-8 bytes each -> 800 * 3 = 2400 bytes > 2048B stack buffer
+  store i16 -21504, ptr %wp, align 2
+  %wi1 = add i32 %wi, 1
+  %wmore = icmp slt i32 %wi1, 800
+  br i1 %wmore, label %fill_lw, label %after_lw
+after_lw:
+  %wend = getelementptr [801 x i16], ptr %long_w, i64 0, i64 800
+  store i16 0, ptr %wend, align 2
+  store i32 0, ptr %mw_l, align 4
+  store i32 0, ptr %mh_l, align 4
+  call void @lml_cairo_measure_text_w(ptr %cr2, ptr @s_sans, double 1.200000e+01, i32 400, ptr %long_w, i32 0, ptr %mw_l, ptr %mh_l)
+  call void @lml_cairo_draw_text_w(ptr %cr2, ptr @s_sans, double 1.200000e+01, i32 400, ptr %long_w, i32 0, i32 0, i32 160, i32 80, i32 0, i32 16)
+  %wl = load i32, ptr %mw_l, align 4
+  %hl = load i32, ptr %mh_l, align 4
+
+  ; 3. EXT-M3: 40000x40000 exceeds Cairo's 32767 image surface limit -> must return NULL & clear cs/cv
+  %cr_bad = call ptr @lml_cairo_surface_begin(ptr %cs, i32 40000, i32 40000, i32 96, ptr %cv)
+  %cs_sp = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 0
+  %cs_cp = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 1
+  %cv_pp = getelementptr %struct.LmlCanvas, ptr %cv, i64 0, i32 0
+  %cs_s = load ptr, ptr %cs_sp, align 8
+  %cs_c = load ptr, ptr %cs_cp, align 8
+  %cv_p = load ptr, ptr %cv_pp, align 8
+  call void @lml_cairo_surface_destroy(ptr %cs)
+  call void @lml_cairo_shutdown()
+
+  %k1 = icmp eq i32 %dpi_v, 192
+  %k2 = icmp eq i32 %px50, -16777216
+  %k3 = icmp eq i32 %px70, -16711936
+  %k4 = icmp sgt i32 %wb, 0
+  %k5 = icmp sgt i32 %wl, 2000
+  %k6 = icmp sgt i32 %hl, 0
+  %k7 = icmp eq ptr %cr_bad, null
+  %k8 = icmp eq ptr %cs_s, null
+  %k9 = icmp eq ptr %cs_c, null
+  %k10 = icmp eq ptr %cv_p, null
+  %a1 = and i1 %k1, %k2
+  %a2 = and i1 %k3, %k4
+  %a3 = and i1 %k5, %k6
+  %a4 = and i1 %k7, %k8
+  %a5 = and i1 %k9, %k10
+  %a12 = and i1 %a1, %a2
+  %a34 = and i1 %a3, %a4
+  %a14 = and i1 %a12, %a34
+  %ok = and i1 %a14, %a5
+  %oki = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_cairo_ext, i32 %oki)
+  ret void
+fail:
+  call void @lml_cairo_surface_destroy(ptr %cs)
+  call void @lml_cairo_shutdown()
+  call void @lml_test_record(ptr @t_cairo_ext, i32 0)
+  ret void
+}
+
+; Regression (EXT-M6, EXT-L4): reject sun_path > 107 bytes + full multi-chunk read in accept_cmd.
+define internal void @test_linux_ipc_ext_audit() minsize optsize nounwind {
+entry:
+  %long_id = alloca [108 x i8], align 1
+  %out_p = alloca [256 x i8], align 1
+  %sock_path = alloca [256 x i8], align 1
+  %rbuf = alloca [64 x i8], align 1
+  %sa = alloca [110 x i8], align 2
+  %wstat = alloca i32, align 4
+
+  ; 1. EXT-M6: 105-char app_id exceeds 107-byte sun_path limit -> must fail cleanly
+  %zm = call ptr @memset(ptr %long_id, i32 97, i64 105)
+  %end_id = getelementptr [108 x i8], ptr %long_id, i64 0, i64 105
+  store i8 0, ptr %end_id, align 1
+  call void @lml_linux_ipc_sock_path(ptr %long_id, ptr %out_p, i32 256)
+  %op0 = load i8, ptr %out_p, align 1
+  %l_bad = call i32 @lml_linux_ipc_listen(ptr %long_id, ptr null, i32 0)
+  %s_bad = call i32 @lml_linux_ipc_try_send(ptr %long_id, ptr @s_cmd_tog)
+
+  ; 2. EXT-L4: multi-chunk write ("hello" + 15ms delay + "world" + close) must be read in full
+  %lfd = call i32 @lml_linux_ipc_listen(ptr @s_app_chunk, ptr %sock_path, i32 256)
+  %lok = icmp sge i32 %lfd, 0
+  br i1 %lok, label %do_fork, label %fail
+do_fork:
+  %pid = call i32 @fork()
+  %is_ch = icmp eq i32 %pid, 0
+  br i1 %is_ch, label %child, label %chk_pid
+child:
+  %zs = call ptr @memset(ptr %sa, i32 0, i64 110)
+  store i16 1, ptr %sa, align 2
+  %sp = getelementptr i8, ptr %sa, i64 2
+  %cp = call i32 @lml_str_copy(ptr %sp, i32 108, ptr %sock_path)
+  %cfd = call i32 @socket(i32 1, i32 524289, i32 0)
+  %cr = call i32 @connect(i32 %cfd, ptr %sa, i32 110)
+  %s1 = call i64 @send(i32 %cfd, ptr @s_chunk_p1, i64 5, i32 16384)
+  %slp = call i32 @usleep(i32 15000)
+  %s2 = call i64 @send(i32 %cfd, ptr @s_chunk_p2, i64 5, i32 16384)
+  %ccl = call i32 @close(i32 %cfd)
+  call void @_exit(i32 0)
+  unreachable
+chk_pid:
+  %fok = icmp sgt i32 %pid, 0
+  br i1 %fok, label %parent_wait, label %fail_close
+parent_wait:
+  ; Wait until child connects (accept_cmd returns 0 if no connection yet, retry briefly)
+  br label %acc_retry
+acc_retry:
+  %try = phi i32 [ 0, %parent_wait ], [ %try1, %acc_sleep ]
+  %n_got = call i32 @lml_linux_ipc_accept_cmd(i32 %lfd, ptr %rbuf, i32 64, i32 250)
+  %got_any = icmp sgt i32 %n_got, 0
+  br i1 %got_any, label %got_msg, label %acc_chk
+acc_chk:
+  %try1 = add i32 %try, 1
+  %more_try = icmp slt i32 %try1, 100
+  br i1 %more_try, label %acc_sleep, label %got_msg
+acc_sleep:
+  %slp2 = call i32 @usleep(i32 5000)
+  br label %acc_retry
+got_msg:
+  store i32 0, ptr %wstat, align 4
+  %wp = call i32 @waitpid(i32 %pid, ptr %wstat, i32 0)
+  call void @lml_linux_ipc_close(i32 %lfd, ptr %sock_path)
+  %eq_all = call i32 @lml_str_eq(ptr %rbuf, ptr @s_chunk_all)
+
+  %k1 = icmp eq i8 %op0, 0
+  %k2 = icmp eq i32 %l_bad, -1
+  %k3 = icmp eq i32 %s_bad, 0
+  %k4 = icmp eq i32 %n_got, 10
+  %k5 = icmp ne i32 %eq_all, 0
+  %a1 = and i1 %k1, %k2
+  %a2 = and i1 %k3, %k4
+  %a12 = and i1 %a1, %a2
+  %ok = and i1 %a12, %k5
+  %oki = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_ipc_ext, i32 %oki)
+  ret void
+fail_close:
+  call void @lml_linux_ipc_close(i32 %lfd, ptr %sock_path)
+  br label %fail
+fail:
+  call void @lml_test_record(ptr @t_ipc_ext, i32 0)
+  ret void
+}
+
 define dso_local void @test_ext_platform_extra() minsize optsize nounwind {
 entry:
   call void @test_linux_ipc()
   call void @test_linux_ipc_hardening()
+  call void @test_linux_ipc_ext_audit()
   call void @test_linux_autostart(ptr @g_dyn_tmp_dir)
   call void @test_linux_autostart_security(ptr @g_dyn_tmp_dir)
   call void @test_gfx_canvas_regress()
   call void @test_cairo()
   call void @test_cairo_regress()
+  call void @test_cairo_ext_audit()
   call void @test_tray_regress()
   call void @test_desktop_symbols()
   ret void

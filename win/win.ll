@@ -471,6 +471,13 @@ entry:
   %sz = alloca i32, align 4
   %appr = alloca [12 x i8], align 1
   %asz = alloca i32, align 4
+  %has_nm = icmp ne ptr %value_name_w, null
+  br i1 %has_nm, label %chk_nm0, label %ret0
+chk_nm0:
+  %nm0 = load i16, ptr %value_name_w, align 2
+  %nm_ok = icmp ne i16 %nm0, 0
+  br i1 %nm_ok, label %query_run, label %ret0
+query_run:
   store i32 0, ptr %sz, align 4
   ; RRF_RT_REG_SZ = 2
   %r1 = call i32 @RegGetValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_run_key, ptr %value_name_w, i32 2, ptr null, ptr null, ptr %sz)
@@ -504,6 +511,13 @@ define dso_local i32 @lml_startup_set_enabled(ptr %value_name_w, i32 %enabled) m
 entry:
   %exe_w = alloca [520 x i16], align 2
   %cmd_w = alloca [540 x i16], align 2
+  %has_nm = icmp ne ptr %value_name_w, null
+  br i1 %has_nm, label %chk_nm0, label %fail
+chk_nm0:
+  %nm0 = load i16, ptr %value_name_w, align 2
+  %nm_ok = icmp ne i16 %nm0, 0
+  br i1 %nm_ok, label %clr_appr, label %fail
+clr_appr:
   %c1 = call i32 @RegDeleteKeyValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_approved_key, ptr %value_name_w)
   %c1_ok = icmp eq i32 %c1, 0
   %c1_nf = icmp eq i32 %c1, 2 ; ERROR_FILE_NOT_FOUND

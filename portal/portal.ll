@@ -32,6 +32,7 @@ declare ptr @g_variant_new_dict_entry(ptr, ptr)
 declare void @g_variant_builder_init(ptr, ptr)
 declare void @g_variant_builder_add_value(ptr, ptr)
 declare ptr @g_variant_builder_end(ptr)
+declare i64 @g_variant_n_children(ptr)
 declare ptr @g_variant_get_child_value(ptr, i64)
 declare ptr @g_variant_get_variant(ptr)
 declare ptr @g_variant_lookup_value(ptr, ptr, ptr)
@@ -78,25 +79,31 @@ declare void @g_variant_unref(ptr)
 @s_k_rtok = private unnamed_addr constant [14 x i8] c"restore_token\00", align 1
 @s_k_devs = private unnamed_addr constant [8 x i8] c"devices\00", align 1
 
-@s_tok_gs_cs = private unnamed_addr constant [12 x i8] c"lml_gs_cs_1\00", align 1
-@s_tok_gs_ss = private unnamed_addr constant [12 x i8] c"lml_gs_ss_1\00", align 1
-@s_tok_gs_bs = private unnamed_addr constant [12 x i8] c"lml_gs_bs_1\00", align 1
-@s_tok_rd_cs1 = private unnamed_addr constant [12 x i8] c"lml_rd_cs_1\00", align 1
-@s_tok_rd_ss1 = private unnamed_addr constant [12 x i8] c"lml_rd_ss_1\00", align 1
-@s_tok_rd_sd1 = private unnamed_addr constant [12 x i8] c"lml_rd_sd_1\00", align 1
-@s_tok_rd_st1 = private unnamed_addr constant [12 x i8] c"lml_rd_st_1\00", align 1
-@s_tok_rd_cs2 = private unnamed_addr constant [12 x i8] c"lml_rd_cs_2\00", align 1
-@s_tok_rd_ss2 = private unnamed_addr constant [12 x i8] c"lml_rd_ss_2\00", align 1
-@s_tok_rd_sd2 = private unnamed_addr constant [12 x i8] c"lml_rd_sd_2\00", align 1
-@s_tok_rd_st2 = private unnamed_addr constant [12 x i8] c"lml_rd_st_2\00", align 1
+@s_pfx_gs_cs = private unnamed_addr constant [11 x i8] c"lml_gs_cs_\00", align 1
+@s_pfx_gs_ss = private unnamed_addr constant [11 x i8] c"lml_gs_ss_\00", align 1
+@s_pfx_gs_bs = private unnamed_addr constant [11 x i8] c"lml_gs_bs_\00", align 1
+@s_pfx_rd_cs = private unnamed_addr constant [11 x i8] c"lml_rd_cs_\00", align 1
+@s_pfx_rd_ss = private unnamed_addr constant [11 x i8] c"lml_rd_ss_\00", align 1
+@s_pfx_rd_sd = private unnamed_addr constant [11 x i8] c"lml_rd_sd_\00", align 1
+@s_pfx_rd_st = private unnamed_addr constant [11 x i8] c"lml_rd_st_\00", align 1
 @s_empty = private unnamed_addr constant [1 x i8] c"\00", align 1
 
 @vt_v = private unnamed_addr constant [2 x i8] c"v\00", align 1
 @vt_u = private unnamed_addr constant [2 x i8] c"u\00", align 1
 @vt_s = private unnamed_addr constant [2 x i8] c"s\00", align 1
+@vt_o = private unnamed_addr constant [2 x i8] c"o\00", align 1
+@vt_r = private unnamed_addr constant [2 x i8] c"r\00", align 1
+@vt_unit = private unnamed_addr constant [3 x i8] c"()\00", align 1
+@vt_tup_o = private unnamed_addr constant [4 x i8] c"(o)\00", align 1
+@vt_tup_v = private unnamed_addr constant [4 x i8] c"(v)\00", align 1
 @vt_ddd = private unnamed_addr constant [6 x i8] c"(ddd)\00", align 1
 @vt_asv = private unnamed_addr constant [6 x i8] c"a{sv}\00", align 1
+@vt_sig_setchg = private unnamed_addr constant [6 x i8] c"(ssv)\00", align 1
+@vt_sig_resp = private unnamed_addr constant [9 x i8] c"(ua{sv})\00", align 1
 @vt_gs_arr = private unnamed_addr constant [10 x i8] c"a(sa{sv})\00", align 1
+
+; Monotonic portal request/session handle token sequence counter
+@g_tok_seq = internal global i32 0, align 4
 
 ; Shared connection & Settings state
 @g_conn = internal global ptr null, align 8
@@ -296,6 +303,54 @@ entry:
   ret void
 }
 
+; Formats a unique monotonic D-Bus portal token "<prefix><seq>" into out_buf[0..cap-1].
+define internal void @make_portal_token(ptr %pfx, ptr %out_buf, i32 %cap) minsize optsize nounwind {
+entry:
+  %digs = alloca [16 x i8], align 1
+  %s0 = atomicrmw add ptr @g_tok_seq, i32 1 monotonic, align 4
+  %seq = add i32 %s0, 1
+  %pos0 = call i32 @lml_str_copy(ptr %out_buf, i32 %cap, ptr %pfx)
+  br label %div_loop
+div_loop:
+  %v = phi i32 [ %seq, %entry ], [ %q, %div_loop ]
+  %nd = phi i32 [ 0, %entry ], [ %nd1, %div_loop ]
+  %rem = urem i32 %v, 10
+  %q = udiv i32 %v, 10
+  %ch32 = add i32 %rem, 48
+  %ch = trunc i32 %ch32 to i8
+  %nd64 = zext i32 %nd to i64
+  %dp = getelementptr [16 x i8], ptr %digs, i64 0, i64 %nd64
+  store i8 %ch, ptr %dp, align 1
+  %nd1 = add i32 %nd, 1
+  %more = icmp ne i32 %q, 0
+  br i1 %more, label %div_loop, label %copy_init
+copy_init:
+  %lim = sub i32 %cap, 1
+  br label %copy_loop
+copy_loop:
+  %k = phi i32 [ %nd1, %copy_init ], [ %k1, %copy_step ]
+  %pos = phi i32 [ %pos0, %copy_init ], [ %pos1, %copy_step ]
+  %has_k = icmp sgt i32 %k, 0
+  %has_room = icmp slt i32 %pos, %lim
+  %go = and i1 %has_k, %has_room
+  br i1 %go, label %copy_step, label %finish
+copy_step:
+  %k1 = sub i32 %k, 1
+  %k64 = zext i32 %k1 to i64
+  %sp = getelementptr [16 x i8], ptr %digs, i64 0, i64 %k64
+  %dc = load i8, ptr %sp, align 1
+  %p64 = zext i32 %pos to i64
+  %op = getelementptr i8, ptr %out_buf, i64 %p64
+  store i8 %dc, ptr %op, align 1
+  %pos1 = add i32 %pos, 1
+  br label %copy_loop
+finish:
+  %pf64 = zext i32 %pos to i64
+  %np = getelementptr i8, ptr %out_buf, i64 %pf64
+  store i8 0, ptr %np, align 1
+  ret void
+}
+
 define internal void @close_portal_session(ptr %conn, ptr %sess_buf) minsize optsize nounwind {
 entry:
   %s0 = load i8, ptr %sess_buf, align 1
@@ -308,7 +363,7 @@ chk_op:
   %is_v = icmp ne i32 %valid, 0
   br i1 %is_v, label %do_close, label %clr
 do_close:
-  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr %sess_buf, ptr @s_portal_sess, ptr @s_m_close, ptr null, ptr null, i32 0, i32 1000, ptr null, ptr null)
+  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr %sess_buf, ptr @s_portal_sess, ptr @s_m_close, ptr null, ptr @vt_unit, i32 0, i32 1000, ptr null, ptr null)
   %hr = icmp ne ptr %rep, null
   br i1 %hr, label %unref_r, label %clr
 unref_r:
@@ -389,15 +444,23 @@ zero_subs:
 
 define internal i32 @unwrap_color_scheme(ptr %v_in) minsize optsize nounwind {
 entry:
-  br label %loop
+  %in_ok = icmp ne ptr %v_in, null
+  br i1 %in_ok, label %loop, label %ret0_null
+ret0_null:
+  ret i32 0
 loop:
   %cur = phi ptr [ %v_in, %entry ], [ %inner, %unwrap ], [ %inner, %unref_prev ]
   %owned = phi i32 [ 0, %entry ], [ 1, %unwrap ], [ 1, %unref_prev ]
+  %depth = phi i32 [ 0, %entry ], [ %d1, %unwrap ], [ %d1, %unref_prev ]
+  %d_ok = icmp slt i32 %depth, 8
+  br i1 %d_ok, label %chk_v, label %fin_zero
+chk_v:
   %is_v = call i32 @g_variant_is_of_type(ptr %cur, ptr @vt_v)
   %vb = icmp ne i32 %is_v, 0
   br i1 %vb, label %unwrap, label %chk_u
 unwrap:
   %inner = call ptr @g_variant_get_variant(ptr %cur)
+  %d1 = add i32 %depth, 1
   %was_own = icmp ne i32 %owned, 0
   br i1 %was_own, label %unref_prev, label %loop
 unref_prev:
@@ -439,7 +502,7 @@ call_p:
   store ptr %v1, ptr %a0, align 8
   store ptr %v2, ptr %a1, align 8
   %tup = call ptr @g_variant_new_tuple(ptr %args, i64 2)
-  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_set, ptr @s_m_readone, ptr %tup, ptr null, i32 0, i32 1500, ptr null, ptr null)
+  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_set, ptr @s_m_readone, ptr %tup, ptr @vt_tup_v, i32 0, i32 1500, ptr null, ptr null)
   %rok = icmp ne ptr %rep, null
   br i1 %rok, label %parse, label %try_read
 try_read:
@@ -448,16 +511,23 @@ try_read:
   store ptr %v1b, ptr %a0, align 8
   store ptr %v2b, ptr %a1, align 8
   %tup2 = call ptr @g_variant_new_tuple(ptr %args, i64 2)
-  %rep2 = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_set, ptr @s_m_read, ptr %tup2, ptr null, i32 0, i32 1500, ptr null, ptr null)
+  %rep2 = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_set, ptr @s_m_read, ptr %tup2, ptr @vt_tup_v, i32 0, i32 1500, ptr null, ptr null)
   %r2ok = icmp ne ptr %rep2, null
   br i1 %r2ok, label %parse, label %ret0
 parse:
   %r = phi ptr [ %rep, %call_p ], [ %rep2, %try_read ]
+  %r_ty = call i32 @g_variant_is_of_type(ptr %r, ptr @vt_tup_v)
+  %r_ok = icmp ne i32 %r_ty, 0
+  br i1 %r_ok, label %parse_ok, label %unref_bad
+parse_ok:
   %c0 = call ptr @g_variant_get_child_value(ptr %r, i64 0)
   %dark = call i32 @unwrap_color_scheme(ptr %c0)
   call void @g_variant_unref(ptr %c0)
   call void @g_variant_unref(ptr %r)
   ret i32 %dark
+unref_bad:
+  call void @g_variant_unref(ptr %r)
+  br label %ret0
 ret0:
   ret i32 0
 }
@@ -488,15 +558,23 @@ entry:
   %ok_r = alloca i32, align 4
   %ok_g = alloca i32, align 4
   %ok_b = alloca i32, align 4
-  br label %loop
+  %in_ok = icmp ne ptr %v_in, null
+  br i1 %in_ok, label %loop, label %ret0_null
+ret0_null:
+  ret i32 0
 loop:
   %cur = phi ptr [ %v_in, %entry ], [ %inner, %unwrap ], [ %inner, %unref_prev ]
   %owned = phi i32 [ 0, %entry ], [ 1, %unwrap ], [ 1, %unref_prev ]
+  %depth = phi i32 [ 0, %entry ], [ %d1, %unwrap ], [ %d1, %unref_prev ]
+  %d_ok = icmp slt i32 %depth, 8
+  br i1 %d_ok, label %chk_v, label %fin_fail
+chk_v:
   %is_v = call i32 @g_variant_is_of_type(ptr %cur, ptr @vt_v)
   %vb = icmp ne i32 %is_v, 0
   br i1 %vb, label %unwrap, label %chk_t
 unwrap:
   %inner = call ptr @g_variant_get_variant(ptr %cur)
+  %d1 = add i32 %depth, 1
   %was_own = icmp ne i32 %owned, 0
   br i1 %was_own, label %unref_prev, label %loop
 unref_prev:
@@ -563,7 +641,7 @@ call_p:
   store ptr %v1, ptr %a0, align 8
   store ptr %v2, ptr %a1, align 8
   %tup = call ptr @g_variant_new_tuple(ptr %args, i64 2)
-  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_set, ptr @s_m_readone, ptr %tup, ptr null, i32 0, i32 1500, ptr null, ptr null)
+  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_set, ptr @s_m_readone, ptr %tup, ptr @vt_tup_v, i32 0, i32 1500, ptr null, ptr null)
   %rok = icmp ne ptr %rep, null
   br i1 %rok, label %parse, label %try_read
 try_read:
@@ -572,11 +650,15 @@ try_read:
   store ptr %v1b, ptr %a0, align 8
   store ptr %v2b, ptr %a1, align 8
   %tup2 = call ptr @g_variant_new_tuple(ptr %args, i64 2)
-  %rep2 = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_set, ptr @s_m_read, ptr %tup2, ptr null, i32 0, i32 1500, ptr null, ptr null)
+  %rep2 = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_set, ptr @s_m_read, ptr %tup2, ptr @vt_tup_v, i32 0, i32 1500, ptr null, ptr null)
   %r2ok = icmp ne ptr %rep2, null
   br i1 %r2ok, label %parse, label %ret_def
 parse:
   %r = phi ptr [ %rep, %call_p ], [ %rep2, %try_read ]
+  %r_ty = call i32 @g_variant_is_of_type(ptr %r, ptr @vt_tup_v)
+  %r_ok = icmp ne i32 %r_ty, 0
+  br i1 %r_ok, label %parse_ok, label %unref_bad
+parse_ok:
   %c0 = call ptr @g_variant_get_child_value(ptr %r, i64 0)
   store i32 %def_rgb, ptr %rgb, align 4
   %ok_u = call i32 @unwrap_accent_rgb(ptr %c0, ptr %rgb)
@@ -586,6 +668,9 @@ parse:
   %rv = load i32, ptr %rgb, align 4
   %out = select i1 %got, i32 %rv, i32 %def_rgb
   ret i32 %out
+unref_bad:
+  call void @g_variant_unref(ptr %r)
+  br label %ret_def
 ret_def:
   ret i32 %def_rgb
 }
@@ -593,6 +678,13 @@ ret_def:
 define internal void @on_setting_changed(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
 entry:
   %rgb = alloca i32, align 4
+  %has_p = icmp ne ptr %params, null
+  br i1 %has_p, label %chk_ty, label %done
+chk_ty:
+  %is_t = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_sig_setchg)
+  %t_ok = icmp ne i32 %is_t, 0
+  br i1 %t_ok, label %unpack, label %done
+unpack:
   %c0 = call ptr @g_variant_get_child_value(ptr %params, i64 0)
   %c1 = call ptr @g_variant_get_child_value(ptr %params, i64 1)
   %ns = call ptr @g_variant_get_string(ptr %c0, ptr null)
@@ -706,12 +798,30 @@ done:
 
 define internal void @on_gs_activated(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
 entry:
+  %has_p = icmp ne ptr %params, null
+  br i1 %has_p, label %chk_tup, label %done
+chk_tup:
+  %is_r = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_r)
+  %r_ok = icmp ne i32 %is_r, 0
+  br i1 %r_ok, label %chk_nc, label %done
+chk_nc:
+  %nc = call i64 @g_variant_n_children(ptr %params)
+  %has2 = icmp uge i64 %nc, 2
+  br i1 %has2, label %chk_c1, label %done
+chk_c1:
   %c1 = call ptr @g_variant_get_child_value(ptr %params, i64 1)
+  %is_s = call i32 @g_variant_is_of_type(ptr %c1, ptr @vt_s)
+  %s_ok = icmp ne i32 %is_s, 0
+  br i1 %s_ok, label %cmp_id, label %unref_done
+cmp_id:
   %sid = call ptr @g_variant_get_string(ptr %c1, ptr null)
   %eq = call i32 @lml_str_eq(ptr %sid, ptr @g_gs_id)
   call void @g_variant_unref(ptr %c1)
   %match = icmp ne i32 %eq, 0
   br i1 %match, label %sched, label %done
+unref_done:
+  call void @g_variant_unref(ptr %c1)
+  br label %done
 sched:
   call void @gs_cancel_fire_timer()
   %tid = call i32 @g_timeout_add(i32 300, ptr @on_gs_fire_timer, ptr null)
@@ -723,12 +833,30 @@ done:
 
 define internal void @on_gs_deactivated(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
 entry:
+  %has_p = icmp ne ptr %params, null
+  br i1 %has_p, label %chk_tup, label %done
+chk_tup:
+  %is_r = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_r)
+  %r_ok = icmp ne i32 %is_r, 0
+  br i1 %r_ok, label %chk_nc, label %done
+chk_nc:
+  %nc = call i64 @g_variant_n_children(ptr %params)
+  %has2 = icmp uge i64 %nc, 2
+  br i1 %has2, label %chk_c1, label %done
+chk_c1:
   %c1 = call ptr @g_variant_get_child_value(ptr %params, i64 1)
+  %is_s = call i32 @g_variant_is_of_type(ptr %c1, ptr @vt_s)
+  %s_ok = icmp ne i32 %is_s, 0
+  br i1 %s_ok, label %cmp_id, label %unref_done
+cmp_id:
   %sid = call ptr @g_variant_get_string(ptr %c1, ptr null)
   %eq = call i32 @lml_str_eq(ptr %sid, ptr @g_gs_id)
   call void @g_variant_unref(ptr %c1)
   %match = icmp ne i32 %eq, 0
   br i1 %match, label %chk_pend, label %done
+unref_done:
+  call void @g_variant_unref(ptr %c1)
+  br label %done
 chk_pend:
   %t = load i32, ptr @g_gs_fire_tm, align 4
   %pend = icmp ne i32 %t, 0
@@ -749,6 +877,7 @@ entry:
   %b_opts = alloca [128 x i8], align 8
   %s_tup = alloca [2 x ptr], align 8
   %args = alloca [4 x ptr], align 8
+  %tok_bs = alloca [32 x i8], align 1
 
   %op_ok = call i32 @g_variant_is_object_path(ptr @g_gs_sess)
   %is_op = icmp ne i32 %op_ok, 0
@@ -775,8 +904,9 @@ end_sopts:
   call void @g_variant_builder_add_value(ptr %b_sarr, ptr %v_se)
   %v_sarr = call ptr @g_variant_builder_end(ptr %b_sarr)
 
+  call void @make_portal_token(ptr @s_pfx_gs_bs, ptr %tok_bs, i32 32)
   call void @g_variant_builder_init(ptr %b_opts, ptr @vt_asv)
-  call void @dict_str(ptr %b_opts, ptr @s_k_htok, ptr @s_tok_gs_bs)
+  call void @dict_str(ptr %b_opts, ptr @s_k_htok, ptr %tok_bs)
   %v_opts = call ptr @g_variant_builder_end(ptr %b_opts)
 
   %v_sess = call ptr @g_variant_new_object_path(ptr @g_gs_sess)
@@ -790,7 +920,7 @@ end_sopts:
   store ptr %v_pwin, ptr %a2, align 8
   store ptr %v_opts, ptr %a3, align 8
   %tup = call ptr @g_variant_new_tuple(ptr %args, i64 4)
-  call void @g_dbus_connection_call(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_gs, ptr @s_m_bshort, ptr %tup, ptr null, i32 0, i32 10000, ptr null, ptr null, ptr null)
+  call void @g_dbus_connection_call(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_gs, ptr @s_m_bshort, ptr %tup, ptr @vt_tup_o, i32 0, i32 10000, ptr null, ptr null, ptr null)
   br label %done
 done:
   ret void
@@ -798,6 +928,15 @@ done:
 
 define internal void @on_gs_request_resp(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
 entry:
+  %has_p = icmp ne ptr %params, null
+  %has_path = icmp ne ptr %path, null
+  %pre_ok = and i1 %has_p, %has_path
+  br i1 %pre_ok, label %chk_ty, label %done
+chk_ty:
+  %is_t = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_sig_resp)
+  %t_ok = icmp ne i32 %is_t, 0
+  br i1 %t_ok, label %unpack, label %done
+unpack:
   %c0 = call ptr @g_variant_get_child_value(ptr %params, i64 0)
   %code = call i32 @g_variant_get_uint32(ptr %c0)
   call void @g_variant_unref(ptr %c0)
@@ -831,6 +970,8 @@ define dso_local void @lml_portal_shortcuts_start(ptr %id_u8, ptr %desc_u8, ptr 
 entry:
   %b_opts = alloca [128 x i8], align 8
   %arg1 = alloca [1 x ptr], align 8
+  %tok_cs = alloca [32 x i8], align 1
+  %tok_ss = alloca [32 x i8], align 1
   %ok1 = icmp ne ptr %id_u8, null
   br i1 %ok1, label %setup, label %done
 setup:
@@ -857,22 +998,35 @@ sub:
   %s2 = call i32 @g_dbus_connection_signal_subscribe(ptr %conn, ptr @s_portal_bus, ptr @s_portal_req, ptr @s_sig_resp, ptr null, ptr null, i32 0, ptr @on_gs_request_resp, ptr null, ptr null)
   store i32 %s2, ptr @g_gs_req_sub, align 4
 
+  call void @make_portal_token(ptr @s_pfx_gs_cs, ptr %tok_cs, i32 32)
+  call void @make_portal_token(ptr @s_pfx_gs_ss, ptr %tok_ss, i32 32)
   call void @g_variant_builder_init(ptr %b_opts, ptr @vt_asv)
-  call void @dict_str(ptr %b_opts, ptr @s_k_htok, ptr @s_tok_gs_cs)
-  call void @dict_str(ptr %b_opts, ptr @s_k_stok, ptr @s_tok_gs_ss)
+  call void @dict_str(ptr %b_opts, ptr @s_k_htok, ptr %tok_cs)
+  call void @dict_str(ptr %b_opts, ptr @s_k_stok, ptr %tok_ss)
   %v_opts = call ptr @g_variant_builder_end(ptr %b_opts)
   %a0 = getelementptr [1 x ptr], ptr %arg1, i64 0, i64 0
   store ptr %v_opts, ptr %a0, align 8
   %tup = call ptr @g_variant_new_tuple(ptr %arg1, i64 1)
-  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_gs, ptr @s_m_csess, ptr %tup, ptr null, i32 0, i32 3000, ptr null, ptr null)
+  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_gs, ptr @s_m_csess, ptr %tup, ptr @vt_tup_o, i32 0, i32 3000, ptr null, ptr null)
   %rok = icmp ne ptr %rep, null
-  br i1 %rok, label %save_req, label %done
+  br i1 %rok, label %chk_rep_ty, label %fail_cleanup
+chk_rep_ty:
+  %r_ty = call i32 @g_variant_is_of_type(ptr %rep, ptr @vt_tup_o)
+  %r_tok = icmp ne i32 %r_ty, 0
+  br i1 %r_tok, label %save_req, label %fail_unref
 save_req:
   %r0 = call ptr @g_variant_get_child_value(ptr %rep, i64 0)
   %rs = call ptr @g_variant_get_string(ptr %r0, ptr null)
   %cp = call i32 @copy_obj_path_checked(ptr @g_gs_cs_req, i32 256, ptr %rs)
   call void @g_variant_unref(ptr %r0)
   call void @g_variant_unref(ptr %rep)
+  %cp_ok = icmp ne i32 %cp, 0
+  br i1 %cp_ok, label %done, label %fail_cleanup
+fail_unref:
+  call void @g_variant_unref(ptr %rep)
+  br label %fail_cleanup
+fail_cleanup:
+  call void @gs_cleanup(ptr %conn)
   br label %done
 done:
   ret void
@@ -889,29 +1043,41 @@ entry:
   ret void
 }
 
-define internal void @rd_begin_create_session(ptr %conn, i32 %retry_idx) minsize optsize nounwind {
+define internal void @rd_begin_create_session(ptr %conn) minsize optsize nounwind {
 entry:
   %b_opts = alloca [128 x i8], align 8
   %arg1 = alloca [1 x ptr], align 8
-  %is_r = icmp ne i32 %retry_idx, 0
-  %t_cs = select i1 %is_r, ptr @s_tok_rd_cs2, ptr @s_tok_rd_cs1
-  %t_ss = select i1 %is_r, ptr @s_tok_rd_ss2, ptr @s_tok_rd_ss1
+  %tok_cs = alloca [32 x i8], align 1
+  %tok_ss = alloca [32 x i8], align 1
+  call void @make_portal_token(ptr @s_pfx_rd_cs, ptr %tok_cs, i32 32)
+  call void @make_portal_token(ptr @s_pfx_rd_ss, ptr %tok_ss, i32 32)
   call void @g_variant_builder_init(ptr %b_opts, ptr @vt_asv)
-  call void @dict_str(ptr %b_opts, ptr @s_k_htok, ptr %t_cs)
-  call void @dict_str(ptr %b_opts, ptr @s_k_stok, ptr %t_ss)
+  call void @dict_str(ptr %b_opts, ptr @s_k_htok, ptr %tok_cs)
+  call void @dict_str(ptr %b_opts, ptr @s_k_stok, ptr %tok_ss)
   %v_opts = call ptr @g_variant_builder_end(ptr %b_opts)
   %a0 = getelementptr [1 x ptr], ptr %arg1, i64 0, i64 0
   store ptr %v_opts, ptr %a0, align 8
   %tup = call ptr @g_variant_new_tuple(ptr %arg1, i64 1)
-  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_rd, ptr @s_m_csess, ptr %tup, ptr null, i32 0, i32 3000, ptr null, ptr null)
+  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_rd, ptr @s_m_csess, ptr %tup, ptr @vt_tup_o, i32 0, i32 3000, ptr null, ptr null)
   %rok = icmp ne ptr %rep, null
-  br i1 %rok, label %save_req, label %done
+  br i1 %rok, label %chk_rep_ty, label %fail_cleanup
+chk_rep_ty:
+  %r_ty = call i32 @g_variant_is_of_type(ptr %rep, ptr @vt_tup_o)
+  %r_tok = icmp ne i32 %r_ty, 0
+  br i1 %r_tok, label %save_req, label %fail_unref
 save_req:
   %r0 = call ptr @g_variant_get_child_value(ptr %rep, i64 0)
   %rs = call ptr @g_variant_get_string(ptr %r0, ptr null)
   %cp = call i32 @copy_obj_path_checked(ptr @g_rd_cs_req, i32 256, ptr %rs)
   call void @g_variant_unref(ptr %r0)
   call void @g_variant_unref(ptr %rep)
+  %cp_ok = icmp ne i32 %cp, 0
+  br i1 %cp_ok, label %done, label %fail_cleanup
+fail_unref:
+  call void @g_variant_unref(ptr %rep)
+  br label %fail_cleanup
+fail_cleanup:
+  call void @rd_cleanup(ptr %conn)
   br label %done
 done:
   ret void
@@ -922,7 +1088,18 @@ entry:
   %b_opts = alloca [128 x i8], align 8
   %args2 = alloca [2 x ptr], align 8
   %args3 = alloca [3 x ptr], align 8
+  %tok_sd = alloca [32 x i8], align 1
+  %tok_st = alloca [32 x i8], align 1
 
+  %has_p = icmp ne ptr %params, null
+  %has_path = icmp ne ptr %path, null
+  %pre_ok = and i1 %has_p, %has_path
+  br i1 %pre_ok, label %chk_ty, label %done
+chk_ty:
+  %is_t = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_sig_resp)
+  %t_ok = icmp ne i32 %is_t, 0
+  br i1 %t_ok, label %unpack, label %done
+unpack:
   %c0 = call ptr @g_variant_get_child_value(ptr %params, i64 0)
   %code = call i32 @g_variant_get_uint32(ptr %c0)
   call void @g_variant_unref(ptr %c0)
@@ -959,10 +1136,9 @@ sub_cls:
   store i32 %csid, ptr @g_rd_cls_sub, align 4
 
   %retried = load i32, ptr @g_rd_retried, align 4
-  %is_r1 = icmp ne i32 %retried, 0
-  %t_sd = select i1 %is_r1, ptr @s_tok_rd_sd2, ptr @s_tok_rd_sd1
+  call void @make_portal_token(ptr @s_pfx_rd_sd, ptr %tok_sd, i32 32)
   call void @g_variant_builder_init(ptr %b_opts, ptr @vt_asv)
-  call void @dict_str(ptr %b_opts, ptr @s_k_htok, ptr %t_sd)
+  call void @dict_str(ptr %b_opts, ptr @s_k_htok, ptr %tok_sd)
   call void @dict_u32(ptr %b_opts, ptr @s_k_types, i32 1) ; KEYBOARD
   call void @dict_u32(ptr %b_opts, ptr @s_k_pmode, i32 2) ; PERSIST_EXPLICITLY_REVOKED
   %t0 = load i8, ptr @g_rd_init_tok, align 1
@@ -985,16 +1161,24 @@ call_sd:
   store ptr %v_sess1, ptr %a20, align 8
   store ptr %v_sdopts, ptr %a21, align 8
   %tup_sd = call ptr @g_variant_new_tuple(ptr %args2, i64 2)
-  %rep_sd = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_rd, ptr @s_m_seldev, ptr %tup_sd, ptr null, i32 0, i32 3000, ptr null, ptr null)
+  %rep_sd = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_rd, ptr @s_m_seldev, ptr %tup_sd, ptr @vt_tup_o, i32 0, i32 3000, ptr null, ptr null)
   %rok_sd = icmp ne ptr %rep_sd, null
-  br i1 %rok_sd, label %save_sd, label %done
+  br i1 %rok_sd, label %chk_sd_ty, label %rd_fail_clean
+chk_sd_ty:
+  %sd_ty = call i32 @g_variant_is_of_type(ptr %rep_sd, ptr @vt_tup_o)
+  %sd_tok = icmp ne i32 %sd_ty, 0
+  br i1 %sd_tok, label %save_sd, label %sd_unref_clean
 save_sd:
   %sd0 = call ptr @g_variant_get_child_value(ptr %rep_sd, i64 0)
   %sds = call ptr @g_variant_get_string(ptr %sd0, ptr null)
   %cp_sd = call i32 @copy_obj_path_checked(ptr @g_rd_sd_req, i32 256, ptr %sds)
   call void @g_variant_unref(ptr %sd0)
   call void @g_variant_unref(ptr %rep_sd)
-  br label %done
+  %cp_sd_ok = icmp ne i32 %cp_sd, 0
+  br i1 %cp_sd_ok, label %done, label %rd_fail_clean
+sd_unref_clean:
+  call void @g_variant_unref(ptr %rep_sd)
+  br label %rd_fail_clean
 
 chk_sd:
   %is_sd = call i32 @lml_str_eq(ptr %path, ptr @g_rd_sd_req)
@@ -1010,11 +1194,9 @@ chk_st_op:
   %st_op_ok = icmp ne i32 %st_op, 0
   br i1 %st_op_ok, label %call_start, label %done
 call_start:
-  %ret2 = load i32, ptr @g_rd_retried, align 4
-  %is_r2 = icmp ne i32 %ret2, 0
-  %t_st = select i1 %is_r2, ptr @s_tok_rd_st2, ptr @s_tok_rd_st1
+  call void @make_portal_token(ptr @s_pfx_rd_st, ptr %tok_st, i32 32)
   call void @g_variant_builder_init(ptr %b_opts, ptr @vt_asv)
-  call void @dict_str(ptr %b_opts, ptr @s_k_htok, ptr %t_st)
+  call void @dict_str(ptr %b_opts, ptr @s_k_htok, ptr %tok_st)
   %v_stopts = call ptr @g_variant_builder_end(ptr %b_opts)
   %v_sess2 = call ptr @g_variant_new_object_path(ptr @g_rd_sess)
   %v_pwin = call ptr @g_variant_new_string(ptr @s_empty)
@@ -1025,15 +1207,26 @@ call_start:
   store ptr %v_pwin, ptr %a31, align 8
   store ptr %v_stopts, ptr %a32, align 8
   %tup_st = call ptr @g_variant_new_tuple(ptr %args3, i64 3)
-  %rep_st = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_rd, ptr @s_m_start, ptr %tup_st, ptr null, i32 0, i32 5000, ptr null, ptr null)
+  %rep_st = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_rd, ptr @s_m_start, ptr %tup_st, ptr @vt_tup_o, i32 0, i32 5000, ptr null, ptr null)
   %rok_st = icmp ne ptr %rep_st, null
-  br i1 %rok_st, label %save_st, label %done
+  br i1 %rok_st, label %chk_st_ty, label %rd_fail_clean
+chk_st_ty:
+  %st_ty = call i32 @g_variant_is_of_type(ptr %rep_st, ptr @vt_tup_o)
+  %st_tok = icmp ne i32 %st_ty, 0
+  br i1 %st_tok, label %save_st, label %st_unref_clean
 save_st:
   %st0 = call ptr @g_variant_get_child_value(ptr %rep_st, i64 0)
   %sts = call ptr @g_variant_get_string(ptr %st0, ptr null)
   %cp_st = call i32 @copy_obj_path_checked(ptr @g_rd_st_req, i32 256, ptr %sts)
   call void @g_variant_unref(ptr %st0)
   call void @g_variant_unref(ptr %rep_st)
+  %cp_st_ok = icmp ne i32 %cp_st, 0
+  br i1 %cp_st_ok, label %done, label %rd_fail_clean
+st_unref_clean:
+  call void @g_variant_unref(ptr %rep_st)
+  br label %rd_fail_clean
+rd_fail_clean:
+  call void @rd_cleanup(ptr %conn)
   br label %done
 
 chk_st:
@@ -1096,7 +1289,7 @@ clear_cb:
   br label %do_restart
 do_restart:
   call void @close_portal_session(ptr %conn, ptr @g_rd_sess)
-  call void @rd_begin_create_session(ptr %conn, i32 1)
+  call void @rd_begin_create_session(ptr %conn)
   br label %done
 done:
   ret void
@@ -1125,7 +1318,7 @@ open_c:
 sub:
   %s = call i32 @g_dbus_connection_signal_subscribe(ptr %conn, ptr @s_portal_bus, ptr @s_portal_req, ptr @s_sig_resp, ptr null, ptr null, i32 0, ptr @on_rd_request_resp, ptr null, ptr null)
   store i32 %s, ptr @g_rd_req_sub, align 4
-  call void @rd_begin_create_session(ptr %conn, i32 0)
+  call void @rd_begin_create_session(ptr %conn)
   br label %done
 done:
   ret void
@@ -1170,7 +1363,7 @@ do_call:
   store ptr %v_kc, ptr %a2, align 8
   store ptr %v_st, ptr %a3, align 8
   %tup = call ptr @g_variant_new_tuple(ptr %args, i64 4)
-  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_rd, ptr @s_m_nkk, ptr %tup, ptr null, i32 0, i32 1000, ptr null, ptr null)
+  %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_rd, ptr @s_m_nkk, ptr %tup, ptr @vt_unit, i32 0, i32 1000, ptr null, ptr null)
   %hr = icmp ne ptr %rep, null
   br i1 %hr, label %ok_ret, label %ret0
 ok_ret:

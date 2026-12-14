@@ -8,8 +8,8 @@
 %struct.WlInterface = type { ptr, i32, i32, ptr, i32, ptr }
 %struct.WlOfferSlot = type { ptr, i32, [64 x i8] }
 ; 0: seat_name, 1: has_seat, 2: ext_name, 3: has_ext, 4: wlr_name, 5: wlr_ver, 6: has_wlr,
-; 7: offer_cnt, 8: prim_offer, 9: sel_offer, 10: sel_changed, 11: m_ver, 12: slots[16]
-%struct.WlCapState = type { i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, i32, i32, [16 x %struct.WlOfferSlot] }
+; 7: offer_cnt, 8: prim_offer, 9: sel_offer, 10: sel_changed, 11: m_ver, 12: evict_idx, 13: slots[64]
+%struct.WlCapState = type { i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, i32, i32, i32, [64 x %struct.WlOfferSlot] }
 
 ; lml/core imports
 declare ptr @memset(ptr, i32, i64)
@@ -235,18 +235,18 @@ find:
   br i1 %more, label %chk_slot, label %done
 chk_slot:
   %i64 = sext i32 %i to i64
-  %op = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 0
+  %op = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 0
   %ov = load ptr, ptr %op, align 8
   %match = icmp eq ptr %ov, %offer
   br i1 %match, label %upd, label %next
 upd:
-  %rp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 1
+  %rp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 1
   %old_r = load i32, ptr %rp, align 4
   %better = icmp sgt i32 %rank, %old_r
   br i1 %better, label %store_m, label %done
 store_m:
   store i32 %rank, ptr %rp, align 4
-  %mp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 2
+  %mp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 2
   %cp = call i32 @lml_str_copy(ptr %mp, i32 64, ptr %mime)
   ret void
 next:
@@ -256,17 +256,74 @@ done:
   ret void
 }
 
+; Destroys a superseded offer proxy and frees its slot in WlCapState.slots[].
+define internal void @wl_reclaim_offer(ptr captures(none) %data, ptr %old_offer) minsize optsize nounwind {
+entry:
+  %cnt_p = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 7
+  %cnt = load i32, ptr %cnt_p, align 4
+  br label %scan
+scan:
+  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
+  %more = icmp slt i32 %i, %cnt
+  br i1 %more, label %chk, label %done
+chk:
+  %i64 = sext i32 %i to i64
+  %op = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 0
+  %ov = load ptr, ptr %op, align 8
+  %eq = icmp eq ptr %ov, %old_offer
+  br i1 %eq, label %reclaim, label %next
+reclaim:
+  %vp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 11
+  %ver = load i32, ptr %vp, align 4
+  %xd = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %old_offer, i32 1, ptr null, i32 %ver, i32 1)
+  %rp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 1
+  %mp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 2, i64 0
+  store ptr null, ptr %op, align 8
+  store i32 0, ptr %rp, align 4
+  store i8 0, ptr %mp, align 1
+  br label %done
+next:
+  %i1 = add i32 %i, 1
+  br label %scan
+done:
+  ret void
+}
+
 define internal void @wl_on_dev_offer(ptr %data, ptr %dev, ptr %offer) minsize optsize nounwind {
 entry:
   %cnt_p = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 7
   %cnt = load i32, ptr %cnt_p, align 4
-  %has_room = icmp slt i32 %cnt, 16
+  ; 1. Prefer any reclaimed free (NULL) slot before growing or evicting
+  br label %free_scan
+free_scan:
+  %fi = phi i32 [ 0, %entry ], [ %fi1, %free_next ]
+  %fmore = icmp slt i32 %fi, %cnt
+  br i1 %fmore, label %free_chk, label %chk_room
+free_chk:
+  %fi64 = sext i32 %fi to i64
+  %fop = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %fi64, i32 0
+  %fov = load ptr, ptr %fop, align 8
+  %is_free = icmp eq ptr %fov, null
+  br i1 %is_free, label %use_free, label %free_next
+use_free:
+  %frp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %fi64, i32 1
+  %fmp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %fi64, i32 2, i64 0
+  store ptr %offer, ptr %fop, align 8
+  store i32 0, ptr %frp, align 4
+  store i8 0, ptr %fmp, align 1
+  %alf = call i32 @wl_proxy_add_listener(ptr %offer, ptr @g_wl_off_listener, ptr %data)
+  br label %done
+free_next:
+  %fi1 = add i32 %fi, 1
+  br label %free_scan
+chk_room:
+  %has_room = icmp slt i32 %cnt, 64
   br i1 %has_room, label %add, label %evict_init
 add:
   %i64 = sext i32 %cnt to i64
-  %op = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 0
-  %rp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 1
-  %mp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 2, i64 0
+  %op = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 0
+  %rp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 1
+  %mp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 2, i64 0
   store ptr %offer, ptr %op, align 8
   store i32 0, ptr %rp, align 4
   store i8 0, ptr %mp, align 1
@@ -275,21 +332,25 @@ add:
   %al = call i32 @wl_proxy_add_listener(ptr %offer, ptr @g_wl_off_listener, ptr %data)
   br label %done
 evict_init:
-  ; Find an inactive offer slot (neither prim_offer nor sel_offer), destroy its wl_proxy, and reuse it.
+  ; Round-robin eviction over 64 slots so newly arrived pending offers are not immediately thrash-evicted
   %pp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 8
   %sp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 9
   %vp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 11
+  %ep = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12
   %prim_o = load ptr, ptr %pp, align 8
   %sel_o = load ptr, ptr %sp, align 8
   %ver = load i32, ptr %vp, align 4
+  %e_start = load i32, ptr %ep, align 4
   br label %evict_scan
 evict_scan:
-  %ei = phi i32 [ 0, %evict_init ], [ %ei1, %evict_next ]
-  %emore = icmp slt i32 %ei, 16
+  %step = phi i32 [ 0, %evict_init ], [ %step1, %evict_next ]
+  %emore = icmp slt i32 %step, 64
   br i1 %emore, label %evict_chk, label %drop_new
 evict_chk:
-  %ei64 = sext i32 %ei to i64
-  %eop = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %ei64, i32 0
+  %ei0 = add i32 %e_start, %step
+  %ei = and i32 %ei0, 63
+  %ei64 = zext i32 %ei to i64
+  %eop = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %ei64, i32 0
   %eov = load ptr, ptr %eop, align 8
   %is_p = icmp eq ptr %eov, %prim_o
   %is_s = icmp eq ptr %eov, %sel_o
@@ -302,15 +363,18 @@ des_old:
   %xd = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %eov, i32 1, ptr null, i32 %ver, i32 1)
   br label %store_reused
 store_reused:
-  %erp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %ei64, i32 1
-  %emp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %ei64, i32 2, i64 0
+  %erp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %ei64, i32 1
+  %emp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %ei64, i32 2, i64 0
   store ptr %offer, ptr %eop, align 8
   store i32 0, ptr %erp, align 4
   store i8 0, ptr %emp, align 1
+  %ei_next0 = add i32 %ei, 1
+  %ei_next = and i32 %ei_next0, 63
+  store i32 %ei_next, ptr %ep, align 4
   %al2 = call i32 @wl_proxy_add_listener(ptr %offer, ptr @g_wl_off_listener, ptr %data)
   br label %done
 evict_next:
-  %ei1 = add i32 %ei, 1
+  %step1 = add i32 %step, 1
   br label %evict_scan
 drop_new:
   ; Defensive fallback: destroy excess offer proxy instead of leaking.
@@ -322,8 +386,21 @@ done:
 
 define internal void @wl_on_dev_sel(ptr captures(none) %data, ptr captures(none) %dev, ptr %offer) minsize optsize nounwind {
 entry:
+  %pp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 8
   %sp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 9
+  %old = load ptr, ptr %sp, align 8
+  %prim = load ptr, ptr %pp, align 8
   store ptr %offer, ptr %sp, align 8
+  %nz_old = icmp ne ptr %old, null
+  %diff_new = icmp ne ptr %old, %offer
+  %diff_prim = icmp ne ptr %old, %prim
+  %r0 = and i1 %nz_old, %diff_new
+  %do_rec = and i1 %r0, %diff_prim
+  br i1 %do_rec, label %reclaim, label %chk_mark
+reclaim:
+  call void @wl_reclaim_offer(ptr %data, ptr %old)
+  br label %chk_mark
+chk_mark:
   %nz = icmp ne ptr %offer, null
   br i1 %nz, label %mark, label %done
 mark:
@@ -342,7 +419,20 @@ entry:
 define internal void @wl_on_dev_prim(ptr captures(none) %data, ptr captures(none) %dev, ptr %offer) minsize optsize nounwind {
 entry:
   %pp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 8
+  %sp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 9
+  %old = load ptr, ptr %pp, align 8
+  %sel = load ptr, ptr %sp, align 8
   store ptr %offer, ptr %pp, align 8
+  %nz_old = icmp ne ptr %old, null
+  %diff_new = icmp ne ptr %old, %offer
+  %diff_sel = icmp ne ptr %old, %sel
+  %r0 = and i1 %nz_old, %diff_new
+  %do_rec = and i1 %r0, %diff_sel
+  br i1 %do_rec, label %reclaim, label %done
+reclaim:
+  call void @wl_reclaim_offer(ptr %data, ptr %old)
+  br label %done
+done:
   ret void
 }
 
@@ -376,7 +466,7 @@ find:
   br i1 %more, label %fchk, label %ret_null
 fchk:
   %i64 = sext i32 %i to i64
-  %op = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 12, i64 %i64, i32 0
+  %op = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 13, i64 %i64, i32 0
   %ov = load ptr, ptr %op, align 8
   %eq = icmp eq ptr %ov, %offer
   br i1 %eq, label %found, label %fnext
@@ -384,12 +474,12 @@ fnext:
   %i1 = add i32 %i, 1
   br label %find
 found:
-  %rp = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 12, i64 %i64, i32 1
+  %rp = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 13, i64 %i64, i32 1
   %rk = load i32, ptr %rp, align 4
   %has_m = icmp sgt i32 %rk, 0
   br i1 %has_m, label %do_pipe, label %ret_null
 do_pipe:
-  %mime = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 12, i64 %i64, i32 2
+  %mime = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 13, i64 %i64, i32 2
   ; O_CLOEXEC(524288) | O_NONBLOCK(2048) = 526336
   %pr = call i32 @pipe2(ptr %fds, i32 526336)
   %pok = icmp eq i32 %pr, 0
@@ -461,17 +551,71 @@ do_push:
 chk_full:
   %new_len = add i32 %cur, %take
   %full = icmp sge i32 %new_len, 262144
-  br i1 %full, label %done_rd, label %rd_loop
+  br i1 %full, label %done_rd_trunc, label %rd_loop
 fail_close:
   %cf = call i32 @close(i32 %rfd)
   br label %free_null
+done_rd_trunc:
+  br label %done_rd
 done_rd:
+  %was_trunc = phi i1 [ false, %rd_loop ], [ false, %chk_poll_err ], [ false, %chk_poll_eintr ], [ false, %chk_rd_err ], [ false, %chk_rd_retry ], [ true, %push ], [ true, %done_rd_trunc ]
   %cr = call i32 @close(i32 %rfd)
   %lp = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
-  %len = load i32, ptr %lp, align 4
-  %has = icmp sgt i32 %len, 0
-  br i1 %has, label %add_nul, label %free_null
+  %len0 = load i32, ptr %lp, align 4
+  %has0 = icmp sgt i32 %len0, 0
+  br i1 %has0, label %chk_trim, label %free_null
+chk_trim:
+  br i1 %was_trunc, label %trim_init, label %add_nul
+trim_init:
+  ; Trim any incomplete trailing multi-byte UTF-8 sequence split by the 256 KiB cap
+  %dp_t = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 0
+  %d_t = load ptr, ptr %dp_t, align 8
+  %k0 = sub i32 %len0, 1
+  br label %trim_loop
+trim_loop:
+  %k = phi i32 [ %k0, %trim_init ], [ %k1, %trim_cont ]
+  %steps = phi i32 [ 0, %trim_init ], [ %steps1, %trim_cont ]
+  %k_neg = icmp slt i32 %k, 0
+  br i1 %k_neg, label %trim_zero, label %trim_chk
+trim_chk:
+  %k64 = zext i32 %k to i64
+  %kp = getelementptr i8, ptr %d_t, i64 %k64
+  %kb = load i8, ptr %kp, align 1
+  %km = and i8 %kb, -64
+  %is_cont = icmp eq i8 %km, -128
+  %can_step = icmp slt i32 %steps, 3
+  %go_cont = and i1 %is_cont, %can_step
+  br i1 %go_cont, label %trim_cont, label %trim_lead
+trim_cont:
+  %k1 = sub i32 %k, 1
+  %steps1 = add i32 %steps, 1
+  br label %trim_loop
+trim_lead:
+  %rem_u = sub i32 %len0, %k
+  %m1 = and i8 %kb, -128
+  %is_1 = icmp eq i8 %m1, 0
+  %m2 = and i8 %kb, -32
+  %is_2 = icmp eq i8 %m2, -64
+  %m3 = and i8 %kb, -16
+  %is_3 = icmp eq i8 %m3, -32
+  %m4 = and i8 %kb, -8
+  %is_4 = icmp eq i8 %m4, -16
+  %e3 = select i1 %is_4, i32 4, i32 5
+  %e2 = select i1 %is_3, i32 3, i32 %e3
+  %e1 = select i1 %is_2, i32 2, i32 %e2
+  %exp_u = select i1 %is_1, i32 1, i32 %e1
+  %incomp = icmp slt i32 %rem_u, %exp_u
+  %n_trim = select i1 %incomp, i32 %k, i32 %len0
+  br label %trim_apply
+trim_zero:
+  br label %trim_apply
+trim_apply:
+  %len_t = phi i32 [ %n_trim, %trim_lead ], [ 0, %trim_zero ]
+  store i32 %len_t, ptr %lp, align 4
+  %has_t = icmp sgt i32 %len_t, 0
+  br i1 %has_t, label %add_nul, label %free_null
 add_nul:
+  %len = phi i32 [ %len0, %chk_trim ], [ %len_t, %trim_apply ]
   %pn = call i32 @lml_buf_push_bytes(ptr %buf, ptr %nul, i32 1)
   %pn_ok = icmp ne i32 %pn, 0
   br i1 %pn_ok, label %ret_buf, label %free_null
@@ -683,7 +827,7 @@ des_loop:
   br i1 %dmore, label %des_one, label %des_dev
 des_one:
   %di64 = sext i32 %di to i64
-  %dop = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 12, i64 %di64, i32 0
+  %dop = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 13, i64 %di64, i32 0
   %dov = load ptr, ptr %dop, align 8
   %hdov = icmp ne ptr %dov, null
   br i1 %hdov, label %do_des_o, label %des_next

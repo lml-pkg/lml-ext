@@ -21,6 +21,7 @@ declare i32 @lml_crc32(ptr, i64, i32)
 declare i32 @lml_zlib_decompress(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_zlib_compress(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_img_init(ptr, i32, i32, i32, i32, i32)
+declare void @lml_img_free(ptr)
 declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
 declare float @lml_linear_to_srgb(float)
 declare float @lml_srgb_to_linear(float)
@@ -184,6 +185,10 @@ chunk_loop:
   %plte_n_cur = phi i32 [ 0, %parse_chunks ], [ %plte_cnt_n, %chunk_next ]
   %trns_p = phi ptr [ null, %parse_chunks ], [ %trns_n, %chunk_next ]
   %trns_l_cur = phi i32 [ 0, %parse_chunks ], [ %trns_len_n, %chunk_next ]
+  %seen_ihdr = phi i1 [ false, %parse_chunks ], [ %seen_ihdr_n, %chunk_next ]
+  %seen_plte = phi i1 [ false, %parse_chunks ], [ %seen_plte_n, %chunk_next ]
+  %seen_trns = phi i1 [ false, %parse_chunks ], [ %seen_trns_n, %chunk_next ]
+  %idat_st = phi i32 [ 0, %parse_chunks ], [ %idat_st_n, %chunk_next ]
 
   %rem_h = sub i64 %len, %pos
   %has_hdr = icmp sge i64 %rem_h, 12
@@ -223,12 +228,14 @@ chk_crc:
 
 dispatch_c:
   %cdata = getelementptr i8, ptr %buf, i64 %data_off
-  ; 'IHDR' = 0x49484452 = 1229472850
+  ; 'IHDR' = 0x49484452 = 1229472850; IHDR must be first and unique
   %is_ihdr = icmp eq i32 %ctype, 1229472850
-  br i1 %is_ihdr, label %c_ihdr, label %chk_plte
+  br i1 %is_ihdr, label %c_ihdr, label %chk_after_ihdr
 
 c_ihdr:
-  %ok_ih = icmp eq i64 %cl64, 13
+  %first_ih = xor i1 %seen_ihdr, true
+  %len_ih = icmp eq i64 %cl64, 13
+  %ok_ih = and i1 %first_ih, %len_ih
   br i1 %ok_ih, label %rd_ihdr, label %fail_buf
 rd_ihdr:
   %wp = getelementptr i8, ptr %cdata, i64 0
@@ -258,32 +265,60 @@ rd_ihdr_ok:
   %ct_v = zext i8 %ct8 to i32
   br label %chunk_next
 
+chk_after_ihdr:
+  ; Reject any chunk appearing before IHDR
+  br i1 %seen_ihdr, label %chk_plte, label %fail_buf
+
 chk_plte:
-  ; 'PLTE' = 0x504C5445 = 1347179589
+  ; 'PLTE' = 0x504C5445 = 1347179589; must be unique, before tRNS & IDAT, not ct=0/4
   %is_plte = icmp eq i32 %ctype, 1347179589
   br i1 %is_plte, label %c_plte, label %chk_trns
 c_plte:
+  %no_plte = xor i1 %seen_plte, true
+  %no_trns_p = xor i1 %seen_trns, true
+  %pre_idat_p = icmp eq i32 %idat_st, 0
+  %not_g0 = icmp ne i32 %ct_cur, 0
+  %not_g4 = icmp ne i32 %ct_cur, 4
+  %plte_pos = icmp sgt i32 %cl32, 0
   %rem3 = urem i32 %cl32, 3
   %plte_m3 = icmp eq i32 %rem3, 0
   %plte_le = icmp ule i32 %cl32, 768
-  %plte_ok = and i1 %plte_m3, %plte_le
+  %po0 = and i1 %no_plte, %no_trns_p
+  %po1 = and i1 %pre_idat_p, %not_g0
+  %po2 = and i1 %not_g4, %plte_pos
+  %po3 = and i1 %plte_m3, %plte_le
+  %po01 = and i1 %po0, %po1
+  %po23 = and i1 %po2, %po3
+  %plte_ok = and i1 %po01, %po23
   br i1 %plte_ok, label %c_plte_ok, label %fail_buf
 c_plte_ok:
   %pcnt = udiv i32 %cl32, 3
   br label %chunk_next
 
 chk_trns:
-  ; 'tRNS' = 0x74524E53 = 1951551059
+  ; 'tRNS' = 0x74524E53 = 1951551059; must be unique, before IDAT, and after PLTE for ct=3
   %is_trns = icmp eq i32 %ctype, 1951551059
   br i1 %is_trns, label %c_trns, label %chk_idat
 c_trns:
-  br label %chunk_next
+  %no_trns_t = xor i1 %seen_trns, true
+  %pre_idat_t = icmp eq i32 %idat_st, 0
+  %not_ct3_t = icmp ne i32 %ct_cur, 3
+  %ct3_plte_ok = or i1 %not_ct3_t, %seen_plte
+  %to0 = and i1 %no_trns_t, %pre_idat_t
+  %trns_ord_ok = and i1 %to0, %ct3_plte_ok
+  br i1 %trns_ord_ok, label %chunk_next, label %fail_buf
 
 chk_idat:
-  ; 'IDAT' = 0x49444154 = 1229209940
+  ; 'IDAT' = 0x49444154 = 1229209940; must be contiguous and follow PLTE for ct=3
   %is_idat = icmp eq i32 %ctype, 1229209940
   br i1 %is_idat, label %c_idat, label %chk_iend
 c_idat:
+  %idat_contig = icmp ne i32 %idat_st, 2
+  %not_ct3_i = icmp ne i32 %ct_cur, 3
+  %idat_plte_ok = or i1 %not_ct3_i, %seen_plte
+  %idat_ord_ok = and i1 %idat_contig, %idat_plte_ok
+  br i1 %idat_ord_ok, label %c_idat_chk, label %fail_buf
+c_idat_chk:
   %cl_nz = icmp sgt i32 %cl32, 0
   br i1 %cl_nz, label %c_idat_push, label %chunk_next
 c_idat_push:
@@ -294,20 +329,33 @@ c_idat_push:
 chk_iend:
   ; 'IEND' = 0x49454E44 = 1229278788
   %is_iend = icmp eq i32 %ctype, 1229278788
-  br i1 %is_iend, label %c_iend, label %chunk_next
+  br i1 %is_iend, label %c_iend, label %chk_unknown
 c_iend:
   %iend_ok = icmp eq i64 %cl64, 0
   br i1 %iend_ok, label %chunks_done, label %fail_buf
 
+chk_unknown:
+  ; Reject unknown critical chunks: bit 5 (0x20) of first type byte must be 1 (ancillary)
+  %type0 = load i8, ptr %tp, align 1
+  %anc_bit = and i8 %type0, 32
+  %is_anc = icmp ne i8 %anc_bit, 0
+  %in_idat_u = icmp eq i32 %idat_st, 1
+  %idat_st_unk = select i1 %in_idat_u, i32 2, i32 %idat_st
+  br i1 %is_anc, label %chunk_next, label %fail_buf
+
 chunk_next:
-  %w_n = phi i32 [ %w_v, %rd_ihdr_ok ], [ %w_cur, %c_plte_ok ], [ %w_cur, %c_trns ], [ %w_cur, %c_idat ], [ %w_cur, %c_idat_push ], [ %w_cur, %chk_iend ]
-  %h_n = phi i32 [ %h_v, %rd_ihdr_ok ], [ %h_cur, %c_plte_ok ], [ %h_cur, %c_trns ], [ %h_cur, %c_idat ], [ %h_cur, %c_idat_push ], [ %h_cur, %chk_iend ]
-  %bd_n = phi i32 [ %bd_v, %rd_ihdr_ok ], [ %bd_cur, %c_plte_ok ], [ %bd_cur, %c_trns ], [ %bd_cur, %c_idat ], [ %bd_cur, %c_idat_push ], [ %bd_cur, %chk_iend ]
-  %ct_n = phi i32 [ %ct_v, %rd_ihdr_ok ], [ %ct_cur, %c_plte_ok ], [ %ct_cur, %c_trns ], [ %ct_cur, %c_idat ], [ %ct_cur, %c_idat_push ], [ %ct_cur, %chk_iend ]
-  %plte_n = phi ptr [ %plte_p, %rd_ihdr_ok ], [ %cdata, %c_plte_ok ], [ %plte_p, %c_trns ], [ %plte_p, %c_idat ], [ %plte_p, %c_idat_push ], [ %plte_p, %chk_iend ]
-  %plte_cnt_n = phi i32 [ %plte_n_cur, %rd_ihdr_ok ], [ %pcnt, %c_plte_ok ], [ %plte_n_cur, %c_trns ], [ %plte_n_cur, %c_idat ], [ %plte_n_cur, %c_idat_push ], [ %plte_n_cur, %chk_iend ]
-  %trns_n = phi ptr [ %trns_p, %rd_ihdr_ok ], [ %trns_p, %c_plte_ok ], [ %cdata, %c_trns ], [ %trns_p, %c_idat ], [ %trns_p, %c_idat_push ], [ %trns_p, %chk_iend ]
-  %trns_len_n = phi i32 [ %trns_l_cur, %rd_ihdr_ok ], [ %trns_l_cur, %c_plte_ok ], [ %cl32, %c_trns ], [ %trns_l_cur, %c_idat ], [ %trns_l_cur, %c_idat_push ], [ %trns_l_cur, %chk_iend ]
+  %w_n = phi i32 [ %w_v, %rd_ihdr_ok ], [ %w_cur, %c_plte_ok ], [ %w_cur, %c_trns ], [ %w_cur, %c_idat_chk ], [ %w_cur, %c_idat_push ], [ %w_cur, %chk_unknown ]
+  %h_n = phi i32 [ %h_v, %rd_ihdr_ok ], [ %h_cur, %c_plte_ok ], [ %h_cur, %c_trns ], [ %h_cur, %c_idat_chk ], [ %h_cur, %c_idat_push ], [ %h_cur, %chk_unknown ]
+  %bd_n = phi i32 [ %bd_v, %rd_ihdr_ok ], [ %bd_cur, %c_plte_ok ], [ %bd_cur, %c_trns ], [ %bd_cur, %c_idat_chk ], [ %bd_cur, %c_idat_push ], [ %bd_cur, %chk_unknown ]
+  %ct_n = phi i32 [ %ct_v, %rd_ihdr_ok ], [ %ct_cur, %c_plte_ok ], [ %ct_cur, %c_trns ], [ %ct_cur, %c_idat_chk ], [ %ct_cur, %c_idat_push ], [ %ct_cur, %chk_unknown ]
+  %plte_n = phi ptr [ %plte_p, %rd_ihdr_ok ], [ %cdata, %c_plte_ok ], [ %plte_p, %c_trns ], [ %plte_p, %c_idat_chk ], [ %plte_p, %c_idat_push ], [ %plte_p, %chk_unknown ]
+  %plte_cnt_n = phi i32 [ %plte_n_cur, %rd_ihdr_ok ], [ %pcnt, %c_plte_ok ], [ %plte_n_cur, %c_trns ], [ %plte_n_cur, %c_idat_chk ], [ %plte_n_cur, %c_idat_push ], [ %plte_n_cur, %chk_unknown ]
+  %trns_n = phi ptr [ %trns_p, %rd_ihdr_ok ], [ %trns_p, %c_plte_ok ], [ %cdata, %c_trns ], [ %trns_p, %c_idat_chk ], [ %trns_p, %c_idat_push ], [ %trns_p, %chk_unknown ]
+  %trns_len_n = phi i32 [ %trns_l_cur, %rd_ihdr_ok ], [ %trns_l_cur, %c_plte_ok ], [ %cl32, %c_trns ], [ %trns_l_cur, %c_idat_chk ], [ %trns_l_cur, %c_idat_push ], [ %trns_l_cur, %chk_unknown ]
+  %seen_ihdr_n = phi i1 [ true, %rd_ihdr_ok ], [ %seen_ihdr, %c_plte_ok ], [ %seen_ihdr, %c_trns ], [ %seen_ihdr, %c_idat_chk ], [ %seen_ihdr, %c_idat_push ], [ %seen_ihdr, %chk_unknown ]
+  %seen_plte_n = phi i1 [ %seen_plte, %rd_ihdr_ok ], [ true, %c_plte_ok ], [ %seen_plte, %c_trns ], [ %seen_plte, %c_idat_chk ], [ %seen_plte, %c_idat_push ], [ %seen_plte, %chk_unknown ]
+  %seen_trns_n = phi i1 [ %seen_trns, %rd_ihdr_ok ], [ %seen_trns, %c_plte_ok ], [ true, %c_trns ], [ %seen_trns, %c_idat_chk ], [ %seen_trns, %c_idat_push ], [ %seen_trns, %chk_unknown ]
+  %idat_st_n = phi i32 [ %idat_st, %rd_ihdr_ok ], [ %idat_st, %c_plte_ok ], [ %idat_st, %c_trns ], [ 1, %c_idat_chk ], [ 1, %c_idat_push ], [ %idat_st_unk, %chk_unknown ]
   br label %chunk_loop
 
 chunks_done:
@@ -455,14 +503,14 @@ uf_apply:
 expand:
   ; Output layout:
   ;   tRNS active (ct=0/2/3)           -> 4 channels ("R","G","B","A")
-  ;   ct=0 or ct=4 (Gray / Gray+Alpha) -> 1 channel ("Y")
+  ;   ct=0 (Gray)                      -> 1 channel ("Y")
   ;   ct=2 or ct=3 (RGB / Paletted)    -> 3 channels ("R","G","B")
-  ;   ct=6 (RGBA)                      -> 4 channels ("R","G","B","A")
+  ;   ct=4 (Gray+Alpha) or ct=6 (RGBA) -> 4 channels ("R","G","B","A")
   ;   bd=16 -> Half (fmt=1), linear (enc=0); color channels sRGB->linear, alpha linear
   ;   bd<=8 -> U8 (fmt=0), sRGB (enc=1); alpha channel stays linear in lml_img_{get,set}_channel
-  %is_gray = or i1 %is_ct0, %is_ct4
-  %ch_non_gray = select i1 %is_ct6, i32 4, i32 3
-  %out_ch0 = select i1 %is_gray, i32 1, i32 %ch_non_gray
+  %has_alpha_ct = or i1 %is_ct4, %is_ct6
+  %ch_non_gray = select i1 %has_alpha_ct, i32 4, i32 3
+  %out_ch0 = select i1 %is_ct0, i32 1, i32 %ch_non_gray
   %out_ch = select i1 %use_trns, i32 4, i32 %out_ch0
   %out_fmt = select i1 %is_bd16, i32 1, i32 0
   %out_enc = select i1 %is_bd16, i32 0, i32 1
@@ -573,7 +621,7 @@ do_pal:
   %mask = sub i32 %bd32_sh, 1
   %pidx = and i32 %shifted, %mask
   %p_inb = icmp slt i32 %pidx, %plte_n_cur
-  br i1 %p_inb, label %pal_ld, label %pal_oob
+  br i1 %p_inb, label %pal_ld, label %fail_img_raw
 pal_ld:
   %pidx64 = zext i32 %pidx to i64
   %p3 = mul i64 %pidx64, 3
@@ -582,16 +630,9 @@ pal_ld:
   %p3_2 = add i64 %p3, 2
   %pp1 = getelementptr i8, ptr %plte_p, i64 %p3_1
   %pp2 = getelementptr i8, ptr %plte_p, i64 %p3_2
-  %pr = load i8, ptr %pp0, align 1
-  %pg = load i8, ptr %pp1, align 1
-  %pb = load i8, ptr %pp2, align 1
-  br label %pal_st
-pal_oob:
-  br label %pal_st
-pal_st:
-  %sr = phi i8 [ %pr, %pal_ld ], [ 0, %pal_oob ]
-  %sg = phi i8 [ %pg, %pal_ld ], [ 0, %pal_oob ]
-  %sb_v = phi i8 [ %pb, %pal_ld ], [ 0, %pal_oob ]
+  %sr = load i8, ptr %pp0, align 1
+  %sg = load i8, ptr %pp1, align 1
+  %sb_v = load i8, ptr %pp2, align 1
   %dp1 = getelementptr i8, ptr %dp, i64 1
   %dp2 = getelementptr i8, ptr %dp, i64 2
   store i8 %sr, ptr %dp, align 1
@@ -622,11 +663,20 @@ do_bd8_sp:
   br i1 %is_ct4, label %do_ga8, label %chk_ct0_t8
 
 do_ga8:
-  ; 8-bit Gray+Alpha (ct=4): keep gray channel only (sample 0 of 2)
+  ; 8-bit Gray+Alpha (ct=4): expand (Y, A) -> 4-channel RGBA (Y, Y, Y, A); alpha stays linear
   %ga_off = shl i64 %x, 1
-  %ga_p = getelementptr i8, ptr %srow, i64 %ga_off
-  %ga_v = load i8, ptr %ga_p, align 1
-  store i8 %ga_v, ptr %dp, align 1
+  %ga_off1 = add i64 %ga_off, 1
+  %ga_py = getelementptr i8, ptr %srow, i64 %ga_off
+  %ga_pa = getelementptr i8, ptr %srow, i64 %ga_off1
+  %ga_y = load i8, ptr %ga_py, align 1
+  %ga_a = load i8, ptr %ga_pa, align 1
+  %ga_d1 = getelementptr i8, ptr %dp, i64 1
+  %ga_d2 = getelementptr i8, ptr %dp, i64 2
+  %ga_d3 = getelementptr i8, ptr %dp, i64 3
+  store i8 %ga_y, ptr %dp, align 1
+  store i8 %ga_y, ptr %ga_d1, align 1
+  store i8 %ga_y, ptr %ga_d2, align 1
+  store i8 %ga_a, ptr %ga_d3, align 1
   br label %px_next
 
 chk_ct0_t8:
@@ -678,7 +728,48 @@ do_ct2_t8:
 
 do_16:
   %dp16_base = getelementptr i16, ptr %drow16, i64 %doff
-  br i1 %use_trns, label %do_16_trns, label %c16_loop
+  br i1 %use_trns, label %do_16_trns, label %do_16_chk_ga
+
+do_16_chk_ga:
+  br i1 %is_ct4, label %do_16_ga, label %c16_loop
+
+do_16_ga:
+  ; 16-bit Gray+Alpha (ct=4): expand (Y, A) -> 4-channel linear Half RGBA (Y, Y, Y, A)
+  %ga16_o0 = shl i64 %x, 2
+  %ga16_o1 = add i64 %ga16_o0, 1
+  %ga16_o2 = add i64 %ga16_o0, 2
+  %ga16_o3 = add i64 %ga16_o0, 3
+  %ga16_p0 = getelementptr i8, ptr %srow, i64 %ga16_o0
+  %ga16_p1 = getelementptr i8, ptr %srow, i64 %ga16_o1
+  %ga16_p2 = getelementptr i8, ptr %srow, i64 %ga16_o2
+  %ga16_p3 = getelementptr i8, ptr %srow, i64 %ga16_o3
+  %ga16_yh = load i8, ptr %ga16_p0, align 1
+  %ga16_yl = load i8, ptr %ga16_p1, align 1
+  %ga16_ah = load i8, ptr %ga16_p2, align 1
+  %ga16_al = load i8, ptr %ga16_p3, align 1
+  %ga16_yh32 = zext i8 %ga16_yh to i32
+  %ga16_yl32 = zext i8 %ga16_yl to i32
+  %ga16_yhs = shl i32 %ga16_yh32, 8
+  %ga16_yu = or i32 %ga16_yhs, %ga16_yl32
+  %ga16_ah32 = zext i8 %ga16_ah to i32
+  %ga16_al32 = zext i8 %ga16_al to i32
+  %ga16_ahs = shl i32 %ga16_ah32, 8
+  %ga16_au = or i32 %ga16_ahs, %ga16_al32
+  %ga16_yf = uitofp i32 %ga16_yu to float
+  %ga16_y0 = fdiv float %ga16_yf, 65535.0
+  %ga16_ylin = call float @lml_srgb_to_linear(float %ga16_y0)
+  %ga16_yh16 = call i16 @lml_f32_to_half(float %ga16_ylin)
+  %ga16_af = uitofp i32 %ga16_au to float
+  %ga16_a0 = fdiv float %ga16_af, 65535.0
+  %ga16_ah16 = call i16 @lml_f32_to_half(float %ga16_a0)
+  %ga16_d1 = getelementptr i16, ptr %dp16_base, i64 1
+  %ga16_d2 = getelementptr i16, ptr %dp16_base, i64 2
+  %ga16_d3 = getelementptr i16, ptr %dp16_base, i64 3
+  store i16 %ga16_yh16, ptr %dp16_base, align 2
+  store i16 %ga16_yh16, ptr %ga16_d1, align 2
+  store i16 %ga16_yh16, ptr %ga16_d2, align 2
+  store i16 %ga16_ah16, ptr %ga16_d3, align 2
+  br label %px_next
 
 do_16_trns:
   br i1 %is_ct0, label %do_16_ct0_t, label %do_16_ct2_t
@@ -769,7 +860,7 @@ do_16_ct2_t:
   br label %px_next
 
 c16_loop:
-  %ci = phi i64 [ 0, %do_16 ], [ %ci1, %c16_store ]
+  %ci = phi i64 [ 0, %do_16_chk_ga ], [ %ci1, %c16_store ]
   %xs = mul i64 %x, %spp64
   %xsc = add i64 %xs, %ci
   %soff = shl i64 %xsc, 1
@@ -843,6 +934,10 @@ py_next:
 done_ok:
   call void @lml_free(ptr %raw)
   ret i32 1
+
+fail_img_raw:
+  call void @lml_img_free(ptr %out_img)
+  br label %fail_raw
 
 fail_raw:
   call void @lml_free(ptr %raw)

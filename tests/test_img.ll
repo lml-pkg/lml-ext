@@ -33,6 +33,11 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 @t_img_h8 = private unnamed_addr constant [27 x i8] c"img/h8_hdr_bright_and_wide\00", align 1
 @t_img_m1_png = private unnamed_addr constant [27 x i8] c"img/m1_l2_png_val_and_trns\00", align 1
 @t_img_m1_misc = private unnamed_addr constant [27 x i8] c"img/m1_qoi_pfm_hdr_spec_ok\00", align 1
+@t_img_ext_h1 = private unnamed_addr constant [28 x i8] c"img/ext_h1_qoi_hdr_oom_bomb\00", align 1
+@t_img_ext_m1 = private unnamed_addr constant [27 x i8] c"img/ext_m1_qoi_op_run_hash\00", align 1
+@t_img_ext_m4 = private unnamed_addr constant [29 x i8] c"img/ext_m4_png_ct4_gray_rgba\00", align 1
+@t_img_ext_m9 = private unnamed_addr constant [31 x i8] c"img/ext_m9_hdr_old_rle_fmt_exp\00", align 1
+@t_img_ext_l1_l7 = private unnamed_addr constant [32 x i8] c"img/ext_l1_png_ord_l7_remap_i64\00", align 1
 
 @s_bad_magic = private unnamed_addr constant [8 x i8] c"NOTIMG!\00", align 1
 
@@ -64,6 +69,23 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 @c_pfm_be = private constant [23 x i8] [ i8 80, i8 70, i8 10, i8 49, i8 32, i8 49, i8 10, i8 49, i8 46, i8 48, i8 10, i8 62, i8 -128, i8 0, i8 0, i8 63, i8 0, i8 0, i8 0, i8 63, i8 64, i8 0, i8 0 ], align 1
 @c_qoi_trunc = private constant [26 x i8] [ i8 113, i8 111, i8 105, i8 102, i8 0, i8 0, i8 0, i8 4, i8 0, i8 0, i8 0, i8 4, i8 4, i8 0, i8 -2, i8 10, i8 20, i8 30, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 1 ], align 1
 @c_hdr_trunc = private constant [26 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 48, i8 32, i8 43, i8 88, i8 32, i8 49, i8 48, i8 10, i8 0, i8 0 ], align 1
+
+; EXT-H1 / EXT-M1 / EXT-M4 / EXT-M9 / EXT-L1 audit regression vectors
+@c_qoi_oom_bomb = private constant [22 x i8] [ i8 113, i8 111, i8 105, i8 102, i8 0, i8 1, i8 0, i8 0, i8 0, i8 1, i8 0, i8 0, i8 4, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 1 ], align 1
+@c_qoi_run_idx = private constant [24 x i8] [ i8 113, i8 111, i8 105, i8 102, i8 0, i8 0, i8 0, i8 2, i8 0, i8 0, i8 0, i8 1, i8 4, i8 0, i8 -64, i8 53, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 1 ], align 1
+@c_hdr_oom_big = private constant [24 x i8] [ i8 35, i8 63, i8 10, i8 10, i8 45, i8 89, i8 32, i8 54, i8 53, i8 53, i8 51, i8 54, i8 32, i8 43, i8 88, i8 32, i8 54, i8 53, i8 53, i8 51, i8 54, i8 10, i8 65, i8 65 ], align 1
+@c_hdr_oom_med = private constant [24 x i8] [ i8 35, i8 63, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 48, i8 48, i8 48, i8 32, i8 43, i8 88, i8 32, i8 49, i8 48, i8 48, i8 48, i8 10, i8 65, i8 65, i8 65, i8 65 ], align 1
+@c_hdr_old_rle = private constant [53 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 70, i8 79, i8 82, i8 77, i8 65, i8 84, i8 61, i8 51, i8 50, i8 45, i8 98, i8 105, i8 116, i8 95, i8 114, i8 108, i8 101, i8 95, i8 114, i8 103, i8 98, i8 101, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 32, i8 43, i8 88, i8 32, i8 52, i8 10, i8 -128, i8 64, i8 -64, i8 -127, i8 1, i8 1, i8 1, i8 3 ], align 1
+@c_hdr_old_rle_bad = private constant [30 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 32, i8 43, i8 88, i8 32, i8 52, i8 10, i8 1, i8 1, i8 1, i8 3, i8 -128, i8 64, i8 -64, i8 -127 ], align 1
+@c_hdr_xyze = private constant [49 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 70, i8 79, i8 82, i8 77, i8 65, i8 84, i8 61, i8 51, i8 50, i8 45, i8 98, i8 105, i8 116, i8 95, i8 114, i8 108, i8 101, i8 95, i8 120, i8 121, i8 122, i8 101, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 32, i8 43, i8 88, i8 32, i8 49, i8 10, i8 -128, i8 64, i8 -64, i8 -127 ], align 1
+@c_hdr_exp2 = private constant [62 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 70, i8 79, i8 82, i8 77, i8 65, i8 84, i8 61, i8 51, i8 50, i8 45, i8 98, i8 105, i8 116, i8 95, i8 114, i8 108, i8 101, i8 95, i8 114, i8 103, i8 98, i8 101, i8 10, i8 69, i8 88, i8 80, i8 79, i8 83, i8 85, i8 82, i8 69, i8 61, i8 50, i8 46, i8 48, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 32, i8 43, i8 88, i8 32, i8 49, i8 10, i8 -128, i8 64, i8 -64, i8 -127 ], align 1
+@c_hdr_exp0 = private constant [39 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 69, i8 88, i8 80, i8 79, i8 83, i8 85, i8 82, i8 69, i8 61, i8 48, i8 46, i8 48, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 32, i8 43, i8 88, i8 32, i8 49, i8 10, i8 -128, i8 64, i8 -64, i8 -127 ], align 1
+@c_png_ga8 = private constant [70 x i8] [ i8 -119, i8 80, i8 78, i8 71, i8 13, i8 10, i8 26, i8 10, i8 0, i8 0, i8 0, i8 13, i8 73, i8 72, i8 68, i8 82, i8 0, i8 0, i8 0, i8 2, i8 0, i8 0, i8 0, i8 1, i8 8, i8 4, i8 0, i8 0, i8 0, i8 94, i8 43, i8 -73, i8 1, i8 0, i8 0, i8 0, i8 13, i8 73, i8 68, i8 65, i8 84, i8 120, i8 -100, i8 99, i8 -8, i8 -33, i8 -64, i8 -16, i8 31, i8 0, i8 6, i8 -128, i8 2, i8 127, i8 16, i8 76, i8 27, i8 -31, i8 0, i8 0, i8 0, i8 0, i8 73, i8 69, i8 78, i8 68, i8 -82, i8 66, i8 96, i8 -126 ], align 1
+@c_png_ga16 = private constant [70 x i8] [ i8 -119, i8 80, i8 78, i8 71, i8 13, i8 10, i8 26, i8 10, i8 0, i8 0, i8 0, i8 13, i8 73, i8 72, i8 68, i8 82, i8 0, i8 0, i8 0, i8 1, i8 0, i8 0, i8 0, i8 1, i8 16, i8 4, i8 0, i8 0, i8 0, i8 -27, i8 -116, i8 -48, i8 65, i8 0, i8 0, i8 0, i8 13, i8 73, i8 68, i8 65, i8 84, i8 120, i8 -100, i8 99, i8 104, i8 96, i8 104, i8 96, i8 0, i8 0, i8 3, i8 5, i8 1, i8 1, i8 110, i8 106, i8 -128, i8 -82, i8 0, i8 0, i8 0, i8 0, i8 73, i8 69, i8 78, i8 68, i8 -82, i8 66, i8 96, i8 -126 ], align 1
+@c_png_idat_before_ihdr = private constant [67 x i8] [ i8 -119, i8 80, i8 78, i8 71, i8 13, i8 10, i8 26, i8 10, i8 0, i8 0, i8 0, i8 10, i8 73, i8 68, i8 65, i8 84, i8 120, i8 -100, i8 99, i8 104, i8 0, i8 0, i8 0, i8 -126, i8 0, i8 -127, i8 119, i8 -51, i8 114, i8 -74, i8 0, i8 0, i8 0, i8 13, i8 73, i8 72, i8 68, i8 82, i8 0, i8 0, i8 0, i8 1, i8 0, i8 0, i8 0, i8 1, i8 8, i8 0, i8 0, i8 0, i8 0, i8 58, i8 126, i8 -101, i8 85, i8 0, i8 0, i8 0, i8 0, i8 73, i8 69, i8 78, i8 68, i8 -82, i8 66, i8 96, i8 -126 ], align 1
+@c_png_noncontig_idat = private constant [94 x i8] [ i8 -119, i8 80, i8 78, i8 71, i8 13, i8 10, i8 26, i8 10, i8 0, i8 0, i8 0, i8 13, i8 73, i8 72, i8 68, i8 82, i8 0, i8 0, i8 0, i8 1, i8 0, i8 0, i8 0, i8 1, i8 8, i8 0, i8 0, i8 0, i8 0, i8 58, i8 126, i8 -101, i8 85, i8 0, i8 0, i8 0, i8 4, i8 73, i8 68, i8 65, i8 84, i8 120, i8 -100, i8 99, i8 104, i8 -67, i8 24, i8 -1, i8 -18, i8 0, i8 0, i8 0, i8 3, i8 116, i8 69, i8 88, i8 116, i8 107, i8 0, i8 118, i8 -53, i8 4, i8 -13, i8 -112, i8 0, i8 0, i8 0, i8 6, i8 73, i8 68, i8 65, i8 84, i8 0, i8 0, i8 0, i8 -126, i8 0, i8 -127, i8 72, i8 -8, i8 101, i8 -104, i8 0, i8 0, i8 0, i8 0, i8 73, i8 69, i8 78, i8 68, i8 -82, i8 66, i8 96, i8 -126 ], align 1
+@c_png_unk_crit = private constant [81 x i8] [ i8 -119, i8 80, i8 78, i8 71, i8 13, i8 10, i8 26, i8 10, i8 0, i8 0, i8 0, i8 13, i8 73, i8 72, i8 68, i8 82, i8 0, i8 0, i8 0, i8 1, i8 0, i8 0, i8 0, i8 1, i8 8, i8 0, i8 0, i8 0, i8 0, i8 58, i8 126, i8 -101, i8 85, i8 0, i8 0, i8 0, i8 2, i8 70, i8 65, i8 75, i8 69, i8 1, i8 2, i8 -64, i8 1, i8 -7, i8 81, i8 0, i8 0, i8 0, i8 10, i8 73, i8 68, i8 65, i8 84, i8 120, i8 -100, i8 99, i8 104, i8 0, i8 0, i8 0, i8 -126, i8 0, i8 -127, i8 119, i8 -51, i8 114, i8 -74, i8 0, i8 0, i8 0, i8 0, i8 73, i8 69, i8 78, i8 68, i8 -82, i8 66, i8 96, i8 -126 ], align 1
+@c_png_oob_pal = private constant [82 x i8] [ i8 -119, i8 80, i8 78, i8 71, i8 13, i8 10, i8 26, i8 10, i8 0, i8 0, i8 0, i8 13, i8 73, i8 72, i8 68, i8 82, i8 0, i8 0, i8 0, i8 1, i8 0, i8 0, i8 0, i8 1, i8 8, i8 3, i8 0, i8 0, i8 0, i8 40, i8 -53, i8 52, i8 -69, i8 0, i8 0, i8 0, i8 3, i8 80, i8 76, i8 84, i8 69, i8 -1, i8 0, i8 0, i8 25, i8 -30, i8 9, i8 55, i8 0, i8 0, i8 0, i8 10, i8 73, i8 68, i8 65, i8 84, i8 120, i8 -100, i8 99, i8 96, i8 4, i8 0, i8 0, i8 3, i8 0, i8 2, i8 75, i8 -11, i8 -35, i8 -22, i8 0, i8 0, i8 0, i8 0, i8 73, i8 69, i8 78, i8 68, i8 -82, i8 66, i8 96, i8 -126 ], align 1
 
 define internal i1 @img_near(float %a, float %b, float %tol) nounwind memory(none) {
 entry:
@@ -582,6 +604,203 @@ fail:
   ret i32 0
 }
 
+; EXT-H1: QOI 22-byte & HDR 24-byte pre-decode OOM bomb guards
+define internal i32 @test_ext_h1_oom() nounwind {
+entry:
+  %im = alloca %struct.LmlImage, align 8
+  %pixp = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 6
+  %rq = call i32 @lml_qoi_decode(ptr @c_qoi_oom_bomb, i64 22, ptr %im)
+  %pq = load ptr, ptr %pixp, align 8
+  %rh1 = call i32 @lml_hdr_decode(ptr @c_hdr_oom_big, i64 24, ptr %im)
+  %ph1 = load ptr, ptr %pixp, align 8
+  %rh2 = call i32 @lml_hdr_decode(ptr @c_hdr_oom_med, i64 24, ptr %im)
+  %ph2 = load ptr, ptr %pixp, align 8
+  %k0 = icmp eq i32 %rq, 0
+  %k1 = icmp eq ptr %pq, null
+  %k2 = icmp eq i32 %rh1, 0
+  %k3 = icmp eq ptr %ph1, null
+  %k4 = icmp eq i32 %rh2, 0
+  %k5 = icmp eq ptr %ph2, null
+  %a0 = and i1 %k0, %k1
+  %a1 = and i1 %k2, %k3
+  %a2 = and i1 %k4, %k5
+  %a01 = and i1 %a0, %a1
+  %ok = and i1 %a01, %a2
+  %res = zext i1 %ok to i32
+  ret i32 %res
+}
+
+; EXT-M1: QOI_OP_RUN must update idx_arr[hash(pr,pg,pb,pa)] so subsequent QOI_OP_INDEX(53) preserves alpha=255
+define internal i32 @test_ext_m1_qoi_run() nounwind {
+entry:
+  %im = alloca %struct.LmlImage, align 8
+  %d = call i32 @lml_qoi_decode(ptr @c_qoi_run_idx, i64 24, ptr %im)
+  %dok = icmp ne i32 %d, 0
+  br i1 %dok, label %chk, label %fail
+chk:
+  %a0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 3, i32 1)
+  %a1 = call float @lml_img_get_channel(ptr %im, i32 1, i32 0, i32 3, i32 1)
+  %r1 = call float @lml_img_get_channel(ptr %im, i32 1, i32 0, i32 0, i32 1)
+  call void @lml_img_free(ptr %im)
+  %k0 = fcmp oeq float %a0, 1.0
+  %k1 = fcmp oeq float %a1, 1.0
+  %k2 = fcmp oeq float %r1, 0.0
+  %ka = and i1 %k0, %k1
+  %ok = and i1 %ka, %k2
+  %res = zext i1 %ok to i32
+  ret i32 %res
+fail:
+  ret i32 0
+}
+
+; EXT-M4: PNG Gray+Alpha (ct=4, 8-bit and 16-bit) expands to 4-channel RGBA (Y,Y,Y,A) with linear alpha
+define internal i32 @test_ext_m4_png_ct4() nounwind {
+entry:
+  %im = alloca %struct.LmlImage, align 8
+  %d8 = call i32 @lml_png_decode(ptr @c_png_ga8, i64 70, ptr %im)
+  %ok8 = icmp ne i32 %d8, 0
+  br i1 %ok8, label %chk8, label %fail
+chk8:
+  %chp8 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 2
+  %ch8 = load i32, ptr %chp8, align 4
+  %r0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 0, i32 1)
+  %g0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 1, i32 1)
+  %b0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 2, i32 1)
+  %a0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 3, i32 1)
+  %r1 = call float @lml_img_get_channel(ptr %im, i32 1, i32 0, i32 0, i32 1)
+  %a1 = call float @lml_img_get_channel(ptr %im, i32 1, i32 0, i32 3, i32 1)
+  call void @lml_img_free(ptr %im)
+  %k0 = icmp eq i32 %ch8, 4
+  %k1 = call i1 @img_near(float %r0, float 1.0, float 0x3F847AE140000000)
+  %k2 = call i1 @img_near(float %g0, float 1.0, float 0x3F847AE140000000)
+  %k3 = call i1 @img_near(float %b0, float 1.0, float 0x3F847AE140000000)
+  %k4 = call i1 @img_near(float %a0, float 0.5, float 0x3F847AE140000000)
+  %k5 = fcmp oeq float %r1, 0.0
+  %k6 = fcmp oeq float %a1, 1.0
+  %p0 = and i1 %k0, %k1
+  %p1 = and i1 %k2, %k3
+  %p2 = and i1 %k4, %k5
+  %p01 = and i1 %p0, %p1
+  %p26 = and i1 %p2, %k6
+  %g8_ok = and i1 %p01, %p26
+  br i1 %g8_ok, label %dec16, label %fail
+dec16:
+  %d16 = call i32 @lml_png_decode(ptr @c_png_ga16, i64 70, ptr %im)
+  %ok16 = icmp ne i32 %d16, 0
+  br i1 %ok16, label %chk16, label %fail
+chk16:
+  %chp16 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 2
+  %fmtp16 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 3
+  %ch16 = load i32, ptr %chp16, align 4
+  %fmt16 = load i32, ptr %fmtp16, align 4
+  %y16 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 0, i32 1)
+  %b16 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 2, i32 1)
+  %a16 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 3, i32 1)
+  call void @lml_img_free(ptr %im)
+  %q0 = icmp eq i32 %ch16, 4
+  %q1 = icmp eq i32 %fmt16, 1
+  %q2 = call i1 @img_near(float %y16, float 0x3FCB645A20000000, float 0x3F847AE140000000) ; ~0.214
+  %q3 = call i1 @img_near(float %b16, float 0x3FCB645A20000000, float 0x3F847AE140000000)
+  %q4 = call i1 @img_near(float %a16, float 0.5, float 0x3F847AE140000000)
+  %qa = and i1 %q0, %q1
+  %qb = and i1 %q2, %q3
+  %qab = and i1 %qa, %qb
+  %qok = and i1 %qab, %q4
+  %res = zext i1 %qok to i32
+  ret i32 %res
+fail:
+  ret i32 0
+}
+
+; EXT-M9: HDR old-style RLE (1,1,1,count), FORMAT=xyze rejection, and EXPOSURE= scaling & validation
+define internal i32 @test_ext_m9_hdr() nounwind {
+entry:
+  %im = alloca %struct.LmlImage, align 8
+  %d1 = call i32 @lml_hdr_decode(ptr @c_hdr_old_rle, i64 53, ptr %im)
+  %ok1 = icmp ne i32 %d1, 0
+  br i1 %ok1, label %chk_orle, label %fail
+chk_orle:
+  %r0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 0, i32 1)
+  %r3 = call float @lml_img_get_channel(ptr %im, i32 3, i32 0, i32 0, i32 1)
+  %g3 = call float @lml_img_get_channel(ptr %im, i32 3, i32 0, i32 1, i32 1)
+  %b3 = call float @lml_img_get_channel(ptr %im, i32 3, i32 0, i32 2, i32 1)
+  call void @lml_img_free(ptr %im)
+  %k0 = call i1 @img_near(float %r0, float 1.0, float 0x3F847AE140000000)
+  %k1 = call i1 @img_near(float %r3, float 1.0, float 0x3F847AE140000000)
+  %k2 = call i1 @img_near(float %g3, float 0.5, float 0x3F847AE140000000)
+  %k3 = call i1 @img_near(float %b3, float 1.5, float 0x3F847AE140000000)
+  %ka = and i1 %k0, %k1
+  %kb = and i1 %k2, %k3
+  %orle_ok = and i1 %ka, %kb
+  br i1 %orle_ok, label %chk_rej, label %fail
+chk_rej:
+  %bad_o = call i32 @lml_hdr_decode(ptr @c_hdr_old_rle_bad, i64 30, ptr %im)
+  %bad_x = call i32 @lml_hdr_decode(ptr @c_hdr_xyze, i64 49, ptr %im)
+  %bad_e = call i32 @lml_hdr_decode(ptr @c_hdr_exp0, i64 39, ptr %im)
+  %r0_b = icmp eq i32 %bad_o, 0
+  %r1_b = icmp eq i32 %bad_x, 0
+  %r2_b = icmp eq i32 %bad_e, 0
+  %rb0 = and i1 %r0_b, %r1_b
+  %rb = and i1 %rb0, %r2_b
+  br i1 %rb, label %chk_exp2, label %fail
+chk_exp2:
+  %d2 = call i32 @lml_hdr_decode(ptr @c_hdr_exp2, i64 62, ptr %im)
+  %ok2 = icmp ne i32 %d2, 0
+  br i1 %ok2, label %v_exp2, label %fail
+v_exp2:
+  %er = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 0, i32 1)
+  %eg = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 1, i32 1)
+  %eb = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 2, i32 1)
+  call void @lml_img_free(ptr %im)
+  %e0 = call i1 @img_near(float %er, float 0.5, float 0x3F847AE140000000)
+  %e1 = call i1 @img_near(float %eg, float 0.25, float 0x3F847AE140000000)
+  %e2 = call i1 @img_near(float %eb, float 0.75, float 0x3F847AE140000000)
+  %ea = and i1 %e0, %e1
+  %eok = and i1 %ea, %e2
+  %res = zext i1 %eok to i32
+  ret i32 %res
+fail:
+  ret i32 0
+}
+
+; EXT-L1 & EXT-L7: PNG chunk ordering / unknown critical chunk / OOB palette + remap_coords i64 overflow
+define internal i32 @test_ext_l1_l7() nounwind {
+entry:
+  %im = alloca %struct.LmlImage, align 8
+  %ox = alloca i32, align 4
+  %oy = alloca i32, align 4
+  %pixp = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 6
+
+  %p0 = call i32 @lml_png_decode(ptr @c_png_idat_before_ihdr, i64 67, ptr %im)
+  %p1 = call i32 @lml_png_decode(ptr @c_png_noncontig_idat, i64 94, ptr %im)
+  %p2 = call i32 @lml_png_decode(ptr @c_png_unk_crit, i64 81, ptr %im)
+  %p3 = call i32 @lml_png_decode(ptr @c_png_oob_pal, i64 82, ptr %im)
+  %pp3 = load ptr, ptr %pixp, align 8
+
+  ; EXT-L7: wrap == 3 with w = 1500000000 (2*w = 3000000000 would overflow signed i32)
+  %rm = call i32 @lml_img_remap_coords(i32 1500000000, i32 0, i32 1500000000, i32 10, i32 3, ptr %ox, ptr %oy)
+  %rx = load i32, ptr %ox, align 4
+  %ry = load i32, ptr %oy, align 4
+
+  %k0 = icmp eq i32 %p0, 0
+  %k1 = icmp eq i32 %p1, 0
+  %k2 = icmp eq i32 %p2, 0
+  %k3 = icmp eq i32 %p3, 0
+  %k4 = icmp eq ptr %pp3, null
+  %k5 = icmp eq i32 %rm, 1
+  %k6 = icmp eq i32 %rx, 1499999999
+  %k7 = icmp eq i32 %ry, 9
+  %a0 = and i1 %k0, %k1
+  %a1 = and i1 %k2, %k3
+  %a2 = and i1 %k4, %k5
+  %a3 = and i1 %k6, %k7
+  %b0 = and i1 %a0, %a1
+  %b1 = and i1 %a2, %a3
+  %ok = and i1 %b0, %b1
+  %res = zext i1 %ok to i32
+  ret i32 %res
+}
+
 define dso_local void @test_img_all() nounwind {
 entry:
   %im = alloca %struct.LmlImage, align 8
@@ -721,6 +940,18 @@ entry:
   ; M1: QOI bad end marker, PFM CRLF & big-endian, HDR CRLF
   %m1m = call i32 @test_m1_qoi_pfm_hdr()
   call void @lml_test_record(ptr @t_img_m1_misc, i32 %m1m)
+
+  ; Audit regressions: EXT-H1, EXT-M1, EXT-M4, EXT-M9, EXT-L1, EXT-L7
+  %eh1 = call i32 @test_ext_h1_oom()
+  call void @lml_test_record(ptr @t_img_ext_h1, i32 %eh1)
+  %em1 = call i32 @test_ext_m1_qoi_run()
+  call void @lml_test_record(ptr @t_img_ext_m1, i32 %em1)
+  %em4 = call i32 @test_ext_m4_png_ct4()
+  call void @lml_test_record(ptr @t_img_ext_m4, i32 %em4)
+  %em9 = call i32 @test_ext_m9_hdr()
+  call void @lml_test_record(ptr @t_img_ext_m9, i32 %em9)
+  %el17 = call i32 @test_ext_l1_l7()
+  call void @lml_test_record(ptr @t_img_ext_l1_l7, i32 %el17)
 
   ret void
 }

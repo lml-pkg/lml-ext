@@ -16,10 +16,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Read lml-std commit from lml.lock
+        id: lock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $lock = Get-Content -Raw lml.lock | ConvertFrom-Json
+          $sha = $lock.packages.'lml/core'.commit
+          if (-not $sha) { throw "Missing lml/core commit in lml.lock" }
+          "lml_std_ref=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
       - name: Checkout lml-std
         uses: actions/checkout@v7
         with:
           repository: lml-pkg/lml-std
+          ref: ${{ steps.lock.outputs.lml_std_ref }}
           path: _lml-std
 
       - name: Cache LLVM 23.1.7
@@ -77,19 +88,25 @@ jobs:
               "tray\tray.ll",
               "tests\test_ext.ll", "tests\test_img.ll", "tests\test_win.ll"
             )
-            $bcs = @()
+            $objs = @()
+            $useLto = ($OptFlag -ne "-O0")
             for ($i = 0; $i -lt $srcs.Count; $i++) {
-              $bc = "$objDir\${i}_$([IO.Path]::GetFileNameWithoutExtension($srcs[$i])).bc"
-              clang -target $Triple $OptFlag -flto -fno-stack-protector -Wno-override-module -c $srcs[$i] -o $bc
+              $ext = if ($useLto) { "bc" } else { "obj" }
+              $obj = "$objDir\${i}_$([IO.Path]::GetFileNameWithoutExtension($srcs[$i])).$ext"
+              if ($useLto) {
+                clang -target $Triple $OptFlag -flto -fno-stack-protector -Wno-override-module -c $srcs[$i] -o $obj
+              } else {
+                clang -target $Triple $OptFlag -fno-stack-protector -Wno-override-module -c $srcs[$i] -o $obj
+              }
               if ($LASTEXITCODE -ne 0) { throw "clang failed on $($srcs[$i]) ($Triple $OptFlag)" }
-              $bcs += $bc
+              $objs += $obj
             }
             $outExe = "build\test_ext_${Arch}_${optTag}.exe"
             $args = @(
               "/NOLOGO", "/MACHINE:$Machine", "/NODEFAULTLIB",
               "/SUBSYSTEM:CONSOLE", "/ENTRY:mainCRTStartup",
               "/OUT:$outExe", "/LIBPATH:$sdkLib"
-            ) + $bcs + @(
+            ) + $objs + @(
               "kernel32.lib", "user32.lib", "gdi32.lib", "advapi32.lib",
               "shell32.lib", "shcore.lib", "dwmapi.lib"
             )
@@ -107,6 +124,7 @@ jobs:
             }
           }
 
+          Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "_lml-std\core\core_win_x64.ll"   "-O0" $true
           Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "_lml-std\core\core_win_x64.ll"   "-O1" $true
           Build-WinTarget "x64"   "x86_64-pc-windows-msvc"  "X64"   "_lml-std\core\core_win_x64.ll"   "-O2" $true
           Build-WinTarget "arm64" "aarch64-pc-windows-msvc" "ARM64" "_lml-std\core\core_win_arm64.ll" "-O2" $false
@@ -117,10 +135,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Read lml-std commit from lml.lock
+        id: lock
+        run: |
+          set -eu
+          sha=$(python3 -c 'import json; d=json.load(open("lml.lock")); print(d["packages"]["lml/core"]["commit"])')
+          test -n "$sha"
+          echo "lml_std_ref=$sha" >> "$GITHUB_OUTPUT"
+
       - name: Checkout lml-std
         uses: actions/checkout@v7
         with:
           repository: lml-pkg/lml-std
+          ref: ${{ steps.lock.outputs.lml_std_ref }}
           path: _lml-std
 
       - name: Checkout lml
@@ -168,7 +195,7 @@ jobs:
             ./_lml/build/lml lint "$dir"
           done
 
-      - name: Build, zero-libc check & run static gfx + img tests (Linux x86_64 & aarch64, -O1 & -O2)
+      - name: Build, zero-libc check & run static gfx + img tests (Linux x86_64 & aarch64, -O0, -O1 & -O2)
         run: |
           set -eu
           run_target() {
@@ -181,17 +208,22 @@ jobs:
             local opt_tag="${opt_flag#-}"
 
             mkdir -p "build/obj-${arch}-${opt_tag}"
-            local bcs=""
+            local objs=""
             local idx=0
             for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_linux.ll "$core_arch" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/compress/deflate.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll tests/test_ext.ll tests/test_img.ll tests/test_linux.ll "$test_arch"; do
-              local bc="build/obj-${arch}-${opt_tag}/${idx}_$(basename "$src" .ll).bc"
-              clang -target "$triple" "$opt_flag" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
-              bcs="$bcs $bc"
+              if [ "$opt_flag" = "-O0" ]; then
+                local obj="build/obj-${arch}-${opt_tag}/${idx}_$(basename "$src" .ll).o"
+                clang -target "$triple" "$opt_flag" -fno-stack-protector -Wno-override-module -c "$src" -o "$obj"
+              else
+                local obj="build/obj-${arch}-${opt_tag}/${idx}_$(basename "$src" .ll).bc"
+                clang -target "$triple" "$opt_flag" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$obj"
+              fi
+              objs="$objs $obj"
               idx=$((idx + 1))
             done
             local out_bin="build/test_ext_${arch}_${opt_tag}"
             # shellcheck disable=SC2086
-            ld.lld -static -e _start -o "$out_bin" $bcs
+            ld.lld -static -e _start -o "$out_bin" $objs
 
             local needed
             needed=$(llvm-readobj --needed-libs "$out_bin" | awk '/NeededLibraries/,0' | tr '[:upper:]' '[:lower:]')
@@ -208,11 +240,12 @@ jobs:
             fi
           }
 
+          run_target x86_64  x86_64-unknown-linux-gnu  _lml-std/core/core_linux_x64.ll   tests/test_linux_x64.ll   -O0 ""
           run_target x86_64  x86_64-unknown-linux-gnu  _lml-std/core/core_linux_x64.ll   tests/test_linux_x64.ll   -O1 ""
           run_target x86_64  x86_64-unknown-linux-gnu  _lml-std/core/core_linux_x64.ll   tests/test_linux_x64.ll   -O2 ""
           run_target aarch64 aarch64-unknown-linux-gnu _lml-std/core/core_linux_arm64.ll tests/test_linux_arm64.ll -O2 "qemu-aarch64"
 
-      - name: Build & run Linux dynamic desktop extension tests (x86_64, -O1 & -O2) + aarch64 compile check
+      - name: Build & run Linux dynamic desktop extension tests (x86_64, -O0, -O1 & -O2) + aarch64 compile check
         run: |
           set -eu
           run_dyn() {
@@ -243,14 +276,18 @@ jobs:
             "./$out_bin"
           }
 
+          run_dyn -O0
           run_dyn -O1
           run_dyn -O2
 
           # Verify all Linux desktop modules compile cleanly for aarch64 too
           mkdir -p build/obj-arm64-chk
-          for src in linux/linux_app.ll cairo/cairo.ll tray/tray_linux.ll portal/portal.ll secret/secret_linux.ll wayland/wayland_datacontrol.ll tests/test_linux_dyn.ll; do
-            clang -target aarch64-unknown-linux-gnu -O2 -fno-stack-protector -Wno-override-module -c "$src" \
-              -o "build/obj-arm64-chk/$(basename "$src" .ll).o"
+          for opt_flag in -O0 -O2; do
+            opt_tag="${opt_flag#-}"
+            for src in linux/linux_app.ll cairo/cairo.ll tray/tray_linux.ll portal/portal.ll secret/secret_linux.ll wayland/wayland_datacontrol.ll tests/test_linux_dyn.ll; do
+              clang -target aarch64-unknown-linux-gnu "$opt_flag" -fno-stack-protector -Wno-override-module -c "$src" \
+                -o "build/obj-arm64-chk/$(basename "$src" .ll)_${opt_tag}.o"
+            done
           done
 
       - name: Run lml test (manifest integration)
@@ -264,10 +301,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Read lml-std commit from lml.lock
+        id: lock
+        run: |
+          set -eu
+          sha=$(python3 -c 'import json; d=json.load(open("lml.lock")); print(d["packages"]["lml/core"]["commit"])')
+          test -n "$sha"
+          echo "lml_std_ref=$sha" >> "$GITHUB_OUTPUT"
+
       - name: Checkout lml-std
         uses: actions/checkout@v7
         with:
           repository: lml-pkg/lml-std
+          ref: ${{ steps.lock.outputs.lml_std_ref }}
           path: _lml-std
 
       - name: Install Homebrew LLVM (23+)
@@ -275,7 +321,7 @@ jobs:
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
 
-      - name: Build, libSystem-only check & run extension tests (macOS arm64 & x86_64, -O1 & -O2)
+      - name: Build, libSystem-only check & run extension tests (macOS arm64 & x86_64, -O0, -O1 & -O2)
         run: |
           set -eu
           export SDKROOT="$(xcrun --show-sdk-path)"
@@ -289,17 +335,26 @@ jobs:
             local opt_tag="${opt_flag#-}"
 
             mkdir -p "build/obj-macos-${arch}-${opt_tag}"
-            local bcs=""
+            local objs=""
             local idx=0
             for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_macos.ll "$core_arch" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/compress/deflate.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll tests/test_ext.ll tests/test_img.ll tests/test_macos.ll; do
-              local bc="build/obj-macos-${arch}-${opt_tag}/${idx}_$(basename "$src" .ll).bc"
-              clang -target "$triple" "$opt_flag" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$bc"
-              bcs="$bcs $bc"
+              if [ "$opt_flag" = "-O0" ]; then
+                local obj="build/obj-macos-${arch}-${opt_tag}/${idx}_$(basename "$src" .ll).o"
+                clang -target "$triple" "$opt_flag" -fno-stack-protector -Wno-override-module -c "$src" -o "$obj"
+              else
+                local obj="build/obj-macos-${arch}-${opt_tag}/${idx}_$(basename "$src" .ll).bc"
+                clang -target "$triple" "$opt_flag" -flto -fno-stack-protector -Wno-override-module -c "$src" -o "$obj"
+              fi
+              objs="$objs $obj"
               idx=$((idx + 1))
             done
             local out_bin="build/test_ext_macos_${arch}_${opt_tag}"
             # shellcheck disable=SC2086
-            clang -target "$triple" -isysroot "$SDKROOT" -flto -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "$out_bin" $bcs -lSystem
+            if [ "$opt_flag" = "-O0" ]; then
+              clang -target "$triple" -isysroot "$SDKROOT" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "$out_bin" $objs -lSystem
+            else
+              clang -target "$triple" -isysroot "$SDKROOT" -flto -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "$out_bin" $objs -lSystem
+            fi
 
             file "$out_bin"
             otool -L "$out_bin"
@@ -315,6 +370,7 @@ jobs:
             fi
           }
 
+          run_macos arm64  arm64-apple-macos11  _lml-std/core/core_macos_arm64.ll -O0 1
           run_macos arm64  arm64-apple-macos11  _lml-std/core/core_macos_arm64.ll -O1 1
           run_macos arm64  arm64-apple-macos11  _lml-std/core/core_macos_arm64.ll -O2 1
           run_macos x86_64 x86_64-apple-macos11 _lml-std/core/core_macos_x64.ll   -O2 0

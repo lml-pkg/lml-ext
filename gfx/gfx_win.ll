@@ -221,14 +221,15 @@ entry:
   %done = icmp ne i32 %chk, 0
   br i1 %done, label %pick, label %probe
 probe:
-  store i32 1, ptr @g_lml_icon_checked, align 4
   %need_dc = icmp eq ptr %dc, null
   br i1 %need_dc, label %mk_dc, label %have_dc
 mk_dc:
   %ndc = call ptr @CreateCompatibleDC(ptr null)
-  br label %have_dc
+  %ndc_ok = icmp ne ptr %ndc, null
+  br i1 %ndc_ok, label %have_dc, label %pick
 have_dc:
   %use_dc = phi ptr [ %dc, %probe ], [ %ndc, %mk_dc ]
+  store i32 1, ptr @g_lml_icon_checked, align 4
   %z = call ptr @memset(ptr %lf, i32 0, i64 92)
   %csp = getelementptr i8, ptr %lf, i64 23
   store i8 1, ptr %csp, align 1 ; DEFAULT_CHARSET
@@ -455,7 +456,8 @@ chk_dc:
   br i1 %need_dc, label %mk_dc, label %have_dc
 mk_dc:
   %ndc = call ptr @CreateCompatibleDC(ptr null)
-  br label %have_dc
+  %ndc_ok = icmp ne ptr %ndc, null
+  br i1 %ndc_ok, label %have_dc, label %zero_out
 have_dc:
   %use_dc = phi ptr [ %dc, %chk_dc ], [ %ndc, %mk_dc ]
   %old = call ptr @SelectObject(ptr %use_dc, ptr %hfont)

@@ -51,6 +51,6 @@ Dynamic Linux executables linked via `clang` (`"allowCrt": true`, including any 
 
 ## Public API Coverage Notes
 
-- **`lml-ext/img`**: `@lml_img_format_bytes`, `@lml_img_init`, `@lml_img_free`, `@lml_img_remap_coords`, `@lml_img_get_channel`, `@lml_img_set_channel`, `@lml_img_decode`, `@lml_img_encode`, plus direct codecs `@lml_png_{decode,encode}`, `@lml_qoi_{decode,encode}`, `@lml_pfm_{decode,encode}`, `@lml_hdr_{decode,encode}`.
+- **`lml-ext/img`**: `@lml_img_format_bytes`, `@lml_img_init`, `@lml_img_free`, `@lml_img_remap_coords`, `@lml_img_get_channel`, `@lml_img_set_channel`, `@lml_img_decode`, `@lml_img_encode`, plus direct codecs `@lml_png_{decode,encode}` (Gray+Alpha `ct=4`, 8-bit & 16-bit, expands to 4-channel RGBA `(Y, Y, Y, A)` with linear alpha), `@lml_qoi_{decode,encode}`, `@lml_pfm_{decode,encode}`, `@lml_hdr_{decode,encode}`.
 - **`lml-ext/portal`**: Settings (`@lml_portal_color_scheme_dark`, `@lml_portal_watch_color_scheme`, `@lml_portal_accent_color_rgb`, `@lml_portal_watch_accent_color`), GlobalShortcuts (`@lml_portal_shortcuts_start`), RemoteDesktop v2 (`@lml_portal_rd_start`, `@lml_portal_rd_is_ready`, `@lml_portal_rd_send_key`, `@lml_portal_rd_send_ctrl_key`, `@lml_portal_rd_release_modifiers`), and lifecycle teardown (`@lml_portal_stop`).
 - **`lml-ext/secret`**: `@lml_secret_load` (supports 0-length secrets; returns `0` if secret length `>= cap` to prevent silent truncation), `@lml_secret_save`, `@lml_secret_delete` (returns `1` only when absent or deleted without an interactive prompt; `0` on D-Bus error or prompt required).
