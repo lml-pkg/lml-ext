@@ -12,6 +12,7 @@
       "winLibs": ["user32.lib", "shell32.lib"]
     },
     "linux": {
+      "allowCrt": true,
       "sources": ["tray_linux.ll"],
       "libs": ["-lgio-2.0", "-lgobject-2.0", "-lglib-2.0"]
     }

@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "packages": {
+    "lml/core": {
+      "spec": "github:lml-pkg/lml-std@main#core",
+      "commit": "1aa35f081d01dbbcb37b9cac8389bf15930b6142"
+    },
+    "lml/math": {
+      "spec": "github:lml-pkg/lml-std@main#math",
+      "commit": "1aa35f081d01dbbcb37b9cac8389bf15930b6142"
+    },
+    "lml/compress": {
+      "spec": "github:lml-pkg/lml-std@main#compress",
+      "commit": "1aa35f081d01dbbcb37b9cac8389bf15930b6142"
+    },
+    "lml/test": {
+      "spec": "github:lml-pkg/lml-std@main#test",
+      "commit": "1aa35f081d01dbbcb37b9cac8389bf15930b6142"
+    },
+    "lml-ext/gfx": {
+      "spec": "path:gfx"
+    },
+    "lml-ext/img": {
+      "spec": "path:img"
+    },
+    "lml/fs": {
+      "spec": "github:lml-pkg/lml-std@main#fs",
+      "commit": "1aa35f081d01dbbcb37b9cac8389bf15930b6142"
+    },
+    "lml-ext/linux": {
+      "spec": "path:linux"
+    },
+    "lml-ext/cairo": {
+      "spec": "path:cairo"
+    },
+    "lml-ext/tray": {
+      "spec": "path:tray"
+    },
+    "lml-ext/portal": {
+      "spec": "path:portal"
+    },
+    "lml-ext/secret": {
+      "spec": "path:secret"
+    },
+    "lml-ext/wayland": {
+      "spec": "path:wayland"
+    }
+  }
+}

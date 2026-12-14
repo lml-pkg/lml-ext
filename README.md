@@ -14,15 +14,17 @@ Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `l
 | [`lml-ext/win`](win/README.md) | Windows | Zero-CRT Windows desktop helpers: single-instance mutex, DPI, monitors, theme/accent, DWM, startup, foreground |
 | [`lml-ext/linux`](linux/README.md) | Linux | Linux desktop helpers: non-blocking single-instance Unix socket IPC & XDG Autostart `.desktop` management |
 | [`lml-ext/tray`](tray/README.md) | Windows, Linux | System tray icon (`NOTIFYICONDATAW` v4 on Windows; StatusNotifierItem + DBusMenu over GDBus on Linux) |
-| [`lml-ext/portal`](portal/README.md) | Linux | `xdg-desktop-portal` client over GDBus: Settings (`color-scheme`), GlobalShortcuts, RemoteDesktop v2 keyboard |
+| [`lml-ext/portal`](portal/README.md) | Linux | `xdg-desktop-portal` client over GDBus: Settings (`color-scheme`, `accent-color`), GlobalShortcuts, RemoteDesktop v2 keyboard |
 | [`lml-ext/secret`](secret/README.md) | Linux | OS keyring / secret storage (`org.freedesktop.secrets` Secret Service over GDBus) |
 | [`lml-ext/wayland`](wayland/README.md) | Linux | Pure-IR `libwayland-client` `ext_data_control_v1` / `zwlr_data_control_v1` clipboard & primary-selection capture |
 
 ## Runtime Contract
 
-- **Windows** (`x64`, `arm64`): `/NODEFAULTLIB`, Win32 system DLLs only (zero CRT) for `gfx`, `win`, and `tray`.
-- **Linux** (`x86_64`, `aarch64`): `lml-ext/gfx` is static zero-libc; desktop packages link only the exact system libraries they need (`linux`: POSIX libc; `cairo`: Cairo + Pango; `tray`, `portal`, `secret`: GLib/GIO; `wayland`: `libwayland-client`).
-- **macOS** (`arm64`, `x86_64`): `-nostdlib -lSystem` for `lml-ext/gfx`.
+- **Windows** (`x64`, `arm64`): `/NODEFAULTLIB`, Win32 system DLLs only (zero CRT) for `gfx`, `img`, `win`, and `tray`.
+- **Linux** (`x86_64`, `aarch64`): `lml-ext/gfx` and `lml-ext/img` are static zero-libc; desktop packages opt into `"allowCrt": true` and link only the exact system libraries they need (`linux`: `-lc` POSIX libc; `cairo`: Cairo + Pango; `tray`, `portal`, `secret`: GLib/GIO; `wayland`: `libwayland-client`).
+- **macOS** (`arm64`, `x86_64`): `-nostdlib -lSystem` for `lml-ext/gfx` and `lml-ext/img`.
+
+See [docs/ABI.md](docs/ABI.md) for struct layouts, the dynamic Linux `@lml_linux_save_startup` contract, and single-threaded UI initialization requirements.
 
 ## Usage
 

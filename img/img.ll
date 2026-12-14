@@ -10,6 +10,8 @@
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
+declare float @llvm.fmuladd.f32(float, float, float)
+declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
 declare float @lml_fclamp(float, float, float)
 declare float @lml_half_to_f32(i16)
 declare i16 @lml_f32_to_half(float)
@@ -36,26 +38,37 @@ entry:
 
 define dso_local i32 @lml_img_init(ptr %img, i32 %w, i32 %h, i32 %ch, i32 %fmt, i32 %enc) nounwind {
 entry:
-  %w64 = sext i32 %w to i64
-  %h64 = sext i32 %h to i64
-  %c64 = sext i32 %ch to i64
-  %bps = call i64 @lml_img_format_bytes(i32 %fmt)
-  %wh = mul i64 %w64, %h64
-  %whc = mul i64 %wh, %c64
-  %bad_dim = icmp sle i32 %w, 0
+  %img_null = icmp eq ptr %img, null
+  br i1 %img_null, label %fail_null, label %chk_dim
+chk_dim:
+  %bad_w = icmp sle i32 %w, 0
   %bad_h = icmp sle i32 %h, 0
   %bad_c = icmp sle i32 %ch, 0
   %bad_c2 = icmp sgt i32 %ch, 64
-  %bd0 = or i1 %bad_dim, %bad_h
+  %bd0 = or i1 %bad_w, %bad_h
   %bd1 = or i1 %bad_c, %bad_c2
   %bd = or i1 %bd0, %bd1
   br i1 %bd, label %fail, label %chk_ovf
 chk_ovf:
-  %max_el = udiv i64 4611686018427387904, %bps
-  %too_big = icmp ugt i64 %whc, %max_el
-  br i1 %too_big, label %fail, label %do_alloc
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %c64 = zext i32 %ch to i64
+  %bps = call i64 @lml_img_format_bytes(i32 %fmt)
+  %wh_r = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %w64, i64 %h64)
+  %wh = extractvalue { i64, i1 } %wh_r, 0
+  %ov1 = extractvalue { i64, i1 } %wh_r, 1
+  %whc_r = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %wh, i64 %c64)
+  %whc = extractvalue { i64, i1 } %whc_r, 0
+  %ov2 = extractvalue { i64, i1 } %whc_r, 1
+  %bytes_r = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %whc, i64 %bps)
+  %bytes = extractvalue { i64, i1 } %bytes_r, 0
+  %ov3 = extractvalue { i64, i1 } %bytes_r, 1
+  %ov12 = or i1 %ov1, %ov2
+  %any_ov = or i1 %ov12, %ov3
+  %too_big = icmp ugt i64 %bytes, 4611686018427387904
+  %bad_sz = or i1 %any_ov, %too_big
+  br i1 %bad_sz, label %fail, label %do_alloc
 do_alloc:
-  %bytes = mul i64 %whc, %bps
   %pix = call ptr @lml_alloc_zero(i64 %bytes)
   %bad = icmp eq ptr %pix, null
   br i1 %bad, label %fail, label %ok
@@ -78,11 +91,17 @@ ok:
   store i64 %bytes, ptr %p7, align 8
   ret i32 1
 fail:
+  call void @llvm.memset.p0.i8.i64(ptr %img, i8 0, i64 40, i1 false)
+  ret i32 0
+fail_null:
   ret i32 0
 }
 
 define dso_local void @lml_img_free(ptr %img) nounwind {
 entry:
+  %is_null = icmp eq ptr %img, null
+  br i1 %is_null, label %ret_done, label %chk_pix
+chk_pix:
   %p6 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
   %pix = load ptr, ptr %p6, align 8
   %nz = icmp ne ptr %pix, null
@@ -92,13 +111,25 @@ do_free:
   br label %zero
 zero:
   call void @llvm.memset.p0.i8.i64(ptr %img, i8 0, i64 40, i1 false)
+  br label %ret_done
+ret_done:
   ret void
 }
 
 ; Remap integer pixel coordinate with WrapMode (0=Black, 1=Clamp, 2=Repeat, 3=OctahedralSphere)
-; Returns 1 if valid (writes *out_x, *out_y), 0 if Black out-of-bounds.
+; Returns 1 if valid (writes *out_x, *out_y), 0 if Black out-of-bounds or invalid args.
 define dso_local i32 @lml_img_remap_coords(i32 %x_in, i32 %y_in, i32 %w, i32 %h, i32 %wrap, ptr %out_x, ptr %out_y) nounwind {
 entry:
+  %bad_w = icmp sle i32 %w, 0
+  %bad_h = icmp sle i32 %h, 0
+  %bad_ox = icmp eq ptr %out_x, null
+  %bad_oy = icmp eq ptr %out_y, null
+  %bad0 = or i1 %bad_w, %bad_h
+  %bad1 = or i1 %bad_ox, %bad_oy
+  %bad = or i1 %bad0, %bad1
+  br i1 %bad, label %ret_black, label %dispatch
+
+dispatch:
   %is_oct = icmp eq i32 %wrap, 3
   br i1 %is_oct, label %do_oct, label %do_sep
 
@@ -113,7 +144,6 @@ do_oct:
   %wm1 = sub i32 %w, 1
   %hm1 = sub i32 %h, 1
   %x_neg = sub i32 -1, %x_in
-  %x_ovr0 = sub i32 %w, 1
   %x_ovr1 = mul i32 2, %w
   %x_ovr = sub i32 %x_ovr1, 1
   %x_ovr2 = sub i32 %x_ovr, %x_in
@@ -203,6 +233,12 @@ define dso_local float @lml_img_get_channel(ptr %img, i32 %x_in, i32 %y_in, i32 
 entry:
   %rx = alloca i32, align 4
   %ry = alloca i32, align 4
+  %img_null = icmp eq ptr %img, null
+  %c_neg = icmp slt i32 %c, 0
+  %pre_bad = or i1 %img_null, %c_neg
+  br i1 %pre_bad, label %ret0, label %load_meta
+
+load_meta:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
@@ -216,6 +252,16 @@ entry:
   %enc = load i32, ptr %p4, align 4
   %pix = load ptr, ptr %p6, align 8
 
+  %bad_w = icmp sle i32 %w, 0
+  %bad_h = icmp sle i32 %h, 0
+  %bad_ch = icmp sle i32 %ch, 0
+  %bad_p = icmp eq ptr %pix, null
+  %bm0 = or i1 %bad_w, %bad_h
+  %bm1 = or i1 %bad_ch, %bad_p
+  %bad_m = or i1 %bm0, %bm1
+  br i1 %bad_m, label %ret0, label %do_remap
+
+do_remap:
   %ok = call i32 @lml_img_remap_coords(i32 %x_in, i32 %y_in, i32 %w, i32 %h, i32 %wrap, ptr %rx, ptr %ry)
   %inb = icmp ne i32 %ok, 0
   br i1 %inb, label %load_val, label %ret0
@@ -225,7 +271,8 @@ ret0:
 load_val:
   %x = load i32, ptr %rx, align 4
   %y = load i32, ptr %ry, align 4
-  %c_oob = icmp sge i32 %c, %ch
+  ; Negative c already rejected above; c >= ch broadcasts channel 0 (e.g. Gray -> RGB)
+  %c_oob = icmp uge i32 %c, %ch
   %cc = select i1 %c_oob, i32 0, i32 %c
   %y64 = sext i32 %y to i64
   %w64 = sext i32 %w to i64
@@ -257,7 +304,13 @@ rd_u8:
   %bi = zext i8 %bv to i32
   %bf = sitofp i32 %bi to float
   %vn = fdiv float %bf, 255.0
-  %is_srgb = icmp eq i32 %enc, 1
+  ; Keep RGBA alpha channel (ch == 4 && c == 3) linear even in sRGB images
+  %is_srgb0 = icmp eq i32 %enc, 1
+  %is_ch4 = icmp eq i32 %ch, 4
+  %is_c3 = icmp eq i32 %cc, 3
+  %is_alpha = and i1 %is_ch4, %is_c3
+  %not_alpha = xor i1 %is_alpha, true
+  %is_srgb = and i1 %is_srgb0, %not_alpha
   br i1 %is_srgb, label %do_srgb, label %ret_lin
 do_srgb:
   %vl = call float @lml_srgb_to_linear(float %vn)
@@ -268,6 +321,10 @@ ret_lin:
 
 define dso_local void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 %c, float %val) nounwind {
 entry:
+  %img_null = icmp eq ptr %img, null
+  br i1 %img_null, label %ret_done, label %load_meta
+
+load_meta:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
@@ -281,18 +338,22 @@ entry:
   %enc = load i32, ptr %p4, align 4
   %pix = load ptr, ptr %p6, align 8
 
-  %x_ok0 = icmp sge i32 %x, 0
-  %x_ok1 = icmp slt i32 %x, %w
-  %y_ok0 = icmp sge i32 %y, 0
-  %y_ok1 = icmp slt i32 %y, %h
-  %c_ok0 = icmp sge i32 %c, 0
-  %c_ok1 = icmp slt i32 %c, %ch
-  %a0 = and i1 %x_ok0, %x_ok1
-  %a1 = and i1 %y_ok0, %y_ok1
-  %a2 = and i1 %c_ok0, %c_ok1
-  %a01 = and i1 %a0, %a1
-  %ok = and i1 %a01, %a2
-  br i1 %ok, label %do_set, label %ret_done
+  %bad_w = icmp sle i32 %w, 0
+  %bad_h = icmp sle i32 %h, 0
+  %bad_ch = icmp sle i32 %ch, 0
+  %bad_p = icmp eq ptr %pix, null
+  %bm0 = or i1 %bad_w, %bad_h
+  %bm1 = or i1 %bad_ch, %bad_p
+  %bad_m = or i1 %bm0, %bm1
+  br i1 %bad_m, label %ret_done, label %chk_bounds
+
+chk_bounds:
+  %x_oob = icmp uge i32 %x, %w
+  %y_oob = icmp uge i32 %y, %h
+  %c_oob = icmp uge i32 %c, %ch
+  %o0 = or i1 %x_oob, %y_oob
+  %oob = or i1 %o0, %c_oob
+  br i1 %oob, label %ret_done, label %do_set
 
 do_set:
   %y64 = sext i32 %y to i64
@@ -320,7 +381,13 @@ st_f16:
   store i16 %hv, ptr %hp, align 2
   ret void
 st_u8:
-  %is_srgb = icmp eq i32 %enc, 1
+  ; Keep RGBA alpha channel (ch == 4 && c == 3) linear even in sRGB images
+  %is_srgb0 = icmp eq i32 %enc, 1
+  %is_ch4 = icmp eq i32 %ch, 4
+  %is_c3 = icmp eq i32 %c, 3
+  %is_alpha = and i1 %is_ch4, %is_c3
+  %not_alpha = xor i1 %is_alpha, true
+  %is_srgb = and i1 %is_srgb0, %not_alpha
   br i1 %is_srgb, label %enc_srgb, label %enc_lin
 enc_srgb:
   %vs = call float @lml_linear_to_srgb(float %val)
@@ -346,8 +413,10 @@ ret_done:
 define dso_local i32 @lml_img_decode(ptr %data, i64 %len, ptr %out_img) nounwind {
 entry:
   %null_d = icmp eq ptr %data, null
+  %null_o = icmp eq ptr %out_img, null
   %too_sm = icmp slt i64 %len, 4
-  %bad = or i1 %null_d, %too_sm
+  %bad0 = or i1 %null_d, %null_o
+  %bad = or i1 %bad0, %too_sm
   br i1 %bad, label %fail, label %peek
 peek:
   %b0 = load i8, ptr %data, align 1
@@ -415,6 +484,13 @@ fail:
 ; fmt_id: 0=PNG, 1=QOI, 2=PFM, 3=HDR.
 define dso_local i32 @lml_img_encode(ptr %img, i32 %fmt_id, ptr %out_buf, ptr %out_len) nounwind {
 entry:
+  %n0 = icmp eq ptr %img, null
+  %n1 = icmp eq ptr %out_buf, null
+  %n2 = icmp eq ptr %out_len, null
+  %na = or i1 %n0, %n1
+  %nb = or i1 %na, %n2
+  br i1 %nb, label %fail, label %disp
+disp:
   switch i32 %fmt_id, label %fail [
     i32 0, label %do_png
     i32 1, label %do_qoi

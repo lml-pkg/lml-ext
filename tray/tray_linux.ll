@@ -38,6 +38,9 @@ declare i32 @lml_str_copy(ptr, i32, ptr)
 declare ptr @g_bus_get_sync(i32, ptr, ptr)
 declare void @g_object_unref(ptr)
 declare void @g_error_free(ptr)
+declare i32 @g_dbus_error_quark()
+declare void @g_set_error_literal(ptr, i32, i32, ptr)
+declare i32 @g_utf8_validate(ptr, i64, ptr)
 declare ptr @g_dbus_node_info_new_for_xml(ptr, ptr)
 declare void @g_dbus_node_info_unref(ptr)
 declare i32 @g_dbus_connection_register_object(ptr, ptr, ptr, ptr, ptr, ptr, ptr)
@@ -129,6 +132,7 @@ declare void @g_variant_unref(ptr)
 @vt_asv = private unnamed_addr constant [6 x i8] c"a{sv}\00", align 1
 @vt_pixmap = private unnamed_addr constant [8 x i8] c"a(iiay)\00", align 1
 @vt_gprops = private unnamed_addr constant [10 x i8] c"a(ia{sv})\00", align 1
+@s_err_unknown_prop = private unnamed_addr constant [17 x i8] c"Unknown property\00", align 1
 
 ; VTables (constant static structs)
 @g_sni_vtable = private constant %struct.GDBusVTable {
@@ -139,13 +143,116 @@ declare void @g_variant_unref(ptr)
 }, align 8
 
 ; ============================================================================
-; GVariant Builders
+; UTF-8 Safe Copy & GVariant Builders
 ; ============================================================================
+
+; Copies src into dst[0..cap-1] without splitting a multi-byte UTF-8 sequence.
+define internal i32 @utf8_copy_safe(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
+entry:
+  %ok_d = icmp ne ptr %dst, null
+  %ok_c = icmp sgt i32 %cap, 0
+  %ok = and i1 %ok_d, %ok_c
+  br i1 %ok, label %chk_src, label %ret0
+chk_src:
+  %has_s = icmp ne ptr %src, null
+  br i1 %has_s, label %copy_init, label %zero_empty
+zero_empty:
+  store i8 0, ptr %dst, align 1
+  ret i32 0
+copy_init:
+  %max = sub i32 %cap, 1
+  br label %cp_loop
+cp_loop:
+  %i = phi i32 [ 0, %copy_init ], [ %i1, %cp_step ]
+  %at_max = icmp sge i32 %i, %max
+  br i1 %at_max, label %chk_trunc, label %cp_load
+cp_load:
+  %i64 = zext i32 %i to i64
+  %sp = getelementptr i8, ptr %src, i64 %i64
+  %ch = load i8, ptr %sp, align 1
+  %is_nul = icmp eq i8 %ch, 0
+  br i1 %is_nul, label %store_nul, label %cp_step
+cp_step:
+  %dp = getelementptr i8, ptr %dst, i64 %i64
+  store i8 %ch, ptr %dp, align 1
+  %i1 = add i32 %i, 1
+  br label %cp_loop
+chk_trunc:
+  %m64 = zext i32 %max to i64
+  %sp_end = getelementptr i8, ptr %src, i64 %m64
+  %next_ch = load i8, ptr %sp_end, align 1
+  %was_trunc = icmp ne i8 %next_ch, 0
+  br i1 %was_trunc, label %trim_init, label %store_nul
+trim_init:
+  %k0 = sub i32 %max, 1
+  br label %trim_loop
+trim_loop:
+  %k = phi i32 [ %k0, %trim_init ], [ %k1, %trim_cont ]
+  %k_neg = icmp slt i32 %k, 0
+  br i1 %k_neg, label %trim_zero, label %trim_chk
+trim_chk:
+  %k64 = zext i32 %k to i64
+  %kp = getelementptr i8, ptr %dst, i64 %k64
+  %kb = load i8, ptr %kp, align 1
+  %km = and i8 %kb, -64
+  %is_cont = icmp eq i8 %km, -128
+  br i1 %is_cont, label %trim_cont, label %trim_lead
+trim_cont:
+  %k1 = sub i32 %k, 1
+  br label %trim_loop
+trim_lead:
+  %rem = sub i32 %max, %k
+  %m1 = and i8 %kb, -128
+  %is_1 = icmp eq i8 %m1, 0
+  %m2 = and i8 %kb, -32
+  %is_2 = icmp eq i8 %m2, -64
+  %m3 = and i8 %kb, -16
+  %is_3 = icmp eq i8 %m3, -32
+  %m4 = and i8 %kb, -8
+  %is_4 = icmp eq i8 %m4, -16
+  %e3 = select i1 %is_4, i32 4, i32 5
+  %e2 = select i1 %is_3, i32 3, i32 %e3
+  %e1 = select i1 %is_2, i32 2, i32 %e2
+  %exp = select i1 %is_1, i32 1, i32 %e1
+  %incomp = icmp slt i32 %rem, %exp
+  %n_trim = select i1 %incomp, i32 %k, i32 %max
+  br label %store_nul
+trim_zero:
+  br label %store_nul
+store_nul:
+  %n_fin = phi i32 [ %i, %cp_load ], [ %max, %chk_trunc ], [ %n_trim, %trim_lead ], [ 0, %trim_zero ]
+  %nf64 = zext i32 %n_fin to i64
+  %np = getelementptr i8, ptr %dst, i64 %nf64
+  store i8 0, ptr %np, align 1
+  ret i32 %n_fin
+ret0:
+  ret i32 0
+}
+
+; Validates UTF-8 and guards g_variant_new_string against NULL return (falls back to "").
+define internal ptr @safe_variant_string(ptr %s) minsize optsize nounwind {
+entry:
+  %ok = icmp ne ptr %s, null
+  br i1 %ok, label %chk_utf8, label %fallback
+chk_utf8:
+  %valid = call i32 @g_utf8_validate(ptr %s, i64 -1, ptr null)
+  %is_v = icmp ne i32 %valid, 0
+  br i1 %is_v, label %mk_str, label %fallback
+mk_str:
+  %v = call ptr @g_variant_new_string(ptr %s)
+  %v_ok = icmp ne ptr %v, null
+  br i1 %v_ok, label %ret_v, label %fallback
+ret_v:
+  ret ptr %v
+fallback:
+  %ve = call ptr @g_variant_new_string(ptr @s_v_empty)
+  ret ptr %ve
+}
 
 define internal void @dict_add_str(ptr %builder, ptr %key, ptr %val) minsize optsize nounwind {
 entry:
-  %vk = call ptr @g_variant_new_string(ptr %key)
-  %vs = call ptr @g_variant_new_string(ptr %val)
+  %vk = call ptr @safe_variant_string(ptr %key)
+  %vs = call ptr @safe_variant_string(ptr %val)
   %vv = call ptr @g_variant_new_variant(ptr %vs)
   %de = call ptr @g_variant_new_dict_entry(ptr %vk, ptr %vv)
   call void @g_variant_builder_add_value(ptr %builder, ptr %de)
@@ -303,7 +410,7 @@ chk2:
   br i1 %b2, label %p_id, label %chk3
 p_id:
   %idp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 16, i64 0
-  %v2 = call ptr @g_variant_new_string(ptr %idp)
+  %v2 = call ptr @safe_variant_string(ptr %idp)
   %r2 = call ptr @g_variant_ref_sink(ptr %v2)
   ret ptr %r2
 chk3:
@@ -312,7 +419,7 @@ chk3:
   br i1 %b3, label %p_title, label %chk4
 p_title:
   %tp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 17, i64 0
-  %v3 = call ptr @g_variant_new_string(ptr %tp)
+  %v3 = call ptr @safe_variant_string(ptr %tp)
   %r3 = call ptr @g_variant_ref_sink(ptr %v3)
   ret ptr %r3
 chk4:
@@ -369,7 +476,7 @@ p_tip:
   %t_icon = call ptr @g_variant_new_string(ptr @s_v_empty)
   %t_px = call ptr @build_empty_pixmap_array()
   %tip_p = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 18, i64 0
-  %t_title = call ptr @g_variant_new_string(ptr %tip_p)
+  %t_title = call ptr @safe_variant_string(ptr %tip_p)
   %t_desc = call ptr @g_variant_new_string(ptr @s_v_empty)
   %tt0 = getelementptr [4 x ptr], ptr %tip_t, i64 0, i64 0
   %tt1 = getelementptr [4 x ptr], ptr %tip_t, i64 0, i64 1
@@ -399,6 +506,8 @@ p_menu:
   %r11 = call ptr @g_variant_ref_sink(ptr %v11)
   ret ptr %r11
 ret_null:
+  %q = call i32 @g_dbus_error_quark()
+  call void @g_set_error_literal(ptr %err, i32 %q, i32 43, ptr @s_err_unknown_prop)
   ret ptr null
 }
 
@@ -406,9 +515,42 @@ ret_null:
 ; com.canonical.dbusmenu D-Bus Handlers
 ; ============================================================================
 
+define internal ptr @build_root_props() minsize optsize nounwind {
+entry:
+  %b = alloca [128 x i8], align 8
+  call void @g_variant_builder_init(ptr %b, ptr @vt_asv)
+  call void @dict_add_str(ptr %b, ptr @s_v_chdisp, ptr @s_v_submenu)
+  %v = call ptr @g_variant_builder_end(ptr %b)
+  ret ptr %v
+}
+
+define internal i32 @find_item_idx(ptr %tray, i32 %id) minsize optsize nounwind {
+entry:
+  %cntp = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 13
+  %cnt = load i32, ptr %cntp, align 4
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
+  %more = icmp slt i32 %i, %cnt
+  br i1 %more, label %chk, label %not_found
+chk:
+  %i64 = zext i32 %i to i64
+  %idp = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 14, i64 %i64, i32 0
+  %cur = load i32, ptr %idp, align 4
+  %eq = icmp eq i32 %cur, %id
+  br i1 %eq, label %found, label %next
+found:
+  ret i32 %i
+next:
+  %i1 = add i32 %i, 1
+  br label %loop
+not_found:
+  ret i32 -1
+}
+
 define internal void @menu_method_call(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %method, ptr %params, ptr %inv, ptr %ud) minsize optsize nounwind {
 entry:
-  %b_root_props = alloca [128 x i8], align 8
+  %b_empty_props = alloca [128 x i8], align 8
   %b_children = alloca [128 x i8], align 8
   %b_empty_ch = alloca [128 x i8], align 8
   %b_gprops = alloca [128 x i8], align 8
@@ -423,20 +565,47 @@ entry:
   br i1 %b1, label %do_layout, label %chk_group
 
 do_layout:
-  ; Build root properties: {"children-display": <"submenu">}
-  call void @g_variant_builder_init(ptr %b_root_props, ptr @vt_asv)
-  call void @dict_add_str(ptr %b_root_props, ptr @s_v_chdisp, ptr @s_v_submenu)
-  %v_rprops = call ptr @g_variant_builder_end(ptr %b_root_props)
-
-  ; Build children array av
+  %l_nc = call i64 @g_variant_n_children(ptr %params)
+  %l_has2 = icmp uge i64 %l_nc, 2
+  br i1 %l_has2, label %read_largs, label %have_largs
+read_largs:
+  %c_pid = call ptr @g_variant_get_child_value(ptr %params, i64 0)
+  %c_dep = call ptr @g_variant_get_child_value(ptr %params, i64 1)
+  %pid_v = call i32 @g_variant_get_int32(ptr %c_pid)
+  %dep_v = call i32 @g_variant_get_int32(ptr %c_dep)
+  call void @g_variant_unref(ptr %c_pid)
+  call void @g_variant_unref(ptr %c_dep)
+  br label %have_largs
+have_largs:
+  %parent_id = phi i32 [ 0, %do_layout ], [ %pid_v, %read_largs ]
+  %rec_depth = phi i32 [ -1, %do_layout ], [ %dep_v, %read_largs ]
   call void @g_variant_builder_init(ptr %b_children, ptr @vt_av)
+  %is_root = icmp eq i32 %parent_id, 0
+  br i1 %is_root, label %layout_root, label %layout_child
+
+layout_root:
+  %v_rprops_r = call ptr @build_root_props()
   %cntp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 13
   %cnt = load i32, ptr %cntp, align 4
+  %want_ch = icmp ne i32 %rec_depth, 0
   %has_it = icmp sgt i32 %cnt, 0
-  br i1 %has_it, label %it_loop, label %finish_layout
+  %emit_ch = and i1 %want_ch, %has_it
+  br i1 %emit_ch, label %it_loop, label %finish_layout
+
+layout_child:
+  %lidx = call i32 @find_item_idx(ptr %ud, i32 %parent_id)
+  %lfound = icmp sge i32 %lidx, 0
+  br i1 %lfound, label %layout_child_hit, label %layout_child_miss
+layout_child_hit:
+  %v_cprops_h = call ptr @build_item_props(ptr %ud, i32 %lidx)
+  br label %finish_layout
+layout_child_miss:
+  call void @g_variant_builder_init(ptr %b_empty_props, ptr @vt_asv)
+  %v_cprops_m = call ptr @g_variant_builder_end(ptr %b_empty_props)
+  br label %finish_layout
 
 it_loop:
-  %i = phi i32 [ 0, %do_layout ], [ %i1, %it_loop ]
+  %i = phi i32 [ 0, %layout_root ], [ %i1, %it_loop ]
   %i64 = zext i32 %i to i64
   %idp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 14, i64 %i64, i32 0
   %item_id = load i32, ptr %idp, align 4
@@ -458,12 +627,13 @@ it_loop:
   br i1 %more, label %it_loop, label %finish_layout
 
 finish_layout:
+  %v_rprops = phi ptr [ %v_rprops_r, %layout_root ], [ %v_rprops_r, %it_loop ], [ %v_cprops_h, %layout_child_hit ], [ %v_cprops_m, %layout_child_miss ]
   %v_ch = call ptr @g_variant_builder_end(ptr %b_children)
-  %v_zero = call ptr @g_variant_new_int32(i32 0)
+  %v_pid = call ptr @g_variant_new_int32(i32 %parent_id)
   %rt0 = getelementptr [3 x ptr], ptr %root_tup, i64 0, i64 0
   %rt1 = getelementptr [3 x ptr], ptr %root_tup, i64 0, i64 1
   %rt2 = getelementptr [3 x ptr], ptr %root_tup, i64 0, i64 2
-  store ptr %v_zero, ptr %rt0, align 8
+  store ptr %v_pid, ptr %rt0, align 8
   store ptr %v_rprops, ptr %rt1, align 8
   store ptr %v_ch, ptr %rt2, align 8
   %v_root = call ptr @g_variant_new_tuple(ptr %root_tup, i64 3)
@@ -486,19 +656,73 @@ chk_group:
 
 do_group:
   call void @g_variant_builder_init(ptr %b_gprops, ptr @vt_gprops)
+  %gp0 = getelementptr [2 x ptr], ptr %gp_tup, i64 0, i64 0
+  %gp1 = getelementptr [2 x ptr], ptr %gp_tup, i64 0, i64 1
+  %g_nc = call i64 @g_variant_n_children(ptr %params)
+  %g_has1 = icmp uge i64 %g_nc, 1
+  br i1 %g_has1, label %gp_get_ids, label %gp_all_root
+gp_get_ids:
+  %c_ids = call ptr @g_variant_get_child_value(ptr %params, i64 0)
+  %n_ids = call i64 @g_variant_n_children(ptr %c_ids)
+  %has_filter = icmp ugt i64 %n_ids, 0
+  br i1 %has_filter, label %gp_filt_loop, label %gp_unref_all
+
+gp_filt_loop:
+  %fi = phi i64 [ 0, %gp_get_ids ], [ %fi1, %gp_filt_next ]
+  %c_id_el = call ptr @g_variant_get_child_value(ptr %c_ids, i64 %fi)
+  %req_id = call i32 @g_variant_get_int32(ptr %c_id_el)
+  call void @g_variant_unref(ptr %c_id_el)
+  %req_root = icmp eq i32 %req_id, 0
+  br i1 %req_root, label %gp_filt_root, label %gp_filt_item
+gp_filt_root:
+  %v_fr0 = call ptr @g_variant_new_int32(i32 0)
+  %v_frp = call ptr @build_root_props()
+  store ptr %v_fr0, ptr %gp0, align 8
+  store ptr %v_frp, ptr %gp1, align 8
+  %v_fre = call ptr @g_variant_new_tuple(ptr %gp_tup, i64 2)
+  call void @g_variant_builder_add_value(ptr %b_gprops, ptr %v_fre)
+  br label %gp_filt_next
+gp_filt_item:
+  %fidx = call i32 @find_item_idx(ptr %ud, i32 %req_id)
+  %fhit = icmp sge i32 %fidx, 0
+  br i1 %fhit, label %gp_filt_add, label %gp_filt_next
+gp_filt_add:
+  %v_fi0 = call ptr @g_variant_new_int32(i32 %req_id)
+  %v_fip = call ptr @build_item_props(ptr %ud, i32 %fidx)
+  store ptr %v_fi0, ptr %gp0, align 8
+  store ptr %v_fip, ptr %gp1, align 8
+  %v_fie = call ptr @g_variant_new_tuple(ptr %gp_tup, i64 2)
+  call void @g_variant_builder_add_value(ptr %b_gprops, ptr %v_fie)
+  br label %gp_filt_next
+gp_filt_next:
+  %fi1 = add i64 %fi, 1
+  %fmore = icmp ult i64 %fi1, %n_ids
+  br i1 %fmore, label %gp_filt_loop, label %gp_filt_done
+gp_filt_done:
+  call void @g_variant_unref(ptr %c_ids)
+  br label %gp_done
+
+gp_unref_all:
+  call void @g_variant_unref(ptr %c_ids)
+  br label %gp_all_root
+gp_all_root:
+  %v_ar0 = call ptr @g_variant_new_int32(i32 0)
+  %v_arp = call ptr @build_root_props()
+  store ptr %v_ar0, ptr %gp0, align 8
+  store ptr %v_arp, ptr %gp1, align 8
+  %v_are = call ptr @g_variant_new_tuple(ptr %gp_tup, i64 2)
+  call void @g_variant_builder_add_value(ptr %b_gprops, ptr %v_are)
   %gcntp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 13
   %gcnt = load i32, ptr %gcntp, align 4
   %ghas = icmp sgt i32 %gcnt, 0
   br i1 %ghas, label %gp_loop, label %gp_done
 gp_loop:
-  %gi = phi i32 [ 0, %do_group ], [ %gi1, %gp_loop ]
+  %gi = phi i32 [ 0, %gp_all_root ], [ %gi1, %gp_loop ]
   %gi64 = zext i32 %gi to i64
   %gidp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 14, i64 %gi64, i32 0
   %gid = load i32, ptr %gidp, align 4
   %vgid = call ptr @g_variant_new_int32(i32 %gid)
   %vgpr = call ptr @build_item_props(ptr %ud, i32 %gi)
-  %gp0 = getelementptr [2 x ptr], ptr %gp_tup, i64 0, i64 0
-  %gp1 = getelementptr [2 x ptr], ptr %gp_tup, i64 0, i64 1
   store ptr %vgid, ptr %gp0, align 8
   store ptr %vgpr, ptr %gp1, align 8
   %vge = call ptr @g_variant_new_tuple(ptr %gp_tup, i64 2)
@@ -596,6 +820,8 @@ p_ith:
   %r4 = call ptr @g_variant_ref_sink(ptr %v4)
   ret ptr %r4
 ret_null:
+  %q = call i32 @g_dbus_error_quark()
+  call void @g_set_error_literal(ptr %err, i32 %q, i32 43, ptr @s_err_unknown_prop)
   ret ptr null
 }
 
@@ -657,9 +883,9 @@ init_fields:
   store ptr %on_activate, ptr %f7, align 8
   store ptr %on_menu, ptr %f8, align 8
   store ptr %userdata, ptr %f9, align 8
-  %c1 = call i32 @lml_str_copy(ptr %f16, i32 128, ptr %id_u8)
-  %c2 = call i32 @lml_str_copy(ptr %f17, i32 128, ptr %title_u8)
-  %c3 = call i32 @lml_str_copy(ptr %f18, i32 256, ptr %title_u8)
+  %c1 = call i32 @utf8_copy_safe(ptr %f16, i32 128, ptr %id_u8)
+  %c2 = call i32 @utf8_copy_safe(ptr %f17, i32 128, ptr %title_u8)
+  %c3 = call i32 @utf8_copy_safe(ptr %f18, i32 256, ptr %title_u8)
 
   ; Parse introspection XMLs
   %sn = call ptr @g_dbus_node_info_new_for_xml(ptr @s_sni_xml, ptr null)
@@ -689,6 +915,12 @@ reg_objs:
   %f4 = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 4
   store i32 %mreg, ptr %f4, align 4
 
+  %ok_r1 = icmp ne i32 %sreg, 0
+  %ok_r2 = icmp ne i32 %mreg, 0
+  %ok_reg = and i1 %ok_r1, %ok_r2
+  br i1 %ok_reg, label %watch_nm, label %fail_destroy
+
+watch_nm:
   ; Watch org.kde.StatusNotifierWatcher for initial registration and restarts
   %wid = call i32 @g_bus_watch_name_on_connection(ptr %conn, ptr @s_watcher_bus, i32 0, ptr @on_watcher_appeared, ptr null, ptr %tray, ptr null)
   %f5 = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 5
@@ -757,7 +989,7 @@ upd:
   %is_same = icmp ne i32 %same, 0
   br i1 %is_same, label %done, label %store_tip
 store_tip:
-  %c = call i32 @lml_str_copy(ptr %tp, i32 256, ptr %tip_u8)
+  %c = call i32 @utf8_copy_safe(ptr %tp, i32 256, ptr %tip_u8)
   %cp = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 0
   %conn = load ptr, ptr %cp, align 8
   %hc = icmp ne ptr %conn, null
@@ -776,8 +1008,10 @@ entry:
   %ok_t = icmp ne ptr %tray, null
   br i1 %ok_t, label %clamp, label %done
 clamp:
-  %neg = icmp slt i32 %count, 0
-  %c0 = select i1 %neg, i32 0, i32 %count
+  %has_items = icmp ne ptr %items, null
+  %c_in = select i1 %has_items, i32 %count, i32 0
+  %neg = icmp slt i32 %c_in, 0
+  %c0 = select i1 %neg, i32 0, i32 %c_in
   %over = icmp sgt i32 %c0, 16
   %n = select i1 %over, i32 16, i32 %c0
   %cntp = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 13
@@ -801,7 +1035,7 @@ loop:
   %has_l = icmp ne ptr %lblp, null
   br i1 %has_l, label %cp_l, label %clr_l
 cp_l:
-  %cl = call i32 @lml_str_copy(ptr %d_lbl, i32 128, ptr %lblp)
+  %cl = call i32 @utf8_copy_safe(ptr %d_lbl, i32 128, ptr %lblp)
   br label %next
 clr_l:
   store i8 0, ptr %d_lbl, align 1

@@ -9,6 +9,8 @@ declare i32 @lml_str_copy(ptr, i32, ptr)
 ; GLib / GIO / GDBus imports
 declare ptr @g_bus_get_sync(i32, ptr, ptr)
 declare void @g_object_unref(ptr)
+declare i32 @g_utf8_validate(ptr, i64, ptr)
+declare i32 @g_variant_is_object_path(ptr)
 declare ptr @g_dbus_connection_call_sync(ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, ptr)
 declare ptr @g_variant_new_string(ptr)
 declare ptr @g_variant_new_object_path(ptr)
@@ -52,9 +54,38 @@ declare void @g_variant_unref(ptr)
 @vt_ss_ass = private unnamed_addr constant [6 x i8] c"a{ss}\00", align 1
 @vt_ss_asv = private unnamed_addr constant [6 x i8] c"a{sv}\00", align 1
 
+define internal i32 @copy_obj_path_checked(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
+entry:
+  store i8 0, ptr %dst, align 1
+  %has_s = icmp ne ptr %src, null
+  br i1 %has_s, label %chk_len, label %ret0
+chk_len:
+  %len = call i32 @lml_str_len(ptr %src)
+  %pos = icmp sgt i32 %len, 0
+  %fits = icmp slt i32 %len, %cap
+  %ok_l = and i1 %pos, %fits
+  br i1 %ok_l, label %chk_op, label %ret0
+chk_op:
+  %valid = call i32 @g_variant_is_object_path(ptr %src)
+  %is_v = icmp ne i32 %valid, 0
+  br i1 %is_v, label %do_cp, label %ret0
+do_cp:
+  %cp = call i32 @lml_str_copy(ptr %dst, i32 %cap, ptr %src)
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
 define internal ptr @ss_build_attrs(ptr %service_u8, ptr %account_u8) minsize optsize nounwind {
 entry:
   %b = alloca [128 x i8], align 8
+  %v_s = call i32 @g_utf8_validate(ptr %service_u8, i64 -1, ptr null)
+  %v_a = call i32 @g_utf8_validate(ptr %account_u8, i64 -1, ptr null)
+  %ok_s = icmp ne i32 %v_s, 0
+  %ok_a = icmp ne i32 %v_a, 0
+  %ok = and i1 %ok_s, %ok_a
+  br i1 %ok, label %build, label %ret_null
+build:
   call void @g_variant_builder_init(ptr %b, ptr @vt_ss_ass)
   %k1 = call ptr @g_variant_new_string(ptr @s_ss_k_svc)
   %v1 = call ptr @g_variant_new_string(ptr %service_u8)
@@ -66,6 +97,8 @@ entry:
   call void @g_variant_builder_add_value(ptr %b, ptr %d2)
   %res = call ptr @g_variant_builder_end(ptr %b)
   ret ptr %res
+ret_null:
+  ret ptr null
 }
 
 define internal i32 @ss_open_session(ptr %conn, ptr %out_sess, i32 %cap) minsize optsize nounwind {
@@ -85,12 +118,10 @@ entry:
 extract:
   %cs = call ptr @g_variant_get_child_value(ptr %rep, i64 1)
   %sp = call ptr @g_variant_get_string(ptr %cs, ptr null)
-  %cp = call i32 @lml_str_copy(ptr %out_sess, i32 %cap, ptr %sp)
+  %cp = call i32 @copy_obj_path_checked(ptr %out_sess, i32 %cap, ptr %sp)
   call void @g_variant_unref(ptr %cs)
   call void @g_variant_unref(ptr %rep)
-  %pos = icmp sgt i32 %cp, 0
-  %r = zext i1 %pos to i32
-  ret i32 %r
+  ret i32 %cp
 ret0:
   ret i32 0
 }
@@ -107,17 +138,21 @@ done:
   ret void
 }
 
+; Returns: 1 = found (valid path in out_item), 0 = genuinely absent, -1 = error/invalid/unlock-failed.
 define internal i32 @ss_find_item(ptr %conn, ptr %service_u8, ptr %account_u8, ptr %out_item, i32 %cap) minsize optsize nounwind {
 entry:
   %arg1 = alloca [1 x ptr], align 8
   %b_ao = alloca [128 x i8], align 8
   %attrs = call ptr @ss_build_attrs(ptr %service_u8, ptr %account_u8)
+  %has_at = icmp ne ptr %attrs, null
+  br i1 %has_at, label %do_search, label %ret_err
+do_search:
   %p0 = getelementptr [1 x ptr], ptr %arg1, i64 0, i64 0
   store ptr %attrs, ptr %p0, align 8
   %tup = call ptr @g_variant_new_tuple(ptr %arg1, i64 1)
   %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_ss_bus, ptr @s_ss_path, ptr @s_ss_if_svc, ptr @s_ss_m_search, ptr %tup, ptr null, i32 0, i32 3000, ptr null, ptr null)
   %ok = icmp ne ptr %rep, null
-  br i1 %ok, label %inspect, label %ret0
+  br i1 %ok, label %inspect, label %ret_err
 inspect:
   %unl = call ptr @g_variant_get_child_value(ptr %rep, i64 0)
   %nu = call i64 @g_variant_n_children(ptr %unl)
@@ -126,11 +161,13 @@ inspect:
 take_u:
   %u0 = call ptr @g_variant_get_child_value(ptr %unl, i64 0)
   %us = call ptr @g_variant_get_string(ptr %u0, ptr null)
-  %cu = call i32 @lml_str_copy(ptr %out_item, i32 %cap, ptr %us)
+  %cu = call i32 @copy_obj_path_checked(ptr %out_item, i32 %cap, ptr %us)
   call void @g_variant_unref(ptr %u0)
   call void @g_variant_unref(ptr %unl)
   call void @g_variant_unref(ptr %rep)
-  ret i32 1
+  %cu_ok = icmp ne i32 %cu, 0
+  %cu_res = select i1 %cu_ok, i32 1, i32 -1
+  ret i32 %cu_res
 chk_locked:
   call void @g_variant_unref(ptr %unl)
   %lck = call ptr @g_variant_get_child_value(ptr %rep, i64 1)
@@ -140,10 +177,13 @@ chk_locked:
 try_unlock:
   %l0 = call ptr @g_variant_get_child_value(ptr %lck, i64 0)
   %ls = call ptr @g_variant_get_string(ptr %l0, ptr null)
-  %cl = call i32 @lml_str_copy(ptr %out_item, i32 %cap, ptr %ls)
+  %cl = call i32 @copy_obj_path_checked(ptr %out_item, i32 %cap, ptr %ls)
   call void @g_variant_unref(ptr %l0)
   call void @g_variant_unref(ptr %lck)
   call void @g_variant_unref(ptr %rep)
+  %cl_ok = icmp ne i32 %cl, 0
+  br i1 %cl_ok, label %do_unlock, label %ret_err
+do_unlock:
   call void @g_variant_builder_init(ptr %b_ao, ptr @vt_ss_ao)
   %vo = call ptr @g_variant_new_object_path(ptr %out_item)
   call void @g_variant_builder_add_value(ptr %b_ao, ptr %vo)
@@ -152,21 +192,21 @@ try_unlock:
   %utup = call ptr @g_variant_new_tuple(ptr %arg1, i64 1)
   %urep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_ss_bus, ptr @s_ss_path, ptr @s_ss_if_svc, ptr @s_ss_m_unlock, ptr %utup, ptr null, i32 0, i32 3000, ptr null, ptr null)
   %uok = icmp ne ptr %urep, null
-  br i1 %uok, label %chk_u_res, label %ret0
+  br i1 %uok, label %chk_u_res, label %ret_err
 chk_u_res:
   %uu = call ptr @g_variant_get_child_value(ptr %urep, i64 0)
   %nun = call i64 @g_variant_n_children(ptr %uu)
   call void @g_variant_unref(ptr %uu)
   call void @g_variant_unref(ptr %urep)
   %got_u = icmp ugt i64 %nun, 0
-  %res = zext i1 %got_u to i32
+  %res = select i1 %got_u, i32 1, i32 -1
   ret i32 %res
 free_none:
   call void @g_variant_unref(ptr %lck)
   call void @g_variant_unref(ptr %rep)
-  br label %ret0
-ret0:
   ret i32 0
+ret_err:
+  ret i32 -1
 }
 
 define dso_local i32 @lml_secret_load(ptr %service_u8, ptr %account_u8, ptr %out_u8, i32 %cap) minsize optsize nounwind {
@@ -179,7 +219,7 @@ entry:
   %ok1 = icmp ne ptr %service_u8, null
   %ok2 = icmp ne ptr %account_u8, null
   %ok3 = icmp ne ptr %out_u8, null
-  %ok4 = icmp sgt i32 %cap, 1
+  %ok4 = icmp sgt i32 %cap, 0
   %a1 = and i1 %ok1, %ok2
   %a2 = and i1 %ok3, %ok4
   %ok = and i1 %a1, %a2
@@ -191,7 +231,7 @@ open_bus:
   br i1 %cok, label %find, label %ret0
 find:
   %found = call i32 @ss_find_item(ptr %conn, ptr %service_u8, ptr %account_u8, ptr %item, i32 256)
-  %fok = icmp ne i32 %found, 0
+  %fok = icmp eq i32 %found, 1
   br i1 %fok, label %open_s, label %close_conn0
 open_s:
   %sok = call i32 @ss_open_session(ptr %conn, ptr %sess, i32 256)
@@ -224,18 +264,24 @@ read_ent:
   store i64 0, ptr %nbytes, align 8
   %raw = call ptr @g_variant_get_fixed_array(ptr %val_ay, ptr %nbytes, i64 1)
   %nb = load i64, ptr %nbytes, align 8
-  %has_b = icmp ugt i64 %nb, 0
+  %cap64 = sext i32 %cap to i64
+  %fits = icmp ult i64 %nb, %cap64
+  br i1 %fits, label %chk_empty, label %free_ent0
+chk_empty:
+  %is_zero = icmp eq i64 %nb, 0
+  br i1 %is_zero, label %store_empty, label %chk_raw
+chk_raw:
   %has_r = icmp ne ptr %raw, null
-  %good = and i1 %has_b, %has_r
-  br i1 %good, label %copy_sec, label %free_ent0
+  br i1 %has_r, label %copy_sec, label %free_ent0
 copy_sec:
-  %cap1 = sub i32 %cap, 1
-  %cap64 = sext i32 %cap1 to i64
-  %lt = icmp ult i64 %nb, %cap64
-  %cn = select i1 %lt, i64 %nb, i64 %cap64
-  %cm = call ptr @memcpy(ptr %out_u8, ptr %raw, i64 %cn)
-  %np = getelementptr i8, ptr %out_u8, i64 %cn
+  %cm = call ptr @memcpy(ptr %out_u8, ptr %raw, i64 %nb)
+  %np = getelementptr i8, ptr %out_u8, i64 %nb
   store i8 0, ptr %np, align 1
+  br label %load_ok
+store_empty:
+  store i8 0, ptr %out_u8, align 1
+  br label %load_ok
+load_ok:
   call void @g_variant_unref(ptr %val_ay)
   call void @g_variant_unref(ptr %sec_tup)
   call void @g_variant_unref(ptr %ent)
@@ -289,6 +335,14 @@ open_s:
 build_create:
   %has_lbl = icmp ne ptr %label_u8, null
   %use_lbl = select i1 %has_lbl, ptr %label_u8, ptr %service_u8
+  %v_lbl = call i32 @g_utf8_validate(ptr %use_lbl, i64 -1, ptr null)
+  %lbl_ok = icmp ne i32 %v_lbl, 0
+  br i1 %lbl_ok, label %build_attrs, label %close_s0
+build_attrs:
+  %va0 = call ptr @ss_build_attrs(ptr %service_u8, ptr %account_u8)
+  %at_ok = icmp ne ptr %va0, null
+  br i1 %at_ok, label %build_props, label %close_s0
+build_props:
   call void @g_variant_builder_init(ptr %b_props, ptr @vt_ss_asv)
   %kl = call ptr @g_variant_new_string(ptr @s_ss_p_lbl)
   %vl0 = call ptr @g_variant_new_string(ptr %use_lbl)
@@ -296,7 +350,6 @@ build_create:
   %dl = call ptr @g_variant_new_dict_entry(ptr %kl, ptr %vl)
   call void @g_variant_builder_add_value(ptr %b_props, ptr %dl)
   %ka = call ptr @g_variant_new_string(ptr @s_ss_p_att)
-  %va0 = call ptr @ss_build_attrs(ptr %service_u8, ptr %account_u8)
   %va = call ptr @g_variant_new_variant(ptr %va0)
   %da = call ptr @g_variant_new_dict_entry(ptr %ka, ptr %va)
   call void @g_variant_builder_add_value(ptr %b_props, ptr %da)
@@ -332,14 +385,27 @@ build_create:
 check_created:
   %c_item = call ptr @g_variant_get_child_value(ptr %rep, i64 0)
   %is_p = call ptr @g_variant_get_string(ptr %c_item, ptr null)
+  %has_ip = icmp ne ptr %is_p, null
+  br i1 %has_ip, label %chk_c0, label %fin_created
+chk_c0:
+  %c0 = load i8, ptr %is_p, align 1
+  %is_csl = icmp eq i8 %c0, 47 ; '/'
+  br i1 %is_csl, label %chk_c1, label %fin_created
+chk_c1:
   %b1 = getelementptr i8, ptr %is_p, i64 1
   %c1 = load i8, ptr %b1, align 1
-  %created = icmp ne i8 %c1, 0
+  %has_c1 = icmp ne i8 %c1, 0
+  br label %fin_created
+fin_created:
+  %created = phi i1 [ false, %check_created ], [ false, %chk_c0 ], [ %has_c1, %chk_c1 ]
   call void @g_variant_unref(ptr %c_item)
   call void @g_variant_unref(ptr %rep)
   call void @g_object_unref(ptr %conn)
   %res = zext i1 %created to i32
   ret i32 %res
+close_s0:
+  call void @ss_close_session(ptr %conn, ptr %sess)
+  br label %close_c0
 close_c0:
   call void @g_object_unref(ptr %conn)
   br label %ret0
@@ -360,15 +426,50 @@ open_bus:
   br i1 %cok, label %find, label %ret0
 find:
   %found = call i32 @ss_find_item(ptr %conn, ptr %service_u8, ptr %account_u8, ptr %item, i32 256)
-  %fok = icmp ne i32 %found, 0
-  br i1 %fok, label %del, label %unref_ok
+  %is_found = icmp eq i32 %found, 1
+  br i1 %is_found, label %del, label %chk_absent
+chk_absent:
+  %is_absent = icmp eq i32 %found, 0
+  br i1 %is_absent, label %unref_ok, label %unref_fail
 del:
   %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_ss_bus, ptr %item, ptr @s_ss_if_item, ptr @s_ss_m_delete, ptr null, ptr null, i32 0, i32 3000, ptr null, ptr null)
   %rok = icmp ne ptr %rep, null
-  br i1 %rok, label %unref_r, label %unref_ok
-unref_r:
+  br i1 %rok, label %chk_prompt, label %unref_fail
+chk_prompt:
+  ; Item.Delete returns (o prompt); "/" means deleted immediately, any other path means prompt required.
+  %nc = call i64 @g_variant_n_children(ptr %rep)
+  %has_p = icmp uge i64 %nc, 1
+  br i1 %has_p, label %read_prompt, label %unref_rep_fail
+read_prompt:
+  %p0 = call ptr @g_variant_get_child_value(ptr %rep, i64 0)
+  %ps = call ptr @g_variant_get_string(ptr %p0, ptr null)
+  %has_ps = icmp ne ptr %ps, null
+  br i1 %has_ps, label %cmp_slash, label %unref_p_fail
+cmp_slash:
+  %b0 = load i8, ptr %ps, align 1
+  %is_sl = icmp eq i8 %b0, 47 ; '/'
+  br i1 %is_sl, label %cmp_slash_b1, label %fin_prompt
+cmp_slash_b1:
+  %p1 = getelementptr i8, ptr %ps, i64 1
+  %b1 = load i8, ptr %p1, align 1
+  %is_z = icmp eq i8 %b1, 0
+  br label %fin_prompt
+fin_prompt:
+  %no_prompt = phi i1 [ false, %cmp_slash ], [ %is_z, %cmp_slash_b1 ]
+  call void @g_variant_unref(ptr %p0)
   call void @g_variant_unref(ptr %rep)
-  br label %unref_ok
+  call void @g_object_unref(ptr %conn)
+  %res = zext i1 %no_prompt to i32
+  ret i32 %res
+unref_p_fail:
+  call void @g_variant_unref(ptr %p0)
+  br label %unref_rep_fail
+unref_rep_fail:
+  call void @g_variant_unref(ptr %rep)
+  br label %unref_fail
+unref_fail:
+  call void @g_object_unref(ptr %conn)
+  ret i32 0
 unref_ok:
   call void @g_object_unref(ptr %conn)
   ret i32 1

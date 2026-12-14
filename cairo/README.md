@@ -9,7 +9,7 @@ Linux Cairo HiDPI backing surface (paired with [`lml-ext/gfx`](../gfx/README.md)
 
 ## Key Types & APIs
 
-- **Type**: `%struct.LmlCairoSurface = { ptr, ptr, i32, i32, i32 }` (`surf`, `cr`, `w`, `h`, `scale` — 32 B)
+- **Type**: `%struct.LmlCairoSurface = { ptr, ptr, i32, i32, i32 }` (`surf`, `cr`, `w`, `h`, `dpi` — 32 B; `dpi` in `96..384` supports fractional HiDPI scaling `dpi / 96.0`, with `1..4` accepted as legacy integer scale)
 - **Backing surface & HiDPI blit**:
   - `@lml_cairo_surface_init`, `@lml_cairo_surface_destroy`
   - `@lml_cairo_surface_begin(cs, w_px, h_px, dpi, out_canvas) -> cairo_t*`

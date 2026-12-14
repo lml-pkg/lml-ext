@@ -3,6 +3,7 @@
   "version": "0.0.1",
   "description": "Pure-IR libwayland-client ext_data_control_v1 / zwlr_data_control_v1 clipboard & primary-selection reader and trigger capture",
   "platforms": ["linux"],
+  "allowCrt": true,
   "sources": ["wayland_datacontrol.ll"],
   "libs": ["-lwayland-client"],
   "dependencies": {

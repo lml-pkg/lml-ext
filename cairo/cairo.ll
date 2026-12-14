@@ -2,7 +2,7 @@
 ; software SDF canvas) and PangoCairo UTF-8 / UTF-16 text measurement & rendering.
 
 %struct.LmlCanvas = type { ptr, i32, i32, i32, i32, i32, i32, i32 }
-; 0: cairo_surface_t*, 1: cairo_t*, 2: w (px), 3: h (px), 4: scale (1..4)
+; 0: cairo_surface_t*, 1: cairo_t*, 2: w (px), 3: h (px), 4: dpi (96..384; <=4 treated as integer scale)
 %struct.LmlCairoSurface = type { ptr, ptr, i32, i32, i32 }
 
 ; lml/core & lml-ext/gfx imports
@@ -91,7 +91,7 @@ entry:
   store ptr null, ptr %p1, align 8
   store i32 0, ptr %p2, align 4
   store i32 0, ptr %p3, align 4
-  store i32 1, ptr %p4, align 4
+  store i32 96, ptr %p4, align 4
   ret void
 }
 
@@ -123,7 +123,7 @@ del_s:
 zero_sz:
   store i32 0, ptr %p2, align 4
   store i32 0, ptr %p3, align 4
-  store i32 1, ptr %p4, align 4
+  store i32 96, ptr %p4, align 4
   br label %done
 done:
   ret void
@@ -184,9 +184,7 @@ recreate:
   br label %prep
 prep:
   %d_cl = call i32 @lml_iclamp(i32 %dpi, i32 96, i32 384)
-  %sf0 = sdiv i32 %d_cl, 96
-  %sf = call i32 @lml_iclamp(i32 %sf0, i32 1, i32 4)
-  store i32 %sf, ptr %p4, align 4
+  store i32 %d_cl, ptr %p4, align 4
   %surf = load ptr, ptr %p0, align 8
   %cr = load ptr, ptr %p1, align 8
   call void @cairo_surface_flush(ptr %surf)
@@ -204,6 +202,22 @@ ret_null:
   ret ptr null
 }
 
+; Converts stored dpi (96..384) or legacy integer scale (1..4) to inverse scale (1.0 / scale).
+define internal double @surface_inv_scale(i32 %v) minsize optsize nounwind {
+entry:
+  %is_dpi = icmp sgt i32 %v, 4
+  br i1 %is_dpi, label %from_dpi, label %from_scale
+from_dpi:
+  %dd = sitofp i32 %v to double
+  %inv_d = fdiv double 9.600000e+01, %dd
+  ret double %inv_d
+from_scale:
+  %sc = call i32 @lml_iclamp(i32 %v, i32 1, i32 4)
+  %sd = sitofp i32 %sc to double
+  %inv_s = fdiv double 1.0, %sd
+  ret double %inv_s
+}
+
 define dso_local void @lml_cairo_surface_blit(ptr %cs, ptr %dst_cr) minsize optsize nounwind {
 entry:
   %ok0 = icmp ne ptr %cs, null
@@ -219,8 +233,7 @@ chk_s:
 blit:
   call void @cairo_surface_mark_dirty(ptr %surf)
   %sf = load i32, ptr %p4, align 4
-  %sfd = sitofp i32 %sf to double
-  %inv = fdiv double 1.0, %sfd
+  %inv = call double @surface_inv_scale(i32 %sf)
   call void @cairo_save(ptr %dst_cr)
   call void @cairo_scale(ptr %dst_cr, double %inv, double %inv)
   call void @cairo_set_source_surface(ptr %dst_cr, ptr %surf, double 0.0, double 0.0)
@@ -233,6 +246,11 @@ done:
 
 define internal void @stroke_rrect_border(ptr %dst_cr, double %dx, double %dy, double %wd, double %hd, double %rad, i32 %border_rgb) minsize optsize nounwind {
 entry:
+  %bad_w = fcmp ule double %wd, 1.0
+  %bad_h = fcmp ule double %hd, 1.0
+  %bad = or i1 %bad_w, %bad_h
+  br i1 %bad, label %done, label %setup
+setup:
   call void @cairo_save(ptr %dst_cr)
   call void @cairo_translate(ptr %dst_cr, double %dx, double %dy)
   %r8 = lshr i32 %border_rgb, 16
@@ -248,7 +266,23 @@ entry:
   %bd = fdiv double %bd0, 2.550000e+02
   call void @cairo_set_source_rgb(ptr %dst_cr, double %rd, double %gd, double %bd)
   call void @cairo_set_line_width(ptr %dst_cr, double 1.0)
-  %rb = fsub double %rad, 5.000000e-01
+  %is_rect = fcmp ule double %rad, 5.000000e-01
+  br i1 %is_rect, label %do_rect, label %do_rrect
+do_rect:
+  %rw = fsub double %wd, 1.0
+  %rh = fsub double %hd, 1.0
+  call void @cairo_rectangle(ptr %dst_cr, double 5.000000e-01, double 5.000000e-01, double %rw, double %rh)
+  br label %do_stroke
+do_rrect:
+  %hw = fmul double %wd, 5.000000e-01
+  %hh = fmul double %hd, 5.000000e-01
+  %w_lt_h = fcmp olt double %hw, %hh
+  %hmin = select i1 %w_lt_h, double %hw, double %hh
+  %gt_m = fcmp ogt double %rad, %hmin
+  %rad_c = select i1 %gt_m, double %hmin, double %rad
+  %rb0 = fsub double %rad_c, 5.000000e-01
+  %rb_neg = fcmp ule double %rb0, 0.0
+  %rb = select i1 %rb_neg, double 0.0, double %rb0
   %x0 = fadd double 5.000000e-01, %rb
   %y0 = fadd double 5.000000e-01, %rb
   %x1 = fsub double %wd, %x0
@@ -259,8 +293,12 @@ entry:
   call void @cairo_arc(ptr %dst_cr, double %x0, double %y1, double %rb, double 1.5707963267948966, double 3.141592653589793)
   call void @cairo_arc(ptr %dst_cr, double %x0, double %y0, double %rb, double 3.141592653589793, double 4.71238898038469)
   call void @cairo_close_path(ptr %dst_cr)
+  br label %do_stroke
+do_stroke:
   call void @cairo_stroke(ptr %dst_cr)
   call void @cairo_restore(ptr %dst_cr)
+  br label %done
+done:
   ret void
 }
 
@@ -279,21 +317,34 @@ chk_s:
 draw:
   call void @cairo_surface_mark_dirty(ptr %surf)
   %sf = load i32, ptr %p4, align 4
-  %sfd = sitofp i32 %sf to double
-  %inv = fdiv double 1.0, %sfd
+  %inv = call double @surface_inv_scale(i32 %sf)
   %wd = sitofp i32 %w to double
   %hd = sitofp i32 %h to double
 
   call void @cairo_save(ptr %dst_cr)
   call void @cairo_translate(ptr %dst_cr, double %dx, double %dy)
+  %clip_rect = fcmp ule double %rad, 0.0
+  br i1 %clip_rect, label %clip_box, label %clip_arc
+clip_box:
+  call void @cairo_rectangle(ptr %dst_cr, double 0.0, double 0.0, double %wd, double %hd)
+  br label %do_clip
+clip_arc:
+  %chw = fmul double %wd, 5.000000e-01
+  %chh = fmul double %hd, 5.000000e-01
+  %cw_lt = fcmp olt double %chw, %chh
+  %chmin = select i1 %cw_lt, double %chw, double %chh
+  %cgt = fcmp ogt double %rad, %chmin
+  %crad = select i1 %cgt, double %chmin, double %rad
   call void @cairo_new_sub_path(ptr %dst_cr)
-  %xr = fsub double %wd, %rad
-  %yb = fsub double %hd, %rad
-  call void @cairo_arc(ptr %dst_cr, double %xr, double %rad, double %rad, double -1.5707963267948966, double 0.0)
-  call void @cairo_arc(ptr %dst_cr, double %xr, double %yb, double %rad, double 0.0, double 1.5707963267948966)
-  call void @cairo_arc(ptr %dst_cr, double %rad, double %yb, double %rad, double 1.5707963267948966, double 3.141592653589793)
-  call void @cairo_arc(ptr %dst_cr, double %rad, double %rad, double %rad, double 3.141592653589793, double 4.71238898038469)
+  %xr = fsub double %wd, %crad
+  %yb = fsub double %hd, %crad
+  call void @cairo_arc(ptr %dst_cr, double %xr, double %crad, double %crad, double -1.5707963267948966, double 0.0)
+  call void @cairo_arc(ptr %dst_cr, double %xr, double %yb, double %crad, double 0.0, double 1.5707963267948966)
+  call void @cairo_arc(ptr %dst_cr, double %crad, double %yb, double %crad, double 1.5707963267948966, double 3.141592653589793)
+  call void @cairo_arc(ptr %dst_cr, double %crad, double %crad, double %crad, double 3.141592653589793, double 4.71238898038469)
   call void @cairo_close_path(ptr %dst_cr)
+  br label %do_clip
+do_clip:
   call void @cairo_clip(ptr %dst_cr)
   call void @cairo_scale(ptr %dst_cr, double %inv, double %inv)
   call void @cairo_set_source_surface(ptr %dst_cr, ptr %surf, double 0.0, double 0.0)
@@ -369,8 +420,18 @@ entry:
   %ok = and i1 %ok1, %ok2
   br i1 %ok, label %prep, label %zero
 zero:
+  %has_ow = icmp ne ptr %out_w, null
+  br i1 %has_ow, label %z_w, label %z_chk_h
+z_w:
   store i32 0, ptr %out_w, align 4
+  br label %z_chk_h
+z_chk_h:
+  %has_oh = icmp ne ptr %out_h, null
+  br i1 %has_oh, label %z_h, label %z_ret
+z_h:
   store i32 0, ptr %out_h, align 4
+  br label %z_ret
+z_ret:
   ret void
 prep:
   %has_cr = icmp ne ptr %cr_in, null
@@ -404,8 +465,18 @@ entry:
   %has = icmp ne ptr %wstr, null
   br i1 %has, label %conv, label %zero
 zero:
+  %has_ow = icmp ne ptr %out_w, null
+  br i1 %has_ow, label %z_w, label %z_chk_h
+z_w:
   store i32 0, ptr %out_w, align 4
+  br label %z_chk_h
+z_chk_h:
+  %has_oh = icmp ne ptr %out_h, null
+  br i1 %has_oh, label %z_h, label %z_ret
+z_h:
   store i32 0, ptr %out_h, align 4
+  br label %z_ret
+z_ret:
   ret void
 conv:
   %wlen = call i32 @lml_wstr_len(ptr %wstr)

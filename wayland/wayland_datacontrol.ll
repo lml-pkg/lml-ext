@@ -3,12 +3,13 @@
 
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 %struct.PollFd = type { i32, i16, i16 }
+%struct.Timespec = type { i64, i64 }
 %struct.WlMessage = type { ptr, ptr, ptr }
 %struct.WlInterface = type { ptr, i32, i32, ptr, i32, ptr }
 %struct.WlOfferSlot = type { ptr, i32, [64 x i8] }
 ; 0: seat_name, 1: has_seat, 2: ext_name, 3: has_ext, 4: wlr_name, 5: wlr_ver, 6: has_wlr,
-; 7: offer_cnt, 8: prim_offer, 9: sel_offer, 10: sel_changed, 11: slots[8]
-%struct.WlCapState = type { i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, i32, [8 x %struct.WlOfferSlot] }
+; 7: offer_cnt, 8: prim_offer, 9: sel_offer, 10: sel_changed, 11: m_ver, 12: slots[16]
+%struct.WlCapState = type { i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, i32, i32, [16 x %struct.WlOfferSlot] }
 
 ; lml/core imports
 declare ptr @memset(ptr, i32, i64)
@@ -16,14 +17,17 @@ declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
 declare i32 @lml_str_eq(ptr, ptr)
+declare i32 @lml_str_eq_icase(ptr, ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 
 ; POSIX libc
+declare ptr @__errno_location()
 declare ptr @getenv(ptr)
-declare i32 @pipe(ptr)
+declare i32 @pipe2(ptr, i32)
 declare i32 @poll(ptr, i64, i32)
 declare i64 @read(i32, ptr, i64)
 declare i32 @close(i32)
+declare i32 @clock_gettime(i32, ptr)
 
 ; libwayland-client imports
 @wl_registry_interface = external constant %struct.WlInterface
@@ -185,21 +189,43 @@ entry:
   ret void
 }
 
+define internal i64 @monotonic_ms() minsize optsize nounwind {
+entry:
+  %ts = alloca %struct.Timespec, align 8
+  %r = call i32 @clock_gettime(i32 1, ptr %ts) ; CLOCK_MONOTONIC = 1
+  %ok = icmp eq i32 %r, 0
+  br i1 %ok, label %calc, label %ret0
+calc:
+  %sp = getelementptr %struct.Timespec, ptr %ts, i64 0, i32 0
+  %np = getelementptr %struct.Timespec, ptr %ts, i64 0, i32 1
+  %sec = load i64, ptr %sp, align 8
+  %nsec = load i64, ptr %np, align 8
+  %ms_s = mul i64 %sec, 1000
+  %ms_n = sdiv i64 %nsec, 1000000
+  %tot = add i64 %ms_s, %ms_n
+  ret i64 %tot
+ret0:
+  ret i64 0
+}
+
 define internal void @wl_on_offer_mime(ptr %data, ptr %offer, ptr %mime) minsize optsize nounwind {
 entry:
-  %e3 = call i32 @lml_str_eq(ptr %mime, ptr @s_mime_utf8)
+  %has_m = icmp ne ptr %mime, null
+  br i1 %has_m, label %chk3, label %done
+chk3:
+  %e3 = call i32 @lml_str_eq_icase(ptr %mime, ptr @s_mime_utf8)
   %b3 = icmp ne i32 %e3, 0
   br i1 %b3, label %got_rank, label %chk2
 chk2:
-  %e2 = call i32 @lml_str_eq(ptr %mime, ptr @s_mime_u8str)
+  %e2 = call i32 @lml_str_eq_icase(ptr %mime, ptr @s_mime_u8str)
   %b2 = icmp ne i32 %e2, 0
   br i1 %b2, label %got_rank, label %chk1
 chk1:
-  %e1 = call i32 @lml_str_eq(ptr %mime, ptr @s_mime_plain)
+  %e1 = call i32 @lml_str_eq_icase(ptr %mime, ptr @s_mime_plain)
   %b1 = icmp ne i32 %e1, 0
   br i1 %b1, label %got_rank, label %done
 got_rank:
-  %rank = phi i32 [ 3, %entry ], [ 2, %chk2 ], [ 1, %chk1 ]
+  %rank = phi i32 [ 3, %chk3 ], [ 2, %chk2 ], [ 1, %chk1 ]
   %cnt_p = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 7
   %cnt = load i32, ptr %cnt_p, align 4
   br label %find
@@ -209,18 +235,18 @@ find:
   br i1 %more, label %chk_slot, label %done
 chk_slot:
   %i64 = sext i32 %i to i64
-  %op = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 11, i64 %i64, i32 0
+  %op = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 0
   %ov = load ptr, ptr %op, align 8
   %match = icmp eq ptr %ov, %offer
   br i1 %match, label %upd, label %next
 upd:
-  %rp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 11, i64 %i64, i32 1
+  %rp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 1
   %old_r = load i32, ptr %rp, align 4
   %better = icmp sgt i32 %rank, %old_r
   br i1 %better, label %store_m, label %done
 store_m:
   store i32 %rank, ptr %rp, align 4
-  %mp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 11, i64 %i64, i32 2
+  %mp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 2
   %cp = call i32 @lml_str_copy(ptr %mp, i32 64, ptr %mime)
   ret void
 next:
@@ -234,17 +260,61 @@ define internal void @wl_on_dev_offer(ptr %data, ptr %dev, ptr %offer) minsize o
 entry:
   %cnt_p = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 7
   %cnt = load i32, ptr %cnt_p, align 4
-  %has_room = icmp slt i32 %cnt, 8
-  br i1 %has_room, label %add, label %done
+  %has_room = icmp slt i32 %cnt, 16
+  br i1 %has_room, label %add, label %evict_init
 add:
   %i64 = sext i32 %cnt to i64
-  %op = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 11, i64 %i64, i32 0
-  %rp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 11, i64 %i64, i32 1
+  %op = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 0
+  %rp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 1
+  %mp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %i64, i32 2, i64 0
   store ptr %offer, ptr %op, align 8
   store i32 0, ptr %rp, align 4
+  store i8 0, ptr %mp, align 1
   %cnt1 = add i32 %cnt, 1
   store i32 %cnt1, ptr %cnt_p, align 4
   %al = call i32 @wl_proxy_add_listener(ptr %offer, ptr @g_wl_off_listener, ptr %data)
+  br label %done
+evict_init:
+  ; Find an inactive offer slot (neither prim_offer nor sel_offer), destroy its wl_proxy, and reuse it.
+  %pp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 8
+  %sp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 9
+  %vp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 11
+  %prim_o = load ptr, ptr %pp, align 8
+  %sel_o = load ptr, ptr %sp, align 8
+  %ver = load i32, ptr %vp, align 4
+  br label %evict_scan
+evict_scan:
+  %ei = phi i32 [ 0, %evict_init ], [ %ei1, %evict_next ]
+  %emore = icmp slt i32 %ei, 16
+  br i1 %emore, label %evict_chk, label %drop_new
+evict_chk:
+  %ei64 = sext i32 %ei to i64
+  %eop = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %ei64, i32 0
+  %eov = load ptr, ptr %eop, align 8
+  %is_p = icmp eq ptr %eov, %prim_o
+  %is_s = icmp eq ptr %eov, %sel_o
+  %active = or i1 %is_p, %is_s
+  br i1 %active, label %evict_next, label %evict_reuse
+evict_reuse:
+  %has_old = icmp ne ptr %eov, null
+  br i1 %has_old, label %des_old, label %store_reused
+des_old:
+  %xd = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %eov, i32 1, ptr null, i32 %ver, i32 1)
+  br label %store_reused
+store_reused:
+  %erp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %ei64, i32 1
+  %emp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12, i64 %ei64, i32 2, i64 0
+  store ptr %offer, ptr %eop, align 8
+  store i32 0, ptr %erp, align 4
+  store i8 0, ptr %emp, align 1
+  %al2 = call i32 @wl_proxy_add_listener(ptr %offer, ptr @g_wl_off_listener, ptr %data)
+  br label %done
+evict_next:
+  %ei1 = add i32 %ei, 1
+  br label %evict_scan
+drop_new:
+  ; Defensive fallback: destroy excess offer proxy instead of leaking.
+  %xnew = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %offer, i32 1, ptr null, i32 %ver, i32 1)
   br label %done
 done:
   ret void
@@ -306,7 +376,7 @@ find:
   br i1 %more, label %fchk, label %ret_null
 fchk:
   %i64 = sext i32 %i to i64
-  %op = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 11, i64 %i64, i32 0
+  %op = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 12, i64 %i64, i32 0
   %ov = load ptr, ptr %op, align 8
   %eq = icmp eq ptr %ov, %offer
   br i1 %eq, label %found, label %fnext
@@ -314,13 +384,14 @@ fnext:
   %i1 = add i32 %i, 1
   br label %find
 found:
-  %rp = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 11, i64 %i64, i32 1
+  %rp = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 12, i64 %i64, i32 1
   %rk = load i32, ptr %rp, align 4
   %has_m = icmp sgt i32 %rk, 0
   br i1 %has_m, label %do_pipe, label %ret_null
 do_pipe:
-  %mime = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 11, i64 %i64, i32 2
-  %pr = call i32 @pipe(ptr %fds)
+  %mime = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 12, i64 %i64, i32 2
+  ; O_CLOEXEC(524288) | O_NONBLOCK(2048) = 526336
+  %pr = call i32 @pipe2(ptr %fds, i32 526336)
   %pok = icmp eq i32 %pr, 0
   br i1 %pok, label %do_rcv, label %ret_null
 do_rcv:
@@ -331,31 +402,69 @@ do_rcv:
   %fl = call i32 @wl_display_flush(ptr %dpy)
   %cw = call i32 @close(i32 %wfd)
   call void @lml_buf_init(ptr %buf)
-  br label %rd_loop
-rd_loop:
+  %t_start = call i64 @monotonic_ms()
+  %deadline = add i64 %t_start, 1000 ; 1s overall cap (prevents slow-drip stalls)
   %pf_fd = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
   %pf_ev = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
   %pf_re = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
+  br label %rd_loop
+rd_loop:
+  %now = call i64 @monotonic_ms()
+  %rem = sub i64 %deadline, %now
+  %still = icmp sgt i64 %rem, 0
+  br i1 %still, label %do_poll_rd, label %done_rd
+do_poll_rd:
+  %gt300 = icmp sgt i64 %rem, 300
+  %pt64 = select i1 %gt300, i64 300, i64 %rem
+  %pt = trunc i64 %pt64 to i32
   store i32 %rfd, ptr %pf_fd, align 4
   store i16 1, ptr %pf_ev, align 2 ; POLLIN
   store i16 0, ptr %pf_re, align 2
-  %pv = call i32 @poll(ptr %pfd, i64 1, i32 300)
+  %pv = call i32 @poll(ptr %pfd, i64 1, i32 %pt)
   %ready = icmp sgt i32 %pv, 0
-  br i1 %ready, label %do_rd, label %done_rd
+  br i1 %ready, label %do_rd, label %chk_poll_err
+chk_poll_err:
+  %p_neg = icmp slt i32 %pv, 0
+  br i1 %p_neg, label %chk_poll_eintr, label %done_rd
+chk_poll_eintr:
+  %pep = call ptr @__errno_location()
+  %pev = load i32, ptr %pep, align 4
+  %p_intr = icmp eq i32 %pev, 4 ; EINTR
+  br i1 %p_intr, label %rd_loop, label %done_rd
 do_rd:
   %n = call i64 @read(i32 %rfd, ptr %chunk, i64 4096)
   %pos = icmp sgt i64 %n, 0
-  br i1 %pos, label %push, label %done_rd
+  br i1 %pos, label %push, label %chk_rd_err
+chk_rd_err:
+  %r_neg = icmp slt i64 %n, 0
+  br i1 %r_neg, label %chk_rd_retry, label %done_rd
+chk_rd_retry:
+  %rep = call ptr @__errno_location()
+  %rev = load i32, ptr %rep, align 4
+  %r_intr = icmp eq i32 %rev, 4  ; EINTR
+  %r_ag = icmp eq i32 %rev, 11   ; EAGAIN/EWOULDBLOCK
+  %r_ret = or i1 %r_intr, %r_ag
+  br i1 %r_ret, label %rd_loop, label %done_rd
 push:
   %n32 = trunc i64 %n to i32
   %lp0 = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
   %cur = load i32, ptr %lp0, align 4
-  %big = icmp sgt i32 %cur, 262144
-  br i1 %big, label %done_rd, label %do_push
+  %at_cap = icmp sge i32 %cur, 262144
+  br i1 %at_cap, label %done_rd, label %do_push
 do_push:
-  %pb = call i32 @lml_buf_push_bytes(ptr %buf, ptr %chunk, i32 %n32)
+  %room = sub i32 262144, %cur
+  %gt_r = icmp sgt i32 %n32, %room
+  %take = select i1 %gt_r, i32 %room, i32 %n32
+  %pb = call i32 @lml_buf_push_bytes(ptr %buf, ptr %chunk, i32 %take)
   %pb_ok = icmp ne i32 %pb, 0
-  br i1 %pb_ok, label %rd_loop, label %done_rd
+  br i1 %pb_ok, label %chk_full, label %fail_close
+chk_full:
+  %new_len = add i32 %cur, %take
+  %full = icmp sge i32 %new_len, 262144
+  br i1 %full, label %done_rd, label %rd_loop
+fail_close:
+  %cf = call i32 @close(i32 %rfd)
+  br label %free_null
 done_rd:
   %cr = call i32 @close(i32 %rfd)
   %lp = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
@@ -411,7 +520,9 @@ conn:
   %hd = icmp ne ptr %dpy, null
   br i1 %hd, label %reg_step, label %ret_null
 reg_step:
-  %z = call ptr @memset(ptr %st, i32 0, i64 696)
+  %st_sz_p = getelementptr %struct.WlCapState, ptr null, i64 1
+  %st_sz = ptrtoint ptr %st_sz_p to i64
+  %z = call ptr @memset(ptr %st, i32 0, i64 %st_sz)
   %reg = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %dpy, i32 1, ptr @wl_registry_interface, i32 1, i32 0, ptr null)
   %hr = icmp ne ptr %reg, null
   br i1 %hr, label %reg_listen, label %disc_only
@@ -453,6 +564,8 @@ bind_objs:
   br i1 %ok_sm, label %get_dev, label %cleanup_sm
 
 get_dev:
+  %mv_p = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 11
+  store i32 %m_ver, ptr %mv_p, align 4
   %dev = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %mgr, i32 1, ptr %d_if, i32 %m_ver, i32 0, ptr null, ptr %seat)
   %hdev = icmp ne ptr %dev, null
   br i1 %hdev, label %dev_listen, label %cleanup_sm
@@ -496,37 +609,59 @@ call_trig:
 prep_wait:
   %has_to = icmp sgt i32 %timeout_ms, 0
   %to_ms = select i1 %has_to, i32 %timeout_ms, i32 400
-  %to_24 = add i32 %to_ms, 24
-  %max_it = sdiv i32 %to_24, 25
+  %to64 = sext i32 %to_ms to i64
+  %w_start = call i64 @monotonic_ms()
+  %w_dead = add i64 %w_start, %to64
   %wl_fd = call i32 @wl_display_get_fd(ptr %dpy)
+  %pf_fd = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
+  %pf_ev = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
+  %pf_re = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
   br label %wait_sel
 
 wait_sel:
-  %iter = phi i32 [ 0, %prep_wait ], [ %iter1, %wait_next ]
   %dp0 = call i32 @wl_display_dispatch_pending(ptr %dpy)
+  %dp_err = icmp slt i32 %dp0, 0
+  br i1 %dp_err, label %trig_timeout, label %chk_chg
+chk_chg:
   %chg_v = load i32, ptr %chg_p, align 4
   %got_new = icmp ne i32 %chg_v, 0
   br i1 %got_new, label %got_new_sel, label %wait_poll
 wait_poll:
-  %done_w = icmp sge i32 %iter, %max_it
-  br i1 %done_w, label %trig_timeout, label %do_poll
+  %w_now = call i64 @monotonic_ms()
+  %w_rem = sub i64 %w_dead, %w_now
+  %w_done = icmp sle i64 %w_rem, 0
+  br i1 %w_done, label %trig_timeout, label %do_poll
 do_poll:
   %fl_w = call i32 @wl_display_flush(ptr %dpy)
-  %pf_fd = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
-  %pf_ev = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
-  %pf_re = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
+  %fl_neg = icmp slt i32 %fl_w, 0
+  br i1 %fl_neg, label %chk_fl_err, label %poll_now
+chk_fl_err:
+  %fep = call ptr @__errno_location()
+  %fev = load i32, ptr %fep, align 4
+  %f_ag = icmp eq i32 %fev, 11 ; EAGAIN
+  br i1 %f_ag, label %poll_now, label %trig_timeout
+poll_now:
+  %gt25 = icmp sgt i64 %w_rem, 25
+  %pt64 = select i1 %gt25, i64 25, i64 %w_rem
+  %pt = trunc i64 %pt64 to i32
   store i32 %wl_fd, ptr %pf_fd, align 4
   store i16 1, ptr %pf_ev, align 2 ; POLLIN
   store i16 0, ptr %pf_re, align 2
-  %pv = call i32 @poll(ptr %pfd, i64 1, i32 25)
+  %pv = call i32 @poll(ptr %pfd, i64 1, i32 %pt)
   %has_ev = icmp sgt i32 %pv, 0
-  br i1 %has_ev, label %disp_ev, label %wait_next
+  br i1 %has_ev, label %disp_ev, label %chk_wp_err
+chk_wp_err:
+  %wp_neg = icmp slt i32 %pv, 0
+  br i1 %wp_neg, label %chk_wp_eintr, label %wait_sel
+chk_wp_eintr:
+  %wep = call ptr @__errno_location()
+  %wev = load i32, ptr %wep, align 4
+  %w_intr = icmp eq i32 %wev, 4 ; EINTR
+  br i1 %w_intr, label %wait_sel, label %trig_timeout
 disp_ev:
   %dr = call i32 @wl_display_dispatch(ptr %dpy)
-  br label %wait_next
-wait_next:
-  %iter1 = add i32 %iter, 1
-  br label %wait_sel
+  %dr_err = icmp slt i32 %dr, 0
+  br i1 %dr_err, label %trig_timeout, label %wait_sel
 
 got_new_sel:
   %rt3 = call i32 @wl_display_roundtrip(ptr %dpy)
@@ -548,7 +683,7 @@ des_loop:
   br i1 %dmore, label %des_one, label %des_dev
 des_one:
   %di64 = sext i32 %di to i64
-  %dop = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 11, i64 %di64, i32 0
+  %dop = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 12, i64 %di64, i32 0
   %dov = load ptr, ptr %dop, align 8
   %hdov = icmp ne ptr %dov, null
   br i1 %hdov, label %do_des_o, label %des_next

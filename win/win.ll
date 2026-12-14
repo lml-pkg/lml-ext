@@ -507,7 +507,9 @@ entry:
   %c1 = call i32 @RegDeleteKeyValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_approved_key, ptr %value_name_w)
   %c1_ok = icmp eq i32 %c1, 0
   %c1_nf = icmp eq i32 %c1, 2 ; ERROR_FILE_NOT_FOUND
-  %cleared = or i1 %c1_ok, %c1_nf
+  %c1_pnf = icmp eq i32 %c1, 3 ; ERROR_PATH_NOT_FOUND
+  %c1_a = or i1 %c1_ok, %c1_nf
+  %cleared = or i1 %c1_a, %c1_pnf
   br i1 %cleared, label %chk_en, label %fail
 chk_en:
   %en = icmp ne i32 %enabled, 0
@@ -516,7 +518,9 @@ do_disable:
   %c2 = call i32 @RegDeleteKeyValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_run_key, ptr %value_name_w)
   %c2_ok = icmp eq i32 %c2, 0
   %c2_nf = icmp eq i32 %c2, 2
-  %rem = or i1 %c2_ok, %c2_nf
+  %c2_pnf = icmp eq i32 %c2, 3
+  %c2_a = or i1 %c2_ok, %c2_nf
+  %rem = or i1 %c2_a, %c2_pnf
   br i1 %rem, label %ok, label %fail
 do_enable:
   %n = call i32 @GetModuleFileNameW(ptr null, ptr %exe_w, i32 520)

@@ -28,19 +28,19 @@
       }
     },
     "linux": {
+      "allowCrt": true,
       "testSources": [
-        "tests/test_linux.ll"
-      ]
-    },
-    "linux-x86_64": {
-      "testSources": [
-        "tests/test_linux_x64.ll"
-      ]
-    },
-    "linux-aarch64": {
-      "testSources": [
-        "tests/test_linux_arm64.ll"
-      ]
+        "tests/test_linux_dyn.ll"
+      ],
+      "devDependencies": {
+        "lml/fs": "github:lml-pkg/lml-std@main#fs",
+        "lml-ext/linux": "path:linux",
+        "lml-ext/cairo": "path:cairo",
+        "lml-ext/tray": "path:tray",
+        "lml-ext/portal": "path:portal",
+        "lml-ext/secret": "path:secret",
+        "lml-ext/wayland": "path:wayland"
+      }
     },
     "macos": {
       "testSources": [

@@ -10,6 +10,8 @@
 
 ; lml/core & lml/gfx (canvas) imports
 declare ptr @memset(ptr, i32, i64)
+declare ptr @memcpy(ptr, ptr, i64)
+declare ptr @memmove(ptr, ptr, i64)
 declare i32 @lml_iclamp(i32, i32, i32)
 declare i32 @lml_round_i32(float)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
@@ -314,10 +316,15 @@ done:
 
 define dso_local ptr @lml_font_cache_get(ptr %fc, ptr %dc, i32 %dpi_in, ptr %specs, i32 %spec_count_in, i32 %slot_idx) minsize optsize nounwind {
 entry:
+  %tmp_set = alloca %struct.LmlFontSet, align 8
   %sc_ok = call i32 @lml_iclamp(i32 %spec_count_in, i32 0, i32 8)
   %bad1 = icmp slt i32 %slot_idx, 0
   %bad2 = icmp sge i32 %slot_idx, %sc_ok
-  %bad = or i1 %bad1, %bad2
+  %bad3 = icmp eq ptr %fc, null
+  %bad4 = icmp eq ptr %specs, null
+  %b12 = or i1 %bad1, %bad2
+  %b34 = or i1 %bad3, %bad4
+  %bad = or i1 %b12, %b34
   br i1 %bad, label %ret_null, label %search
 search:
   %dpi = call i32 @lml_iclamp(i32 %dpi_in, i32 96, i32 384)
@@ -342,25 +349,52 @@ scan:
   %dp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %si64, i32 0
   %sdpi = load i32, ptr %dp, align 4
   %hit = icmp eq i32 %sdpi, %dpi
-  br i1 %hit, label %ret_slot, label %scan_next
+  br i1 %hit, label %hit_promote, label %scan_next
 scan_next:
   %si1 = add i32 %si, 1
   %more = icmp slt i32 %si1, %cnt
   br i1 %more, label %scan, label %alloc_slot
+hit_promote:
+  ; Move hit slot to index 0 (MRU) so index 3 is always true LRU.
+  %need_mv = icmp sgt i32 %si, 0
+  br i1 %need_mv, label %do_promote, label %ret_slot0
+do_promote:
+  %slot0_p = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0
+  %slot1_p = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 1
+  %sloti_p = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %si64
+  %mv_bytes = mul i64 %si64, 72
+  %cp1 = call ptr @memcpy(ptr %tmp_set, ptr %sloti_p, i64 72)
+  %mm1 = call ptr @memmove(ptr %slot1_p, ptr %slot0_p, i64 %mv_bytes)
+  %cp2 = call ptr @memcpy(ptr %slot0_p, ptr %tmp_set, i64 72)
+  br label %ret_slot0
 alloc_slot:
   %has_room = icmp slt i32 %cnt, 4
-  br i1 %has_room, label %take_new, label %evict0
+  br i1 %has_room, label %take_new, label %evict_lru
 take_new:
+  %need_sh = icmp sgt i32 %cnt, 0
+  br i1 %need_sh, label %shift_new, label %inc_cnt
+shift_new:
+  %c64 = zext i32 %cnt to i64
+  %sh_bytes = mul i64 %c64, 72
+  %s0_n = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0
+  %s1_n = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 1
+  %mm_n = call ptr @memmove(ptr %s1_n, ptr %s0_n, i64 %sh_bytes)
+  br label %inc_cnt
+inc_cnt:
   %cnt1 = add i32 %cnt, 1
   store i32 %cnt1, ptr %cntp, align 4
   br label %build
-evict0:
-  call void @lml_font_cache_destroy_slot(ptr %fc, i32 0)
+evict_lru:
+  ; Evict least-recently-used slot (index 3) and shift slots 0..2 -> 1..3.
+  call void @lml_font_cache_destroy_slot(ptr %fc, i32 3)
+  %s0_e = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0
+  %s1_e = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 1
+  %mm_e = call ptr @memmove(ptr %s1_e, ptr %s0_e, i64 216)
   br label %build
 build:
-  %b_slot = phi i32 [ %cnt, %take_new ], [ 0, %evict0 ]
-  %bs64 = zext i32 %b_slot to i64
-  %bdp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %bs64, i32 0
+  %s0_b = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0
+  %z_b = call ptr @memset(ptr %s0_b, i32 0, i64 72)
+  %bdp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0, i32 0
   store i32 %dpi, ptr %bdp, align 4
   %scp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 1
   store i32 %sc_ok, ptr %scp, align 4
@@ -385,16 +419,14 @@ mk_font:
   %hf = call ptr @lml_font_create(ptr %use_fam, float %dip_sz, i32 %wt, i32 %dpi)
   br label %build_store
 build_store:
-  %dst_fp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %bs64, i32 1, i64 %fi64
+  %dst_fp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0, i32 1, i64 %fi64
   store ptr %hf, ptr %dst_fp, align 8
   %fi1 = add i32 %fi, 1
   %fmore = icmp slt i32 %fi1, %sc_ok
-  br i1 %fmore, label %build_loop, label %ret_slot
-ret_slot:
-  %res_slot = phi i32 [ %si, %scan ], [ %b_slot, %build_store ]
-  %rs64 = zext i32 %res_slot to i64
+  br i1 %fmore, label %build_loop, label %ret_slot0
+ret_slot0:
   %idx64 = zext i32 %slot_idx to i64
-  %fp_out = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %rs64, i32 1, i64 %idx64
+  %fp_out = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0, i32 1, i64 %idx64
   %res = load ptr, ptr %fp_out, align 8
   ret ptr %res
 ret_null:
@@ -404,13 +436,28 @@ ret_null:
 define dso_local void @lml_measure_text(ptr %dc, ptr %hfont, ptr %text_w, i32 %max_w, i32 %flags, ptr %out_w, ptr %out_h) minsize optsize nounwind {
 entry:
   %rc = alloca %struct.LmlRect, align 4
+  %has_txt = icmp ne ptr %text_w, null
+  br i1 %has_txt, label %chk_dc, label %zero_out
+zero_out:
+  %z_ow = icmp ne ptr %out_w, null
+  br i1 %z_ow, label %z_st_w, label %z_chk_h
+z_st_w:
+  store i32 0, ptr %out_w, align 4
+  br label %z_chk_h
+z_chk_h:
+  %z_oh = icmp ne ptr %out_h, null
+  br i1 %z_oh, label %z_st_h, label %done
+z_st_h:
+  store i32 0, ptr %out_h, align 4
+  br label %done
+chk_dc:
   %need_dc = icmp eq ptr %dc, null
   br i1 %need_dc, label %mk_dc, label %have_dc
 mk_dc:
   %ndc = call ptr @CreateCompatibleDC(ptr null)
   br label %have_dc
 have_dc:
-  %use_dc = phi ptr [ %dc, %entry ], [ %ndc, %mk_dc ]
+  %use_dc = phi ptr [ %dc, %chk_dc ], [ %ndc, %mk_dc ]
   %old = call ptr @SelectObject(ptr %use_dc, ptr %hfont)
   %r0 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 0
   %r1 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 1

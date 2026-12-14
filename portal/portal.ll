@@ -4,6 +4,7 @@
 ;   - org.freedesktop.portal.RemoteDesktop v2 (keyboard session, restore_token callback, keycode inject)
 
 ; lml/core imports
+declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_eq(ptr, ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 
@@ -13,6 +14,8 @@ declare i32 @usleep(i32)
 ; GLib / GIO / GDBus imports
 declare ptr @g_bus_get_sync(i32, ptr, ptr)
 declare void @g_object_unref(ptr)
+declare i32 @g_utf8_validate(ptr, i64, ptr)
+declare i32 @g_variant_is_object_path(ptr)
 declare i32 @g_timeout_add(i32, ptr, ptr)
 declare i32 @g_source_remove(i32)
 declare ptr @g_dbus_connection_call_sync(ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, ptr)
@@ -147,10 +150,136 @@ ret_c:
   ret ptr %c
 }
 
+; Copies src into dst[0..cap-1] without splitting a multi-byte UTF-8 sequence.
+define internal i32 @utf8_copy_safe(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
+entry:
+  %ok_d = icmp ne ptr %dst, null
+  %ok_c = icmp sgt i32 %cap, 0
+  %ok = and i1 %ok_d, %ok_c
+  br i1 %ok, label %chk_src, label %ret0
+chk_src:
+  %has_s = icmp ne ptr %src, null
+  br i1 %has_s, label %copy_init, label %zero_empty
+zero_empty:
+  store i8 0, ptr %dst, align 1
+  ret i32 0
+copy_init:
+  %max = sub i32 %cap, 1
+  br label %cp_loop
+cp_loop:
+  %i = phi i32 [ 0, %copy_init ], [ %i1, %cp_step ]
+  %at_max = icmp sge i32 %i, %max
+  br i1 %at_max, label %chk_trunc, label %cp_load
+cp_load:
+  %i64 = zext i32 %i to i64
+  %sp = getelementptr i8, ptr %src, i64 %i64
+  %ch = load i8, ptr %sp, align 1
+  %is_nul = icmp eq i8 %ch, 0
+  br i1 %is_nul, label %store_nul, label %cp_step
+cp_step:
+  %dp = getelementptr i8, ptr %dst, i64 %i64
+  store i8 %ch, ptr %dp, align 1
+  %i1 = add i32 %i, 1
+  br label %cp_loop
+chk_trunc:
+  %m64 = zext i32 %max to i64
+  %sp_end = getelementptr i8, ptr %src, i64 %m64
+  %next_ch = load i8, ptr %sp_end, align 1
+  %was_trunc = icmp ne i8 %next_ch, 0
+  br i1 %was_trunc, label %trim_init, label %store_nul
+trim_init:
+  %k0 = sub i32 %max, 1
+  br label %trim_loop
+trim_loop:
+  %k = phi i32 [ %k0, %trim_init ], [ %k1, %trim_cont ]
+  %k_neg = icmp slt i32 %k, 0
+  br i1 %k_neg, label %trim_zero, label %trim_chk
+trim_chk:
+  %k64 = zext i32 %k to i64
+  %kp = getelementptr i8, ptr %dst, i64 %k64
+  %kb = load i8, ptr %kp, align 1
+  %km = and i8 %kb, -64
+  %is_cont = icmp eq i8 %km, -128
+  br i1 %is_cont, label %trim_cont, label %trim_lead
+trim_cont:
+  %k1 = sub i32 %k, 1
+  br label %trim_loop
+trim_lead:
+  %rem = sub i32 %max, %k
+  %m1 = and i8 %kb, -128
+  %is_1 = icmp eq i8 %m1, 0
+  %m2 = and i8 %kb, -32
+  %is_2 = icmp eq i8 %m2, -64
+  %m3 = and i8 %kb, -16
+  %is_3 = icmp eq i8 %m3, -32
+  %m4 = and i8 %kb, -8
+  %is_4 = icmp eq i8 %m4, -16
+  %e3 = select i1 %is_4, i32 4, i32 5
+  %e2 = select i1 %is_3, i32 3, i32 %e3
+  %e1 = select i1 %is_2, i32 2, i32 %e2
+  %exp = select i1 %is_1, i32 1, i32 %e1
+  %incomp = icmp slt i32 %rem, %exp
+  %n_trim = select i1 %incomp, i32 %k, i32 %max
+  br label %store_nul
+trim_zero:
+  br label %store_nul
+store_nul:
+  %n_fin = phi i32 [ %i, %cp_load ], [ %max, %chk_trunc ], [ %n_trim, %trim_lead ], [ 0, %trim_zero ]
+  %nf64 = zext i32 %n_fin to i64
+  %np = getelementptr i8, ptr %dst, i64 %nf64
+  store i8 0, ptr %np, align 1
+  ret i32 %n_fin
+ret0:
+  ret i32 0
+}
+
+define internal ptr @safe_variant_string(ptr %s) minsize optsize nounwind {
+entry:
+  %ok = icmp ne ptr %s, null
+  br i1 %ok, label %chk_utf8, label %fallback
+chk_utf8:
+  %valid = call i32 @g_utf8_validate(ptr %s, i64 -1, ptr null)
+  %is_v = icmp ne i32 %valid, 0
+  br i1 %is_v, label %mk_str, label %fallback
+mk_str:
+  %v = call ptr @g_variant_new_string(ptr %s)
+  %v_ok = icmp ne ptr %v, null
+  br i1 %v_ok, label %ret_v, label %fallback
+ret_v:
+  ret ptr %v
+fallback:
+  %ve = call ptr @g_variant_new_string(ptr @s_empty)
+  ret ptr %ve
+}
+
+; Copies a D-Bus object path only if non-empty, fits without truncation (< cap),
+; and passes g_variant_is_object_path. Clears dst and returns 0 on failure.
+define internal i32 @copy_obj_path_checked(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
+entry:
+  store i8 0, ptr %dst, align 1
+  %has_s = icmp ne ptr %src, null
+  br i1 %has_s, label %chk_len, label %ret0
+chk_len:
+  %len = call i32 @lml_str_len(ptr %src)
+  %pos = icmp sgt i32 %len, 0
+  %fits = icmp slt i32 %len, %cap
+  %ok_l = and i1 %pos, %fits
+  br i1 %ok_l, label %chk_op, label %ret0
+chk_op:
+  %valid = call i32 @g_variant_is_object_path(ptr %src)
+  %is_v = icmp ne i32 %valid, 0
+  br i1 %is_v, label %do_cp, label %ret0
+do_cp:
+  %cp = call i32 @lml_str_copy(ptr %dst, i32 %cap, ptr %src)
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
 define internal void @dict_str(ptr %builder, ptr %k, ptr %v) minsize optsize nounwind {
 entry:
-  %vk = call ptr @g_variant_new_string(ptr %k)
-  %vs = call ptr @g_variant_new_string(ptr %v)
+  %vk = call ptr @safe_variant_string(ptr %k)
+  %vs = call ptr @safe_variant_string(ptr %v)
   %vv = call ptr @g_variant_new_variant(ptr %vs)
   %de = call ptr @g_variant_new_dict_entry(ptr %vk, ptr %vv)
   call void @g_variant_builder_add_value(ptr %builder, ptr %de)
@@ -171,7 +300,13 @@ define internal void @close_portal_session(ptr %conn, ptr %sess_buf) minsize opt
 entry:
   %s0 = load i8, ptr %sess_buf, align 1
   %has = icmp ne i8 %s0, 0
-  br i1 %has, label %do_close, label %done
+  %hc = icmp ne ptr %conn, null
+  %can = and i1 %has, %hc
+  br i1 %can, label %chk_op, label %clr
+chk_op:
+  %valid = call i32 @g_variant_is_object_path(ptr %sess_buf)
+  %is_v = icmp ne i32 %valid, 0
+  br i1 %is_v, label %do_close, label %clr
 do_close:
   %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_portal_bus, ptr %sess_buf, ptr @s_portal_sess, ptr @s_m_close, ptr null, ptr null, i32 0, i32 1000, ptr null, ptr null)
   %hr = icmp ne ptr %rep, null
@@ -181,8 +316,70 @@ unref_r:
   br label %clr
 clr:
   store i8 0, ptr %sess_buf, align 1
-  br label %done
-done:
+  ret void
+}
+
+define internal void @gs_cleanup(ptr %conn) minsize optsize nounwind {
+entry:
+  call void @gs_cancel_fire_timer()
+  call void @close_portal_session(ptr %conn, ptr @g_gs_sess)
+  store i8 0, ptr @g_gs_cs_req, align 1
+  %hc = icmp ne ptr %conn, null
+  br i1 %hc, label %unsub_a, label %zero_subs
+unsub_a:
+  %a = load i32, ptr @g_gs_act_sub, align 4
+  %ha = icmp ne i32 %a, 0
+  br i1 %ha, label %ua, label %unsub_da
+ua:
+  call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %a)
+  br label %unsub_da
+unsub_da:
+  %da = load i32, ptr @g_gs_deact_sub, align 4
+  %hda = icmp ne i32 %da, 0
+  br i1 %hda, label %uda, label %unsub_r
+uda:
+  call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %da)
+  br label %unsub_r
+unsub_r:
+  %r = load i32, ptr @g_gs_req_sub, align 4
+  %hr = icmp ne i32 %r, 0
+  br i1 %hr, label %ur, label %zero_subs
+ur:
+  call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %r)
+  br label %zero_subs
+zero_subs:
+  store i32 0, ptr @g_gs_act_sub, align 4
+  store i32 0, ptr @g_gs_deact_sub, align 4
+  store i32 0, ptr @g_gs_req_sub, align 4
+  ret void
+}
+
+define internal void @rd_cleanup(ptr %conn) minsize optsize nounwind {
+entry:
+  store i32 0, ptr @g_rd_ready, align 4
+  call void @close_portal_session(ptr %conn, ptr @g_rd_sess)
+  store i8 0, ptr @g_rd_cs_req, align 1
+  store i8 0, ptr @g_rd_sd_req, align 1
+  store i8 0, ptr @g_rd_st_req, align 1
+  %hc = icmp ne ptr %conn, null
+  br i1 %hc, label %unsub_rr, label %zero_subs
+unsub_rr:
+  %rr = load i32, ptr @g_rd_req_sub, align 4
+  %hrr = icmp ne i32 %rr, 0
+  br i1 %hrr, label %urr, label %unsub_rc
+urr:
+  call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %rr)
+  br label %unsub_rc
+unsub_rc:
+  %rc = load i32, ptr @g_rd_cls_sub, align 4
+  %hrc = icmp ne i32 %rc, 0
+  br i1 %hrc, label %urc, label %zero_subs
+urc:
+  call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %rc)
+  br label %zero_subs
+zero_subs:
+  store i32 0, ptr @g_rd_req_sub, align 4
+  store i32 0, ptr @g_rd_cls_sub, align 4
   ret void
 }
 
@@ -553,6 +750,10 @@ entry:
   %s_tup = alloca [2 x ptr], align 8
   %args = alloca [4 x ptr], align 8
 
+  %op_ok = call i32 @g_variant_is_object_path(ptr @g_gs_sess)
+  %is_op = icmp ne i32 %op_ok, 0
+  br i1 %is_op, label %build, label %done
+build:
   call void @g_variant_builder_init(ptr %b_sopts, ptr @vt_asv)
   call void @dict_str(ptr %b_sopts, ptr @s_k_desc, ptr @g_gs_desc)
   %t0 = load i8, ptr @g_gs_trig, align 1
@@ -563,7 +764,7 @@ add_trig:
   br label %end_sopts
 end_sopts:
   %v_sopts = call ptr @g_variant_builder_end(ptr %b_sopts)
-  %v_sid = call ptr @g_variant_new_string(ptr @g_gs_id)
+  %v_sid = call ptr @safe_variant_string(ptr @g_gs_id)
   %st0 = getelementptr [2 x ptr], ptr %s_tup, i64 0, i64 0
   %st1 = getelementptr [2 x ptr], ptr %s_tup, i64 0, i64 1
   store ptr %v_sid, ptr %st0, align 8
@@ -590,6 +791,8 @@ end_sopts:
   store ptr %v_opts, ptr %a3, align 8
   %tup = call ptr @g_variant_new_tuple(ptr %args, i64 4)
   call void @g_dbus_connection_call(ptr %conn, ptr @s_portal_bus, ptr @s_portal_path, ptr @s_portal_gs, ptr @s_m_bshort, ptr %tup, ptr null, i32 0, i32 10000, ptr null, ptr null, ptr null)
+  br label %done
+done:
   ret void
 }
 
@@ -613,8 +816,11 @@ handle_cs:
   br i1 %has_sh, label %save_sess, label %done
 save_sess:
   %sh_s = call ptr @g_variant_get_string(ptr %sh_v, ptr null)
-  %cp = call i32 @lml_str_copy(ptr @g_gs_sess, i32 256, ptr %sh_s)
+  %cp_ok = call i32 @copy_obj_path_checked(ptr @g_gs_sess, i32 256, ptr %sh_s)
   call void @g_variant_unref(ptr %sh_v)
+  %valid_s = icmp ne i32 %cp_ok, 0
+  br i1 %valid_s, label %do_bind, label %done
+do_bind:
   call void @gs_call_bind(ptr %conn)
   br label %done
 done:
@@ -628,13 +834,15 @@ entry:
   %ok1 = icmp ne ptr %id_u8, null
   br i1 %ok1, label %setup, label %done
 setup:
-  %c1 = call i32 @lml_str_copy(ptr @g_gs_id, i32 64, ptr %id_u8)
+  %old_conn = load ptr, ptr @g_conn, align 8
+  call void @gs_cleanup(ptr %old_conn)
+  %c1 = call i32 @utf8_copy_safe(ptr @g_gs_id, i32 64, ptr %id_u8)
   %has_d = icmp ne ptr %desc_u8, null
   %use_d = select i1 %has_d, ptr %desc_u8, ptr %id_u8
-  %c2 = call i32 @lml_str_copy(ptr @g_gs_desc, i32 128, ptr %use_d)
+  %c2 = call i32 @utf8_copy_safe(ptr @g_gs_desc, i32 128, ptr %use_d)
   %has_t = icmp ne ptr %trigger_u8, null
   %use_t = select i1 %has_t, ptr %trigger_u8, ptr @s_empty
-  %c3 = call i32 @lml_str_copy(ptr @g_gs_trig, i32 64, ptr %use_t)
+  %c3 = call i32 @utf8_copy_safe(ptr @g_gs_trig, i32 64, ptr %use_t)
   store ptr %on_trigger_cb, ptr @g_gs_cb, align 8
   store ptr %userdata, ptr @g_gs_ud, align 8
 
@@ -662,7 +870,7 @@ sub:
 save_req:
   %r0 = call ptr @g_variant_get_child_value(ptr %rep, i64 0)
   %rs = call ptr @g_variant_get_string(ptr %r0, ptr null)
-  %cp = call i32 @lml_str_copy(ptr @g_gs_cs_req, i32 256, ptr %rs)
+  %cp = call i32 @copy_obj_path_checked(ptr @g_gs_cs_req, i32 256, ptr %rs)
   call void @g_variant_unref(ptr %r0)
   call void @g_variant_unref(ptr %rep)
   br label %done
@@ -701,7 +909,7 @@ entry:
 save_req:
   %r0 = call ptr @g_variant_get_child_value(ptr %rep, i64 0)
   %rs = call ptr @g_variant_get_string(ptr %r0, ptr null)
-  %cp = call i32 @lml_str_copy(ptr @g_rd_cs_req, i32 256, ptr %rs)
+  %cp = call i32 @copy_obj_path_checked(ptr @g_rd_cs_req, i32 256, ptr %rs)
   call void @g_variant_unref(ptr %r0)
   call void @g_variant_unref(ptr %rep)
   br label %done
@@ -735,9 +943,11 @@ cs_parse:
   br i1 %has_sh, label %cs_seldev, label %done
 cs_seldev:
   %sh_s = call ptr @g_variant_get_string(ptr %sh_v, ptr null)
-  %cp_sh = call i32 @lml_str_copy(ptr @g_rd_sess, i32 256, ptr %sh_s)
+  %cp_sh = call i32 @copy_obj_path_checked(ptr @g_rd_sess, i32 256, ptr %sh_s)
   call void @g_variant_unref(ptr %sh_v)
-
+  %sh_ok = icmp ne i32 %cp_sh, 0
+  br i1 %sh_ok, label %chk_old_sub, label %done
+chk_old_sub:
   %old_sub = load i32, ptr @g_rd_cls_sub, align 4
   %has_os = icmp ne i32 %old_sub, 0
   br i1 %has_os, label %unsub_old, label %sub_cls
@@ -781,7 +991,7 @@ call_sd:
 save_sd:
   %sd0 = call ptr @g_variant_get_child_value(ptr %rep_sd, i64 0)
   %sds = call ptr @g_variant_get_string(ptr %sd0, ptr null)
-  %cp_sd = call i32 @lml_str_copy(ptr @g_rd_sd_req, i32 256, ptr %sds)
+  %cp_sd = call i32 @copy_obj_path_checked(ptr @g_rd_sd_req, i32 256, ptr %sds)
   call void @g_variant_unref(ptr %sd0)
   call void @g_variant_unref(ptr %rep_sd)
   br label %done
@@ -794,7 +1004,11 @@ chk_sd:
 handle_sd:
   store i8 0, ptr @g_rd_sd_req, align 1
   %ok_sd = icmp eq i32 %code, 0
-  br i1 %ok_sd, label %call_start, label %done
+  br i1 %ok_sd, label %chk_st_op, label %done
+chk_st_op:
+  %st_op = call i32 @g_variant_is_object_path(ptr @g_rd_sess)
+  %st_op_ok = icmp ne i32 %st_op, 0
+  br i1 %st_op_ok, label %call_start, label %done
 call_start:
   %ret2 = load i32, ptr @g_rd_retried, align 4
   %is_r2 = icmp ne i32 %ret2, 0
@@ -817,7 +1031,7 @@ call_start:
 save_st:
   %st0 = call ptr @g_variant_get_child_value(ptr %rep_st, i64 0)
   %sts = call ptr @g_variant_get_string(ptr %st0, ptr null)
-  %cp_st = call i32 @lml_str_copy(ptr @g_rd_st_req, i32 256, ptr %sts)
+  %cp_st = call i32 @copy_obj_path_checked(ptr @g_rd_st_req, i32 256, ptr %sts)
   call void @g_variant_unref(ptr %st0)
   call void @g_variant_unref(ptr %rep_st)
   br label %done
@@ -890,14 +1104,16 @@ done:
 
 define dso_local void @lml_portal_rd_start(ptr %restore_token_opt, ptr %on_token_cb, ptr %userdata) minsize optsize nounwind {
 entry:
-  store i32 0, ptr @g_rd_ready, align 4
+  %old_conn = load ptr, ptr @g_conn, align 8
+  call void @rd_cleanup(ptr %old_conn)
+  store i32 0, ptr @g_rd_tok_used, align 4
   store i32 0, ptr @g_rd_retried, align 4
   store ptr %on_token_cb, ptr @g_rd_tok_cb, align 8
   store ptr %userdata, ptr @g_rd_tok_ud, align 8
   %has_t = icmp ne ptr %restore_token_opt, null
   br i1 %has_t, label %cp_tok, label %clr_tok
 cp_tok:
-  %c = call i32 @lml_str_copy(ptr @g_rd_init_tok, i32 256, ptr %restore_token_opt)
+  %c = call i32 @utf8_copy_safe(ptr @g_rd_init_tok, i32 256, ptr %restore_token_opt)
   br label %open_c
 clr_tok:
   store i8 0, ptr @g_rd_init_tok, align 1
@@ -934,7 +1150,11 @@ chk_conn:
   %s0 = load i8, ptr @g_rd_sess, align 1
   %hs = icmp ne i8 %s0, 0
   %ok = and i1 %hc, %hs
-  br i1 %ok, label %do_call, label %ret0
+  br i1 %ok, label %chk_op, label %ret0
+chk_op:
+  %op_ok = call i32 @g_variant_is_object_path(ptr @g_rd_sess)
+  %is_op = icmp ne i32 %op_ok, 0
+  br i1 %is_op, label %do_call, label %ret0
 do_call:
   call void @g_variant_builder_init(ptr %b_opts, ptr @vt_asv)
   %v_opts = call ptr @g_variant_builder_end(ptr %b_opts)
@@ -993,64 +1213,39 @@ ret0:
 define dso_local void @lml_portal_stop() minsize optsize nounwind {
 entry:
   %conn = load ptr, ptr @g_conn, align 8
+  call void @gs_cleanup(ptr %conn)
+  call void @rd_cleanup(ptr %conn)
+
+  ; Zero all callbacks, userdata, and cached parameters regardless of connection state.
+  store ptr null, ptr @g_theme_cb, align 8
+  store ptr null, ptr @g_theme_ud, align 8
+  store ptr null, ptr @g_accent_cb, align 8
+  store ptr null, ptr @g_accent_ud, align 8
+  store ptr null, ptr @g_gs_cb, align 8
+  store ptr null, ptr @g_gs_ud, align 8
+  store i8 0, ptr @g_gs_id, align 1
+  store i8 0, ptr @g_gs_desc, align 1
+  store i8 0, ptr @g_gs_trig, align 1
+  store ptr null, ptr @g_rd_tok_cb, align 8
+  store ptr null, ptr @g_rd_tok_ud, align 8
+  store i8 0, ptr @g_rd_init_tok, align 1
+  store i32 0, ptr @g_rd_tok_used, align 4
+  store i32 0, ptr @g_rd_retried, align 4
+
   %hc = icmp ne ptr %conn, null
-  br i1 %hc, label %unsub, label %done
-unsub:
-  call void @gs_cancel_fire_timer()
-  store i32 0, ptr @g_rd_ready, align 4
-  call void @close_portal_session(ptr %conn, ptr @g_rd_sess)
-  call void @close_portal_session(ptr %conn, ptr @g_gs_sess)
+  br i1 %hc, label %unsub_theme, label %zero_theme
+unsub_theme:
   %t = load i32, ptr @g_theme_sub, align 4
   %ht = icmp ne i32 %t, 0
-  br i1 %ht, label %u1, label %c2
+  br i1 %ht, label %u1, label %unref
 u1:
   call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %t)
-  store i32 0, ptr @g_theme_sub, align 4
-  br label %c2
-c2:
-  %a = load i32, ptr @g_gs_act_sub, align 4
-  %ha = icmp ne i32 %a, 0
-  br i1 %ha, label %u2, label %c2b
-u2:
-  call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %a)
-  store i32 0, ptr @g_gs_act_sub, align 4
-  br label %c2b
-c2b:
-  %da = load i32, ptr @g_gs_deact_sub, align 4
-  %hda = icmp ne i32 %da, 0
-  br i1 %hda, label %u2b, label %c3
-u2b:
-  call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %da)
-  store i32 0, ptr @g_gs_deact_sub, align 4
-  br label %c3
-c3:
-  %r = load i32, ptr @g_gs_req_sub, align 4
-  %hr = icmp ne i32 %r, 0
-  br i1 %hr, label %u3, label %c4
-u3:
-  call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %r)
-  store i32 0, ptr @g_gs_req_sub, align 4
-  br label %c4
-c4:
-  %rr = load i32, ptr @g_rd_req_sub, align 4
-  %hrr = icmp ne i32 %rr, 0
-  br i1 %hrr, label %u4, label %c5
-u4:
-  call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %rr)
-  store i32 0, ptr @g_rd_req_sub, align 4
-  br label %c5
-c5:
-  %rc = load i32, ptr @g_rd_cls_sub, align 4
-  %hrc = icmp ne i32 %rc, 0
-  br i1 %hrc, label %u5, label %unref
-u5:
-  call void @g_dbus_connection_signal_unsubscribe(ptr %conn, i32 %rc)
-  store i32 0, ptr @g_rd_cls_sub, align 4
   br label %unref
 unref:
   call void @g_object_unref(ptr %conn)
   store ptr null, ptr @g_conn, align 8
-  br label %done
-done:
+  br label %zero_theme
+zero_theme:
+  store i32 0, ptr @g_theme_sub, align 4
   ret void
 }

@@ -18,6 +18,77 @@ declare i32 @lml_round_i32(float)
 ; LLVM intrinsics
 declare float @llvm.sqrt.f32(float)
 declare float @llvm.fabs.f32(float)
+
+; NaN/Inf-safe internal math & clip-bound helpers
+define internal i1 @f32_is_finite(float %v) minsize optsize nounwind {
+entry:
+  %d = fsub float %v, %v
+  %ok = fcmp oeq float %d, 0.0
+  ret i1 %ok
+}
+
+define internal float @f32_clamp_safe(float %v, float %lo, float %hi) minsize optsize nounwind {
+entry:
+  %is_nan = fcmp uno float %v, %v
+  %lt = fcmp olt float %v, %lo
+  %v1 = select i1 %lt, float %lo, float %v
+  %gt = fcmp ogt float %v1, %hi
+  %v2 = select i1 %gt, float %hi, float %v1
+  %res = select i1 %is_nan, float %lo, float %v2
+  ret float %res
+}
+
+define internal i32 @clamp_floor_bound(float %v, i32 %lo, i32 %hi) minsize optsize nounwind {
+entry:
+  %is_nan = fcmp uno float %v, %v
+  br i1 %is_nan, label %ret_hi, label %chk_lo
+chk_lo:
+  %lof = sitofp i32 %lo to float
+  %le_lo = fcmp ole float %v, %lof
+  %too_lo = fcmp ole float %v, -1.073741824e+09
+  %lo_any = or i1 %le_lo, %too_lo
+  br i1 %lo_any, label %ret_lo, label %chk_hi
+chk_hi:
+  %hif = sitofp i32 %hi to float
+  %ge_hi = fcmp oge float %v, %hif
+  %too_hi = fcmp oge float %v, 1.073741824e+09
+  %hi_any = or i1 %ge_hi, %too_hi
+  br i1 %hi_any, label %ret_hi, label %do_floor
+do_floor:
+  %fl = call i32 @lml_floor_i32(float %v)
+  %cl = call i32 @lml_iclamp(i32 %fl, i32 %lo, i32 %hi)
+  ret i32 %cl
+ret_lo:
+  ret i32 %lo
+ret_hi:
+  ret i32 %hi
+}
+
+define internal i32 @clamp_ceil_bound(float %v, i32 %lo, i32 %hi) minsize optsize nounwind {
+entry:
+  %is_nan = fcmp uno float %v, %v
+  br i1 %is_nan, label %ret_lo, label %chk_lo
+chk_lo:
+  %lof = sitofp i32 %lo to float
+  %le_lo = fcmp ole float %v, %lof
+  %too_lo = fcmp ole float %v, -1.073741824e+09
+  %lo_any = or i1 %le_lo, %too_lo
+  br i1 %lo_any, label %ret_lo, label %chk_hi
+chk_hi:
+  %hif = sitofp i32 %hi to float
+  %ge_hi = fcmp oge float %v, %hif
+  %too_hi = fcmp oge float %v, 1.073741824e+09
+  %hi_any = or i1 %ge_hi, %too_hi
+  br i1 %hi_any, label %ret_hi, label %do_ceil
+do_ceil:
+  %ce = call i32 @lml_ceil_i32(float %v)
+  %cl = call i32 @lml_iclamp(i32 %ce, i32 %lo, i32 %hi)
+  ret i32 %cl
+ret_lo:
+  ret i32 %lo
+ret_hi:
+  ret i32 %hi
+}
 ; ============================================================================
 ; Color Math & sRGB Luminance
 ; ============================================================================
@@ -51,9 +122,12 @@ entry:
   %rm = fmul float %rf, %factor
   %gm = fmul float %gf, %factor
   %bm = fmul float %bf, %factor
-  %ri0 = call i32 @lml_round_i32(float %rm)
-  %gi0 = call i32 @lml_round_i32(float %gm)
-  %bi0 = call i32 @lml_round_i32(float %bm)
+  %rc = call float @f32_clamp_safe(float %rm, float 0.0, float 2.550000e+02)
+  %gc = call float @f32_clamp_safe(float %gm, float 0.0, float 2.550000e+02)
+  %bc = call float @f32_clamp_safe(float %bm, float 0.0, float 2.550000e+02)
+  %ri0 = call i32 @lml_round_i32(float %rc)
+  %gi0 = call i32 @lml_round_i32(float %gc)
+  %bi0 = call i32 @lml_round_i32(float %bc)
   %ri = call i32 @lml_iclamp(i32 %ri0, i32 0, i32 255)
   %gi = call i32 @lml_iclamp(i32 %gi0, i32 0, i32 255)
   %bi = call i32 @lml_iclamp(i32 %bi0, i32 0, i32 255)
@@ -67,7 +141,7 @@ entry:
 
 define dso_local i32 @lml_color_over(i32 %fg_rgb, float %fg_a, i32 %bg_rgb) minsize optsize nounwind {
 entry:
-  %a = call float @lml_fclamp(float %fg_a, float 0.0, float 1.0)
+  %a = call float @f32_clamp_safe(float %fg_a, float 0.0, float 1.0)
   %inv = fsub float 1.0, %a
 
   %fr0 = lshr i32 %fg_rgb, 16
@@ -120,8 +194,8 @@ entry:
 define dso_local i32 @lml_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov) minsize optsize nounwind {
 entry:
   %a0 = fmul float %col_a, %cov
-  %a = call float @lml_fclamp(float %a0, float 0.0, float 1.0)
-  %z = fcmp ole float %a, 0.0
+  %a = call float @f32_clamp_safe(float %a0, float 0.0, float 1.0)
+  %z = fcmp ule float %a, 0.0
   br i1 %z, label %ret_dst, label %chk_full
 ret_dst:
   ret i32 %dst
@@ -300,6 +374,9 @@ entry:
 
 define dso_local void @lml_canvas_clear(ptr %c, i32 %rgb) minsize optsize nounwind {
 entry:
+  %c_ok = icmp ne ptr %c, null
+  br i1 %c_ok, label %load_cv, label %done
+load_cv:
   %pp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 0
   %wp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 1
   %hp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 2
@@ -308,9 +385,11 @@ entry:
   %w = load i32, ptr %wp, align 4
   %h = load i32, ptr %hp, align 4
   %stride = load i32, ptr %sp, align 4
+  %ok0 = icmp ne ptr %pix, null
   %ok1 = icmp sgt i32 %w, 0
   %ok2 = icmp sgt i32 %h, 0
-  %ok = and i1 %ok1, %ok2
+  %ok01 = and i1 %ok0, %ok1
+  %ok = and i1 %ok01, %ok2
   br i1 %ok, label %prep, label %done
 prep:
   %st64 = zext i32 %stride to i64
@@ -340,13 +419,13 @@ done:
 
 define dso_local void @lml_canvas_fill_rect(ptr %c, float %rl, float %rt, float %rr, float %rb, i32 %rgb, float %col_a) minsize optsize nounwind {
 entry:
-  %rw = fsub float %rr, %rl
-  %rh = fsub float %rb, %rt
-  %bad1 = fcmp ole float %rw, 0.0
-  %bad2 = fcmp ole float %rh, 0.0
-  %bad3 = fcmp ole float %col_a, 0.0
-  %b12 = or i1 %bad1, %bad2
-  %bad = or i1 %b12, %bad3
+  %bad_c = icmp eq ptr %c, null
+  %bad1 = fcmp uge float %rl, %rr
+  %bad2 = fcmp uge float %rt, %rb
+  %bad3 = fcmp ule float %col_a, 0.0
+  %b01 = or i1 %bad_c, %bad1
+  %b23 = or i1 %bad2, %bad3
+  %bad = or i1 %b01, %b23
   br i1 %bad, label %done, label %bounds
 bounds:
   %clp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 4
@@ -357,15 +436,15 @@ bounds:
   %ct = load i32, ptr %ctp, align 4
   %cr = load i32, ptr %crp, align 4
   %cb = load i32, ptr %cbp, align 4
-
-  %fx0 = call i32 @lml_floor_i32(float %rl)
-  %fy0 = call i32 @lml_floor_i32(float %rt)
-  %fx1 = call i32 @lml_ceil_i32(float %rr)
-  %fy1 = call i32 @lml_ceil_i32(float %rb)
-  %x0 = call i32 @lml_iclamp(i32 %fx0, i32 %cl, i32 %cr)
-  %y0 = call i32 @lml_iclamp(i32 %fy0, i32 %ct, i32 %cb)
-  %x1 = call i32 @lml_iclamp(i32 %fx1, i32 %cl, i32 %cr)
-  %y1 = call i32 @lml_iclamp(i32 %fy1, i32 %ct, i32 %cb)
+  %clip_x = icmp slt i32 %cl, %cr
+  %clip_y = icmp slt i32 %ct, %cb
+  %clip_ok = and i1 %clip_x, %clip_y
+  br i1 %clip_ok, label %calc_bounds, label %done
+calc_bounds:
+  %x0 = call i32 @clamp_floor_bound(float %rl, i32 %cl, i32 %cr)
+  %y0 = call i32 @clamp_floor_bound(float %rt, i32 %ct, i32 %cb)
+  %x1 = call i32 @clamp_ceil_bound(float %rr, i32 %cl, i32 %cr)
+  %y1 = call i32 @clamp_ceil_bound(float %rb, i32 %ct, i32 %cb)
   %okx = icmp slt i32 %x0, %x1
   %oky = icmp slt i32 %y0, %y1
   %ok = and i1 %okx, %oky
@@ -374,11 +453,14 @@ prep:
   %pp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 0
   %sp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 3
   %pix = load ptr, ptr %pp, align 8
+  %has_pix = icmp ne ptr %pix, null
+  br i1 %has_pix, label %prep_ok, label %done
+prep_ok:
   %stride = load i32, ptr %sp, align 4
   %st64 = zext i32 %stride to i64
   br label %yloop
 yloop:
-  %y = phi i32 [ %y0, %prep ], [ %y_next, %ynext ]
+  %y = phi i32 [ %y0, %prep_ok ], [ %y_next, %ynext ]
   %yf = sitofp i32 %y to float
   %yf1 = fadd float %yf, 1.0
   %ymin = call float @lml_fmin(float %yf1, float %rb)
@@ -416,23 +498,28 @@ done:
 
 define dso_local void @lml_canvas_fill_rrect(ptr %c, float %rl, float %rt, float %rr, float %rb, float %radius, i32 %rgb, float %col_a) minsize optsize nounwind {
 entry:
-  %rw = fsub float %rr, %rl
-  %rh = fsub float %rb, %rt
-  %bad1 = fcmp ole float %rw, 0.0
-  %bad2 = fcmp ole float %rh, 0.0
-  %bad3 = fcmp ole float %col_a, 0.0
-  %b12 = or i1 %bad1, %bad2
-  %bad = or i1 %b12, %bad3
+  %bad_c = icmp eq ptr %c, null
+  %bad1 = fcmp uge float %rl, %rr
+  %bad2 = fcmp uge float %rt, %rb
+  %bad3 = fcmp ule float %col_a, 0.0
+  %fin_r = call i1 @f32_is_finite(float %radius)
+  %bad_r = xor i1 %fin_r, true
+  %b01 = or i1 %bad_c, %bad1
+  %b23 = or i1 %bad2, %bad3
+  %b03 = or i1 %b01, %b23
+  %bad = or i1 %b03, %bad_r
   br i1 %bad, label %done, label %bounds
 bounds:
+  %rw = fsub float %rr, %rl
+  %rh = fsub float %rb, %rt
   %hx = fmul float %rw, 5.000000e-01
   %hy = fmul float %rh, 5.000000e-01
-  %cx = fadd float %rl, %hx
-  %cy = fadd float %rt, %hy
   %hmin = call float @lml_fmin(float %hx, float %hy)
-  %r = call float @lml_fclamp(float %radius, float 0.0, float %hmin)
-  %hxr = fsub float %hx, %r
-  %hyr = fsub float %hy, %r
+  %r = call float @f32_clamp_safe(float %radius, float 0.0, float %hmin)
+  %rl_r = fadd float %rl, %r
+  %rr_r = fsub float %rr, %r
+  %rt_r = fadd float %rt, %r
+  %rb_r = fsub float %rb, %r
 
   %clp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 4
   %ctp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 5
@@ -442,19 +529,19 @@ bounds:
   %ct = load i32, ptr %ctp, align 4
   %cr = load i32, ptr %crp, align 4
   %cb = load i32, ptr %cbp, align 4
-
+  %clip_x = icmp slt i32 %cl, %cr
+  %clip_y = icmp slt i32 %ct, %cb
+  %clip_ok = and i1 %clip_x, %clip_y
+  br i1 %clip_ok, label %calc_bounds, label %done
+calc_bounds:
   %rlm = fsub float %rl, 1.0
   %rtm = fsub float %rt, 1.0
   %rrp = fadd float %rr, 1.0
   %rbp = fadd float %rb, 1.0
-  %fx0 = call i32 @lml_floor_i32(float %rlm)
-  %fy0 = call i32 @lml_floor_i32(float %rtm)
-  %fx1 = call i32 @lml_ceil_i32(float %rrp)
-  %fy1 = call i32 @lml_ceil_i32(float %rbp)
-  %x0 = call i32 @lml_iclamp(i32 %fx0, i32 %cl, i32 %cr)
-  %y0 = call i32 @lml_iclamp(i32 %fy0, i32 %ct, i32 %cb)
-  %x1 = call i32 @lml_iclamp(i32 %fx1, i32 %cl, i32 %cr)
-  %y1 = call i32 @lml_iclamp(i32 %fy1, i32 %ct, i32 %cb)
+  %x0 = call i32 @clamp_floor_bound(float %rlm, i32 %cl, i32 %cr)
+  %y0 = call i32 @clamp_floor_bound(float %rtm, i32 %ct, i32 %cb)
+  %x1 = call i32 @clamp_ceil_bound(float %rrp, i32 %cl, i32 %cr)
+  %y1 = call i32 @clamp_ceil_bound(float %rbp, i32 %ct, i32 %cb)
   %okx = icmp slt i32 %x0, %x1
   %oky = icmp slt i32 %y0, %y1
   %ok = and i1 %okx, %oky
@@ -463,16 +550,19 @@ prep:
   %pp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 0
   %sp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 3
   %pix = load ptr, ptr %pp, align 8
+  %has_pix = icmp ne ptr %pix, null
+  br i1 %has_pix, label %prep_ok, label %done
+prep_ok:
   %stride = load i32, ptr %sp, align 4
   %st64 = zext i32 %stride to i64
   br label %yloop
 yloop:
-  %y = phi i32 [ %y0, %prep ], [ %y_next, %ynext ]
+  %y = phi i32 [ %y0, %prep_ok ], [ %y_next, %ynext ]
   %yf = sitofp i32 %y to float
   %py = fadd float %yf, 5.000000e-01
-  %py_cy = fsub float %py, %cy
-  %ady = call float @llvm.fabs.f32(float %py_cy)
-  %dy = fsub float %ady, %hyr
+  %dy_t = fsub float %rt_r, %py
+  %dy_b = fsub float %py, %rb_r
+  %dy = call float @lml_fmax(float %dy_t, float %dy_b)
   %y64 = zext i32 %y to i64
   %row_off = mul i64 %y64, %st64
   br label %xloop
@@ -480,9 +570,9 @@ xloop:
   %x = phi i32 [ %x0, %yloop ], [ %x_next, %xnext ]
   %xf = sitofp i32 %x to float
   %px = fadd float %xf, 5.000000e-01
-  %px_cx = fsub float %px, %cx
-  %adx = call float @llvm.fabs.f32(float %px_cx)
-  %dx = fsub float %adx, %hxr
+  %dx_l = fsub float %rl_r, %px
+  %dx_r = fsub float %px, %rr_r
+  %dx = call float @lml_fmax(float %dx_l, float %dx_r)
   %sd = call float @lml_rounded_box_sdf(float %dx, float %dy, float %r)
   %cov0 = fsub float 5.000000e-01, %sd
   %cov = call float @lml_fclamp(float %cov0, float 0.0, float 1.0)
@@ -511,25 +601,33 @@ done:
 ; Fast perimeter-only rounded rectangle stroke (skips hollow interior bit-exact)
 define dso_local void @lml_canvas_stroke_rrect(ptr %c, float %rl, float %rt, float %rr, float %rb, float %radius, float %stroke_w, i32 %rgb, float %col_a) minsize optsize nounwind {
 entry:
-  %rw = fsub float %rr, %rl
-  %rh = fsub float %rb, %rt
-  %bad1 = fcmp ole float %rw, 0.0
-  %bad2 = fcmp ole float %rh, 0.0
-  %bad3 = fcmp ole float %stroke_w, 0.0
-  %bad4 = fcmp ole float %col_a, 0.0
-  %b12 = or i1 %bad1, %bad2
-  %b34 = or i1 %bad3, %bad4
-  %bad = or i1 %b12, %b34
+  %bad_c = icmp eq ptr %c, null
+  %bad1 = fcmp uge float %rl, %rr
+  %bad2 = fcmp uge float %rt, %rb
+  %bad3 = fcmp ule float %stroke_w, 0.0
+  %bad4 = fcmp ule float %col_a, 0.0
+  %fin_r = call i1 @f32_is_finite(float %radius)
+  %fin_sw = call i1 @f32_is_finite(float %stroke_w)
+  %bad_r = xor i1 %fin_r, true
+  %bad_sw = xor i1 %fin_sw, true
+  %b01 = or i1 %bad_c, %bad1
+  %b23 = or i1 %bad2, %bad3
+  %b45 = or i1 %bad4, %bad_r
+  %b03 = or i1 %b01, %b23
+  %b46 = or i1 %b45, %bad_sw
+  %bad = or i1 %b03, %b46
   br i1 %bad, label %done, label %bounds
 bounds:
+  %rw = fsub float %rr, %rl
+  %rh = fsub float %rb, %rt
   %hx = fmul float %rw, 5.000000e-01
   %hy = fmul float %rh, 5.000000e-01
-  %cx = fadd float %rl, %hx
-  %cy = fadd float %rt, %hy
   %hmin = call float @lml_fmin(float %hx, float %hy)
-  %r = call float @lml_fclamp(float %radius, float 0.0, float %hmin)
-  %hxr = fsub float %hx, %r
-  %hyr = fsub float %hy, %r
+  %r = call float @f32_clamp_safe(float %radius, float 0.0, float %hmin)
+  %rl_r = fadd float %rl, %r
+  %rr_r = fsub float %rr, %r
+  %rt_r = fadd float %rt, %r
+  %rb_r = fsub float %rb, %r
   %hs = fmul float %stroke_w, 5.000000e-01
   %margin = fadd float %hs, 1.0
 
@@ -541,19 +639,19 @@ bounds:
   %ct = load i32, ptr %ctp, align 4
   %cr = load i32, ptr %crp, align 4
   %cb = load i32, ptr %cbp, align 4
-
+  %clip_x = icmp slt i32 %cl, %cr
+  %clip_y = icmp slt i32 %ct, %cb
+  %clip_ok = and i1 %clip_x, %clip_y
+  br i1 %clip_ok, label %calc_bounds, label %done
+calc_bounds:
   %rlm = fsub float %rl, %margin
   %rtm = fsub float %rt, %margin
   %rrp = fadd float %rr, %margin
   %rbp = fadd float %rb, %margin
-  %fx0 = call i32 @lml_floor_i32(float %rlm)
-  %fy0 = call i32 @lml_floor_i32(float %rtm)
-  %fx1 = call i32 @lml_ceil_i32(float %rrp)
-  %fy1 = call i32 @lml_ceil_i32(float %rbp)
-  %x0 = call i32 @lml_iclamp(i32 %fx0, i32 %cl, i32 %cr)
-  %y0 = call i32 @lml_iclamp(i32 %fy0, i32 %ct, i32 %cb)
-  %x1 = call i32 @lml_iclamp(i32 %fx1, i32 %cl, i32 %cr)
-  %y1 = call i32 @lml_iclamp(i32 %fy1, i32 %ct, i32 %cb)
+  %x0 = call i32 @clamp_floor_bound(float %rlm, i32 %cl, i32 %cr)
+  %y0 = call i32 @clamp_floor_bound(float %rtm, i32 %ct, i32 %cb)
+  %x1 = call i32 @clamp_ceil_bound(float %rrp, i32 %cl, i32 %cr)
+  %y1 = call i32 @clamp_ceil_bound(float %rbp, i32 %ct, i32 %cb)
   %okx = icmp slt i32 %x0, %x1
   %oky = icmp slt i32 %y0, %y1
   %ok = and i1 %okx, %oky
@@ -562,6 +660,9 @@ prep:
   %pp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 0
   %sp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 3
   %pix = load ptr, ptr %pp, align 8
+  %has_pix = icmp ne ptr %pix, null
+  br i1 %has_pix, label %prep_ok, label %done
+prep_ok:
   %stride = load i32, ptr %sp, align 4
   %st64 = zext i32 %stride to i64
 
@@ -569,10 +670,10 @@ prep:
   %s_in1 = fsub float %rr, %margin
   %c_in0 = fadd float %rl, %r
   %c_in1 = fsub float %rr, %r
-  %ssx0 = call i32 @lml_ceil_i32(float %s_in0)
-  %ssx1 = call i32 @lml_floor_i32(float %s_in1)
-  %csx0 = call i32 @lml_ceil_i32(float %c_in0)
-  %csx1 = call i32 @lml_floor_i32(float %c_in1)
+  %ssx0 = call i32 @clamp_ceil_bound(float %s_in0, i32 %x0, i32 %x1)
+  %ssx1 = call i32 @clamp_floor_bound(float %s_in1, i32 %x0, i32 %x1)
+  %csx0 = call i32 @clamp_ceil_bound(float %c_in0, i32 %x0, i32 %x1)
+  %csx1 = call i32 @clamp_floor_bound(float %c_in1, i32 %x0, i32 %x1)
   %sm = call float @lml_fmax(float %r, float %margin)
   %rt_s = fadd float %rt, %sm
   %rb_s = fsub float %rb, %sm
@@ -580,12 +681,12 @@ prep:
   %rb_m = fsub float %rb, %margin
   br label %yloop
 yloop:
-  %y = phi i32 [ %y0, %prep ], [ %y_next, %ynext ]
+  %y = phi i32 [ %y0, %prep_ok ], [ %y_next, %ynext ]
   %yf = sitofp i32 %y to float
   %py = fadd float %yf, 5.000000e-01
-  %py_cy = fsub float %py, %cy
-  %ady = call float @llvm.fabs.f32(float %py_cy)
-  %dy = fsub float %ady, %hyr
+  %dy_t = fsub float %rt_r, %py
+  %dy_b = fsub float %py, %rb_r
+  %dy = call float @lml_fmax(float %dy_t, float %dy_b)
   %y64 = zext i32 %y to i64
   %row_off = mul i64 %y64, %st64
 
@@ -613,9 +714,9 @@ left_loop:
   %lx = phi i32 [ %x0, %have_skip ], [ %lx1, %lnext ]
   %lxf = sitofp i32 %lx to float
   %lpx = fadd float %lxf, 5.000000e-01
-  %lpx_cx = fsub float %lpx, %cx
-  %ladx = call float @llvm.fabs.f32(float %lpx_cx)
-  %ldx = fsub float %ladx, %hxr
+  %ldx_l = fsub float %rl_r, %lpx
+  %ldx_r = fsub float %lpx, %rr_r
+  %ldx = call float @lml_fmax(float %ldx_l, float %ldx_r)
   %lsd0 = call float @lml_rounded_box_sdf(float %ldx, float %dy, float %r)
   %lsd = call float @llvm.fabs.f32(float %lsd0)
   %ldist = fsub float %lsd, %hs
@@ -642,9 +743,9 @@ right_loop:
   %rx = phi i32 [ %right_start, %chk_right ], [ %rx1, %rnext ]
   %rxf = sitofp i32 %rx to float
   %rpx = fadd float %rxf, 5.000000e-01
-  %rpx_cx = fsub float %rpx, %cx
-  %radx = call float @llvm.fabs.f32(float %rpx_cx)
-  %rdx = fsub float %radx, %hxr
+  %rdx_l = fsub float %rl_r, %rpx
+  %rdx_r = fsub float %rpx, %rr_r
+  %rdx = call float @lml_fmax(float %rdx_l, float %rdx_r)
   %rsd0 = call float @lml_rounded_box_sdf(float %rdx, float %dy, float %r)
   %rsd = call float @llvm.fabs.f32(float %rsd0)
   %rdist = fsub float %rsd, %hs
@@ -674,9 +775,18 @@ done:
 
 define dso_local void @lml_canvas_fill_circle(ptr %c, float %cx, float %cy, float %radius, i32 %rgb, float %col_a) minsize optsize nounwind {
 entry:
-  %bad1 = fcmp ole float %radius, 0.0
-  %bad2 = fcmp ole float %col_a, 0.0
-  %bad = or i1 %bad1, %bad2
+  %bad_c = icmp eq ptr %c, null
+  %bad1 = fcmp ule float %radius, 0.0
+  %bad2 = fcmp ule float %col_a, 0.0
+  %fcx = call i1 @f32_is_finite(float %cx)
+  %fcy = call i1 @f32_is_finite(float %cy)
+  %fr = call i1 @f32_is_finite(float %radius)
+  %fin1 = and i1 %fcx, %fcy
+  %fin = and i1 %fin1, %fr
+  %bad_f = xor i1 %fin, true
+  %b01 = or i1 %bad_c, %bad1
+  %b2f = or i1 %bad2, %bad_f
+  %bad = or i1 %b01, %b2f
   br i1 %bad, label %done, label %bounds
 bounds:
   %margin = fadd float %radius, 1.0
@@ -688,18 +798,19 @@ bounds:
   %ct = load i32, ptr %ctp, align 4
   %cr = load i32, ptr %crp, align 4
   %cb = load i32, ptr %cbp, align 4
+  %clip_x = icmp slt i32 %cl, %cr
+  %clip_y = icmp slt i32 %ct, %cb
+  %clip_ok = and i1 %clip_x, %clip_y
+  br i1 %clip_ok, label %calc_bounds, label %done
+calc_bounds:
   %cxl = fsub float %cx, %margin
   %cyt = fsub float %cy, %margin
   %cxr = fadd float %cx, %margin
   %cyb = fadd float %cy, %margin
-  %fx0 = call i32 @lml_floor_i32(float %cxl)
-  %fy0 = call i32 @lml_floor_i32(float %cyt)
-  %fx1 = call i32 @lml_ceil_i32(float %cxr)
-  %fy1 = call i32 @lml_ceil_i32(float %cyb)
-  %x0 = call i32 @lml_iclamp(i32 %fx0, i32 %cl, i32 %cr)
-  %y0 = call i32 @lml_iclamp(i32 %fy0, i32 %ct, i32 %cb)
-  %x1 = call i32 @lml_iclamp(i32 %fx1, i32 %cl, i32 %cr)
-  %y1 = call i32 @lml_iclamp(i32 %fy1, i32 %ct, i32 %cb)
+  %x0 = call i32 @clamp_floor_bound(float %cxl, i32 %cl, i32 %cr)
+  %y0 = call i32 @clamp_floor_bound(float %cyt, i32 %ct, i32 %cb)
+  %x1 = call i32 @clamp_ceil_bound(float %cxr, i32 %cl, i32 %cr)
+  %y1 = call i32 @clamp_ceil_bound(float %cyb, i32 %ct, i32 %cb)
   %okx = icmp slt i32 %x0, %x1
   %oky = icmp slt i32 %y0, %y1
   %ok = and i1 %okx, %oky
@@ -708,11 +819,14 @@ prep:
   %pp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 0
   %sp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 3
   %pix = load ptr, ptr %pp, align 8
+  %has_pix = icmp ne ptr %pix, null
+  br i1 %has_pix, label %prep_ok, label %done
+prep_ok:
   %stride = load i32, ptr %sp, align 4
   %st64 = zext i32 %stride to i64
   br label %yloop
 yloop:
-  %y = phi i32 [ %y0, %prep ], [ %y_next, %ynext ]
+  %y = phi i32 [ %y0, %prep_ok ], [ %y_next, %ynext ]
   %yf = sitofp i32 %y to float
   %py = fadd float %yf, 5.000000e-01
   %dy = fsub float %py, %cy
@@ -755,11 +869,22 @@ done:
 
 define dso_local void @lml_canvas_stroke_circle(ptr %c, float %cx, float %cy, float %radius, float %stroke_w, i32 %rgb, float %col_a) minsize optsize nounwind {
 entry:
-  %bad1 = fcmp ole float %radius, 0.0
-  %bad2 = fcmp ole float %stroke_w, 0.0
-  %bad3 = fcmp ole float %col_a, 0.0
-  %b12 = or i1 %bad1, %bad2
-  %bad = or i1 %b12, %bad3
+  %bad_c = icmp eq ptr %c, null
+  %bad1 = fcmp ule float %radius, 0.0
+  %bad2 = fcmp ule float %stroke_w, 0.0
+  %bad3 = fcmp ule float %col_a, 0.0
+  %fcx = call i1 @f32_is_finite(float %cx)
+  %fcy = call i1 @f32_is_finite(float %cy)
+  %fr = call i1 @f32_is_finite(float %radius)
+  %fsw = call i1 @f32_is_finite(float %stroke_w)
+  %fin1 = and i1 %fcx, %fcy
+  %fin2 = and i1 %fr, %fsw
+  %fin = and i1 %fin1, %fin2
+  %bad_f = xor i1 %fin, true
+  %b01 = or i1 %bad_c, %bad1
+  %b23 = or i1 %bad2, %bad3
+  %b03 = or i1 %b01, %b23
+  %bad = or i1 %b03, %bad_f
   br i1 %bad, label %done, label %bounds
 bounds:
   %hs = fmul float %stroke_w, 5.000000e-01
@@ -773,18 +898,19 @@ bounds:
   %ct = load i32, ptr %ctp, align 4
   %cr = load i32, ptr %crp, align 4
   %cb = load i32, ptr %cbp, align 4
+  %clip_x = icmp slt i32 %cl, %cr
+  %clip_y = icmp slt i32 %ct, %cb
+  %clip_ok = and i1 %clip_x, %clip_y
+  br i1 %clip_ok, label %calc_bounds, label %done
+calc_bounds:
   %cxl = fsub float %cx, %margin
   %cyt = fsub float %cy, %margin
   %cxr = fadd float %cx, %margin
   %cyb = fadd float %cy, %margin
-  %fx0 = call i32 @lml_floor_i32(float %cxl)
-  %fy0 = call i32 @lml_floor_i32(float %cyt)
-  %fx1 = call i32 @lml_ceil_i32(float %cxr)
-  %fy1 = call i32 @lml_ceil_i32(float %cyb)
-  %x0 = call i32 @lml_iclamp(i32 %fx0, i32 %cl, i32 %cr)
-  %y0 = call i32 @lml_iclamp(i32 %fy0, i32 %ct, i32 %cb)
-  %x1 = call i32 @lml_iclamp(i32 %fx1, i32 %cl, i32 %cr)
-  %y1 = call i32 @lml_iclamp(i32 %fy1, i32 %ct, i32 %cb)
+  %x0 = call i32 @clamp_floor_bound(float %cxl, i32 %cl, i32 %cr)
+  %y0 = call i32 @clamp_floor_bound(float %cyt, i32 %ct, i32 %cb)
+  %x1 = call i32 @clamp_ceil_bound(float %cxr, i32 %cl, i32 %cr)
+  %y1 = call i32 @clamp_ceil_bound(float %cyb, i32 %ct, i32 %cb)
   %okx = icmp slt i32 %x0, %x1
   %oky = icmp slt i32 %y0, %y1
   %ok = and i1 %okx, %oky
@@ -793,11 +919,14 @@ prep:
   %pp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 0
   %sp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 3
   %pix = load ptr, ptr %pp, align 8
+  %has_pix = icmp ne ptr %pix, null
+  br i1 %has_pix, label %prep_ok, label %done
+prep_ok:
   %stride = load i32, ptr %sp, align 4
   %st64 = zext i32 %stride to i64
   br label %yloop
 yloop:
-  %y = phi i32 [ %y0, %prep ], [ %y_next, %ynext ]
+  %y = phi i32 [ %y0, %prep_ok ], [ %y_next, %ynext ]
   %yf = sitofp i32 %y to float
   %py = fadd float %yf, 5.000000e-01
   %dy = fsub float %py, %cy
