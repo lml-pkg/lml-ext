@@ -1,6 +1,6 @@
 # lml-ext/imgproc
 
-Cross-platform zero-CRT / zero-libc image processing in pure LLVM IR: **NVIDIA FLIP** perceptual error map, **MIPMap** pyramid with **EWA** anisotropic filtering (Float32 & compact U8 sRGB), separable **Gaussian filter**, **ACES** filmic tone mapping, and core image operations.
+Cross-platform zero-CRT / zero-libc image processing in pure LLVM IR: **NVIDIA FLIP** perceptual error map, **MIPMap** pyramid with **EWA** anisotropic filtering (Float32 & compact U8 Linear/sRGB), separable **Gaussian filter**, **ACES** filmic tone mapping, and core image operations.
 
 - **Spec**: `github:lml-pkg/lml-ext@main#imgproc`
 - **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`)
@@ -25,7 +25,8 @@ All heavy loops (`@lml_flip_compute`, `@lml_mipmap_init`, `@lml_img_gaussian_fil
 
 - **MIPMap & Anisotropic Filtering** (`mipmap.ll`):
   - `%struct.LmlMIPMap = type { i32, i32, i32, float, ptr }` — `n_levels`, `wrap_mode` (`0`=Black, `1`=Clamp, `2`=Repeat, `3`=Octahedral), `filter_mode` (`0`=Point, `1`=Bilinear, `2`=Trilinear, `3`=EWA), `max_aniso`, `levels` (`ptr` to `[n_levels x %struct.LmlImage]`).
-  - **Compact U8 sRGB pyramid**: When `src` is 8-bit sRGB (`format == 0 && encoding == 1`) with 3 or 4 channels, all pyramid levels are stored compactly as `U8 sRGB` (4x lower memory footprint and higher cache hit rate than Float32). Downsampling averages in linear light via a 256-entry sRGB-to-linear LUT and re-encodes via a 4096-entry linear-to-sRGB LUT (exact 0/256 roundtrip; alpha stays linear). HDR/Float32/Half16/1-ch inputs use Float32 linear levels.
+  - **Compact U8 pyramid (Linear & sRGB)**: When `src` is 8-bit (`format == 0`), all pyramid levels are stored compactly as U8 preserving `encoding` (`0`=Linear or `1`=sRGB — 4x lower memory footprint and higher cache hit rate than Float32). U8 Linear levels (e.g. normal/roughness maps) downsample via exact `(a + b + c + d + 2) >> 2` box averaging and sample directly in float scaled by `1/255`. U8 sRGB levels average in linear light via a 256-entry sRGB-to-linear LUT and re-encode via a 4096-entry linear-to-sRGB LUT (exact 0/256 roundtrip; alpha stays linear). HDR/Float32/Half16 inputs use Float32 linear levels.
+  - **Single-level Point/Bilinear**: When `filter_mode` is `0` (Point) or `1` (Bilinear), `lml_mipmap_init` allocates `n_levels = 1` and skips building coarser pyramid levels.
   - `@lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 %c, i32 %wrap) -> float`
   - `@lml_img_bilerp_rgb(ptr %img, float %u, float %v, i32 %wrap) -> { float, float, float }`
   - `@lml_mipmap_init(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso) -> i32`

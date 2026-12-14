@@ -2,6 +2,7 @@
 ; Covers PNG, QOI, PFM, Radiance HDR roundtrips plus all C1/C2/H1-H5/H8/M1/L2 fixes.
 
 %struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }
+%struct.LmlMIPMap = type { i32, i32, i32, float, ptr }
 
 declare void @lml_test_record(ptr, i32)
 declare void @lml_free(ptr)
@@ -16,6 +17,10 @@ declare i32 @lml_png_decode(ptr, i64, ptr)
 declare i32 @lml_qoi_decode(ptr, i64, ptr)
 declare i32 @lml_pfm_decode(ptr, i64, ptr)
 declare i32 @lml_hdr_decode(ptr, i64, ptr)
+declare i32 @lml_mipmap_init(ptr, ptr, i32, i32, float)
+declare void @lml_mipmap_free(ptr)
+declare { float, float, float } @lml_mipmap_lookup_rgb(ptr, float, float, float, float, float, float)
+declare float @lml_mipmap_lookup_float(ptr, float, float, float, float, float, float)
 declare float @lml_srgb_to_linear(float)
 declare float @llvm.fabs.f32(float)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
@@ -40,6 +45,10 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 @t_img_ext_m9 = private unnamed_addr constant [31 x i8] c"img/ext_m9_hdr_old_rle_fmt_exp\00", align 1
 @t_img_ext_l1_l7 = private unnamed_addr constant [32 x i8] c"img/ext_l1_png_ord_l7_remap_i64\00", align 1
 @t_img_srgb_lut = private unnamed_addr constant [22 x i8] c"img/srgb_u8_lut_exact\00", align 1
+@t_mip_u8l_1ch = private unnamed_addr constant [29 x i8] c"imgproc/mipmap_u8_linear_1ch\00", align 1
+@t_mip_u8l_3ch = private unnamed_addr constant [29 x i8] c"imgproc/mipmap_u8_linear_3ch\00", align 1
+@t_mip_u8l_4ch = private unnamed_addr constant [34 x i8] c"imgproc/mipmap_u8_linear_4ch_npot\00", align 1
+@t_mip_srgb_nl = private unnamed_addr constant [33 x i8] c"imgproc/mipmap_srgb_and_n_levels\00", align 1
 
 @s_bad_magic = private unnamed_addr constant [8 x i8] c"NOTIMG!\00", align 1
 
@@ -899,6 +908,853 @@ fail:
   ret i32 0
 }
 
+; ============================================================================
+; MIPMap Compact U8 Linear & Single-Level Point/Bilinear Unit Tests
+; ============================================================================
+
+define internal i1 @mip_check_storage(ptr %mm, i32 %exp_nl, i32 %exp_ch, i32 %exp_fmt, i32 %exp_enc) nounwind memory(read) {
+entry:
+  %m0 = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 0
+  %m4 = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 4
+  %nl = load i32, ptr %m0, align 4
+  %lvls = load ptr, ptr %m4, align 8
+  %nl_ok = icmp eq i32 %nl, %exp_nl
+  %lv_ok = icmp ne ptr %lvls, null
+  %hd_ok = and i1 %nl_ok, %lv_ok
+  br i1 %hd_ok, label %loop, label %fail
+
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i1, %loop_next ]
+  %done = icmp sge i32 %i, %exp_nl
+  br i1 %done, label %pass, label %body
+
+body:
+  %i64 = sext i32 %i to i64
+  %im = getelementptr %struct.LmlImage, ptr %lvls, i64 %i64
+  %p2 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 4
+  %p6 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 6
+  %ch = load i32, ptr %p2, align 4
+  %fmt = load i32, ptr %p3, align 4
+  %enc = load i32, ptr %p4, align 4
+  %pix = load ptr, ptr %p6, align 8
+  %k0 = icmp eq i32 %ch, %exp_ch
+  %k1 = icmp eq i32 %fmt, %exp_fmt
+  %k2 = icmp eq i32 %enc, %exp_enc
+  %k3 = icmp ne ptr %pix, null
+  %a0 = and i1 %k0, %k1
+  %a1 = and i1 %k2, %k3
+  %ok = and i1 %a0, %a1
+  br i1 %ok, label %loop_next, label %fail
+
+loop_next:
+  %i1 = add i32 %i, 1
+  br label %loop
+
+pass:
+  ret i1 true
+fail:
+  ret i1 false
+}
+
+define internal i1 @mip_compare_grid(ptr %mm_u8, ptr %mm_ref, float %dsdx, float %dtdx, float %dsdy, float %dtdy, float %tol) nounwind {
+entry:
+  br label %yloop
+yloop:
+  %iy = phi i32 [ 0, %entry ], [ %iy1, %ynext ]
+  %ydone = icmp sge i32 %iy, 5
+  br i1 %ydone, label %pass, label %ybody
+ybody:
+  %iyf = sitofp i32 %iy to float
+  %v0 = fmul float %iyf, 0.25
+  %v = fsub float %v0, 0.0625
+  br label %xloop
+xloop:
+  %ix = phi i32 [ 0, %ybody ], [ %ix1, %xnext ]
+  %xdone = icmp sge i32 %ix, 5
+  br i1 %xdone, label %ynext, label %xbody
+xbody:
+  %ixf = sitofp i32 %ix to float
+  %u0 = fmul float %ixf, 0.25
+  %u1 = fsub float %u0, 0.0625
+  %u_jit = fmul float %iyf, 0x3FA0000000000000 ; 0.03125
+  %u = fadd float %u1, %u_jit
+
+  %c_u = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm_u8, float %u, float %v, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %c_r = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm_ref, float %u, float %v, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %ur = extractvalue { float, float, float } %c_u, 0
+  %ug = extractvalue { float, float, float } %c_u, 1
+  %ub = extractvalue { float, float, float } %c_u, 2
+  %rr = extractvalue { float, float, float } %c_r, 0
+  %rg = extractvalue { float, float, float } %c_r, 1
+  %rb = extractvalue { float, float, float } %c_r, 2
+  %fu = call float @lml_mipmap_lookup_float(ptr %mm_u8, float %u, float %v, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %fr = call float @lml_mipmap_lookup_float(ptr %mm_ref, float %u, float %v, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+
+  %kr = call i1 @img_near(float %ur, float %rr, float %tol)
+  %kg = call i1 @img_near(float %ug, float %rg, float %tol)
+  %kb = call i1 @img_near(float %ub, float %rb, float %tol)
+  %kf = call i1 @img_near(float %fu, float %fr, float %tol)
+  %k01 = and i1 %kr, %kg
+  %k23 = and i1 %kb, %kf
+  %kok = and i1 %k01, %k23
+  br i1 %kok, label %xnext, label %fail
+xnext:
+  %ix1 = add i32 %ix, 1
+  br label %xloop
+ynext:
+  %iy1 = add i32 %iy, 1
+  br label %yloop
+pass:
+  ret i1 true
+fail:
+  ret i1 false
+}
+
+; Verify 1-ch U8 Linear MIPMap across Point/Bilinear/Trilinear/EWA (Repeat & Clamp)
+define internal i32 @test_mipmap_u8_linear_1ch() nounwind {
+entry:
+  %src_u8 = alloca %struct.LmlImage, align 8
+  %src_f32 = alloca %struct.LmlImage, align 8
+  %mm_u = alloca %struct.LmlMIPMap, align 8
+  %mm_r = alloca %struct.LmlMIPMap, align 8
+
+  %i0 = call i32 @lml_img_init(ptr %src_u8, i32 16, i32 16, i32 1, i32 0, i32 0)
+  %i1 = call i32 @lml_img_init(ptr %src_f32, i32 16, i32 16, i32 1, i32 2, i32 0)
+  %i0b = icmp ne i32 %i0, 0
+  %i1b = icmp ne i32 %i1, 0
+  %ib = and i1 %i0b, %i1b
+  br i1 %ib, label %fill_prep, label %fail_init
+
+fill_prep:
+  %pu_p = getelementptr %struct.LmlImage, ptr %src_u8, i64 0, i32 6
+  %pf_p = getelementptr %struct.LmlImage, ptr %src_f32, i64 0, i32 6
+  %pu = load ptr, ptr %pu_p, align 8
+  %pf = load ptr, ptr %pf_p, align 8
+  br label %fy_loop
+
+fy_loop:
+  %y = phi i32 [ 0, %fill_prep ], [ %y1, %fy_next ]
+  %yd = icmp sge i32 %y, 16
+  br i1 %yd, label %run_point, label %fx_loop
+
+fx_loop:
+  %x = phi i32 [ 0, %fy_loop ], [ %x1, %fx_loop ]
+  ; v = 8*x + 4*y + 32 + ((x&1)==0 && (y&1)==0 ? 1 : 0)
+  %x8 = shl i32 %x, 3
+  %y4 = shl i32 %y, 2
+  %s0 = add i32 %x8, %y4
+  %s1 = add i32 %s0, 32
+  %xo = or i32 %x, %y
+  %xob = and i32 %xo, 1
+  %is_ee = icmp eq i32 %xob, 0
+  %q1 = zext i1 %is_ee to i32
+  %val_i = add i32 %s1, %q1
+  %val_b = trunc i32 %val_i to i8
+  %val_f0 = sitofp i32 %val_i to float
+  %val_f = fdiv float %val_f0, 255.0
+  %y16 = shl i32 %y, 4
+  %idx32 = add i32 %y16, %x
+  %idx64 = zext i32 %idx32 to i64
+  %up = getelementptr i8, ptr %pu, i64 %idx64
+  %fp = getelementptr float, ptr %pf, i64 %idx64
+  store i8 %val_b, ptr %up, align 1
+  store float %val_f, ptr %fp, align 4
+  %x1 = add i32 %x, 1
+  %xm = icmp slt i32 %x1, 16
+  br i1 %xm, label %fx_loop, label %fy_next
+
+fy_next:
+  %y1 = add i32 %y, 1
+  br label %fy_loop
+
+run_point:
+  ; 1. Point (mode=0, Repeat): n_levels == 1, fmt==0, enc==0, err < 1e-5
+  %mp_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 0, float 8.0)
+  %mp_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 0, float 8.0)
+  %mp_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 1, i32 0, i32 0)
+  %mp_sr = call i1 @mip_check_storage(ptr %mm_r, i32 1, i32 1, i32 2, i32 0)
+  %mp_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3EE4F8B580000000) ; 1e-5
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+  %p0 = icmp ne i32 %mp_u, 0
+  %p1 = icmp ne i32 %mp_r, 0
+  %p2 = and i1 %p0, %p1
+  %p3 = and i1 %mp_st, %mp_sr
+  %p4 = and i1 %p2, %p3
+  %pok = and i1 %p4, %mp_cmp
+  br i1 %pok, label %run_bilerp_rep, label %fail_free
+
+run_bilerp_rep:
+  ; 2. Bilinear (mode=1, Repeat): n_levels == 1, fmt==0, enc==0, err < 1e-5
+  %mb_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 1, float 8.0)
+  %mb_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 1, float 8.0)
+  %mb_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 1, i32 0, i32 0)
+  %mb_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3EE4F8B580000000) ; 1e-5
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+  %b0 = icmp ne i32 %mb_u, 0
+  %b1 = icmp ne i32 %mb_r, 0
+  %b2 = and i1 %b0, %b1
+  %b3 = and i1 %b2, %mb_st
+  %bok = and i1 %b3, %mb_cmp
+  br i1 %bok, label %run_bilerp_clamp, label %fail_free
+
+run_bilerp_clamp:
+  ; 3. Bilinear (mode=1, Clamp): exercises slow_lerp path, n_levels == 1, err < 1e-5
+  %mbc_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 1, i32 1, float 8.0)
+  %mbc_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 1, i32 1, float 8.0)
+  %mbc_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 1, i32 0, i32 0)
+  %mbc_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float 0x3EE4F8B580000000) ; 1e-5
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+  %bc0 = icmp ne i32 %mbc_u, 0
+  %bc1 = icmp ne i32 %mbc_r, 0
+  %bc2 = and i1 %bc0, %bc1
+  %bc3 = and i1 %bc2, %mbc_st
+  %bcok = and i1 %bc3, %mbc_cmp
+  br i1 %bcok, label %run_trilin, label %fail_free
+
+run_trilin:
+  ; 4. Trilinear (mode=2, Repeat): n_levels == 5 (all fmt==0, enc==0), err < 1e-3 across LODs
+  %mt_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 2, float 8.0)
+  %mt_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 2, float 8.0)
+  %mt_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 1, i32 0, i32 0)
+  %mt_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FA0000000000000, float 0.0, float 0.0, float 0x3FA0000000000000, float 0x3EE4F8B580000000) ; lvl0 < 1e-5
+  %mt_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000, float 0x3F50624DE0000000) ; mid < 1e-3
+  %mt_c2 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000) ; top < 1e-3
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+  %t0 = icmp ne i32 %mt_u, 0
+  %t1 = icmp ne i32 %mt_r, 0
+  %t2 = and i1 %t0, %t1
+  %t3 = and i1 %mt_st, %mt_c0
+  %t4 = and i1 %mt_c1, %mt_c2
+  %t23 = and i1 %t2, %t3
+  %tok = and i1 %t23, %t4
+  br i1 %tok, label %run_ewa, label %fail_free
+
+run_ewa:
+  ; 5. EWA (mode=3, Repeat & Clamp): n_levels == 5 (all fmt==0, enc==0), err < 1e-3
+  %me_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 3, float 8.0)
+  %me_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 3, float 8.0)
+  %me_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 1, i32 0, i32 0)
+  %me_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000, float 0x3F50624DE0000000) ; iso < 1e-3
+  %me_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FA0000000000000, float 0.0, float 0.0, float 0.25, float 0x3F50624DE0000000) ; aniso < 1e-3
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+
+  %mec_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 1, i32 3, float 8.0)
+  %mec_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 1, i32 3, float 8.0)
+  %mec_c = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FB0000000000000, float 0x3FA0000000000000, float 0.0, float 0x3FC8000000000000, float 0x3F50624DE0000000) ; clamp aniso < 1e-3
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+
+  call void @lml_img_free(ptr %src_u8)
+  call void @lml_img_free(ptr %src_f32)
+  %e0 = icmp ne i32 %me_u, 0
+  %e1 = icmp ne i32 %me_r, 0
+  %e2 = icmp ne i32 %mec_u, 0
+  %e3 = icmp ne i32 %mec_r, 0
+  %ea = and i1 %e0, %e1
+  %eb = and i1 %e2, %e3
+  %ec = and i1 %me_st, %me_c0
+  %ed = and i1 %me_c1, %mec_c
+  %eab = and i1 %ea, %eb
+  %ecd = and i1 %ec, %ed
+  %eok = and i1 %eab, %ecd
+  %res = zext i1 %eok to i32
+  ret i32 %res
+
+fail_free:
+  call void @lml_img_free(ptr %src_u8)
+  call void @lml_img_free(ptr %src_f32)
+  ret i32 0
+fail_init:
+  call void @lml_img_free(ptr %src_u8)
+  call void @lml_img_free(ptr %src_f32)
+  ret i32 0
+}
+
+; Verify 3-ch U8 Linear MIPMap (e.g. normal maps) across Point/Bilinear/Trilinear/EWA
+define internal i32 @test_mipmap_u8_linear_3ch() nounwind {
+entry:
+  %src_u8 = alloca %struct.LmlImage, align 8
+  %src_f32 = alloca %struct.LmlImage, align 8
+  %src_128 = alloca %struct.LmlImage, align 8
+  %mm_u = alloca %struct.LmlMIPMap, align 8
+  %mm_r = alloca %struct.LmlMIPMap, align 8
+
+  %i0 = call i32 @lml_img_init(ptr %src_u8, i32 16, i32 16, i32 3, i32 0, i32 0)
+  %i1 = call i32 @lml_img_init(ptr %src_f32, i32 16, i32 16, i32 3, i32 2, i32 0)
+  %i2 = call i32 @lml_img_init(ptr %src_128, i32 4, i32 4, i32 3, i32 0, i32 0)
+  %i0b = icmp ne i32 %i0, 0
+  %i1b = icmp ne i32 %i1, 0
+  %i2b = icmp ne i32 %i2, 0
+  %ib0 = and i1 %i0b, %i1b
+  %ib = and i1 %ib0, %i2b
+  br i1 %ib, label %fill_prep, label %fail_free
+
+fill_prep:
+  %pu_p = getelementptr %struct.LmlImage, ptr %src_u8, i64 0, i32 6
+  %pf_p = getelementptr %struct.LmlImage, ptr %src_f32, i64 0, i32 6
+  %p128_p = getelementptr %struct.LmlImage, ptr %src_128, i64 0, i32 6
+  %pu = load ptr, ptr %pu_p, align 8
+  %pf = load ptr, ptr %pf_p, align 8
+  %p128 = load ptr, ptr %p128_p, align 8
+  call void @llvm.memset.p0.i8.i64(ptr %p128, i8 -128, i64 48, i1 false) ; 128 across 4x4x3
+  br label %fy_loop
+
+fy_loop:
+  %y = phi i32 [ 0, %fill_prep ], [ %y1, %fy_next ]
+  %yd = icmp sge i32 %y, 16
+  br i1 %yd, label %run_modes, label %fx_loop
+
+fx_loop:
+  %x = phi i32 [ 0, %fy_loop ], [ %x1, %fx_loop ]
+  %xm7 = and i32 %x, 7
+  %ym7 = and i32 %y, 7
+  %x_or_y = or i32 %x, %y
+  %x_and_y = and i32 %x, %y
+  %ee_bit = and i32 %x_or_y, 1
+  %is_ee = icmp eq i32 %ee_bit, 0
+  %oo_bit = and i32 %x_and_y, 1
+  %is_oo = icmp ne i32 %oo_bit, 0
+  %q1_ee = zext i1 %is_ee to i32
+  %q1_oo = zext i1 %is_oo to i32
+  %q3_ee = select i1 %is_ee, i32 3, i32 0
+
+  ; R = 16*(x&7) + 8*(y&7) + 40 + q1_ee
+  %r0 = shl i32 %xm7, 4
+  %r1 = shl i32 %ym7, 3
+  %r2 = add i32 %r0, %r1
+  %r3 = add i32 %r2, 40
+  %ri = add i32 %r3, %q1_ee
+
+  ; G = 200 - 8*x + 4*(y&7) + q1_oo
+  %g0 = shl i32 %x, 3
+  %g1 = sub i32 200, %g0
+  %g2 = shl i32 %ym7, 2
+  %g3 = add i32 %g1, %g2
+  %gi = add i32 %g3, %q1_oo
+
+  ; B = 64 + 8*y + 4*(15-x) + q3_ee
+  %b0 = shl i32 %y, 3
+  %b1 = add i32 64, %b0
+  %b2 = sub i32 15, %x
+  %b3 = shl i32 %b2, 2
+  %b4 = add i32 %b1, %b3
+  %bi = add i32 %b4, %q3_ee
+
+  %rb = trunc i32 %ri to i8
+  %gb = trunc i32 %gi to i8
+  %bb = trunc i32 %bi to i8
+  %rf0 = sitofp i32 %ri to float
+  %gf0 = sitofp i32 %gi to float
+  %bf0 = sitofp i32 %bi to float
+  %rf = fdiv float %rf0, 255.0
+  %gf = fdiv float %gf0, 255.0
+  %bf = fdiv float %bf0, 255.0
+
+  %y16 = shl i32 %y, 4
+  %px = add i32 %y16, %x
+  %px64 = zext i32 %px to i64
+  %o0 = mul i64 %px64, 3
+  %o1 = add i64 %o0, 1
+  %o2 = add i64 %o0, 2
+  %up0 = getelementptr i8, ptr %pu, i64 %o0
+  %up1 = getelementptr i8, ptr %pu, i64 %o1
+  %up2 = getelementptr i8, ptr %pu, i64 %o2
+  store i8 %rb, ptr %up0, align 1
+  store i8 %gb, ptr %up1, align 1
+  store i8 %bb, ptr %up2, align 1
+  %fp0 = getelementptr float, ptr %pf, i64 %o0
+  %fp1 = getelementptr float, ptr %pf, i64 %o1
+  %fp2 = getelementptr float, ptr %pf, i64 %o2
+  store float %rf, ptr %fp0, align 4
+  store float %gf, ptr %fp1, align 4
+  store float %bf, ptr %fp2, align 4
+
+  %x1 = add i32 %x, 1
+  %xm = icmp slt i32 %x1, 16
+  br i1 %xm, label %fx_loop, label %fy_next
+
+fy_next:
+  %y1 = add i32 %y, 1
+  br label %fy_loop
+
+run_modes:
+  ; 1. Point (0, Repeat): n_levels == 1, fmt==0, enc==0, err < 1e-5
+  %mp_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 0, float 8.0)
+  %mp_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 0, float 8.0)
+  %mp_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 3, i32 0, i32 0)
+  %mp_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3EE4F8B580000000)
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+  %p0 = icmp ne i32 %mp_u, 0
+  %p1 = icmp ne i32 %mp_r, 0
+  %p2 = and i1 %p0, %p1
+  %p3 = and i1 %p2, %mp_st
+  %pok = and i1 %p3, %mp_cmp
+  br i1 %pok, label %run_bilerp, label %fail_free
+
+run_bilerp:
+  ; 2. Bilinear (1, Repeat & Clamp): n_levels == 1, fmt==0, enc==0, err < 1e-5
+  %mb_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 1, float 8.0)
+  %mb_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 1, float 8.0)
+  %mb_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 3, i32 0, i32 0)
+  %mb_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3EE4F8B580000000)
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+
+  %mbc_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 1, i32 1, float 8.0)
+  %mbc_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 1, i32 1, float 8.0)
+  %mbc_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float 0x3EE4F8B580000000)
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+
+  %mb0 = icmp ne i32 %mb_u, 0
+  %mb1 = icmp ne i32 %mb_r, 0
+  %mb2 = icmp ne i32 %mbc_u, 0
+  %mb3 = icmp ne i32 %mbc_r, 0
+  %mba = and i1 %mb0, %mb1
+  %mbb = and i1 %mb2, %mb3
+  %mbc = and i1 %mb_st, %mb_cmp
+  %mbab = and i1 %mba, %mbb
+  %mbcc = and i1 %mbc, %mbc_cmp
+  %bok = and i1 %mbab, %mbcc
+  br i1 %bok, label %run_trilin, label %fail_free
+
+run_trilin:
+  ; 3. Trilinear (2, Repeat): n_levels == 5 (all fmt==0, enc==0), err < 1e-3 across all LODs
+  %mt_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 2, float 8.0)
+  %mt_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 2, float 8.0)
+  %mt_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 3, i32 0, i32 0)
+  %mt_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FA0000000000000, float 0.0, float 0.0, float 0x3FA0000000000000, float 0x3EE4F8B580000000) ; lvl0 < 1e-5
+  %mt_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000, float 0x3F50624DE0000000) ; mid < 1e-3
+  %mt_c2 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000) ; top < 1e-3
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+  %t0 = icmp ne i32 %mt_u, 0
+  %t1 = icmp ne i32 %mt_r, 0
+  %t2 = and i1 %t0, %t1
+  %t3 = and i1 %mt_st, %mt_c0
+  %t4 = and i1 %mt_c1, %mt_c2
+  %t23 = and i1 %t2, %t3
+  %tok = and i1 %t23, %t4
+  br i1 %tok, label %run_ewa, label %fail_free
+
+run_ewa:
+  ; 4. EWA (3, Repeat & Clamp): n_levels == 5 (all fmt==0, enc==0), err < 1e-3
+  %me_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 3, float 8.0)
+  %me_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 3, float 8.0)
+  %me_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 3, i32 0, i32 0)
+  %me_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000, float 0x3F50624DE0000000) ; iso < 1e-3
+  %me_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FA0000000000000, float 0.0, float 0.0, float 0.25, float 0x3F50624DE0000000) ; aniso < 1e-3
+  %me_c2 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.5, float 0x3FC0000000000000, float 0x3FA0000000000000, float 0x3FB0000000000000, float 0x3F50624DE0000000) ; rotated aniso < 1e-3
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+
+  %mec_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 1, i32 3, float 8.0)
+  %mec_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 1, i32 3, float 8.0)
+  %mec_c = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FB0000000000000, float 0x3FA0000000000000, float 0.0, float 0x3FC8000000000000, float 0x3F50624DE0000000)
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+
+  ; 5. Explicitly verify constant 128 decodes linearly (128/255 = 0.5019608), NOT sRGB (~0.21586)
+  %m128 = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_128, i32 2, i32 3, float 8.0)
+  %c128 = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm_u, float 0.5, float 0.5, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000)
+  call void @lml_mipmap_free(ptr %mm_u)
+  %r128 = extractvalue { float, float, float } %c128, 0
+  %k128 = call i1 @img_near(float %r128, float 0x3FE0101020000000, float 0x3EE4F8B580000000) ; 128/255 +- 1e-5
+
+  call void @lml_img_free(ptr %src_u8)
+  call void @lml_img_free(ptr %src_f32)
+  call void @lml_img_free(ptr %src_128)
+
+  %e0 = icmp ne i32 %me_u, 0
+  %e1 = icmp ne i32 %me_r, 0
+  %e2 = icmp ne i32 %mec_u, 0
+  %e3 = icmp ne i32 %mec_r, 0
+  %e4 = icmp ne i32 %m128, 0
+  %ea = and i1 %e0, %e1
+  %eb = and i1 %e2, %e3
+  %ec = and i1 %me_st, %me_c0
+  %ed = and i1 %me_c1, %me_c2
+  %ee_f = and i1 %mec_c, %e4
+  %eab = and i1 %ea, %eb
+  %ecd = and i1 %ec, %ed
+  %efg = and i1 %ee_f, %k128
+  %e14 = and i1 %eab, %ecd
+  %eok = and i1 %e14, %efg
+  %res = zext i1 %eok to i32
+  ret i32 %res
+
+fail_free:
+  call void @lml_img_free(ptr %src_u8)
+  call void @lml_img_free(ptr %src_f32)
+  call void @lml_img_free(ptr %src_128)
+  ret i32 0
+}
+
+; Verify 4-ch U8 Linear (kept & opaque-stripped) and NPOT 6x6->8x8 resampling (Repeat/Clamp/Octahedral)
+define internal i32 @test_mipmap_u8_linear_4ch_npot() nounwind {
+entry:
+  %src4_u = alloca %struct.LmlImage, align 8
+  %src4_f = alloca %struct.LmlImage, align 8
+  %src4_op = alloca %struct.LmlImage, align 8
+  %npot_u = alloca %struct.LmlImage, align 8
+  %npot_f = alloca %struct.LmlImage, align 8
+  %mm_u = alloca %struct.LmlMIPMap, align 8
+  %mm_r = alloca %struct.LmlMIPMap, align 8
+
+  %i0 = call i32 @lml_img_init(ptr %src4_u, i32 16, i32 16, i32 4, i32 0, i32 0)
+  %i1 = call i32 @lml_img_init(ptr %src4_f, i32 16, i32 16, i32 4, i32 2, i32 0)
+  %i2 = call i32 @lml_img_init(ptr %src4_op, i32 8, i32 8, i32 4, i32 0, i32 0)
+  %i3 = call i32 @lml_img_init(ptr %npot_u, i32 6, i32 6, i32 3, i32 0, i32 0)
+  %i4 = call i32 @lml_img_init(ptr %npot_f, i32 6, i32 6, i32 3, i32 2, i32 0)
+  %b0 = icmp ne i32 %i0, 0
+  %b1 = icmp ne i32 %i1, 0
+  %b2 = icmp ne i32 %i2, 0
+  %b3 = icmp ne i32 %i3, 0
+  %b4 = icmp ne i32 %i4, 0
+  %ba = and i1 %b0, %b1
+  %bb = and i1 %b2, %b3
+  %bab = and i1 %ba, %bb
+  %ball = and i1 %bab, %b4
+  br i1 %ball, label %fill4_prep, label %fail_free
+
+fill4_prep:
+  %p4u_p = getelementptr %struct.LmlImage, ptr %src4_u, i64 0, i32 6
+  %p4f_p = getelementptr %struct.LmlImage, ptr %src4_f, i64 0, i32 6
+  %p4o_p = getelementptr %struct.LmlImage, ptr %src4_op, i64 0, i32 6
+  %pnu_p = getelementptr %struct.LmlImage, ptr %npot_u, i64 0, i32 6
+  %pnf_p = getelementptr %struct.LmlImage, ptr %npot_f, i64 0, i32 6
+  %p4u = load ptr, ptr %p4u_p, align 8
+  %p4f = load ptr, ptr %p4f_p, align 8
+  %p4o = load ptr, ptr %p4o_p, align 8
+  %pnu = load ptr, ptr %pnu_p, align 8
+  %pnf = load ptr, ptr %pnf_p, align 8
+  br label %f4y_loop
+
+f4y_loop:
+  %y = phi i32 [ 0, %fill4_prep ], [ %y1, %f4y_next ]
+  %yd = icmp sge i32 %y, 16
+  br i1 %yd, label %fill_op, label %f4x_loop
+
+f4x_loop:
+  %x = phi i32 [ 0, %f4y_loop ], [ %x1, %f4x_loop ]
+  %r_sh = shl i32 %x, 3
+  %rv = add i32 40, %r_sh
+  %g_sh = shl i32 %y, 3
+  %gv = add i32 32, %g_sh
+  %b_sh = add i32 %x, %y
+  %b_sh2 = shl i32 %b_sh, 2
+  %bv = add i32 64, %b_sh2
+  %ax = shl i32 %x, 3
+  %ay0 = sub i32 15, %y
+  %ay = shl i32 %ay0, 2
+  %a0 = add i32 20, %ax
+  %av = add i32 %a0, %ay
+
+  %rb = trunc i32 %rv to i8
+  %gb = trunc i32 %gv to i8
+  %bb_v = trunc i32 %bv to i8
+  %ab = trunc i32 %av to i8
+  %rf0 = sitofp i32 %rv to float
+  %gf0 = sitofp i32 %gv to float
+  %bf0 = sitofp i32 %bv to float
+  %af0 = sitofp i32 %av to float
+  %rf = fdiv float %rf0, 255.0
+  %gf = fdiv float %gf0, 255.0
+  %bf = fdiv float %bf0, 255.0
+  %af = fdiv float %af0, 255.0
+
+  %y16 = shl i32 %y, 4
+  %px = add i32 %y16, %x
+  %px64 = zext i32 %px to i64
+  %o0 = shl i64 %px64, 2
+  %o1 = or i64 %o0, 1
+  %o2 = or i64 %o0, 2
+  %o3 = or i64 %o0, 3
+  %u0 = getelementptr i8, ptr %p4u, i64 %o0
+  %u1 = getelementptr i8, ptr %p4u, i64 %o1
+  %u2 = getelementptr i8, ptr %p4u, i64 %o2
+  %u3 = getelementptr i8, ptr %p4u, i64 %o3
+  store i8 %rb, ptr %u0, align 1
+  store i8 %gb, ptr %u1, align 1
+  store i8 %bb_v, ptr %u2, align 1
+  store i8 %ab, ptr %u3, align 1
+  %f0 = getelementptr float, ptr %p4f, i64 %o0
+  %f1 = getelementptr float, ptr %p4f, i64 %o1
+  %f2 = getelementptr float, ptr %p4f, i64 %o2
+  %f3 = getelementptr float, ptr %p4f, i64 %o3
+  store float %rf, ptr %f0, align 4
+  store float %gf, ptr %f1, align 4
+  store float %bf, ptr %f2, align 4
+  store float %af, ptr %f3, align 4
+
+  %x1 = add i32 %x, 1
+  %xm = icmp slt i32 %x1, 16
+  br i1 %xm, label %f4x_loop, label %f4y_next
+
+f4y_next:
+  %y1 = add i32 %y, 1
+  br label %f4y_loop
+
+fill_op:
+  ; 8x8 all-opaque 4-ch U8 Linear: R=64, G=128, B=192, A=255
+  br label %op_loop
+op_loop:
+  %oi = phi i64 [ 0, %fill_op ], [ %oi1, %op_loop ]
+  %oo0 = shl i64 %oi, 2
+  %oo1 = or i64 %oo0, 1
+  %oo2 = or i64 %oo0, 2
+  %oo3 = or i64 %oo0, 3
+  %op0 = getelementptr i8, ptr %p4o, i64 %oo0
+  %op1 = getelementptr i8, ptr %p4o, i64 %oo1
+  %op2 = getelementptr i8, ptr %p4o, i64 %oo2
+  %op3 = getelementptr i8, ptr %p4o, i64 %oo3
+  store i8 64, ptr %op0, align 1
+  store i8 -128, ptr %op1, align 1
+  store i8 -64, ptr %op2, align 1
+  store i8 -1, ptr %op3, align 1
+  %oi1 = add i64 %oi, 1
+  %om = icmp slt i64 %oi1, 64
+  br i1 %om, label %op_loop, label %fill_npot
+
+fill_npot:
+  ; 6x6 NPOT 3-ch U8 Linear & Float32 Linear
+  br label %ny_loop
+ny_loop:
+  %ny = phi i32 [ 0, %fill_npot ], [ %ny1, %ny_next ]
+  %nyd = icmp sge i32 %ny, 6
+  br i1 %nyd, label %chk_4ch, label %nx_loop
+nx_loop:
+  %nx = phi i32 [ 0, %ny_loop ], [ %nx1, %nx_loop ]
+  %nr0 = mul i32 %nx, 36
+  %nrv = add i32 30, %nr0
+  %ng0 = mul i32 %ny, 36
+  %ngv = add i32 25, %ng0
+  %nb0 = add i32 %nx, %ny
+  %nb1 = mul i32 %nb0, 16
+  %nbv = add i32 40, %nb1
+  %nrb = trunc i32 %nrv to i8
+  %ngb = trunc i32 %ngv to i8
+  %nbb = trunc i32 %nbv to i8
+  %nrf0 = sitofp i32 %nrv to float
+  %ngf0 = sitofp i32 %ngv to float
+  %nbf0 = sitofp i32 %nbv to float
+  %nrf = fdiv float %nrf0, 255.0
+  %ngf = fdiv float %ngf0, 255.0
+  %nbf = fdiv float %nbf0, 255.0
+  %ny6 = mul i32 %ny, 6
+  %npx = add i32 %ny6, %nx
+  %npx64 = zext i32 %npx to i64
+  %no0 = mul i64 %npx64, 3
+  %no1 = add i64 %no0, 1
+  %no2 = add i64 %no0, 2
+  %nup0 = getelementptr i8, ptr %pnu, i64 %no0
+  %nup1 = getelementptr i8, ptr %pnu, i64 %no1
+  %nup2 = getelementptr i8, ptr %pnu, i64 %no2
+  store i8 %nrb, ptr %nup0, align 1
+  store i8 %ngb, ptr %nup1, align 1
+  store i8 %nbb, ptr %nup2, align 1
+  %nfp0 = getelementptr float, ptr %pnf, i64 %no0
+  %nfp1 = getelementptr float, ptr %pnf, i64 %no1
+  %nfp2 = getelementptr float, ptr %pnf, i64 %no2
+  store float %nrf, ptr %nfp0, align 4
+  store float %ngf, ptr %nfp1, align 4
+  store float %nbf, ptr %nfp2, align 4
+  %nx1 = add i32 %nx, 1
+  %nxm = icmp slt i32 %nx1, 6
+  br i1 %nxm, label %nx_loop, label %ny_next
+ny_next:
+  %ny1 = add i32 %ny, 1
+  br label %ny_loop
+
+chk_4ch:
+  ; A. 4-ch non-opaque Bilinear (nl==1, ch==4, fmt==0, enc==0, tol 1e-5) + EWA (nl==5, ch==4, tol 1e-3)
+  %m4b_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src4_u, i32 2, i32 1, float 8.0)
+  %m4b_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src4_f, i32 2, i32 1, float 8.0)
+  %m4b_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 4, i32 0, i32 0)
+  %m4b_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3EE4F8B580000000)
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+
+  %m4e_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src4_u, i32 2, i32 3, float 8.0)
+  %m4e_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src4_f, i32 2, i32 3, float 8.0)
+  %m4e_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 4, i32 0, i32 0)
+  %m4e_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0.25, float 0x3F50624DE0000000)
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+
+  %a_k0 = icmp ne i32 %m4b_u, 0
+  %a_k1 = icmp ne i32 %m4b_r, 0
+  %a_k2 = icmp ne i32 %m4e_u, 0
+  %a_k3 = icmp ne i32 %m4e_r, 0
+  %a_01 = and i1 %a_k0, %a_k1
+  %a_23 = and i1 %a_k2, %a_k3
+  %a_st = and i1 %m4b_st, %m4e_st
+  %a_cm = and i1 %m4b_cmp, %m4e_cmp
+  %a_ok0 = and i1 %a_01, %a_23
+  %a_ok1 = and i1 %a_st, %a_cm
+  %a_ok = and i1 %a_ok0, %a_ok1
+  br i1 %a_ok, label %chk_strip, label %fail_free
+
+chk_strip:
+  ; B. 4-ch all-opaque alpha stripped to 3-ch, fmt==0, enc==0, nl==1 (Bilinear)
+  %mop = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src4_op, i32 2, i32 1, float 8.0)
+  %mop_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 3, i32 0, i32 0)
+  %cop = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm_u, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  call void @lml_mipmap_free(ptr %mm_u)
+  %op_g = extractvalue { float, float, float } %cop, 1
+  %op_gk = call i1 @img_near(float %op_g, float 0x3FE0101020000000, float 0x3EE4F8B580000000) ; 128/255 +- 1e-5
+  %op_ok0 = icmp ne i32 %mop, 0
+  %op_ok1 = and i1 %op_ok0, %mop_st
+  %op_ok = and i1 %op_ok1, %op_gk
+  br i1 %op_ok, label %chk_npot, label %fail_free
+
+chk_npot:
+  ; C. NPOT 6x6 -> 8x8 U8 Linear resample under Repeat(2), Clamp(1), Octahedral(3)
+  %mn2_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %npot_u, i32 2, i32 2, float 8.0)
+  %mn2_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %npot_f, i32 2, i32 2, float 8.0)
+  %mn2_st = call i1 @mip_check_storage(ptr %mm_u, i32 4, i32 3, i32 0, i32 0)
+  %mn2_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000, float 0x3F70624DE0000000) ; < 0.004
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+
+  %mn3_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %npot_u, i32 3, i32 1, float 8.0)
+  %mn3_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %npot_f, i32 3, i32 1, float 8.0)
+  %mn3_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 3, i32 0, i32 0)
+  %mn3_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float 0x3F70624DE0000000) ; < 0.004
+  call void @lml_mipmap_free(ptr %mm_u)
+  call void @lml_mipmap_free(ptr %mm_r)
+
+  call void @lml_img_free(ptr %src4_u)
+  call void @lml_img_free(ptr %src4_f)
+  call void @lml_img_free(ptr %src4_op)
+  call void @lml_img_free(ptr %npot_u)
+  call void @lml_img_free(ptr %npot_f)
+
+  %n0 = icmp ne i32 %mn2_u, 0
+  %n1 = icmp ne i32 %mn2_r, 0
+  %n2 = icmp ne i32 %mn3_u, 0
+  %n3 = icmp ne i32 %mn3_r, 0
+  %na = and i1 %n0, %n1
+  %nb = and i1 %n2, %n3
+  %nc = and i1 %mn2_st, %mn2_cmp
+  %nd = and i1 %mn3_st, %mn3_cmp
+  %nab = and i1 %na, %nb
+  %ncd = and i1 %nc, %nd
+  %nok = and i1 %nab, %ncd
+  %res = zext i1 %nok to i32
+  ret i32 %res
+
+fail_free:
+  call void @lml_img_free(ptr %src4_u)
+  call void @lml_img_free(ptr %src4_f)
+  call void @lml_img_free(ptr %src4_op)
+  call void @lml_img_free(ptr %npot_u)
+  call void @lml_img_free(ptr %npot_f)
+  ret i32 0
+}
+
+; Verify U8 sRGB regression (sRGB RGB + linear alpha) & n_levels == 1 vs > 1 across formats
+define internal i32 @test_mipmap_srgb_and_n_levels() nounwind {
+entry:
+  %src_srgb = alloca %struct.LmlImage, align 8
+  %src_f32 = alloca %struct.LmlImage, align 8
+  %mm = alloca %struct.LmlMIPMap, align 8
+
+  %i0 = call i32 @lml_img_init(ptr %src_srgb, i32 8, i32 8, i32 4, i32 0, i32 1)
+  %i1 = call i32 @lml_img_init(ptr %src_f32, i32 8, i32 8, i32 3, i32 2, i32 0)
+  %b0 = icmp ne i32 %i0, 0
+  %b1 = icmp ne i32 %i1, 0
+  %both = and i1 %b0, %b1
+  br i1 %both, label %fill, label %fail_free
+
+fill:
+  %ps_p = getelementptr %struct.LmlImage, ptr %src_srgb, i64 0, i32 6
+  %ps = load ptr, ptr %ps_p, align 8
+  call void @llvm.memset.p0.i8.i64(ptr %ps, i8 -128, i64 256, i1 false) ; 128 in all RGBA channels
+
+  ; U8 sRGB Point(0) -> nl == 1, fmt == 0, enc == 1
+  %ms0 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_srgb, i32 2, i32 0, float 8.0)
+  %ks0 = call i1 @mip_check_storage(ptr %mm, i32 1, i32 4, i32 0, i32 1)
+  call void @lml_mipmap_free(ptr %mm)
+
+  ; U8 sRGB Bilinear(1) -> nl == 1, fmt == 0, enc == 1
+  %ms1 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_srgb, i32 2, i32 1, float 8.0)
+  %ks1 = call i1 @mip_check_storage(ptr %mm, i32 1, i32 4, i32 0, i32 1)
+  %c1 = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  %a1 = call float @lml_mipmap_lookup_float(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  call void @lml_mipmap_free(ptr %mm)
+  %r1 = extractvalue { float, float, float } %c1, 0
+  %kr1 = call i1 @img_near(float %r1, float 0x3FCBA15120000000, float 0x3F70624DE0000000) ; sRGB(128/255) ~ 0.21586
+  %ka1 = call i1 @img_near(float %a1, float 0x3FE0101020000000, float 0x3EE4F8B580000000) ; linear alpha 128/255 ~ 0.50196
+
+  ; U8 sRGB Trilinear(2) & EWA(3) -> nl == 4, fmt == 0, enc == 1
+  %ms2 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_srgb, i32 2, i32 2, float 8.0)
+  %ks2 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 4, i32 0, i32 1)
+  call void @lml_mipmap_free(ptr %mm)
+
+  %ms3 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_srgb, i32 2, i32 3, float 8.0)
+  %ks3 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 4, i32 0, i32 1)
+  %c3 = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
+  %a3 = call float @lml_mipmap_lookup_float(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
+  call void @lml_mipmap_free(ptr %mm)
+  %r3 = extractvalue { float, float, float } %c3, 0
+  %kr3 = call i1 @img_near(float %r3, float 0x3FCBA15120000000, float 0x3F70624DE0000000)
+  %ka3 = call i1 @img_near(float %a3, float 0x3FE0101020000000, float 0x3F50624DE0000000)
+
+  ; Float32 Point(0)/Bilinear(1) -> nl == 1 vs Trilinear(2)/EWA(3) -> nl == 4
+  %mf0 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_f32, i32 2, i32 0, float 8.0)
+  %kf0 = call i1 @mip_check_storage(ptr %mm, i32 1, i32 3, i32 2, i32 0)
+  call void @lml_mipmap_free(ptr %mm)
+  %mf1 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_f32, i32 2, i32 1, float 8.0)
+  %kf1 = call i1 @mip_check_storage(ptr %mm, i32 1, i32 3, i32 2, i32 0)
+  call void @lml_mipmap_free(ptr %mm)
+  %mf2 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_f32, i32 2, i32 2, float 8.0)
+  %kf2 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 3, i32 2, i32 0)
+  call void @lml_mipmap_free(ptr %mm)
+  %mf3 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_f32, i32 2, i32 3, float 8.0)
+  %kf3 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 3, i32 2, i32 0)
+  call void @lml_mipmap_free(ptr %mm)
+
+  call void @lml_img_free(ptr %src_srgb)
+  call void @lml_img_free(ptr %src_f32)
+
+  %m_ok0 = and i32 %ms0, %ms1
+  %m_ok1 = and i32 %ms2, %ms3
+  %m_ok2 = and i32 %mf0, %mf1
+  %m_ok3 = and i32 %mf2, %mf3
+  %m_ok01 = and i32 %m_ok0, %m_ok1
+  %m_ok23 = and i32 %m_ok2, %m_ok3
+  %m_ok_all = and i32 %m_ok01, %m_ok23
+  %m_ok_b = icmp ne i32 %m_ok_all, 0
+  %k01 = and i1 %ks0, %ks1
+  %k23 = and i1 %ks2, %ks3
+  %k45 = and i1 %kr1, %ka1
+  %k67 = and i1 %kr3, %ka3
+  %k89 = and i1 %kf0, %kf1
+  %kab = and i1 %kf2, %kf3
+  %p0 = and i1 %k01, %k23
+  %p1 = and i1 %k45, %k67
+  %p2 = and i1 %k89, %kab
+  %p01 = and i1 %p0, %p1
+  %p2m = and i1 %p2, %m_ok_b
+  %ok = and i1 %p01, %p2m
+  %res = zext i1 %ok to i32
+  ret i32 %res
+
+fail_free:
+  call void @lml_img_free(ptr %src_srgb)
+  call void @lml_img_free(ptr %src_f32)
+  ret i32 0
+}
+
 define dso_local void @test_img_all() nounwind {
 entry:
   %im = alloca %struct.LmlImage, align 8
@@ -1054,6 +1910,16 @@ entry:
   ; Verify 256-entry U8 sRGB LUT matches @lml_srgb_to_linear bit-for-bit
   %slut = call i32 @test_srgb_u8_lut()
   call void @lml_test_record(ptr @t_img_srgb_lut, i32 %slut)
+
+  ; Verify MIPMap Compact U8 Linear (1-ch, 3-ch, 4-ch, NPOT) & Single-Level Point/Bilinear
+  %m1 = call i32 @test_mipmap_u8_linear_1ch()
+  call void @lml_test_record(ptr @t_mip_u8l_1ch, i32 %m1)
+  %m3 = call i32 @test_mipmap_u8_linear_3ch()
+  call void @lml_test_record(ptr @t_mip_u8l_3ch, i32 %m3)
+  %m4 = call i32 @test_mipmap_u8_linear_4ch_npot()
+  call void @lml_test_record(ptr @t_mip_u8l_4ch, i32 %m4)
+  %ms = call i32 @test_mipmap_srgb_and_n_levels()
+  call void @lml_test_record(ptr @t_mip_srgb_nl, i32 %ms)
 
   ret void
 }

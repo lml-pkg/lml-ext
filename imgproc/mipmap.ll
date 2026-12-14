@@ -1,15 +1,24 @@
 ; lml-ext/imgproc (mipmap.ll) -- Cross-platform zero-CRT MIPMap pyramid
-; (Float32 Linear & Compact U8 sRGB), Bilinear/Point/Trilinear/EWA anisotropic
-; texture filtering.
+; (Float32 Linear & Compact U8 Linear/sRGB), Bilinear/Point/Trilinear/EWA
+; anisotropic texture filtering.
 ;
-; Compact U8 sRGB MIPMap optimization:
-;   When the source LmlImage is 8-bit sRGB (format == 0, encoding == 1), all
-;   pyramid levels are stored as U8 sRGB (4x less RAM and 4x better L3 cache
-;   residency than Float32), downsampled in linear space via the 256-entry
-;   sRGB->linear LUT and re-encoded via a 4096-entry L1-resident linear->sRGB
-;   U8 LUT (0/256 roundtrip mismatches, < 0.0045 max linear error; alpha stays
-;   linear for 4-channel RGBA). Float32/Half16/U8-Linear images use Float32
-;   Linear pyramid levels for full HDR range and precision.
+; Compact U8 MIPMap optimization:
+;   When the source LmlImage is 8-bit (format == 0), all pyramid levels are
+;   stored compactly as U8 preserving the source encoding (enc == 0 Linear or
+;   enc == 1 sRGB — 4x less RAM and 4x better L3 cache residency than Float32):
+;     - U8 Linear (fmt == 0, enc == 0, e.g. normal/roughness maps): sampled via
+;       linear uitofp interpolation scaled once by 1.0/255.0; downsampled via
+;       exact linear 2x2 box average (a + b + c + d + 2) >> 2.
+;     - U8 sRGB (fmt == 0, enc == 1): downsampled in linear space via the
+;       256-entry sRGB->linear LUT and re-encoded via a 4096-entry L1-resident
+;       linear->sRGB U8 LUT (0/256 roundtrip mismatches, < 0.0045 max linear
+;       error; alpha stays linear for 4-channel RGBA).
+;   Float32/Half16 inputs use Float32 Linear pyramid levels for full HDR range.
+;
+; Single-level allocation for Point(0) and Bilinear(1):
+;   Point and Bilinear filter modes only sample level 0, so lml_mipmap_init
+;   allocates n_levels = 1 and skips building coarser pyramid levels (saving
+;   ~33% memory and all MIP downsampling CPU time).
 
 %struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }
 ; 0: width, 1: height, 2: nchannels, 3: format (0=U8,1=Half,2=Float),
@@ -25,13 +34,13 @@
   i32, i32, i32, i32, i32, i32, i32, i32, i32, i32
 }
 ; 0: src_img, 1: src_pix, 2: dst_pix, 3: sw, 4: sh, 5: pw, 6: ph,
-; 7: src_ch, 8: dst_ch, 9: src_fmt, 10: src_enc, 11: wrap, 12: dst_u8_srgb
+; 7: src_ch, 8: dst_ch, 9: src_fmt, 10: dst_enc, 11: wrap, 12: dst_u8
 
 %struct.MipPyrCtx = type {
   ptr, ptr, i32, i32, i32, i32, i32, i32
 }
 ; 0: prev_pix, 1: cur_pix, 2: prev_w, 3: prev_h, 4: cur_w, 5: cur_h,
-; 6: ch, 7: is_u8_srgb
+; 6: ch, 7: pyr_mode (0=Float32 Linear, 1=U8 Linear, 2=U8 sRGB)
 
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
@@ -511,8 +520,27 @@ entry:
   ret <3 x float> %v2
 }
 
+; Load 3 U8 linear bytes at pix+off -> raw <3 x float> in [0.0, 255.0]
+; (caller scales final interpolated result once by 1.0/255.0 = 0x3F70101020000000)
+define internal <3 x float> @load_u8_raw_vec3(ptr %pix, i64 %off) nounwind memory(read) alwaysinline {
+entry:
+  %o1 = add i64 %off, 1
+  %o2 = add i64 %off, 2
+  %p0 = getelementptr i8, ptr %pix, i64 %off
+  %p1 = getelementptr i8, ptr %pix, i64 %o1
+  %p2 = getelementptr i8, ptr %pix, i64 %o2
+  %b0 = load i8, ptr %p0, align 1
+  %b1 = load i8, ptr %p1, align 1
+  %b2 = load i8, ptr %p2, align 1
+  %v0 = insertelement <3 x i8> poison, i8 %b0, i32 0
+  %v1 = insertelement <3 x i8> %v0, i8 %b1, i32 1
+  %v2 = insertelement <3 x i8> %v1, i8 %b2, i32 2
+  %f = uitofp <3 x i8> %v2 to <3 x float>
+  ret <3 x float> %f
+}
+
 ; ============================================================================
-; Core Image Sampling (Bilinear Channel & RGB, Point, Float32 + Compact U8 sRGB)
+; Core Image Sampling (Bilinear Channel & RGB, Point, Float32 + Compact U8)
 ; ============================================================================
 
 define dso_local float @lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind {
@@ -579,7 +607,7 @@ floor_ok:
   %dx = fsub float %x0, %xf
   %dy = fsub float %y0, %yf
 
-  ; Check pow2 Repeat fast paths (Float32 Linear or Compact U8 sRGB)
+  ; Check pow2 Repeat fast paths (Float32 Linear or Compact U8 Linear/sRGB)
   %wm1 = sub i32 %w, 1
   %hm1 = sub i32 %h, 1
   %wp2 = and i32 %w, %wm1
@@ -603,9 +631,7 @@ chk_fast_fmt:
 
 chk_fast_u8:
   %is_u8 = icmp eq i32 %fmt, 0
-  %is_srgb = icmp eq i32 %enc, 1
-  %fast_u8 = and i1 %is_u8, %is_srgb
-  br i1 %fast_u8, label %fast_u8_do, label %slow_lerp
+  br i1 %is_u8, label %fast_u8_do, label %slow_lerp
 
 fast_f32_do:
   %ix0 = and i32 %xi, %wm1
@@ -685,12 +711,15 @@ fast_u8_do:
   %ub11 = load i8, ptr %uq11, align 1
   %uomx = fsub float 1.0, %dx
   %uomy = fsub float 1.0, %dy
+  %is_srgb0 = icmp eq i32 %enc, 1
   %is_ch4 = icmp eq i32 %ch, 4
   %is_c3 = icmp eq i32 %c, 3
   %is_alpha = and i1 %is_ch4, %is_c3
-  br i1 %is_alpha, label %fast_u8_alpha, label %fast_u8_srgb
+  %not_alpha = xor i1 %is_alpha, true
+  %use_srgb = and i1 %is_srgb0, %not_alpha
+  br i1 %use_srgb, label %fast_u8_srgb, label %fast_u8_lin
 
-fast_u8_alpha:
+fast_u8_lin:
   %af00 = uitofp i8 %ub00 to float
   %af10 = uitofp i8 %ub10 to float
   %af01 = uitofp i8 %ub01 to float
@@ -701,7 +730,7 @@ fast_u8_alpha:
   %ab1 = call float @llvm.fmuladd.f32(float %dx, float %af11, float %ab1a)
   %ara = fmul float %uomy, %ab0
   %araw = call float @llvm.fmuladd.f32(float %dy, float %ab1, float %ara)
-  %ares = fdiv float %araw, 255.0
+  %ares = fmul float %araw, 0x3F70101020000000 ; 1.0 / 255.0
   ret float %ares
 
 fast_u8_srgb:
@@ -786,9 +815,7 @@ chk_fmt:
   %is_lin = icmp eq i32 %enc, 0
   %fast_f32 = and i1 %is_f, %is_lin
   %is_u8 = icmp eq i32 %fmt, 0
-  %is_srgb = icmp eq i32 %enc, 1
-  %fast_u8 = and i1 %is_u8, %is_srgb
-  %any_fast = or i1 %fast_f32, %fast_u8
+  %any_fast = or i1 %fast_f32, %is_u8
   br i1 %any_fast, label %fast_uv, label %slow_path
 
 fast_uv:
@@ -836,7 +863,7 @@ fast_coords:
   %o10 = add i64 %row0, %cx1
   %o01 = add i64 %row1, %cx0
   %o11 = add i64 %row1, %cx1
-  br i1 %fast_f32, label %load_f32, label %load_u8
+  br i1 %fast_f32, label %load_f32, label %load_u8_chk
 
 load_f32:
   %q00 = getelementptr float, ptr %pix, i64 %o00
@@ -849,18 +876,30 @@ load_f32:
   %f11 = load <3 x float>, ptr %q11, align 4
   br label %do_vec_lerp
 
-load_u8:
+load_u8_chk:
+  %is_srgb = icmp eq i32 %enc, 1
+  br i1 %is_srgb, label %load_u8_srgb, label %load_u8_lin
+
+load_u8_srgb:
   %u00 = call <3 x float> @load_u8_srgb_vec3(ptr %pix, i64 %o00)
   %u10 = call <3 x float> @load_u8_srgb_vec3(ptr %pix, i64 %o10)
   %u01 = call <3 x float> @load_u8_srgb_vec3(ptr %pix, i64 %o01)
   %u11 = call <3 x float> @load_u8_srgb_vec3(ptr %pix, i64 %o11)
   br label %do_vec_lerp
 
+load_u8_lin:
+  %l00 = call <3 x float> @load_u8_raw_vec3(ptr %pix, i64 %o00)
+  %l10 = call <3 x float> @load_u8_raw_vec3(ptr %pix, i64 %o10)
+  %l01 = call <3 x float> @load_u8_raw_vec3(ptr %pix, i64 %o01)
+  %l11 = call <3 x float> @load_u8_raw_vec3(ptr %pix, i64 %o11)
+  br label %do_vec_lerp
+
 do_vec_lerp:
-  %v00 = phi <3 x float> [ %f00, %load_f32 ], [ %u00, %load_u8 ]
-  %v10 = phi <3 x float> [ %f10, %load_f32 ], [ %u10, %load_u8 ]
-  %v01 = phi <3 x float> [ %f01, %load_f32 ], [ %u01, %load_u8 ]
-  %v11 = phi <3 x float> [ %f11, %load_f32 ], [ %u11, %load_u8 ]
+  %v00 = phi <3 x float> [ %f00, %load_f32 ], [ %u00, %load_u8_srgb ], [ %l00, %load_u8_lin ]
+  %v10 = phi <3 x float> [ %f10, %load_f32 ], [ %u10, %load_u8_srgb ], [ %l10, %load_u8_lin ]
+  %v01 = phi <3 x float> [ %f01, %load_f32 ], [ %u01, %load_u8_srgb ], [ %l01, %load_u8_lin ]
+  %v11 = phi <3 x float> [ %f11, %load_f32 ], [ %u11, %load_u8_srgb ], [ %l11, %load_u8_lin ]
+  %scale = phi float [ 1.0, %load_f32 ], [ 1.0, %load_u8_srgb ], [ 0x3F70101020000000, %load_u8_lin ]
   %omx = fsub float 1.0, %dx
   %omy = fsub float 1.0, %dy
   %dxa = insertelement <3 x float> poison, float %dx, i32 0
@@ -880,7 +919,10 @@ do_vec_lerp:
   %b1 = fadd <3 x float> %b1a, %b1b
   %ra = fmul <3 x float> %vomy, %b0
   %rb = fmul <3 x float> %vdy, %b1
-  %rv = fadd <3 x float> %ra, %rb
+  %rv0 = fadd <3 x float> %ra, %rb
+  %sca = insertelement <3 x float> poison, float %scale, i32 0
+  %vsc = shufflevector <3 x float> %sca, <3 x float> poison, <3 x i32> zeroinitializer
+  %rv = fmul <3 x float> %rv0, %vsc
   %fr = extractelement <3 x float> %rv, i32 0
   %fg = extractelement <3 x float> %rv, i32 1
   %fb = extractelement <3 x float> %rv, i32 2
@@ -1096,7 +1138,7 @@ entry:
   %is_u8_dst = icmp ne i32 %dst_u8, 0
   br i1 %is_u8_dst, label %u8_disp, label %f32_disp
 
-; ==================== COMPACT U8 sRGB LEVEL-0 PATH ====================
+; ==================== COMPACT U8 (LINEAR / sRGB) LEVEL-0 PATH ====================
 u8_disp:
   br i1 %is_direct, label %u8_dir, label %u8_res_prep
 
@@ -1151,6 +1193,7 @@ u8_res_prep:
   %uinv_ph = fdiv float 1.0, %uphf
   %u_is_oct = icmp eq i32 %wrap, 3
   %u_src4 = icmp eq i32 %src_ch, 4
+  %u_is_srgb = icmp eq i32 %enc, 1
   br i1 %u_is_oct, label %u8_oct_y, label %u8_fast_init
 
 u8_oct_y:
@@ -1181,9 +1224,11 @@ u8_oct_c:
   %uoval = call float @lml_img_bilerp_channel(ptr %src_img, float %uou, float %uov, i32 %uoc, i32 3)
   %uoc_is3 = icmp eq i32 %uoc, 3
   %uoc_a = and i1 %u_src4, %uoc_is3
+  %uoc_not_a = xor i1 %uoc_a, true
+  %uoc_use_srgb = and i1 %u_is_srgb, %uoc_not_a
   %uob_s = call i8 @encode_lin_to_srgb_u8(float %uoval)
   %uob_l = call i8 @encode_lin_to_u8(float %uoval)
-  %uob = select i1 %uoc_a, i8 %uob_l, i8 %uob_s
+  %uob = select i1 %uoc_use_srgb, i8 %uob_s, i8 %uob_l
   %uocp = getelementptr i8, ptr %uodp, i64 %uoc64
   store i8 %uob, ptr %uocp, align 1
   %uoc1 = add i32 %uoc, 1
@@ -1298,7 +1343,9 @@ u8_rc_loop:
   %ucb11 = load i8, ptr %ucp11, align 1
   %urc_is3 = icmp eq i32 %urc, 3
   %urc_a = and i1 %u_src4, %urc_is3
-  br i1 %urc_a, label %u8_rc_alpha, label %u8_rc_srgb
+  %urc_not_a = xor i1 %urc_a, true
+  %urc_use_srgb = and i1 %u_is_srgb, %urc_not_a
+  br i1 %urc_use_srgb, label %u8_rc_srgb, label %u8_rc_lin
 
 u8_rc_srgb:
   %uci00 = zext i8 %ucb00 to i64
@@ -1320,7 +1367,7 @@ u8_rc_srgb:
   %uc_enc = call i8 @encode_lin_to_srgb_u8(float %ucv_lin)
   br label %u8_rc_store
 
-u8_rc_alpha:
+u8_rc_lin:
   %uaf00 = uitofp i8 %ucb00 to float
   %uaf10 = uitofp i8 %ucb10 to float
   %uaf01 = uitofp i8 %ucb01 to float
@@ -1331,13 +1378,15 @@ u8_rc_alpha:
   %uas3 = call float @llvm.fmuladd.f32(float %uw11, float %uaf11, float %uas2)
   %uas_r = fadd float %uas3, 0.5
   %uas_i = fptosi float %uas_r to i32
-  %uas_gt = icmp sgt i32 %uas_i, 255
-  %uas_c = select i1 %uas_gt, i32 255, i32 %uas_i
+  %uas_lt = icmp slt i32 %uas_i, 0
+  %uas_c0 = select i1 %uas_lt, i32 0, i32 %uas_i
+  %uas_gt = icmp sgt i32 %uas_c0, 255
+  %uas_c = select i1 %uas_gt, i32 255, i32 %uas_c0
   %uc_a_enc = trunc i32 %uas_c to i8
   br label %u8_rc_store
 
 u8_rc_store:
-  %u8_out = phi i8 [ %uc_enc, %u8_rc_srgb ], [ %uc_a_enc, %u8_rc_alpha ]
+  %u8_out = phi i8 [ %uc_enc, %u8_rc_srgb ], [ %uc_a_enc, %u8_rc_lin ]
   %urdp_c = getelementptr i8, ptr %urdp, i64 %urc64
   store i8 %u8_out, ptr %urdp_c, align 1
   %urc1 = add i32 %urc, 1
@@ -1738,7 +1787,7 @@ ret_done:
   ret void
 }
 
-; Parallel/serial pyramid 2x2 box downsample worker (Float32 Linear & Compact U8 sRGB)
+; Parallel/serial pyramid 2x2 box downsample worker (Float32 Linear & Compact U8 Linear/sRGB)
 define internal void @mipmap_pyr_worker(i64 %y_start, i64 %y_end, i32 %tid, ptr %ctx) nounwind {
 entry:
   %p0 = getelementptr %struct.MipPyrCtx, ptr %ctx, i64 0, i32 0
@@ -1754,7 +1803,7 @@ entry:
   %prev_h = load i32, ptr %p3, align 4
   %cur_w = load i32, ptr %p4, align 4
   %ch = load i32, ptr %p6, align 4
-  %is_u8 = load i32, ptr %p7, align 4
+  %pyr_mode = load i32, ptr %p7, align 4
 
   %pw64 = sext i32 %prev_w to i64
   %cw64 = sext i32 %cur_w to i64
@@ -1765,12 +1814,77 @@ entry:
   %dx_step = select i1 %has_x1, i64 %ch64, i64 0
   %has_y1 = icmp sgt i32 %prev_h, 1
   %dy_step = select i1 %has_y1, i64 %prev_stride, i64 0
-  %u8_mode = icmp ne i32 %is_u8, 0
-  br i1 %u8_mode, label %u8_y_loop, label %y_loop
+  %is_f32 = icmp eq i32 %pyr_mode, 0
+  br i1 %is_f32, label %y_loop, label %chk_u8_mode
+
+chk_u8_mode:
+  %is_u8_lin = icmp eq i32 %pyr_mode, 1
+  br i1 %is_u8_lin, label %u8l_y_loop, label %u8_y_loop
+
+; ---- Compact U8 Linear 2x2 Box Filter: exact floor((a+b+c+d)/4 + 0.5) = (a+b+c+d+2) >> 2 ----
+u8l_y_loop:
+  %ulyy = phi i64 [ %y_start, %chk_u8_mode ], [ %ulyy1, %u8l_y_next ]
+  %ulydone = icmp sge i64 %ulyy, %y_end
+  br i1 %ulydone, label %done, label %u8l_y_body
+u8l_y_body:
+  %ulsy0 = shl i64 %ulyy, 1
+  %ulr0_off = mul i64 %ulsy0, %prev_stride
+  %ulr1_off = add i64 %ulr0_off, %dy_step
+  %uld_off = mul i64 %ulyy, %cur_stride
+  %ulrow0 = getelementptr i8, ptr %prev_pix, i64 %ulr0_off
+  %ulrow1 = getelementptr i8, ptr %prev_pix, i64 %ulr1_off
+  %uldrow = getelementptr i8, ptr %cur_pix, i64 %uld_off
+  br label %u8l_x_loop
+u8l_x_loop:
+  %ulxx = phi i64 [ 0, %u8l_y_body ], [ %ulxx1, %u8l_x_next ]
+  %ulxdone = icmp sge i64 %ulxx, %cw64
+  br i1 %ulxdone, label %u8l_y_next, label %u8l_x_body
+u8l_x_body:
+  %ulsx0 = shl i64 %ulxx, 1
+  %ulsx0_off = mul i64 %ulsx0, %ch64
+  %ulsx1_off = add i64 %ulsx0_off, %dx_step
+  %uldx_off = mul i64 %ulxx, %ch64
+  %ulp00 = getelementptr i8, ptr %ulrow0, i64 %ulsx0_off
+  %ulp10 = getelementptr i8, ptr %ulrow0, i64 %ulsx1_off
+  %ulp01 = getelementptr i8, ptr %ulrow1, i64 %ulsx0_off
+  %ulp11 = getelementptr i8, ptr %ulrow1, i64 %ulsx1_off
+  %uldp = getelementptr i8, ptr %uldrow, i64 %uldx_off
+  br label %u8l_c_loop
+u8l_c_loop:
+  %ulc = phi i64 [ 0, %u8l_x_body ], [ %ulc1, %u8l_c_loop ]
+  %ulq00 = getelementptr i8, ptr %ulp00, i64 %ulc
+  %ulq10 = getelementptr i8, ptr %ulp10, i64 %ulc
+  %ulq01 = getelementptr i8, ptr %ulp01, i64 %ulc
+  %ulq11 = getelementptr i8, ptr %ulp11, i64 %ulc
+  %ulb00 = load i8, ptr %ulq00, align 1
+  %ulb10 = load i8, ptr %ulq10, align 1
+  %ulb01 = load i8, ptr %ulq01, align 1
+  %ulb11 = load i8, ptr %ulq11, align 1
+  %uli00 = zext i8 %ulb00 to i32
+  %uli10 = zext i8 %ulb10 to i32
+  %uli01 = zext i8 %ulb01 to i32
+  %uli11 = zext i8 %ulb11 to i32
+  %uls0 = add i32 %uli00, %uli10
+  %uls1 = add i32 %uli01, %uli11
+  %uls2 = add i32 %uls0, %uls1
+  %uls3 = add i32 %uls2, 2
+  %ul_avg = lshr i32 %uls3, 2
+  %ul_out = trunc i32 %ul_avg to i8
+  %ulqd = getelementptr i8, ptr %uldp, i64 %ulc
+  store i8 %ul_out, ptr %ulqd, align 1
+  %ulc1 = add i64 %ulc, 1
+  %ulcm = icmp slt i64 %ulc1, %ch64
+  br i1 %ulcm, label %u8l_c_loop, label %u8l_x_next
+u8l_x_next:
+  %ulxx1 = add i64 %ulxx, 1
+  br label %u8l_x_loop
+u8l_y_next:
+  %ulyy1 = add i64 %ulyy, 1
+  br label %u8l_y_loop
 
 ; ---- Compact U8 sRGB 2x2 Linear-Space Box Filter ----
 u8_y_loop:
-  %uyy = phi i64 [ %y_start, %entry ], [ %uyy1, %u8_y_next ]
+  %uyy = phi i64 [ %y_start, %chk_u8_mode ], [ %uyy1, %u8_y_next ]
   %uydone = icmp sge i64 %uyy, %y_end
   br i1 %uydone, label %done, label %u8_y_body
 u8_y_body:
@@ -2040,27 +2154,35 @@ alpha_keep4:
 
 cnt_init:
   %dst_ch = phi i32 [ %ch, %chk_strip_alpha ], [ 3, %alpha_all_one ], [ 4, %alpha_keep4 ]
-  ; Use compact U8 sRGB pyramid whenever source is 8-bit sRGB (fmt == 0 && enc == 1)
+  ; Use compact U8 pyramid for all 8-bit sources (fmt == 0: both Linear enc==0 and sRGB enc==1)
   %s_is_u8 = icmp eq i32 %sfmt, 0
   %s_is_srgb = icmp eq i32 %senc, 1
-  %use_u8_srgb = and i1 %s_is_u8, %s_is_srgb
-  %u8_flag = zext i1 %use_u8_srgb to i32
-  %lvl_fmt = select i1 %use_u8_srgb, i32 0, i32 2
-  %lvl_enc = select i1 %use_u8_srgb, i32 1, i32 0
+  %u8_flag = zext i1 %s_is_u8 to i32
+  %lvl_fmt = select i1 %s_is_u8, i32 0, i32 2
+  %u8_enc = select i1 %s_is_srgb, i32 1, i32 0
+  %lvl_enc = select i1 %s_is_u8, i32 %u8_enc, i32 0
+  %u8_pmode = select i1 %s_is_srgb, i32 2, i32 1
+  %pyr_mode = select i1 %s_is_u8, i32 %u8_pmode, i32 0
 
+  ; Point(0) and Bilinear(1) only sample level 0 -> allocate nl = 1 and skip pyramid build
+  %is_single_lvl = icmp ule i32 %filter_mode, 1
+  br i1 %is_single_lvl, label %alloc_lvls, label %cnt_lvl_prep
+
+cnt_lvl_prep:
   %gt = icmp sgt i32 %pw, %ph
   %max_d = select i1 %gt, i32 %pw, i32 %ph
   br label %cnt_lvl
 
 cnt_lvl:
-  %d = phi i32 [ %max_d, %cnt_init ], [ %d1, %cnt_lvl ]
-  %nl = phi i32 [ 1, %cnt_init ], [ %nl1, %cnt_lvl ]
+  %d = phi i32 [ %max_d, %cnt_lvl_prep ], [ %d1, %cnt_lvl ]
+  %nl_c = phi i32 [ 1, %cnt_lvl_prep ], [ %nl1, %cnt_lvl ]
   %gt1 = icmp sgt i32 %d, 1
   %d1 = lshr i32 %d, 1
-  %nl1 = add i32 %nl, 1
+  %nl1 = add i32 %nl_c, 1
   br i1 %gt1, label %cnt_lvl, label %alloc_lvls
 
 alloc_lvls:
+  %nl = phi i32 [ 1, %cnt_init ], [ %nl_c, %cnt_lvl ]
   %nl64 = sext i32 %nl to i64
   %arr_bytes = mul i64 %nl64, 40 ; sizeof(%struct.LmlImage) = 40
   %lvls = call ptr @lml_alloc_zero(i64 %arr_bytes)
@@ -2100,7 +2222,7 @@ l0_start:
   store i32 %ch, ptr %lc7, align 4
   store i32 %dst_ch, ptr %lc8, align 4
   store i32 %sfmt, ptr %lc9, align 4
-  store i32 %senc, ptr %lc10, align 4
+  store i32 %lvl_enc, ptr %lc10, align 4
   store i32 %wrap, ptr %lc11, align 4
   store i32 %u8_flag, ptr %lc12, align 4
 
@@ -2172,7 +2294,7 @@ py_run:
   store i32 %cur_w, ptr %pc4, align 4
   store i32 %cur_h, ptr %pc5, align 4
   store i32 %dst_ch, ptr %pc6, align 4
-  store i32 %u8_flag, ptr %pc7, align 4
+  store i32 %pyr_mode, ptr %pc7, align 4
 
   %cw64 = sext i32 %cur_w to i64
   %ch64 = sext i32 %cur_h to i64
@@ -2395,9 +2517,11 @@ chk_ewa_fmt:
 
 chk_ewa_u8:
   %ef_u8 = icmp eq i32 %efmt, 0
+  br i1 %ef_u8, label %chk_ewa_u8_enc, label %t_loop
+
+chk_ewa_u8_enc:
   %ef_srgb = icmp eq i32 %eenc, 1
-  %ewa_u8 = and i1 %ef_u8, %ef_srgb
-  br i1 %ewa_u8, label %u8_ewa_prep, label %t_loop
+  br i1 %ef_srgb, label %u8_ewa_prep, label %u8l_ewa_prep
 
 ; ---- Fast Float32 Linear Repeat EWA ----
 fast_ewa_prep:
@@ -2574,6 +2698,96 @@ ut_next:
   %uit1 = add i32 %uit, 1
   br label %ut_loop
 
+; ---- Fast Compact U8 Linear Repeat EWA (zero LUT loads, single 255x weight scale at end) ----
+u8l_ewa_prep:
+  %ulew64 = zext i32 %w to i64
+  %ulech64 = zext i32 %ch to i64
+  %ulestride = mul i64 %ulew64, %ulech64
+  br label %ult_loop
+
+ult_loop:
+  %ulit = phi i32 [ %t0, %u8l_ewa_prep ], [ %ulit1, %ult_next ]
+  %ulsr_t = phi float [ 0.0, %u8l_ewa_prep ], [ %ulsr_s, %ult_next ]
+  %ulsg_t = phi float [ 0.0, %u8l_ewa_prep ], [ %ulsg_s, %ult_next ]
+  %ulsb_t = phi float [ 0.0, %u8l_ewa_prep ], [ %ulsb_s, %ult_next ]
+  %ulsw_t = phi float [ 0.0, %u8l_ewa_prep ], [ %ulsw_s, %ult_next ]
+  %ultdone = icmp sgt i32 %ulit, %t1
+  br i1 %ultdone, label %u8l_ewa_done, label %ult_body
+
+ult_body:
+  %ulitf = sitofp i32 %ulit to float
+  %ultt = fsub float %ulitf, %t_px
+  %ulCtt2 = fmul float %C, %ultt
+  %ulCtt2_v = fmul float %ulCtt2, %ultt
+  %ulBtt = fmul float %B, %ultt
+  %uliy = and i32 %ulit, %ehm1
+  %uliy64 = zext i32 %uliy to i64
+  %ulrow_off = mul i64 %uliy64, %ulestride
+  %ulrow_ptr = getelementptr i8, ptr %epix, i64 %ulrow_off
+  br label %uls_loop
+
+uls_loop:
+  %ulis = phi i32 [ %s0, %ult_body ], [ %ulis1, %uls_next ]
+  %ulsr_s = phi float [ %ulsr_t, %ult_body ], [ %ulsr_n, %uls_next ]
+  %ulsg_s = phi float [ %ulsg_t, %ult_body ], [ %ulsg_n, %uls_next ]
+  %ulsb_s = phi float [ %ulsb_t, %ult_body ], [ %ulsb_n, %uls_next ]
+  %ulsw_s = phi float [ %ulsw_t, %ult_body ], [ %ulsw_n, %uls_next ]
+  %ulsdone = icmp sgt i32 %ulis, %s1
+  br i1 %ulsdone, label %ult_next, label %uls_body
+
+uls_body:
+  %ulisf = sitofp i32 %ulis to float
+  %ulss = fsub float %ulisf, %s_px
+  %ulAss = fmul float %A, %ulss
+  %ulr2_0 = call float @llvm.fmuladd.f32(float %ulAss, float %ulss, float %ulCtt2_v)
+  %ulr2 = call float @llvm.fmuladd.f32(float %ulBtt, float %ulss, float %ulr2_0)
+  %ulin_e = fcmp olt float %ulr2, 1.0
+  br i1 %ulin_e, label %uls_acc, label %uls_next
+
+uls_acc:
+  %ulr2_p = fcmp ogt float %ulr2, 0.0
+  %ulr2_c = select i1 %ulr2_p, float %ulr2, float 0.0
+  %ullut_f = fmul float %ulr2_c, 127.0
+  %ullut_i0 = fptosi float %ullut_f to i32
+  %ullut_gt = icmp sgt i32 %ullut_i0, 127
+  %ullut_i = select i1 %ullut_gt, i32 127, i32 %ullut_i0
+  %ullut64 = zext i32 %ullut_i to i64
+  %ullut_p = getelementptr [128 x float], ptr @g_ewa_lut, i64 0, i64 %ullut64
+  %ulwt = load float, ptr %ullut_p, align 4
+  %ulix = and i32 %ulis, %ewm1
+  %ulix64 = zext i32 %ulix to i64
+  %ulpoff = mul i64 %ulix64, %ulech64
+  %ulp0 = getelementptr i8, ptr %ulrow_ptr, i64 %ulpoff
+  %ulp1 = getelementptr i8, ptr %ulp0, i64 1
+  %ulp2 = getelementptr i8, ptr %ulp0, i64 2
+  %ulbr = load i8, ptr %ulp0, align 1
+  %ulbg = load i8, ptr %ulp1, align 1
+  %ulbb = load i8, ptr %ulp2, align 1
+  %ulvr = uitofp i8 %ulbr to float
+  %ulvg = uitofp i8 %ulbg to float
+  %ulvb = uitofp i8 %ulbb to float
+  %ulsr_c = call float @llvm.fmuladd.f32(float %ulwt, float %ulvr, float %ulsr_s)
+  %ulsg_c = call float @llvm.fmuladd.f32(float %ulwt, float %ulvg, float %ulsg_s)
+  %ulsb_c = call float @llvm.fmuladd.f32(float %ulwt, float %ulvb, float %ulsb_s)
+  %ulsw_c = fadd float %ulsw_s, %ulwt
+  br label %uls_next
+
+uls_next:
+  %ulsr_n = phi float [ %ulsr_s, %uls_body ], [ %ulsr_c, %uls_acc ]
+  %ulsg_n = phi float [ %ulsg_s, %uls_body ], [ %ulsg_c, %uls_acc ]
+  %ulsb_n = phi float [ %ulsb_s, %uls_body ], [ %ulsb_c, %uls_acc ]
+  %ulsw_n = phi float [ %ulsw_s, %uls_body ], [ %ulsw_c, %uls_acc ]
+  %ulis1 = add i32 %ulis, 1
+  br label %uls_loop
+
+ult_next:
+  %ulit1 = add i32 %ulit, 1
+  br label %ult_loop
+
+u8l_ewa_done:
+  %ulsw_fin = fmul float %ulsw_t, 255.0
+  br label %ewa_done
+
 ; ---- General EWA Path (Clamp/Black/Octahedral/Gray/Half16) ----
 t_loop:
   %it = phi i32 [ %t0, %ewa_init ], [ %t0, %chk_ewa_u8 ], [ %it1, %t_next ]
@@ -2650,10 +2864,10 @@ t_next:
   br label %t_loop
 
 ewa_done:
-  %sr_fin = phi float [ %fsr_t, %ft_loop ], [ %usr_t, %ut_loop ], [ %sr_t, %t_loop ]
-  %sg_fin = phi float [ %fsg_t, %ft_loop ], [ %usg_t, %ut_loop ], [ %sg_t, %t_loop ]
-  %sb_fin = phi float [ %fsb_t, %ft_loop ], [ %usb_t, %ut_loop ], [ %sb_t, %t_loop ]
-  %sw_fin = phi float [ %fsw_t, %ft_loop ], [ %usw_t, %ut_loop ], [ %sw_t, %t_loop ]
+  %sr_fin = phi float [ %fsr_t, %ft_loop ], [ %usr_t, %ut_loop ], [ %ulsr_t, %u8l_ewa_done ], [ %sr_t, %t_loop ]
+  %sg_fin = phi float [ %fsg_t, %ft_loop ], [ %usg_t, %ut_loop ], [ %ulsg_t, %u8l_ewa_done ], [ %sg_t, %t_loop ]
+  %sb_fin = phi float [ %fsb_t, %ft_loop ], [ %usb_t, %ut_loop ], [ %ulsb_t, %u8l_ewa_done ], [ %sb_t, %t_loop ]
+  %sw_fin = phi float [ %fsw_t, %ft_loop ], [ %usw_t, %ut_loop ], [ %ulsw_fin, %u8l_ewa_done ], [ %sw_t, %t_loop ]
   %has_w = fcmp ogt float %sw_fin, 0.0
   br i1 %has_w, label %norm_out, label %fallback
 norm_out:
@@ -2795,9 +3009,7 @@ chk_ewa_fmt:
 
 chk_ewa_u8:
   %ef_u8 = icmp eq i32 %efmt, 0
-  %ef_srgb = icmp eq i32 %eenc, 1
-  %ewa_u8 = and i1 %ef_u8, %ef_srgb
-  br i1 %ewa_u8, label %u8_ewa_prep, label %t_loop
+  br i1 %ef_u8, label %u8_ewa_prep, label %t_loop
 
 fast_ewa_prep:
   %ew64 = zext i32 %w to i64
@@ -2876,9 +3088,12 @@ u8_ewa_prep:
   %uech64 = zext i32 %ch to i64
   %uec64 = zext i32 %c to i64
   %uestride = mul i64 %uew64, %uech64
+  %u_is_srgb0 = icmp eq i32 %eenc, 1
   %u_ch4 = icmp eq i32 %ch, 4
   %u_c3 = icmp eq i32 %c, 3
   %u_is_alpha = and i1 %u_ch4, %u_c3
+  %u_not_alpha = xor i1 %u_is_alpha, true
+  %u_use_srgb = and i1 %u_is_srgb0, %u_not_alpha
   br label %ut_loop
 
 ut_loop:
@@ -2886,7 +3101,7 @@ ut_loop:
   %usv_t = phi float [ 0.0, %u8_ewa_prep ], [ %usv_s, %ut_next ]
   %usw_t = phi float [ 0.0, %u8_ewa_prep ], [ %usw_s, %ut_next ]
   %utdone = icmp sgt i32 %uit, %t1
-  br i1 %utdone, label %ewa_done, label %ut_body
+  br i1 %utdone, label %u8_ewa_done, label %ut_body
 
 ut_body:
   %uitf = sitofp i32 %uit to float
@@ -2932,10 +3147,9 @@ us_acc:
   %upoff = add i64 %upoff0, %uec64
   %up = getelementptr i8, ptr %urow_ptr, i64 %upoff
   %ub = load i8, ptr %up, align 1
-  br i1 %u_is_alpha, label %us_alpha, label %us_srgb
-us_alpha:
-  %uaf = uitofp i8 %ub to float
-  %uv_a = fdiv float %uaf, 255.0
+  br i1 %u_use_srgb, label %us_srgb, label %us_lin
+us_lin:
+  %uv_l = uitofp i8 %ub to float
   br label %us_merge
 us_srgb:
   %ui = zext i8 %ub to i64
@@ -2943,7 +3157,7 @@ us_srgb:
   %uv_s = load float, ptr %ul, align 4
   br label %us_merge
 us_merge:
-  %uv = phi float [ %uv_a, %us_alpha ], [ %uv_s, %us_srgb ]
+  %uv = phi float [ %uv_l, %us_lin ], [ %uv_s, %us_srgb ]
   %usv_c = call float @llvm.fmuladd.f32(float %uwt, float %uv, float %usv_s)
   %usw_c = fadd float %usw_s, %uwt
   br label %us_next
@@ -2957,6 +3171,11 @@ us_next:
 ut_next:
   %uit1 = add i32 %uit, 1
   br label %ut_loop
+
+u8_ewa_done:
+  %usw_sc = select i1 %u_use_srgb, float 1.0, float 255.0
+  %usw_fin = fmul float %usw_t, %usw_sc
+  br label %ewa_done
 
 t_loop:
   %it = phi i32 [ %t0, %ewa_init ], [ %t0, %chk_ewa_u8 ], [ %it1, %t_next ]
@@ -3015,8 +3234,8 @@ t_next:
   br label %t_loop
 
 ewa_done:
-  %sv_fin = phi float [ %fsv_t, %ft_loop ], [ %usv_t, %ut_loop ], [ %sv_t, %t_loop ]
-  %sw_fin = phi float [ %fsw_t, %ft_loop ], [ %usw_t, %ut_loop ], [ %sw_t, %t_loop ]
+  %sv_fin = phi float [ %fsv_t, %ft_loop ], [ %usv_t, %u8_ewa_done ], [ %sv_t, %t_loop ]
+  %sw_fin = phi float [ %fsw_t, %ft_loop ], [ %usw_fin, %u8_ewa_done ], [ %sw_t, %t_loop ]
   %has_w = fcmp ogt float %sw_fin, 0.0
   br i1 %has_w, label %norm_out, label %fallback
 norm_out:
