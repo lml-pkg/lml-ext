@@ -26,6 +26,10 @@ Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `l
 
 See [docs/ABI.md](docs/ABI.md) for struct layouts, the dynamic Linux `@lml_linux_save_startup` contract, and single-threaded UI initialization requirements.
 
+## Requirements
+
+- **Requires LLVM 23+** (`clang`, `lld`, `opt`, `llvm-readobj`).
+
 ## Usage
 
 ```sh

@@ -65,7 +65,7 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 @c_qoi_trunc = private constant [26 x i8] [ i8 113, i8 111, i8 105, i8 102, i8 0, i8 0, i8 0, i8 4, i8 0, i8 0, i8 0, i8 4, i8 4, i8 0, i8 -2, i8 10, i8 20, i8 30, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 1 ], align 1
 @c_hdr_trunc = private constant [26 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 48, i8 32, i8 43, i8 88, i8 32, i8 49, i8 48, i8 10, i8 0, i8 0 ], align 1
 
-define internal i1 @img_near(float %a, float %b, float %tol) nounwind {
+define internal i1 @img_near(float %a, float %b, float %tol) nounwind memory(none) {
 entry:
   %d = fsub float %a, %b
   %ad = call float @llvm.fabs.f32(float %d)

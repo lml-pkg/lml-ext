@@ -22,10 +22,37 @@ jobs:
           repository: lml-pkg/lml-std
           path: _lml-std
 
+      - name: Cache LLVM 23.1.7
+        uses: actions/cache@v4
+        with:
+          path: C:\llvm-23
+          key: llvm-23.1.7-win-x64
+
+      - name: Install LLVM 23.1.7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Test-Path "C:\llvm-23\bin\clang.exe")) {
+            New-Item -ItemType Directory -Force -Path "C:\llvm-23" | Out-Null
+            $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz"
+            $archive = "$env:RUNNER_TEMP\llvm-23.tar.xz"
+            curl.exe -fsSL --retry 3 -o $archive $url
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download LLVM 23.1.7" }
+            tar -xf $archive --strip-components=1 -C "C:\llvm-23"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to extract LLVM 23.1.7" }
+            Remove-Item -Force $archive
+          }
+          if (-not (Test-Path "C:\llvm-23\bin\clang.exe")) {
+            throw "C:\llvm-23\bin\clang.exe not found after extraction"
+          }
+          "C:\llvm-23\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Build, zero-CRT check & run extension tests (Windows x64) + cross-link Windows ARM64
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          clang --version
+          lld-link --version
           $base = "C:\Program Files (x86)\Windows Kits\10\Lib"
 
           function Build-WinTarget([string]$Arch, [string]$Triple, [string]$Machine, [string]$CoreArch, [string]$OptFlag, [bool]$RunExe) {
@@ -102,15 +129,40 @@ jobs:
           repository: lml-pkg/lml
           path: _lml
 
-      - name: Install LLVM toolchain, desktop dev libs & qemu-user (aarch64)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang lld llvm qemu-user \
-            libcairo2-dev libpango1.0-dev libglib2.0-dev libwayland-dev
+      - name: Cache LLVM 23.1.7
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/llvm-23
+          key: llvm-23.1.7-linux-x64
 
-      - name: Bootstrap lml & run lml lint
+      - name: Install LLVM 23.1.7
         run: |
           set -eu
+          if [ ! -x "$HOME/.local/llvm-23/bin/clang" ]; then
+            mkdir -p "$HOME/.local/llvm-23"
+            curl -fsSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-Linux-X64.tar.xz" \
+              | tar -xJ --strip-components=1 -C "$HOME/.local/llvm-23"
+          fi
+          test -x "$HOME/.local/llvm-23/bin/clang"
+          echo "$HOME/.local/llvm-23/bin" >> "$GITHUB_PATH"
+
+      - name: Install desktop dev libs & qemu-user (aarch64)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user \
+            libcairo2-dev libpango1.0-dev libglib2.0-dev libwayland-dev
+
+      - name: Verify IR (LLVM 23), bootstrap lml & run lml lint
+        run: |
+          set -eu
+          clang --version
+          opt --version
+          ld.lld --version
+          for dir in cairo gfx img linux portal secret tests tray wayland win; do
+            for f in "$dir"/*.ll; do
+              opt -passes=verify -disable-output "$f"
+            done
+          done
           LML_STD_DIR="$PWD/_lml-std" sh _lml/bootstrap.sh
           for dir in cairo gfx img linux portal secret tests tray wayland win; do
             ./_lml/build/lml lint "$dir"
@@ -218,9 +270,16 @@ jobs:
           repository: lml-pkg/lml-std
           path: _lml-std
 
+      - name: Install Homebrew LLVM (23+)
+        run: |
+          brew install llvm
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+
       - name: Build, libSystem-only check & run extension tests (macOS arm64 & x86_64, -O1 & -O2)
         run: |
           set -eu
+          export SDKROOT="$(xcrun --show-sdk-path)"
+          clang --version
           run_macos() {
             local arch="$1"
             local triple="$2"
@@ -240,7 +299,7 @@ jobs:
             done
             local out_bin="build/test_ext_macos_${arch}_${opt_tag}"
             # shellcheck disable=SC2086
-            clang -target "$triple" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "$out_bin" $bcs -lSystem
+            clang -target "$triple" -isysroot "$SDKROOT" -flto -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "$out_bin" $bcs -lSystem
 
             file "$out_bin"
             otool -L "$out_bin"

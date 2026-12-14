@@ -46,13 +46,13 @@ declare dllimport i32 @DrawTextW(ptr, ptr, i32, ptr, i32)
 ; 32-bit Top-Down DIB Double-Buffer Lifecycle
 ; ============================================================================
 
-define dso_local void @lml_dib_init(ptr %dib) minsize optsize nounwind {
+define dso_local void @lml_dib_init(ptr captures(none) %dib) minsize optsize nounwind {
 entry:
   %z = call ptr @memset(ptr %dib, i32 0, i64 40)
   ret void
 }
 
-define dso_local void @lml_dib_destroy(ptr %dib) minsize optsize nounwind {
+define dso_local void @lml_dib_destroy(ptr captures(none) %dib) minsize optsize nounwind {
 entry:
   %p0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
   %p1 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 1
@@ -83,7 +83,7 @@ clear:
   ret void
 }
 
-define dso_local i32 @lml_dib_ensure(ptr %dib, i32 %w, i32 %h, i32 %grow_only) minsize optsize nounwind {
+define dso_local i32 @lml_dib_ensure(ptr captures(none) %dib, i32 %w, i32 %h, i32 %grow_only) minsize optsize nounwind {
 entry:
   %bmi = alloca [44 x i8], align 4
   %raw_bits = alloca ptr, align 8
@@ -175,7 +175,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local void @lml_dib_begin_canvas(ptr %dib, ptr %canvas, i32 %w, i32 %h) minsize optsize nounwind {
+define dso_local void @lml_dib_begin_canvas(ptr captures(none) %dib, ptr captures(none) %canvas, i32 %w, i32 %h) minsize optsize nounwind {
 entry:
   %p3 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 3
   %p4 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 4
@@ -185,7 +185,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_dib_present(ptr %dib, ptr %dst_dc, i32 %w, i32 %h) minsize optsize nounwind {
+define dso_local i32 @lml_dib_present(ptr captures(none) %dib, ptr %dst_dc, i32 %w, i32 %h) minsize optsize nounwind {
 entry:
   %p0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
   %src_dc = load ptr, ptr %p0, align 8
@@ -206,7 +206,7 @@ ret0:
 ; Multi-DPI GDI ClearType Fonts & Text Drawing
 ; ============================================================================
 
-define internal i32 @lml_enum_font_cb(ptr %lf, ptr %tm, i32 %ft, i64 %lparam) minsize optsize nounwind {
+define internal i32 @lml_enum_font_cb(ptr captures(none) %lf, ptr captures(none) %tm, i32 %ft, i64 %lparam) minsize optsize nounwind {
 entry:
   %p = inttoptr i64 %lparam to ptr
   store i32 1, ptr %p, align 4
@@ -265,14 +265,14 @@ entry:
   ret ptr %f
 }
 
-define dso_local void @lml_font_cache_init(ptr %fc) minsize optsize nounwind {
+define dso_local void @lml_font_cache_init(ptr captures(none) %fc) minsize optsize nounwind {
 entry:
   ; sizeof(LmlFontCache): i32(4) + i32(4) + 4 * (i32(4)+pad(4)+8*8(64) = 72) = 296 bytes
   %z = call ptr @memset(ptr %fc, i32 0, i64 296)
   ret void
 }
 
-define internal void @lml_font_cache_destroy_slot(ptr %fc, i32 %slot) minsize optsize nounwind {
+define internal void @lml_font_cache_destroy_slot(ptr captures(none) %fc, i32 %slot) minsize optsize nounwind {
 entry:
   %s64 = zext i32 %slot to i64
   br label %loop
@@ -297,7 +297,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_font_cache_destroy(ptr %fc) minsize optsize nounwind {
+define dso_local void @lml_font_cache_destroy(ptr captures(none) %fc) minsize optsize nounwind {
 entry:
   br label %loop
 loop:

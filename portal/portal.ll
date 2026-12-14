@@ -462,7 +462,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @chan_d_to_u8(double %d, ptr %out_ok) minsize optsize nounwind {
+define internal i32 @chan_d_to_u8(double %d, ptr captures(none) %out_ok) minsize optsize nounwind {
 entry:
   %ge0 = fcmp oge double %d, 0.0
   %le1 = fcmp ole double %d, 1.0
@@ -483,7 +483,7 @@ bad:
   ret i32 0
 }
 
-define internal i32 @unwrap_accent_rgb(ptr %v_in, ptr %out_rgb) minsize optsize nounwind {
+define internal i32 @unwrap_accent_rgb(ptr %v_in, ptr captures(none) %out_rgb) minsize optsize nounwind {
 entry:
   %ok_r = alloca i32, align 4
   %ok_g = alloca i32, align 4
@@ -1131,7 +1131,7 @@ done:
   ret void
 }
 
-define dso_local i32 @lml_portal_rd_is_ready() minsize optsize nounwind {
+define dso_local i32 @lml_portal_rd_is_ready() minsize optsize nounwind memory(read) {
 entry:
   %r = load i32, ptr @g_rd_ready, align 4
   ret i32 %r

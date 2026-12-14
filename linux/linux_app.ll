@@ -59,7 +59,7 @@ declare i32 @clock_gettime(i32, ptr)
 
 ; Returns 1 iff app_id is non-empty, contains no '/', '\', '..', or ASCII control
 ; bytes (< 0x20 or 0x7F), and is not ".".
-define internal i32 @is_valid_app_id(ptr %s) minsize optsize nounwind {
+define internal i32 @is_valid_app_id(ptr %s) minsize optsize nounwind memory(read) {
 entry:
   %ok = icmp ne ptr %s, null
   br i1 %ok, label %chk0, label %ret0
@@ -102,7 +102,7 @@ ret0:
 }
 
 ; Returns 1 if string contains any ASCII control character (< 0x20 or 0x7F).
-define internal i32 @has_ctrl_chars(ptr %s) minsize optsize nounwind {
+define internal i32 @has_ctrl_chars(ptr %s) minsize optsize nounwind memory(read) {
 entry:
   %ok = icmp ne ptr %s, null
   br i1 %ok, label %loop, label %ret0
@@ -525,7 +525,7 @@ ret0:
 ; Escapes an executable path for a double-quoted Exec="..." argument per the
 ; freedesktop Desktop Entry Specification (string-value, quoted-arg, and % field-code escaping).
 ; Rejects ASCII control characters (< 0x20 or 0x7F).
-define internal i32 @push_desktop_exec_escaped(ptr %buf, ptr %exe) minsize optsize nounwind {
+define internal i32 @push_desktop_exec_escaped(ptr %buf, ptr captures(none) %exe) minsize optsize nounwind {
 entry:
   br label %loop
 loop:

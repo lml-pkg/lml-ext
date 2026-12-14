@@ -229,7 +229,7 @@ do_repeat:
   ret i32 1
 }
 
-define dso_local float @lml_img_get_channel(ptr %img, i32 %x_in, i32 %y_in, i32 %c, i32 %wrap) nounwind {
+define dso_local float @lml_img_get_channel(ptr %img, i32 %x_in, i32 %y_in, i32 %c, i32 %wrap) nounwind memory(read) {
 entry:
   %rx = alloca i32, align 4
   %ry = alloca i32, align 4

@@ -184,7 +184,7 @@ done:
   ret void
 }
 
-define internal void @wl_on_reg_remove(ptr %data, ptr %reg, i32 %name) minsize optsize nounwind {
+define internal void @wl_on_reg_remove(ptr captures(none) %data, ptr captures(none) %reg, i32 %name) minsize optsize nounwind memory(none) {
 entry:
   ret void
 }
@@ -320,7 +320,7 @@ done:
   ret void
 }
 
-define internal void @wl_on_dev_sel(ptr %data, ptr %dev, ptr %offer) minsize optsize nounwind {
+define internal void @wl_on_dev_sel(ptr captures(none) %data, ptr captures(none) %dev, ptr %offer) minsize optsize nounwind {
 entry:
   %sp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 9
   store ptr %offer, ptr %sp, align 8
@@ -334,12 +334,12 @@ done:
   ret void
 }
 
-define internal void @wl_on_dev_fin(ptr %data, ptr %dev) minsize optsize nounwind {
+define internal void @wl_on_dev_fin(ptr captures(none) %data, ptr captures(none) %dev) minsize optsize nounwind memory(none) {
 entry:
   ret void
 }
 
-define internal void @wl_on_dev_prim(ptr %data, ptr %dev, ptr %offer) minsize optsize nounwind {
+define internal void @wl_on_dev_prim(ptr captures(none) %data, ptr captures(none) %dev, ptr %offer) minsize optsize nounwind {
 entry:
   %pp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 8
   store ptr %offer, ptr %pp, align 8

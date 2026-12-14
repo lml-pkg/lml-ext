@@ -80,7 +80,7 @@ ret_c:
   ret ptr %c
 }
 
-define dso_local void @lml_cairo_surface_init(ptr %cs) minsize optsize nounwind {
+define dso_local void @lml_cairo_surface_init(ptr captures(none) %cs) minsize optsize nounwind {
 entry:
   %p0 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 0
   %p1 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 1
@@ -203,7 +203,7 @@ ret_null:
 }
 
 ; Converts stored dpi (96..384) or legacy integer scale (1..4) to inverse scale (1.0 / scale).
-define internal double @surface_inv_scale(i32 %v) minsize optsize nounwind {
+define internal double @surface_inv_scale(i32 %v) minsize optsize nounwind memory(none) {
 entry:
   %is_dpi = icmp sgt i32 %v, 4
   br i1 %is_dpi, label %from_dpi, label %from_scale

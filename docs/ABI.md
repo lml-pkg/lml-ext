@@ -1,6 +1,6 @@
 # lml-ext ABI & Struct Layouts
 
-`lml-ext` follows the target triples, zero-CRT/zero-libc guarantees, and LLVM 20+ lint rules defined in [`lml-std/docs/ABI.md`](https://github.com/lml-pkg/lml-std/blob/main/docs/ABI.md).
+`lml-ext` targets **LLVM/Clang 23+** exclusively and follows the target triples, zero-CRT/zero-libc guarantees, and LLVM 23+ IR/lint rules defined in [`lml-std/docs/ABI.md`](https://github.com/lml-pkg/lml-std/blob/main/docs/ABI.md) (modern `memory(...)`, `captures(none)`, `poison`, exact `float` literals, entry-block `alloca` only).
 
 ## Runtime Guarantees by Package
 

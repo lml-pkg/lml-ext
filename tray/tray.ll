@@ -23,7 +23,7 @@ declare dllimport i32 @ChangeWindowMessageFilterEx(ptr, i32, i32, ptr)
 ; "TaskbarCreated"
 @w_lml_taskbar_created = private unnamed_addr constant [15 x i16] [i16 84, i16 97, i16 115, i16 107, i16 98, i16 97, i16 114, i16 67, i16 114, i16 101, i16 97, i16 116, i16 101, i16 100, i16 0], align 2
 
-define internal void @lml_tray_fill_nid_hdr(ptr %nid, ptr %tray) minsize optsize nounwind {
+define internal void @lml_tray_fill_nid_hdr(ptr captures(none) %nid, ptr captures(none) %tray) minsize optsize nounwind {
 entry:
   %z = call ptr @memset(ptr %nid, i32 0, i64 976)
   store i32 976, ptr %nid, align 4
@@ -38,7 +38,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_tray_init(ptr %tray, ptr %hwnd, i32 %uid, i32 %cb_msg) minsize optsize nounwind {
+define dso_local void @lml_tray_init(ptr captures(none) %tray, ptr %hwnd, i32 %uid, i32 %cb_msg) minsize optsize nounwind {
 entry:
   ; sizeof(LmlTray): 8 + 4 + 4 + 4 + 4 + 8 + 256 = 288 bytes
   %z = call ptr @memset(ptr %tray, i32 0, i64 288)
@@ -101,7 +101,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @lml_tray_set_icon(ptr %tray, ptr %hicon) minsize optsize nounwind {
+define dso_local i32 @lml_tray_set_icon(ptr captures(none) %tray, ptr %hicon) minsize optsize nounwind {
 entry:
   %nid = alloca [976 x i8], align 8
   %icp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 5
@@ -167,7 +167,7 @@ ret1:
   ret i32 1
 }
 
-define dso_local i32 @lml_tray_remove(ptr %tray) minsize optsize nounwind {
+define dso_local i32 @lml_tray_remove(ptr captures(none) %tray) minsize optsize nounwind {
 entry:
   %nid = alloca [976 x i8], align 8
   %sp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 3
@@ -189,7 +189,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_tray_get_rect(ptr %tray, ptr %out_rect) minsize optsize nounwind {
+define dso_local i32 @lml_tray_get_rect(ptr captures(none) %tray, ptr %out_rect) minsize optsize nounwind {
 entry:
   %id = alloca [40 x i8], align 8
   %hp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 0

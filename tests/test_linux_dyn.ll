@@ -504,7 +504,7 @@ fail:
 }
 
 ; Counts how many pixels in a 24x24 buffer match %target.
-define internal i32 @count_px_24(ptr %pixels, i32 %target) minsize optsize nounwind {
+define internal i32 @count_px_24(ptr captures(none) %pixels, i32 %target) minsize optsize nounwind memory(read) {
 entry:
   br label %loop
 loop:

@@ -63,7 +63,7 @@ entry:
   ret i32 %res
 }
 
-define internal void @png_unfilter_row(ptr %cur, ptr %prev, i64 %row_bytes, i64 %bpp, i8 %ftype) nounwind {
+define internal void @png_unfilter_row(ptr captures(none) %cur, ptr %prev, i64 %row_bytes, i64 %bpp, i8 %ftype) nounwind {
 entry:
   %is0 = icmp eq i8 %ftype, 0
   br i1 %is0, label %done, label %loop

@@ -277,7 +277,7 @@ entry:
   ret ptr %v
 }
 
-define internal ptr @build_icon_pixmap_array(ptr %tray) minsize optsize nounwind {
+define internal ptr @build_icon_pixmap_array(ptr captures(none) %tray) minsize optsize nounwind {
 entry:
   %b = alloca [128 x i8], align 8
   %tup = alloca [3 x ptr], align 8
@@ -524,7 +524,7 @@ entry:
   ret ptr %v
 }
 
-define internal i32 @find_item_idx(ptr %tray, i32 %id) minsize optsize nounwind {
+define internal i32 @find_item_idx(ptr captures(none) %tray, i32 %id) minsize optsize nounwind memory(read) {
 entry:
   %cntp = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 13
   %cnt = load i32, ptr %cntp, align 4

@@ -171,7 +171,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_work_area_for_point(i32 %x, i32 %y, ptr %out_wa) minsize optsize nounwind {
+define dso_local void @lml_work_area_for_point(i32 %x, i32 %y, ptr captures(none) %out_wa) minsize optsize nounwind {
 entry:
   %mi = alloca [40 x i8], align 4
   %dx = alloca i32, align 4
@@ -235,7 +235,7 @@ fallback:
   ret void
 }
 
-define dso_local void @lml_work_area_near_cursor(ptr %out_wa) minsize optsize nounwind {
+define dso_local void @lml_work_area_near_cursor(ptr captures(none) %out_wa) minsize optsize nounwind {
 entry:
   %pt = alloca %struct.LmlPoint, align 4
   store i32 0, ptr %pt, align 4
@@ -552,7 +552,7 @@ entry:
   ret i32 %r
 }
 
-define dso_local i32 @lml_cursor_in_rect(ptr %rect) minsize optsize nounwind {
+define dso_local i32 @lml_cursor_in_rect(ptr captures(none) %rect) minsize optsize nounwind {
 entry:
   %pt = alloca %struct.LmlPoint, align 4
   %ok = call i32 @GetCursorPos(ptr %pt)

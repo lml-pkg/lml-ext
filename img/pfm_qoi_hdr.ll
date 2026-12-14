@@ -42,7 +42,7 @@ declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
 ; PFM Decoder & Encoder (bottom-to-top rows matching pbrt-v4)
 ; ============================================================================
 
-define internal i64 @skip_ws(ptr %buf, i64 %len, i64 %pos0) nounwind memory(read) {
+define internal i64 @skip_ws(ptr captures(none) %buf, i64 %len, i64 %pos0) nounwind memory(read) {
 entry:
   br label %loop
 loop:
