@@ -1,0 +1,13 @@
+{
+  "name": "lml-ext/ply",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT unified PLY triangle and triquad mesh reader/writer (ASCII, binary LE/BE, transparent .ply.gz), quad triangulation, and smooth vertex normals",
+  "platforms": ["windows", "linux", "macos"],
+  "sources": ["ply.ll"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/fs": "github:lml-pkg/lml-std@main#fs",
+    "lml/compress": "github:lml-pkg/lml-std@main#compress",
+    "lml/math": "github:lml-pkg/lml-std@main#math"
+  }
+}

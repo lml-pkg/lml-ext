@@ -10,9 +10,14 @@
     "lml/core": "github:lml-pkg/lml-std@main#core",
     "lml/math": "github:lml-pkg/lml-std@main#math",
     "lml/compress": "github:lml-pkg/lml-std@main#compress",
+    "lml/fs": "github:lml-pkg/lml-std@main#fs",
     "lml/test": "github:lml-pkg/lml-std@main#test",
     "lml-ext/gfx": "path:gfx",
-    "lml-ext/img": "path:img"
+    "lml-ext/img": "path:img",
+    "lml-ext/exr": "path:exr",
+    "lml-ext/linalg": "path:linalg",
+    "lml-ext/ply": "path:ply",
+    "lml-ext/imgproc": "path:imgproc"
   },
   "targets": {
     "windows": {
@@ -33,7 +38,6 @@
         "tests/test_linux_dyn.ll"
       ],
       "devDependencies": {
-        "lml/fs": "github:lml-pkg/lml-std@main#fs",
         "lml-ext/linux": "path:linux",
         "lml-ext/cairo": "path:cairo",
         "lml-ext/tray": "path:tray",

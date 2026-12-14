@@ -1,0 +1,12 @@
+{
+  "name": "lml-ext/imgproc",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT pure LLVM IR image processing: NVIDIA FLIP, MIPMap with EWA anisotropic filtering (Float32 & compact U8 sRGB), Gaussian filter, tone mapping, and image ops",
+  "platforms": ["windows", "linux", "macos"],
+  "sources": ["flip.ll", "mipmap.ll", "img_ops.ll"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/math": "github:lml-pkg/lml-std@main#math",
+    "lml-ext/img": "path:../img"
+  }
+}

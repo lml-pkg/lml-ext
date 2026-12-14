@@ -3,6 +3,7 @@
 %struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 
+declare ptr @lml_alloc(i64)
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare void @lml_buf_init(ptr)
@@ -18,8 +19,6 @@ declare float @llvm.fmuladd.f32(float, float, float)
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 
-declare float @lml_ldexpf(float, i32)
-declare float @lml_frexpf(float, ptr)
 declare float @lml_fclamp(float, float, float)
 declare float @lml_linear_to_srgb(float)
 declare float @lml_srgb_to_linear(float)
@@ -29,6 +28,74 @@ declare void @lml_fmt_i64(ptr, i64)
 declare i32 @lml_img_init(ptr, i32, i32, i32, i32, i32)
 declare void @lml_img_free(ptr)
 declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
+
+; Exact 256-entry Radiance RGBE exponent scale table: 0.0 at index 0, 2^(e - 136) for e = 1..255.
+@g_rgbe_exp_lut = private unnamed_addr constant [256 x float] [
+  float 0.0, float 0x3780000000000000, float 0x3790000000000000, float 0x37A0000000000000,
+  float 0x37B0000000000000, float 0x37C0000000000000, float 0x37D0000000000000, float 0x37E0000000000000,
+  float 0x37F0000000000000, float 0x3800000000000000, float 0x3810000000000000, float 0x3820000000000000,
+  float 0x3830000000000000, float 0x3840000000000000, float 0x3850000000000000, float 0x3860000000000000,
+  float 0x3870000000000000, float 0x3880000000000000, float 0x3890000000000000, float 0x38A0000000000000,
+  float 0x38B0000000000000, float 0x38C0000000000000, float 0x38D0000000000000, float 0x38E0000000000000,
+  float 0x38F0000000000000, float 0x3900000000000000, float 0x3910000000000000, float 0x3920000000000000,
+  float 0x3930000000000000, float 0x3940000000000000, float 0x3950000000000000, float 0x3960000000000000,
+  float 0x3970000000000000, float 0x3980000000000000, float 0x3990000000000000, float 0x39A0000000000000,
+  float 0x39B0000000000000, float 0x39C0000000000000, float 0x39D0000000000000, float 0x39E0000000000000,
+  float 0x39F0000000000000, float 0x3A00000000000000, float 0x3A10000000000000, float 0x3A20000000000000,
+  float 0x3A30000000000000, float 0x3A40000000000000, float 0x3A50000000000000, float 0x3A60000000000000,
+  float 0x3A70000000000000, float 0x3A80000000000000, float 0x3A90000000000000, float 0x3AA0000000000000,
+  float 0x3AB0000000000000, float 0x3AC0000000000000, float 0x3AD0000000000000, float 0x3AE0000000000000,
+  float 0x3AF0000000000000, float 0x3B00000000000000, float 0x3B10000000000000, float 0x3B20000000000000,
+  float 0x3B30000000000000, float 0x3B40000000000000, float 0x3B50000000000000, float 0x3B60000000000000,
+  float 0x3B70000000000000, float 0x3B80000000000000, float 0x3B90000000000000, float 0x3BA0000000000000,
+  float 0x3BB0000000000000, float 0x3BC0000000000000, float 0x3BD0000000000000, float 0x3BE0000000000000,
+  float 0x3BF0000000000000, float 0x3C00000000000000, float 0x3C10000000000000, float 0x3C20000000000000,
+  float 0x3C30000000000000, float 0x3C40000000000000, float 0x3C50000000000000, float 0x3C60000000000000,
+  float 0x3C70000000000000, float 0x3C80000000000000, float 0x3C90000000000000, float 0x3CA0000000000000,
+  float 0x3CB0000000000000, float 0x3CC0000000000000, float 0x3CD0000000000000, float 0x3CE0000000000000,
+  float 0x3CF0000000000000, float 0x3D00000000000000, float 0x3D10000000000000, float 0x3D20000000000000,
+  float 0x3D30000000000000, float 0x3D40000000000000, float 0x3D50000000000000, float 0x3D60000000000000,
+  float 0x3D70000000000000, float 0x3D80000000000000, float 0x3D90000000000000, float 0x3DA0000000000000,
+  float 0x3DB0000000000000, float 0x3DC0000000000000, float 0x3DD0000000000000, float 0x3DE0000000000000,
+  float 0x3DF0000000000000, float 0x3E00000000000000, float 0x3E10000000000000, float 0x3E20000000000000,
+  float 0x3E30000000000000, float 0x3E40000000000000, float 0x3E50000000000000, float 0x3E60000000000000,
+  float 0x3E70000000000000, float 0x3E80000000000000, float 0x3E90000000000000, float 0x3EA0000000000000,
+  float 0x3EB0000000000000, float 0x3EC0000000000000, float 0x3ED0000000000000, float 0x3EE0000000000000,
+  float 0x3EF0000000000000, float 0x3F00000000000000, float 0x3F10000000000000, float 0x3F20000000000000,
+  float 0x3F30000000000000, float 0x3F40000000000000, float 0x3F50000000000000, float 0x3F60000000000000,
+  float 0x3F70000000000000, float 0x3F80000000000000, float 0x3F90000000000000, float 0x3FA0000000000000,
+  float 0x3FB0000000000000, float 0x3FC0000000000000, float 0x3FD0000000000000, float 0x3FE0000000000000,
+  float 1.0, float 0x4000000000000000, float 0x4010000000000000, float 0x4020000000000000,
+  float 0x4030000000000000, float 0x4040000000000000, float 0x4050000000000000, float 0x4060000000000000,
+  float 0x4070000000000000, float 0x4080000000000000, float 0x4090000000000000, float 0x40A0000000000000,
+  float 0x40B0000000000000, float 0x40C0000000000000, float 0x40D0000000000000, float 0x40E0000000000000,
+  float 0x40F0000000000000, float 0x4100000000000000, float 0x4110000000000000, float 0x4120000000000000,
+  float 0x4130000000000000, float 0x4140000000000000, float 0x4150000000000000, float 0x4160000000000000,
+  float 0x4170000000000000, float 0x4180000000000000, float 0x4190000000000000, float 0x41A0000000000000,
+  float 0x41B0000000000000, float 0x41C0000000000000, float 0x41D0000000000000, float 0x41E0000000000000,
+  float 0x41F0000000000000, float 0x4200000000000000, float 0x4210000000000000, float 0x4220000000000000,
+  float 0x4230000000000000, float 0x4240000000000000, float 0x4250000000000000, float 0x4260000000000000,
+  float 0x4270000000000000, float 0x4280000000000000, float 0x4290000000000000, float 0x42A0000000000000,
+  float 0x42B0000000000000, float 0x42C0000000000000, float 0x42D0000000000000, float 0x42E0000000000000,
+  float 0x42F0000000000000, float 0x4300000000000000, float 0x4310000000000000, float 0x4320000000000000,
+  float 0x4330000000000000, float 0x4340000000000000, float 0x4350000000000000, float 0x4360000000000000,
+  float 0x4370000000000000, float 0x4380000000000000, float 0x4390000000000000, float 0x43A0000000000000,
+  float 0x43B0000000000000, float 0x43C0000000000000, float 0x43D0000000000000, float 0x43E0000000000000,
+  float 0x43F0000000000000, float 0x4400000000000000, float 0x4410000000000000, float 0x4420000000000000,
+  float 0x4430000000000000, float 0x4440000000000000, float 0x4450000000000000, float 0x4460000000000000,
+  float 0x4470000000000000, float 0x4480000000000000, float 0x4490000000000000, float 0x44A0000000000000,
+  float 0x44B0000000000000, float 0x44C0000000000000, float 0x44D0000000000000, float 0x44E0000000000000,
+  float 0x44F0000000000000, float 0x4500000000000000, float 0x4510000000000000, float 0x4520000000000000,
+  float 0x4530000000000000, float 0x4540000000000000, float 0x4550000000000000, float 0x4560000000000000,
+  float 0x4570000000000000, float 0x4580000000000000, float 0x4590000000000000, float 0x45A0000000000000,
+  float 0x45B0000000000000, float 0x45C0000000000000, float 0x45D0000000000000, float 0x45E0000000000000,
+  float 0x45F0000000000000, float 0x4600000000000000, float 0x4610000000000000, float 0x4620000000000000,
+  float 0x4630000000000000, float 0x4640000000000000, float 0x4650000000000000, float 0x4660000000000000,
+  float 0x4670000000000000, float 0x4680000000000000, float 0x4690000000000000, float 0x46A0000000000000,
+  float 0x46B0000000000000, float 0x46C0000000000000, float 0x46D0000000000000, float 0x46E0000000000000,
+  float 0x46F0000000000000, float 0x4700000000000000, float 0x4710000000000000, float 0x4720000000000000,
+  float 0x4730000000000000, float 0x4740000000000000, float 0x4750000000000000, float 0x4760000000000000
+], align 16
 
 @s_pfm_rgb = private unnamed_addr constant [4 x i8] c"PF\0A\00", align 1
 @s_pfm_gray = private unnamed_addr constant [4 x i8] c"Pf\0A\00", align 1
@@ -253,21 +320,39 @@ copy_rows:
   %pixp = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 6
   %dst = load ptr, ptr %pixp, align 8
   %src = getelementptr i8, ptr %buf, i64 %data_off
-  br label %yloop
-yloop:
+  %hm1 = sub i64 %h64, 1
+  %row_bytes = shl i64 %row_floats, 2
+  %need_slow = or i1 %is_be, %need_sc
+  br i1 %need_slow, label %yloop_slow, label %yloop_fast
+
+; Fast path: standard little-endian PFM (scale == -1.0) -> row memcpy with vertical flip
+yloop_fast:
+  %yf = phi i64 [ 0, %copy_rows ], [ %yf1, %yloop_fast ]
+  %sf_y = sub i64 %hm1, %yf
+  %sf_off = mul i64 %sf_y, %row_bytes
+  %df_off = mul i64 %yf, %row_bytes
+  %sf_p = getelementptr i8, ptr %src, i64 %sf_off
+  %df_p = getelementptr i8, ptr %dst, i64 %df_off
+  call void @llvm.memcpy.p0.p0.i64(ptr %df_p, ptr %sf_p, i64 %row_bytes, i1 false)
+  %yf1 = add i64 %yf, 1
+  %yf_more = icmp slt i64 %yf1, %h64
+  br i1 %yf_more, label %yloop_fast, label %done
+
+yloop_slow:
   %y = phi i64 [ 0, %copy_rows ], [ %y1, %ynext ]
   %ydone = icmp sge i64 %y, %h64
-  br i1 %ydone, label %done, label %xloop
-xloop:
-  %x = phi i64 [ 0, %yloop ], [ %x1, %xloop ]
-  %hm1 = sub i64 %h64, 1
+  br i1 %ydone, label %done, label %xprep
+xprep:
   %src_y = sub i64 %hm1, %y
   %srow = mul i64 %src_y, %row_floats
   %drow = mul i64 %y, %row_floats
-  %sidx = add i64 %srow, %x
-  %didx = add i64 %drow, %x
-  %sbp = getelementptr i32, ptr %src, i64 %sidx
-  %dbp = getelementptr float, ptr %dst, i64 %didx
+  %srow_p = getelementptr i32, ptr %src, i64 %srow
+  %drow_p = getelementptr float, ptr %dst, i64 %drow
+  br label %xloop
+xloop:
+  %x = phi i64 [ 0, %xprep ], [ %x1, %xloop ]
+  %sbp = getelementptr i32, ptr %srow_p, i64 %x
+  %dbp = getelementptr float, ptr %drow_p, i64 %x
   %raw = load i32, ptr %sbp, align 1
   %swp = call i32 @llvm.bswap.i32(i32 %raw)
   %val = select i1 %is_be, i32 %swp, i32 %raw
@@ -280,7 +365,7 @@ xloop:
   br i1 %xmore, label %xloop, label %ynext
 ynext:
   %y1 = add i64 %y, 1
-  br label %yloop
+  br label %yloop_slow
 done:
   ret i32 1
 fail:
@@ -365,7 +450,7 @@ calc_sz:
   br i1 %any_ov, label %fail_hdr, label %alloc_buf
 
 alloc_buf:
-  %buf = call ptr @lml_alloc_zero(i64 %tot)
+  %buf = call ptr @lml_alloc(i64 %tot)
   %buf_null = icmp eq ptr %buf, null
   br i1 %buf_null, label %fail_hdr, label %copy_hdr
 
@@ -775,10 +860,14 @@ chk_meta:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 4
   %p6 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
   %w = load i32, ptr %p0, align 4
   %h = load i32, ptr %p1, align 4
   %ch0 = load i32, ptr %p2, align 4
+  %fmt = load i32, ptr %p3, align 4
+  %enc = load i32, ptr %p4, align 4
   %pix = load ptr, ptr %p6, align 8
   %bad_w = icmp sle i32 %w, 0
   %bad_h = icmp sle i32 %h, 0
@@ -809,7 +898,7 @@ calc_sz:
   br i1 %any_ov, label %fail, label %alloc_buf
 
 alloc_buf:
-  %buf = call ptr @lml_alloc_zero(i64 %max_sz)
+  %buf = call ptr @lml_alloc(i64 %max_sz)
   %buf_null = icmp eq ptr %buf, null
   br i1 %buf_null, label %fail, label %write_hdr
 
@@ -835,42 +924,79 @@ write_hdr:
   %ch8 = trunc i32 %ch to i8
   store i8 %ch8, ptr %cp, align 1
   store i8 0, ptr %csp, align 1
-  br label %loop
 
-loop:
-  %pi = phi i64 [ 0, %write_hdr ], [ %pi1, %next ]
-  %op = phi i64 [ 14, %write_hdr ], [ %op_n, %next ]
-  %run = phi i32 [ 0, %write_hdr ], [ %run_n, %next ]
-  %pr = phi i8 [ 0, %write_hdr ], [ %r, %next ]
-  %pg = phi i8 [ 0, %write_hdr ], [ %g, %next ]
-  %pb = phi i8 [ 0, %write_hdr ], [ %b, %next ]
-  %pa = phi i8 [ -1, %write_hdr ], [ %a, %next ]
-  %done = icmp sge i64 %pi, %npix
-  br i1 %done, label %finish, label %pixel
+  ; Fast path when source is already U8 sRGB (ch0 in 1..4)
+  %q_u8 = icmp eq i32 %fmt, 0
+  %q_srgb = icmp eq i32 %enc, 1
+  %q_le4 = icmp sle i32 %ch0, 4
+  %q_f0 = and i1 %q_u8, %q_srgb
+  %q_fast = and i1 %q_f0, %q_le4
+  %ch0_64 = zext i32 %ch0 to i64
+  %q_ge2 = icmp sge i32 %ch0, 2
+  %q_ge3 = icmp sge i32 %ch0, 3
+  %q_o1 = select i1 %q_ge2, i64 1, i64 0
+  %q_o2 = select i1 %q_ge3, i64 2, i64 0
+  %wm1_q = sub i32 %w, 1
+  %hm1_q = sub i32 %h, 1
+  br label %yloop
 
-pixel:
-  %y64 = udiv i64 %pi, %w64
-  %x64 = urem i64 %pi, %w64
-  %x = trunc i64 %x64 to i32
-  %y = trunc i64 %y64 to i32
-  %rf = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 0, i32 1)
-  %gf = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 1, i32 1)
-  %bf = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 2, i32 1)
-  %r = call i8 @to_srgb_u8(float %rf)
-  %g = call i8 @to_srgb_u8(float %gf)
-  %b = call i8 @to_srgb_u8(float %bf)
-  br i1 %has_a, label %get_a, label %no_a
+yloop:
+  %qy = phi i32 [ 0, %write_hdr ], [ %qy1, %ynext ]
+  %op_y = phi i64 [ 14, %write_hdr ], [ %op_n, %ynext ]
+  %run_y = phi i32 [ 0, %write_hdr ], [ %run_n, %ynext ]
+  %pr_y = phi i8 [ 0, %write_hdr ], [ %r, %ynext ]
+  %pg_y = phi i8 [ 0, %write_hdr ], [ %g, %ynext ]
+  %pb_y = phi i8 [ 0, %write_hdr ], [ %b, %ynext ]
+  %pa_y = phi i8 [ -1, %write_hdr ], [ %a, %ynext ]
+  %src_y = phi ptr [ %pix, %write_hdr ], [ %src_x_n, %ynext ]
+  %qy_last = icmp eq i32 %qy, %hm1_q
+  br label %xloop
+
+xloop:
+  %qx = phi i32 [ 0, %yloop ], [ %qx1, %next ]
+  %op = phi i64 [ %op_y, %yloop ], [ %op_n, %next ]
+  %run = phi i32 [ %run_y, %yloop ], [ %run_n, %next ]
+  %pr = phi i8 [ %pr_y, %yloop ], [ %r, %next ]
+  %pg = phi i8 [ %pg_y, %yloop ], [ %g, %next ]
+  %pb = phi i8 [ %pb_y, %yloop ], [ %b, %next ]
+  %pa = phi i8 [ %pa_y, %yloop ], [ %a, %next ]
+  %src_x = phi ptr [ %src_y, %yloop ], [ %src_x_n, %next ]
+  %src_x_n = getelementptr i8, ptr %src_x, i64 %ch0_64
+  br i1 %q_fast, label %px_fast, label %px_slow
+
+px_fast:
+  %fp1 = getelementptr i8, ptr %src_x, i64 %q_o1
+  %fp2 = getelementptr i8, ptr %src_x, i64 %q_o2
+  %fr = load i8, ptr %src_x, align 1
+  %fg = load i8, ptr %fp1, align 1
+  %fb = load i8, ptr %fp2, align 1
+  br i1 %has_a, label %px_fast_a, label %chk_same
+px_fast_a:
+  %fp3 = getelementptr i8, ptr %src_x, i64 3
+  %fa = load i8, ptr %fp3, align 1
+  br label %chk_same
+
+px_slow:
+  %rf = call float @lml_img_get_channel(ptr %img, i32 %qx, i32 %qy, i32 0, i32 1)
+  %gf = call float @lml_img_get_channel(ptr %img, i32 %qx, i32 %qy, i32 1, i32 1)
+  %bf = call float @lml_img_get_channel(ptr %img, i32 %qx, i32 %qy, i32 2, i32 1)
+  %sr = call i8 @to_srgb_u8(float %rf)
+  %sg = call i8 @to_srgb_u8(float %gf)
+  %sb = call i8 @to_srgb_u8(float %bf)
+  br i1 %has_a, label %get_a, label %chk_same
 get_a:
-  %af = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 3, i32 1)
+  %af = call float @lml_img_get_channel(ptr %img, i32 %qx, i32 %qy, i32 3, i32 1)
   %ac = call float @lml_fclamp(float %af, float 0.0, float 1.0)
   %a255 = call float @llvm.fmuladd.f32(float %ac, float 255.0, float 0.5)
   %ai = fptosi float %a255 to i32
   %ab = trunc i32 %ai to i8
   br label %chk_same
-no_a:
-  br label %chk_same
+
 chk_same:
-  %a = phi i8 [ %ab, %get_a ], [ -1, %no_a ]
+  %r = phi i8 [ %fr, %px_fast ], [ %fr, %px_fast_a ], [ %sr, %px_slow ], [ %sr, %get_a ]
+  %g = phi i8 [ %fg, %px_fast ], [ %fg, %px_fast_a ], [ %sg, %px_slow ], [ %sg, %get_a ]
+  %b = phi i8 [ %fb, %px_fast ], [ %fb, %px_fast_a ], [ %sb, %px_slow ], [ %sb, %get_a ]
+  %a = phi i8 [ -1, %px_fast ], [ %fa, %px_fast_a ], [ -1, %px_slow ], [ %ab, %get_a ]
   %er = icmp eq i8 %r, %pr
   %eg = icmp eq i8 %g, %pg
   %eb = icmp eq i8 %b, %pb
@@ -878,8 +1004,8 @@ chk_same:
   %s0 = and i1 %er, %eg
   %s1 = and i1 %eb, %ea
   %same = and i1 %s0, %s1
-  %pi1 = add i64 %pi, 1
-  %is_last = icmp eq i64 %pi1, %npix
+  %qx_last = icmp eq i32 %qx, %wm1_q
+  %is_last = and i1 %qy_last, %qx_last
   br i1 %same, label %do_run, label %flush_run
 
 do_run:
@@ -975,16 +1101,23 @@ emit_rgba:
 next:
   %op_n = phi i64 [ %op, %do_run ], [ %op_r, %emit_run_now ], [ %op_ix, %emit_idx ], [ %op_rgb, %emit_rgb ], [ %op_rgba, %emit_rgba ]
   %run_n = phi i32 [ %run1, %do_run ], [ 0, %emit_run_now ], [ 0, %emit_idx ], [ 0, %emit_rgb ], [ 0, %emit_rgba ]
-  br label %loop
+  %qx1 = add i32 %qx, 1
+  %qx_more = icmp slt i32 %qx1, %w
+  br i1 %qx_more, label %xloop, label %ynext
+
+ynext:
+  %qy1 = add i32 %qy, 1
+  %qy_more = icmp slt i32 %qy1, %h
+  br i1 %qy_more, label %yloop, label %finish
 
 finish:
   ; 8-byte QOI end marker: 0,0,0,0,0,0,0,1
-  %endp = getelementptr i8, ptr %buf, i64 %op
+  %endp = getelementptr i8, ptr %buf, i64 %op_n
   call void @llvm.memset.p0.i8.i64(ptr %endp, i8 0, i64 7, i1 false)
-  %o7 = add i64 %op, 7
+  %o7 = add i64 %op_n, 7
   %p7 = getelementptr i8, ptr %buf, i64 %o7
   store i8 1, ptr %p7, align 1
-  %tot = add i64 %op, 8
+  %tot = add i64 %op_n, 8
   store ptr %buf, ptr %out_buf, align 8
   store i64 %tot, ptr %out_len, align 8
   ret i32 1
@@ -1340,7 +1473,7 @@ do_hdr_init:
   br i1 %ok_i, label %alloc_scan, label %fail
 
 alloc_scan:
-  %scan = call ptr @lml_alloc_zero(i64 %scan_bytes)
+  %scan = call ptr @lml_alloc(i64 %scan_bytes)
   %scan_null = icmp eq ptr %scan, null
   br i1 %scan_null, label %fail_img, label %setup_hdr
 
@@ -1351,6 +1484,13 @@ setup_hdr:
   %w_rle_lo = icmp sge i32 %w32, 8
   %w_rle_hi = icmp sle i32 %w32, 32767
   %w_rle_ok = and i1 %w_rle_lo, %w_rle_hi
+  %w2_s = shl i64 %w64, 1
+  %w3_s = add i64 %w2_s, %w64
+  %scan_g = getelementptr i8, ptr %scan, i64 %w64
+  %scan_b = getelementptr i8, ptr %scan, i64 %w2_s
+  %scan_e = getelementptr i8, ptr %scan, i64 %w3_s
+  %ie_v0 = insertelement <4 x float> poison, float %inv_exp, i64 0
+  %inv_exp_v = shufflevector <4 x float> %ie_v0, <4 x float> poison, <4 x i32> zeroinitializer
   br label %yloop
 
 yloop:
@@ -1541,47 +1681,98 @@ rle_ch_next:
 
 row_conv:
   %sp_after = phi i64 [ %fl_sp4, %fl_step_done ], [ %rsp, %rle_ch ]
-  %w2_c = shl i64 %w64, 1
-  %w3_c = add i64 %w2_c, %w64
-  br label %conv_x
+  %yw = mul i64 %y, %w64
+  %drow_f_off = mul i64 %yw, 3
+  %drow_f = getelementptr float, ptr %dst, i64 %drow_f_off
+  %w_ge4 = icmp sge i64 %w64, 4
+  br i1 %w_ge4, label %conv_v4, label %conv_tail_chk
+
+; 4-pixel SIMD RGBE -> RGB float conversion using 256-entry @g_rgbe_exp_lut
+conv_v4:
+  %vx = phi i64 [ 0, %row_conv ], [ %vx4, %conv_v4 ]
+  %vrp = getelementptr i8, ptr %scan, i64 %vx
+  %vgp = getelementptr i8, ptr %scan_g, i64 %vx
+  %vbp = getelementptr i8, ptr %scan_b, i64 %vx
+  %vep = getelementptr i8, ptr %scan_e, i64 %vx
+  %vr8 = load <4 x i8>, ptr %vrp, align 1
+  %vg8 = load <4 x i8>, ptr %vgp, align 1
+  %vb8 = load <4 x i8>, ptr %vbp, align 1
+  %ve8 = load <4 x i8>, ptr %vep, align 1
+  %e0 = extractelement <4 x i8> %ve8, i64 0
+  %e1 = extractelement <4 x i8> %ve8, i64 1
+  %e2 = extractelement <4 x i8> %ve8, i64 2
+  %e3 = extractelement <4 x i8> %ve8, i64 3
+  %ei0 = zext i8 %e0 to i64
+  %ei1 = zext i8 %e1 to i64
+  %ei2 = zext i8 %e2 to i64
+  %ei3 = zext i8 %e3 to i64
+  %lp0 = getelementptr inbounds [256 x float], ptr @g_rgbe_exp_lut, i64 0, i64 %ei0
+  %lp1 = getelementptr inbounds [256 x float], ptr @g_rgbe_exp_lut, i64 0, i64 %ei1
+  %lp2 = getelementptr inbounds [256 x float], ptr @g_rgbe_exp_lut, i64 0, i64 %ei2
+  %lp3 = getelementptr inbounds [256 x float], ptr @g_rgbe_exp_lut, i64 0, i64 %ei3
+  %ls0 = load float, ptr %lp0, align 4
+  %ls1 = load float, ptr %lp1, align 4
+  %ls2 = load float, ptr %lp2, align 4
+  %ls3 = load float, ptr %lp3, align 4
+  %sv0 = insertelement <4 x float> poison, float %ls0, i64 0
+  %sv1 = insertelement <4 x float> %sv0, float %ls1, i64 1
+  %sv2 = insertelement <4 x float> %sv1, float %ls2, i64 2
+  %sv3 = insertelement <4 x float> %sv2, float %ls3, i64 3
+  %sc_v = fmul <4 x float> %sv3, %inv_exp_v
+  %rf4_0 = uitofp <4 x i8> %vr8 to <4 x float>
+  %gf4_0 = uitofp <4 x i8> %vg8 to <4 x float>
+  %bf4_0 = uitofp <4 x i8> %vb8 to <4 x float>
+  %rf4 = fmul <4 x float> %rf4_0, %sc_v
+  %gf4 = fmul <4 x float> %gf4_0, %sc_v
+  %bf4 = fmul <4 x float> %bf4_0, %sc_v
+  ; Interleave planar (rf4, gf4, bf4) into 3 contiguous <4 x float> RGB stores (12 floats)
+  %rg0 = shufflevector <4 x float> %rf4, <4 x float> %gf4, <4 x i32> <i32 0, i32 4, i32 1, i32 5>
+  %rg1 = shufflevector <4 x float> %rf4, <4 x float> %gf4, <4 x i32> <i32 2, i32 6, i32 3, i32 7>
+  %vo0 = shufflevector <4 x float> %rg0, <4 x float> %bf4, <4 x i32> <i32 0, i32 1, i32 4, i32 2>
+  %vmid = shufflevector <4 x float> %rg0, <4 x float> %bf4, <4 x i32> <i32 3, i32 5, i32 0, i32 0>
+  %vo1 = shufflevector <4 x float> %vmid, <4 x float> %rg1, <4 x i32> <i32 0, i32 1, i32 4, i32 5>
+  %vo2 = shufflevector <4 x float> %bf4, <4 x float> %rg1, <4 x i32> <i32 2, i32 6, i32 7, i32 3>
+  %vx3 = mul i64 %vx, 3
+  %vd0 = getelementptr float, ptr %drow_f, i64 %vx3
+  %vd1 = getelementptr float, ptr %vd0, i64 4
+  %vd2 = getelementptr float, ptr %vd0, i64 8
+  store <4 x float> %vo0, ptr %vd0, align 4
+  store <4 x float> %vo1, ptr %vd1, align 4
+  store <4 x float> %vo2, ptr %vd2, align 4
+  %vx4 = add i64 %vx, 4
+  %vrem = sub i64 %w64, %vx4
+  %vmore = icmp sge i64 %vrem, 4
+  br i1 %vmore, label %conv_v4, label %conv_tail_chk
+
+conv_tail_chk:
+  %cx0 = phi i64 [ 0, %row_conv ], [ %vx4, %conv_v4 ]
+  %has_ct = icmp slt i64 %cx0, %w64
+  br i1 %has_ct, label %conv_x, label %conv_done
+
 conv_x:
-  %cx = phi i64 [ 0, %row_conv ], [ %cx1, %conv_x ]
+  %cx = phi i64 [ %cx0, %conv_tail_chk ], [ %cx1, %conv_x ]
   %p_r = getelementptr i8, ptr %scan, i64 %cx
-  %og = add i64 %cx, %w64
-  %ob = add i64 %cx, %w2_c
-  %oe = add i64 %cx, %w3_c
-  %p_g = getelementptr i8, ptr %scan, i64 %og
-  %p_b = getelementptr i8, ptr %scan, i64 %ob
-  %p_e = getelementptr i8, ptr %scan, i64 %oe
+  %p_g = getelementptr i8, ptr %scan_g, i64 %cx
+  %p_b = getelementptr i8, ptr %scan_b, i64 %cx
+  %p_e = getelementptr i8, ptr %scan_e, i64 %cx
   %br = load i8, ptr %p_r, align 1
   %bg = load i8, ptr %p_g, align 1
   %bb = load i8, ptr %p_b, align 1
   %be = load i8, ptr %p_e, align 1
-  %ez = icmp eq i8 %be, 0
-  %e32 = zext i8 %be to i32
-  %exp = sub i32 %e32, 136 ; e - 128 - 8
-  %sc_f = call float @lml_ldexpf(float %inv_exp, i32 %exp)
-  %r_i = zext i8 %br to i32
-  %g_i = zext i8 %bg to i32
-  %b_i = zext i8 %bb to i32
-  %r_f0 = sitofp i32 %r_i to float
-  %g_f0 = sitofp i32 %g_i to float
-  %b_f0 = sitofp i32 %b_i to float
-  %r_f1 = fmul float %r_f0, %sc_f
-  %g_f1 = fmul float %g_f0, %sc_f
-  %b_f1 = fmul float %b_f0, %sc_f
-  %rf = select i1 %ez, float 0.0, float %r_f1
-  %gf = select i1 %ez, float 0.0, float %g_f1
-  %bf = select i1 %ez, float 0.0, float %b_f1
-
-  %yw = mul i64 %y, %w64
-  %px = add i64 %yw, %cx
-  %p3 = mul i64 %px, 3
-  %p3_1 = add i64 %p3, 1
-  %p3_2 = add i64 %p3, 2
-  %d0 = getelementptr float, ptr %dst, i64 %p3
-  %d1 = getelementptr float, ptr %dst, i64 %p3_1
-  %d2 = getelementptr float, ptr %dst, i64 %p3_2
+  %e64 = zext i8 %be to i64
+  %elp = getelementptr inbounds [256 x float], ptr @g_rgbe_exp_lut, i64 0, i64 %e64
+  %sc_lut = load float, ptr %elp, align 4
+  %sc_f = fmul float %sc_lut, %inv_exp
+  %r_f0 = uitofp i8 %br to float
+  %g_f0 = uitofp i8 %bg to float
+  %b_f0 = uitofp i8 %bb to float
+  %rf = fmul float %r_f0, %sc_f
+  %gf = fmul float %g_f0, %sc_f
+  %bf = fmul float %b_f0, %sc_f
+  %cx3 = mul i64 %cx, 3
+  %d0 = getelementptr float, ptr %drow_f, i64 %cx3
+  %d1 = getelementptr float, ptr %d0, i64 1
+  %d2 = getelementptr float, ptr %d0, i64 2
   store float %rf, ptr %d0, align 4
   store float %gf, ptr %d1, align 4
   store float %bf, ptr %d2, align 4
@@ -1614,7 +1805,6 @@ ret0_hf:
 define dso_local i32 @lml_hdr_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %hdr = alloca %struct.LmlByteBuf, align 8
-  %exp_v = alloca i32, align 4
   %n0 = icmp eq ptr %img, null
   %n1 = icmp eq ptr %out_buf, null
   %n2 = icmp eq ptr %out_len, null
@@ -1626,10 +1816,12 @@ chk_meta:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
   %p6 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
   %w = load i32, ptr %p0, align 4
   %h = load i32, ptr %p1, align 4
   %ch0 = load i32, ptr %p2, align 4
+  %fmt = load i32, ptr %p3, align 4
   %pix = load ptr, ptr %p6, align 8
   %bad_w = icmp sle i32 %w, 0
   %bad_h = icmp sle i32 %h, 0
@@ -1682,7 +1874,7 @@ calc_sz:
   br i1 %any_ov, label %fail_hdr, label %alloc_buf
 
 alloc_buf:
-  %buf = call ptr @lml_alloc_zero(i64 %tot)
+  %buf = call ptr @lml_alloc(i64 %tot)
   %buf_null = icmp eq ptr %buf, null
   br i1 %buf_null, label %fail_hdr, label %copy_hdr
 
@@ -1691,19 +1883,50 @@ copy_hdr:
   call void @lml_buf_free(ptr %hdr)
 
   %dst = getelementptr i8, ptr %buf, i64 %hl
+  %is_f32 = icmp eq i32 %fmt, 2
+  %ch0_64 = zext i32 %ch0 to i64
+  %h_ge2 = icmp sge i32 %ch0, 2
+  %h_ge3 = icmp sge i32 %ch0, 3
+  %h_o1 = select i1 %h_ge2, i64 1, i64 0
+  %h_o2 = select i1 %h_ge3, i64 2, i64 0
+  %row_f_step = mul i64 %w64, %ch0_64
+  %row_d_step = shl i64 %w64, 2
   br label %yloop
 yloop:
   %y = phi i32 [ 0, %copy_hdr ], [ %y1, %ynext ]
+  %src_row_f = phi ptr [ %pix, %copy_hdr ], [ %src_row_fn, %ynext ]
+  %dst_row = phi ptr [ %dst, %copy_hdr ], [ %dst_row_n, %ynext ]
   %ydone = icmp sge i32 %y, %h
   br i1 %ydone, label %done, label %xloop
 xloop:
   %x = phi i32 [ 0, %yloop ], [ %x1, %px_store ]
+  %src_px_f = phi ptr [ %src_row_f, %yloop ], [ %src_px_fn, %px_store ]
+  %dst_px = phi ptr [ %dst_row, %yloop ], [ %dst_px_n, %px_store ]
   %xdone = icmp sge i32 %x, %w
   br i1 %xdone, label %ynext, label %xbody
 xbody:
-  %rf0 = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 0, i32 1)
-  %gf0 = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 1, i32 1)
-  %bf0 = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 2, i32 1)
+  %src_px_fn = getelementptr float, ptr %src_px_f, i64 %ch0_64
+  %dst_px_n = getelementptr i8, ptr %dst_px, i64 4
+  br i1 %is_f32, label %rd_f32, label %rd_gen
+
+rd_f32:
+  %fp1 = getelementptr float, ptr %src_px_f, i64 %h_o1
+  %fp2 = getelementptr float, ptr %src_px_f, i64 %h_o2
+  %fr0 = load float, ptr %src_px_f, align 4
+  %fg0 = load float, ptr %fp1, align 4
+  %fb0 = load float, ptr %fp2, align 4
+  br label %px_conv
+
+rd_gen:
+  %gr0 = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 0, i32 1)
+  %gg0 = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 1, i32 1)
+  %gb0 = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 2, i32 1)
+  br label %px_conv
+
+px_conv:
+  %rf0 = phi float [ %fr0, %rd_f32 ], [ %gr0, %rd_gen ]
+  %gf0 = phi float [ %fg0, %rd_f32 ], [ %gg0, %rd_gen ]
+  %bf0 = phi float [ %fb0, %rd_f32 ], [ %gb0, %rd_gen ]
   ; Clamp NaN and negative channels to 0.0
   %r_bad = fcmp ule float %rf0, 0.0
   %g_bad = fcmp ule float %gf0, 0.0
@@ -1727,9 +1950,12 @@ px_ovf:
   %rs_o = fmul float %rf, 0x3880000000000000 ; 2^-119
   %gs_o = fmul float %gf, 0x3880000000000000
   %bs_o = fmul float %bf, 0x3880000000000000
-  %rc_o = call float @lml_fclamp(float %rs_o, float 0.0, float 255.0)
-  %gc_o = call float @lml_fclamp(float %gs_o, float 0.0, float 255.0)
-  %bc_o = call float @lml_fclamp(float %bs_o, float 0.0, float 255.0)
+  %ro_hi = fcmp ogt float %rs_o, 255.0
+  %go_hi = fcmp ogt float %gs_o, 255.0
+  %bo_hi = fcmp ogt float %bs_o, 255.0
+  %rc_o = select i1 %ro_hi, float 255.0, float %rs_o
+  %gc_o = select i1 %go_hi, float 255.0, float %gs_o
+  %bc_o = select i1 %bo_hi, float 255.0, float %bs_o
   %ri_o = fptosi float %rc_o to i32
   %gi_o = fptosi float %gc_o to i32
   %bi_o = fptosi float %bc_o to i32
@@ -1739,24 +1965,27 @@ px_ovf:
   br label %px_store
 
 px_norm:
-  %mant = call float @lml_frexpf(float %mv, ptr %exp_v)
-  %ev = load i32, ptr %exp_v, align 4
-  %m256 = fmul float %mant, 256.0
-  %sc = fdiv float %m256, %mv
+  ; Fast IEEE-754 exponent extraction: mv is positive normal in (2^-106, 2^127).
+  ; ev = exp_biased - 126 => e_enc = ev + 128 = exp_biased + 2;
+  ; scale = 2^(8 - ev) = 2^(134 - exp_biased), biased exp = 261 - exp_biased.
+  %mv_bits = bitcast float %mv to i32
+  %exp_b = lshr i32 %mv_bits, 23
+  %sc_exp = sub nsw i32 261, %exp_b
+  %sc_bits = shl i32 %sc_exp, 23
+  %sc = bitcast i32 %sc_bits to float
   %rs = fmul float %rf, %sc
   %gs = fmul float %gf, %sc
   %bs = fmul float %bf, %sc
-  %rc = call float @lml_fclamp(float %rs, float 0.0, float 255.0)
-  %gc = call float @lml_fclamp(float %gs, float 0.0, float 255.0)
-  %bc = call float @lml_fclamp(float %bs, float 0.0, float 255.0)
+  %rn_hi = fcmp ogt float %rs, 255.0
+  %gn_hi = fcmp ogt float %gs, 255.0
+  %bn_hi = fcmp ogt float %bs, 255.0
+  %rc = select i1 %rn_hi, float 255.0, float %rs
+  %gc = select i1 %gn_hi, float 255.0, float %gs
+  %bc = select i1 %bn_hi, float 255.0, float %bs
   %ri = fptosi float %rc to i32
   %gi = fptosi float %gc to i32
   %bi = fptosi float %bc to i32
-  %e_enc0 = add i32 %ev, 128
-  %e_hi = icmp sgt i32 %e_enc0, 255
-  %e_enc1 = select i1 %e_hi, i32 255, i32 %e_enc0
-  %e_lo = icmp slt i32 %e_enc1, 1
-  %e_enc = select i1 %e_lo, i32 1, i32 %e_enc1
+  %e_enc = add i32 %exp_b, 2
   %rb_n = trunc i32 %ri to i8
   %gb_n = trunc i32 %gi to i8
   %bb_n = trunc i32 %bi to i8
@@ -1764,24 +1993,14 @@ px_norm:
   br label %px_store
 
 px_store:
-  %rb = phi i8 [ 0, %xbody ], [ %rb_o, %px_ovf ], [ %rb_n, %px_norm ]
-  %gb = phi i8 [ 0, %xbody ], [ %gb_o, %px_ovf ], [ %gb_n, %px_norm ]
-  %bb = phi i8 [ 0, %xbody ], [ %bb_o, %px_ovf ], [ %bb_n, %px_norm ]
-  %eb = phi i8 [ 0, %xbody ], [ -1, %px_ovf ], [ %eb_n, %px_norm ]
-
-  %y64 = zext i32 %y to i64
-  %x64 = zext i32 %x to i64
-  %yw = mul i64 %y64, %w64
-  %px = add i64 %yw, %x64
-  %o0 = shl i64 %px, 2
-  %o1 = add i64 %o0, 1
-  %o2 = add i64 %o0, 2
-  %o3 = add i64 %o0, 3
-  %d0 = getelementptr i8, ptr %dst, i64 %o0
-  %d1 = getelementptr i8, ptr %dst, i64 %o1
-  %d2 = getelementptr i8, ptr %dst, i64 %o2
-  %d3 = getelementptr i8, ptr %dst, i64 %o3
-  store i8 %rb, ptr %d0, align 1
+  %rb = phi i8 [ 0, %px_conv ], [ %rb_o, %px_ovf ], [ %rb_n, %px_norm ]
+  %gb = phi i8 [ 0, %px_conv ], [ %gb_o, %px_ovf ], [ %gb_n, %px_norm ]
+  %bb = phi i8 [ 0, %px_conv ], [ %bb_o, %px_ovf ], [ %bb_n, %px_norm ]
+  %eb = phi i8 [ 0, %px_conv ], [ -1, %px_ovf ], [ %eb_n, %px_norm ]
+  %d1 = getelementptr i8, ptr %dst_px, i64 1
+  %d2 = getelementptr i8, ptr %dst_px, i64 2
+  %d3 = getelementptr i8, ptr %dst_px, i64 3
+  store i8 %rb, ptr %dst_px, align 1
   store i8 %gb, ptr %d1, align 1
   store i8 %bb, ptr %d2, align 1
   store i8 %eb, ptr %d3, align 1
@@ -1789,6 +2008,8 @@ px_store:
   br label %xloop
 ynext:
   %y1 = add i32 %y, 1
+  %src_row_fn = getelementptr float, ptr %src_row_f, i64 %row_f_step
+  %dst_row_n = getelementptr i8, ptr %dst_row, i64 %row_d_step
   br label %yloop
 done:
   store ptr %buf, ptr %out_buf, align 8

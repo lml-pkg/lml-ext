@@ -30,69 +30,77 @@ declare i32 @lml_hdr_encode(ptr, ptr, ptr)
 @g_srgb_u8_to_linear = private unnamed_addr constant [256 x float] [
   float 0.0, float 0x3F33E45680000000, float 0x3F43E45680000000, float 0x3F4DD681C0000000,
   float 0x3F53E45680000000, float 0x3F58DD6C20000000, float 0x3F5DD681C0000000, float 0x3F6167CBA0000000,
-  float 0x3F63E45680000000, float 0x3F6660E160000000, float 0x3F68DD6C20000000, float 0x3F6B6A31A0000000,
-  float 0x3F6E1E31A0000000, float 0x3F707C38C0000000, float 0x3F71FCC2C0000000, float 0x3F7390FFA0000000,
-  float 0x3F753936E0000000, float 0x3F76F5ADE0000000, float 0x3F78C6A920000000, float 0x3F7AAC6C20000000,
-  float 0x3F7CA73820000000, float 0x3F7EB74E00000000, float 0x3F806E76A0000000, float 0x3F818C2A40000000,
-  float 0x3F82B4E060000000, float 0x3F83E8B7C0000000, float 0x3F8527CD60000000, float 0x3F86723EE0000000,
-  float 0x3F87C82920000000, float 0x3F8929A860000000, float 0x3F8A96D8E0000000, float 0x3F8C0FD620000000,
-  float 0x3F8D94BBE0000000, float 0x3F8F25A440000000, float 0x3F90615500000000, float 0x3F9135F3E0000000,
-  float 0x3F9210BB60000000, float 0x3F92F1B8A0000000, float 0x3F93D8F840000000, float 0x3F94C68660000000,
-  float 0x3F95BA6FA0000000, float 0x3F96B4C020000000, float 0x3F97B58400000000, float 0x3F98BCC720000000,
-  float 0x3F99CA9560000000, float 0x3F9ADEFAA0000000, float 0x3F9BFA0200000000, float 0x3F9D1BB720000000,
-  float 0x3F9E442580000000, float 0x3F9F735820000000, float 0x3FA054AD20000000, float 0x3FA0F31B80000000,
-  float 0x3FA194FCC0000000, float 0x3FA23A55E0000000, float 0x3FA2E32C60000000, float 0x3FA38F85C0000000,
-  float 0x3FA43F6780000000, float 0x3FA4F2D640000000, float 0x3FA5A9D760000000, float 0x3FA6647000000000,
+  float 0x3F63E45680000000, float 0x3F6660E160000000, float 0x3F68DD6C20000000, float 0x3F6B6A3140000000,
+  float 0x3F6E1E3140000000, float 0x3F707C3860000000, float 0x3F71FCC260000000, float 0x3F7390FF60000000,
+  float 0x3F753936A0000000, float 0x3F76F5ADA0000000, float 0x3F78C6A8E0000000, float 0x3F7AAC6BA0000000,
+  float 0x3F7CA737A0000000, float 0x3F7EB74D60000000, float 0x3F806E76A0000000, float 0x3F818C2A40000000,
+  float 0x3F82B4E060000000, float 0x3F83E8B780000000, float 0x3F8527CD00000000, float 0x3F86723E80000000,
+  float 0x3F87C828C0000000, float 0x3F8929A800000000, float 0x3F8A96D8E0000000, float 0x3F8C0FD620000000,
+  float 0x3F8D94BB80000000, float 0x3F8F25A3E0000000, float 0x3F906154E0000000, float 0x3F9135F3A0000000,
+  float 0x3F9210BB20000000, float 0x3F92F1B8A0000000, float 0x3F93D8F800000000, float 0x3F94C68620000000,
+  float 0x3F95BA6F60000000, float 0x3F96B4BFE0000000, float 0x3F97B583C0000000, float 0x3F98BCC6E0000000,
+  float 0x3F99CA9560000000, float 0x3F9ADEFA60000000, float 0x3F9BFA01C0000000, float 0x3F9D1BB6E0000000,
+  float 0x3F9E442520000000, float 0x3F9F7357E0000000, float 0x3FA054AD00000000, float 0x3FA0F31B60000000,
+  float 0x3FA194FC80000000, float 0x3FA23A55C0000000, float 0x3FA2E32C60000000, float 0x3FA38F85C0000000,
+  float 0x3FA43F6720000000, float 0x3FA4F2D5E0000000, float 0x3FA5A9D700000000, float 0x3FA6646FA0000000,
   float 0x3FA722A560000000, float 0x3FA7E47C60000000, float 0x3FA8A9FA20000000, float 0x3FA9732380000000,
-  float 0x3FAA3FFDE0000000, float 0x3FAB108D40000000, float 0x3FABE4D6E0000000, float 0x3FACBCDFC0000000,
-  float 0x3FAD98AC80000000, float 0x3FAE7841E0000000, float 0x3FAF5BA520000000, float 0x3FB0216CE0000000,
-  float 0x3FB096F2A0000000, float 0x3FB10E6600000000, float 0x3FB187C940000000, float 0x3FB2031EC0000000,
-  float 0x3FB28068A0000000, float 0x3FB2FFA940000000, float 0x3FB380E2C0000000, float 0x3FB4041760000000,
-  float 0x3FB4894960000000, float 0x3FB5107AE0000000, float 0x3FB599AE00000000, float 0x3FB624E500000000,
-  float 0x3FB6B22240000000, float 0x3FB7416760000000, float 0x3FB7D2B6A0000000, float 0x3FB8661240000000,
-  float 0x3FB8FB7C40000000, float 0x3FB992F6C0000000, float 0x3FBA2C83E0000000, float 0x3FBAC82580000000,
-  float 0x3FBB65DDE0000000, float 0x3FBC05AEE0000000, float 0x3FBCA79AA0000000, float 0x3FBD4BA320000000,
-  float 0x3FBDF1CA40000000, float 0x3FBE9A1220000000, float 0x3FBF447D00000000, float 0x3FBFF10C20000000,
-  float 0x3FC04FE0E0000000, float 0x3FC0A85000000000, float 0x3FC101D460000000, float 0x3FC15C6F00000000,
-  float 0x3FC1B820A0000000, float 0x3FC214EA80000000, float 0x3FC272CD60000000, float 0x3FC2D1CA40000000,
-  float 0x3FC331E200000000, float 0x3FC39315A0000000, float 0x3FC3F56600000000, float 0x3FC458D460000000,
-  float 0x3FC4BD6120000000, float 0x3FC5230D80000000, float 0x3FC589DA00000000, float 0x3FC5F1C820000000,
-  float 0x3FC65AD880000000, float 0x3FC6C50C20000000, float 0x3FC73063C0000000, float 0x3FC79CE060000000,
+  float 0x3FAA3FFD60000000, float 0x3FAB108CC0000000, float 0x3FABE4D680000000, float 0x3FACBCDF60000000,
+  float 0x3FAD98AC20000000, float 0x3FAE784180000000, float 0x3FAF5BA420000000, float 0x3FB0216C80000000,
+  float 0x3FB096F220000000, float 0x3FB10E65C0000000, float 0x3FB187C900000000, float 0x3FB2031E80000000,
+  float 0x3FB2806860000000, float 0x3FB2FFA900000000, float 0x3FB380E280000000, float 0x3FB4041720000000,
+  float 0x3FB4894920000000, float 0x3FB5107AA0000000, float 0x3FB599ADC0000000, float 0x3FB624E4C0000000,
+  float 0x3FB6B221A0000000, float 0x3FB74166C0000000, float 0x3FB7D2B600000000, float 0x3FB86611A0000000,
+  float 0x3FB8FB7C00000000, float 0x3FB992F680000000, float 0x3FBA2C8380000000, float 0x3FBAC82540000000,
+  float 0x3FBB65DDA0000000, float 0x3FBC05AEA0000000, float 0x3FBCA79A60000000, float 0x3FBD4BA2C0000000,
+  float 0x3FBDF1C9E0000000, float 0x3FBE9A11C0000000, float 0x3FBF447C40000000, float 0x3FBFF10B60000000,
+  float 0x3FC04FE080000000, float 0x3FC0A84FA0000000, float 0x3FC101D400000000, float 0x3FC15C6EA0000000,
+  float 0x3FC1B82080000000, float 0x3FC214EA40000000, float 0x3FC272CD20000000, float 0x3FC2D1CA00000000,
+  float 0x3FC331E1C0000000, float 0x3FC3931560000000, float 0x3FC3F565E0000000, float 0x3FC458D400000000,
+  float 0x3FC4BD60C0000000, float 0x3FC5230D00000000, float 0x3FC589D9C0000000, float 0x3FC5F1C800000000,
+  float 0x3FC65AD860000000, float 0x3FC6C50BE0000000, float 0x3FC7306380000000, float 0x3FC79CE020000000,
   float 0x3FC80A82C0000000, float 0x3FC8794BE0000000, float 0x3FC8E93C80000000, float 0x3FC95A55C0000000,
   float 0x3FC9CC9840000000, float 0x3FCA4004E0000000, float 0x3FCAB49CC0000000, float 0x3FCB2A6060000000,
   float 0x3FCBA15160000000, float 0x3FCC196F80000000, float 0x3FCC92BC00000000, float 0x3FCD0D37E0000000,
-  float 0x3FCD88E400000000, float 0x3FCE05C180000000, float 0x3FCE83D080000000, float 0x3FCF031200000000,
-  float 0x3FCF838700000000, float 0x3FD0029840000000, float 0x3FD0440780000000, float 0x3FD08611A0000000,
-  float 0x3FD0C8B740000000, float 0x3FD10BF8A0000000, float 0x3FD14FD640000000, float 0x3FD1945060000000,
-  float 0x3FD1D967A0000000, float 0x3FD21F1C20000000, float 0x3FD2656E80000000, float 0x3FD2AC5F00000000,
+  float 0x3FCD88E400000000, float 0x3FCE05C100000000, float 0x3FCE83CFE0000000, float 0x3FCF031180000000,
+  float 0x3FCF838680000000, float 0x3FD00297E0000000, float 0x3FD0440720000000, float 0x3FD0861160000000,
+  float 0x3FD0C8B700000000, float 0x3FD10BF860000000, float 0x3FD14FD600000000, float 0x3FD1945020000000,
+  float 0x3FD1D96740000000, float 0x3FD21F1C20000000, float 0x3FD2656E80000000, float 0x3FD2AC5F00000000,
   float 0x3FD2F3EE20000000, float 0x3FD33C1C40000000, float 0x3FD384E9C0000000, float 0x3FD3CE56E0000000,
   float 0x3FD4186440000000, float 0x3FD4631240000000, float 0x3FD4AE6100000000, float 0x3FD4FA5120000000,
   float 0x3FD546E300000000, float 0x3FD59416E0000000, float 0x3FD5E1ED20000000, float 0x3FD6306660000000,
-  float 0x3FD67F8300000000, float 0x3FD6CF4300000000, float 0x3FD71FA6E0000000, float 0x3FD770AF20000000,
-  float 0x3FD7C25C20000000, float 0x3FD814AE20000000, float 0x3FD867A5A0000000, float 0x3FD8BB42E0000000,
-  float 0x3FD90F8660000000, float 0x3FD9647060000000, float 0x3FD9BA0160000000, float 0x3FDA1039A0000000,
-  float 0x3FDA671980000000, float 0x3FDABEA160000000, float 0x3FDB16D1A0000000, float 0x3FDB6FAA80000000,
+  float 0x3FD67F82C0000000, float 0x3FD6CF42A0000000, float 0x3FD71FA680000000, float 0x3FD770AEC0000000,
+  float 0x3FD7C25BC0000000, float 0x3FD814ADC0000000, float 0x3FD867A540000000, float 0x3FD8BB4280000000,
+  float 0x3FD90F8600000000, float 0x3FD9647000000000, float 0x3FD9BA0100000000, float 0x3FDA103940000000,
+  float 0x3FDA671920000000, float 0x3FDABEA100000000, float 0x3FDB16D140000000, float 0x3FDB6FAA20000000,
   float 0x3FDBC92CA0000000, float 0x3FDC235820000000, float 0x3FDC7E2D60000000, float 0x3FDCD9ACE0000000,
   float 0x3FDD35D6C0000000, float 0x3FDD92ABA0000000, float 0x3FDDF02BA0000000, float 0x3FDE4E5740000000,
   float 0x3FDEAD2EC0000000, float 0x3FDF0CB280000000, float 0x3FDF6CE2E0000000, float 0x3FDFCDC040000000,
-  float 0x3FE017A5A0000000, float 0x3FE048C1C0000000, float 0x3FE07A34E0000000, float 0x3FE0ABFF20000000,
-  float 0x3FE0DE20C0000000, float 0x3FE11099E0000000, float 0x3FE1436AC0000000, float 0x3FE1769360000000,
-  float 0x3FE1AA1400000000, float 0x3FE1DDECE0000000, float 0x3FE2121E20000000, float 0x3FE246A7C0000000,
-  float 0x3FE27B8A20000000, float 0x3FE2B0C560000000, float 0x3FE2E659A0000000, float 0x3FE31C4720000000,
-  float 0x3FE3528DE0000000, float 0x3FE3892E20000000, float 0x3FE3C02820000000, float 0x3FE3F77BE0000000,
+  float 0x3FE017A560000000, float 0x3FE048C180000000, float 0x3FE07A34A0000000, float 0x3FE0ABFF00000000,
+  float 0x3FE0DE20A0000000, float 0x3FE11099C0000000, float 0x3FE1436A80000000, float 0x3FE1769320000000,
+  float 0x3FE1AA13E0000000, float 0x3FE1DDECA0000000, float 0x3FE2121DE0000000, float 0x3FE246A7A0000000,
+  float 0x3FE27B8A00000000, float 0x3FE2B0C540000000, float 0x3FE2E65980000000, float 0x3FE31C46E0000000,
+  float 0x3FE3528DA0000000, float 0x3FE3892E00000000, float 0x3FE3C027E0000000, float 0x3FE3F77BC0000000,
   float 0x3FE42F29C0000000, float 0x3FE46731C0000000, float 0x3FE49F9400000000, float 0x3FE4D850C0000000,
   float 0x3FE5116820000000, float 0x3FE54ADA60000000, float 0x3FE584A7A0000000, float 0x3FE5BED000000000,
-  float 0x3FE5F953C0000000, float 0x3FE63432E0000000, float 0x3FE66F6D80000000, float 0x3FE6AB0400000000,
-  float 0x3FE6E6F660000000, float 0x3FE72344C0000000, float 0x3FE75FEF80000000, float 0x3FE79CF6A0000000,
-  float 0x3FE7DA5A40000000, float 0x3FE8181A80000000, float 0x3FE85637C0000000, float 0x3FE894B200000000,
-  float 0x3FE8D38960000000, float 0x3FE912BE20000000, float 0x3FE9525040000000, float 0x3FE9924020000000,
-  float 0x3FE9D28DC0000000, float 0x3FEA133960000000, float 0x3FEA544300000000, float 0x3FEA95AAE0000000,
-  float 0x3FEAD77140000000, float 0x3FEB199600000000, float 0x3FEB5C19A0000000, float 0x3FEB9EFC00000000,
-  float 0x3FEBE23D80000000, float 0x3FEC25DDC0000000, float 0x3FEC69DDE0000000, float 0x3FECAE3D20000000,
-  float 0x3FECF2FC60000000, float 0x3FED381AC0000000, float 0x3FED7D99A0000000, float 0x3FEDC377E0000000,
-  float 0x3FEE09B700000000, float 0x3FEE5055E0000000, float 0x3FEE9755C0000000, float 0x3FEEDEB5C0000000,
-  float 0x3FEF267720000000, float 0x3FEF6E98C0000000, float 0x3FEFB71C00000000, float 1.0
+  float 0x3FE5F95380000000, float 0x3FE63432A0000000, float 0x3FE66F6D40000000, float 0x3FE6AB03C0000000,
+  float 0x3FE6E6F620000000, float 0x3FE7234480000000, float 0x3FE75FEF40000000, float 0x3FE79CF660000000,
+  float 0x3FE7DA5A00000000, float 0x3FE8181A40000000, float 0x3FE8563780000000, float 0x3FE894B1C0000000,
+  float 0x3FE8D38920000000, float 0x3FE912BDE0000000, float 0x3FE9525000000000, float 0x3FE9923FE0000000,
+  float 0x3FE9D28D80000000, float 0x3FEA133900000000, float 0x3FEA5442C0000000, float 0x3FEA95AAA0000000,
+  float 0x3FEAD770E0000000, float 0x3FEB1995C0000000, float 0x3FEB5C1960000000, float 0x3FEB9EFBC0000000,
+  float 0x3FEBE23D80000000, float 0x3FEC25DE00000000, float 0x3FEC69DDE0000000, float 0x3FECAE3D20000000,
+  float 0x3FECF2FC20000000, float 0x3FED381AC0000000, float 0x3FED7D9960000000, float 0x3FEDC377E0000000,
+  float 0x3FEE09B6C0000000, float 0x3FEE5055E0000000, float 0x3FEE975580000000, float 0x3FEEDEB5C0000000,
+  float 0x3FEF2676C0000000, float 0x3FEF6E98C0000000, float 0x3FEFB71BC0000000, float 1.0
 ], align 16
+
+define dso_local float @lml_img_srgb_u8_to_linear(i8 %b) nounwind memory(none) {
+entry:
+  %idx = zext i8 %b to i64
+  %p = getelementptr inbounds [256 x float], ptr @g_srgb_u8_to_linear, i64 0, i64 %idx
+  %v = load float, ptr %p, align 4
+  ret float %v
+}
 
 define dso_local i64 @lml_img_format_bytes(i32 %fmt) nounwind memory(none) {
 entry:
@@ -250,13 +258,9 @@ do_sep:
   br i1 %is_blk, label %do_black, label %chk_clamp
 
 do_black:
-  %xb0 = icmp slt i32 %x_in, 0
-  %xb1 = icmp sge i32 %x_in, %w
-  %yb0 = icmp slt i32 %y_in, 0
-  %yb1 = icmp sge i32 %y_in, %h
-  %b01 = or i1 %xb0, %xb1
-  %b23 = or i1 %yb0, %yb1
-  %oob = or i1 %b01, %b23
+  %xb = icmp uge i32 %x_in, %w
+  %yb = icmp uge i32 %y_in, %h
+  %oob = or i1 %xb, %yb
   br i1 %oob, label %ret_black, label %ret_in
 ret_black:
   ret i32 0
@@ -285,15 +289,49 @@ do_clamp:
   ret i32 1
 
 do_repeat:
-  ; Euclidean modulo: ((x % w) + w) % w
+  ; Fast path: in-bounds unsigned check skips srem completely
+  %rx_inb = icmp ult i32 %x_in, %w
+  %ry_inb = icmp ult i32 %y_in, %h
+  %r_both = and i1 %rx_inb, %ry_inb
+  br i1 %r_both, label %ret_in, label %rep_x
+
+rep_x:
+  br i1 %rx_inb, label %rep_y, label %rep_x_oob
+rep_x_oob:
+  %wm1r = sub i32 %w, 1
+  %w_p2a = and i32 %w, %wm1r
+  %w_p2 = icmp eq i32 %w_p2a, 0
+  br i1 %w_p2, label %rep_x_p2, label %rep_x_rem
+rep_x_p2:
+  %xr_p2 = and i32 %x_in, %wm1r
+  br label %rep_y
+rep_x_rem:
   %xr0 = srem i32 %x_in, %w
   %xr_neg = icmp slt i32 %xr0, 0
   %xr1 = add i32 %xr0, %w
-  %xr = select i1 %xr_neg, i32 %xr1, i32 %xr0
+  %xr_rem = select i1 %xr_neg, i32 %xr1, i32 %xr0
+  br label %rep_y
+
+rep_y:
+  %xr = phi i32 [ %x_in, %rep_x ], [ %xr_p2, %rep_x_p2 ], [ %xr_rem, %rep_x_rem ]
+  br i1 %ry_inb, label %rep_done, label %rep_y_oob
+rep_y_oob:
+  %hm1r = sub i32 %h, 1
+  %h_p2a = and i32 %h, %hm1r
+  %h_p2 = icmp eq i32 %h_p2a, 0
+  br i1 %h_p2, label %rep_y_p2, label %rep_y_rem
+rep_y_p2:
+  %yr_p2 = and i32 %y_in, %hm1r
+  br label %rep_done
+rep_y_rem:
   %yr0 = srem i32 %y_in, %h
   %yr_neg = icmp slt i32 %yr0, 0
   %yr1 = add i32 %yr0, %h
-  %yr = select i1 %yr_neg, i32 %yr1, i32 %yr0
+  %yr_rem = select i1 %yr_neg, i32 %yr1, i32 %yr0
+  br label %rep_done
+
+rep_done:
+  %yr = phi i32 [ %y_in, %rep_y ], [ %yr_p2, %rep_y_p2 ], [ %yr_rem, %rep_y_rem ]
   store i32 %xr, ptr %out_x, align 4
   store i32 %yr, ptr %out_y, align 4
   ret i32 1
@@ -385,10 +423,324 @@ do_srgb:
   %vl = load float, ptr %lp, align 4
   ret float %vl
 ret_lin:
-  %bi = zext i8 %bv to i32
-  %bf = sitofp i32 %bi to float
-  %vn = fdiv float %bf, 255.0
+  %bd = uitofp i8 %bv to double
+  %vd = fmul double %bd, 0x3F70101010101010 ; 1.0 / 255.0 (bit-exact with float fdiv for all 0..255)
+  %vn = fptrunc double %vd to float
   ret float %vn
+}
+
+; Bulk RGB texel fetch: 1 coordinate remap + 1 format/encoding dispatch per texel.
+define dso_local void @lml_img_get_channels_rgb(ptr %img, i32 %x_in, i32 %y_in, i32 %wrap, ptr %out_rgb3) nounwind {
+entry:
+  %rx = alloca i32, align 4
+  %ry = alloca i32, align 4
+  %out_null = icmp eq ptr %out_rgb3, null
+  br i1 %out_null, label %ret_done, label %chk_img
+
+chk_img:
+  %img_null = icmp eq ptr %img, null
+  br i1 %img_null, label %ret_zero, label %load_meta
+
+load_meta:
+  %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
+  %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
+  %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 4
+  %p6 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
+  %w = load i32, ptr %p0, align 4
+  %h = load i32, ptr %p1, align 4
+  %ch = load i32, ptr %p2, align 4
+  %fmt = load i32, ptr %p3, align 4
+  %enc = load i32, ptr %p4, align 4
+  %pix = load ptr, ptr %p6, align 8
+
+  %bad_w = icmp sle i32 %w, 0
+  %bad_h = icmp sle i32 %h, 0
+  %bad_ch = icmp sle i32 %ch, 0
+  %bad_p = icmp eq ptr %pix, null
+  %bm0 = or i1 %bad_w, %bad_h
+  %bm1 = or i1 %bad_ch, %bad_p
+  %bad_m = or i1 %bm0, %bm1
+  br i1 %bad_m, label %ret_zero, label %do_remap
+
+do_remap:
+  %ok = call i32 @lml_img_remap_coords(i32 %x_in, i32 %y_in, i32 %w, i32 %h, i32 %wrap, ptr %rx, ptr %ry)
+  %inb = icmp ne i32 %ok, 0
+  br i1 %inb, label %load_val, label %ret_zero
+
+ret_zero:
+  %z1 = getelementptr float, ptr %out_rgb3, i64 1
+  %z2 = getelementptr float, ptr %out_rgb3, i64 2
+  store float 0.0, ptr %out_rgb3, align 4
+  store float 0.0, ptr %z1, align 4
+  store float 0.0, ptr %z2, align 4
+  ret void
+
+load_val:
+  %x = load i32, ptr %rx, align 4
+  %y = load i32, ptr %ry, align 4
+  %y64 = sext i32 %y to i64
+  %w64 = sext i32 %w to i64
+  %x64 = sext i32 %x to i64
+  %ch64 = sext i32 %ch to i64
+  %yw = mul i64 %y64, %w64
+  %px = add i64 %yw, %x64
+  %base = mul i64 %px, %ch64
+  %ge2 = icmp sge i32 %ch, 2
+  %ge3 = icmp sge i32 %ch, 3
+  %o1 = select i1 %ge2, i64 1, i64 0
+  %o2 = select i1 %ge3, i64 2, i64 0
+  %is_f = icmp eq i32 %fmt, 2
+  br i1 %is_f, label %rd_f32, label %chk_h
+
+rd_f32:
+  %fp0 = getelementptr float, ptr %pix, i64 %base
+  %fp1 = getelementptr float, ptr %fp0, i64 %o1
+  %fp2 = getelementptr float, ptr %fp0, i64 %o2
+  %fr = load float, ptr %fp0, align 4
+  %fg = load float, ptr %fp1, align 4
+  %fb = load float, ptr %fp2, align 4
+  br label %store_out
+
+chk_h:
+  %is_h = icmp eq i32 %fmt, 1
+  br i1 %is_h, label %rd_f16, label %rd_u8
+
+rd_f16:
+  %hp0 = getelementptr i16, ptr %pix, i64 %base
+  %hv0 = load i16, ptr %hp0, align 2
+  %hr = call float @lml_half_to_f32(i16 %hv0)
+  br i1 %ge2, label %rd_f16_g, label %store_out_h1
+store_out_h1:
+  br label %store_out
+rd_f16_g:
+  %hp1 = getelementptr i16, ptr %hp0, i64 1
+  %hv1 = load i16, ptr %hp1, align 2
+  %hg = call float @lml_half_to_f32(i16 %hv1)
+  br i1 %ge3, label %rd_f16_b, label %store_out_h2
+store_out_h2:
+  br label %store_out
+rd_f16_b:
+  %hp2 = getelementptr i16, ptr %hp0, i64 2
+  %hv2 = load i16, ptr %hp2, align 2
+  %hb = call float @lml_half_to_f32(i16 %hv2)
+  br label %store_out
+
+rd_u8:
+  %bp0 = getelementptr i8, ptr %pix, i64 %base
+  %bp1 = getelementptr i8, ptr %bp0, i64 %o1
+  %bp2 = getelementptr i8, ptr %bp0, i64 %o2
+  %b0 = load i8, ptr %bp0, align 1
+  %b1 = load i8, ptr %bp1, align 1
+  %b2 = load i8, ptr %bp2, align 1
+  %is_srgb = icmp eq i32 %enc, 1
+  br i1 %is_srgb, label %rd_u8_srgb, label %rd_u8_lin
+
+rd_u8_srgb:
+  %i0 = zext i8 %b0 to i64
+  %i1 = zext i8 %b1 to i64
+  %i2 = zext i8 %b2 to i64
+  %lp0 = getelementptr inbounds [256 x float], ptr @g_srgb_u8_to_linear, i64 0, i64 %i0
+  %lp1 = getelementptr inbounds [256 x float], ptr @g_srgb_u8_to_linear, i64 0, i64 %i1
+  %lp2 = getelementptr inbounds [256 x float], ptr @g_srgb_u8_to_linear, i64 0, i64 %i2
+  %sr = load float, ptr %lp0, align 4
+  %sg = load float, ptr %lp1, align 4
+  %sb = load float, ptr %lp2, align 4
+  br label %store_out
+
+rd_u8_lin:
+  %d0 = uitofp i8 %b0 to double
+  %d1 = uitofp i8 %b1 to double
+  %d2 = uitofp i8 %b2 to double
+  %m0 = fmul double %d0, 0x3F70101010101010
+  %m1 = fmul double %d1, 0x3F70101010101010
+  %m2 = fmul double %d2, 0x3F70101010101010
+  %lr = fptrunc double %m0 to float
+  %lg = fptrunc double %m1 to float
+  %lb = fptrunc double %m2 to float
+  br label %store_out
+
+store_out:
+  %or = phi float [ %fr, %rd_f32 ], [ %hr, %store_out_h1 ], [ %hr, %store_out_h2 ], [ %hr, %rd_f16_b ], [ %sr, %rd_u8_srgb ], [ %lr, %rd_u8_lin ]
+  %og = phi float [ %fg, %rd_f32 ], [ %hr, %store_out_h1 ], [ %hg, %store_out_h2 ], [ %hg, %rd_f16_b ], [ %sg, %rd_u8_srgb ], [ %lg, %rd_u8_lin ]
+  %ob = phi float [ %fb, %rd_f32 ], [ %hr, %store_out_h1 ], [ %hr, %store_out_h2 ], [ %hb, %rd_f16_b ], [ %sb, %rd_u8_srgb ], [ %lb, %rd_u8_lin ]
+  %out1 = getelementptr float, ptr %out_rgb3, i64 1
+  %out2 = getelementptr float, ptr %out_rgb3, i64 2
+  store float %or, ptr %out_rgb3, align 4
+  store float %og, ptr %out1, align 4
+  store float %ob, ptr %out2, align 4
+  br label %ret_done
+
+ret_done:
+  ret void
+}
+
+; Bulk RGBA texel fetch: returns <4 x float> {r, g, b, a}, with a=1.0 if ch < 4 and r=g=b=c0 if ch == 1.
+define dso_local <4 x float> @lml_img_get_channels_rgba(ptr %img, i32 %x_in, i32 %y_in, i32 %wrap) nounwind memory(read) {
+entry:
+  %rx = alloca i32, align 4
+  %ry = alloca i32, align 4
+  %img_null = icmp eq ptr %img, null
+  br i1 %img_null, label %ret_zero, label %load_meta
+
+load_meta:
+  %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
+  %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
+  %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 4
+  %p6 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
+  %w = load i32, ptr %p0, align 4
+  %h = load i32, ptr %p1, align 4
+  %ch = load i32, ptr %p2, align 4
+  %fmt = load i32, ptr %p3, align 4
+  %enc = load i32, ptr %p4, align 4
+  %pix = load ptr, ptr %p6, align 8
+
+  %bad_w = icmp sle i32 %w, 0
+  %bad_h = icmp sle i32 %h, 0
+  %bad_ch = icmp sle i32 %ch, 0
+  %bad_p = icmp eq ptr %pix, null
+  %bm0 = or i1 %bad_w, %bad_h
+  %bm1 = or i1 %bad_ch, %bad_p
+  %bad_m = or i1 %bm0, %bm1
+  br i1 %bad_m, label %ret_zero, label %do_remap
+
+do_remap:
+  %ok = call i32 @lml_img_remap_coords(i32 %x_in, i32 %y_in, i32 %w, i32 %h, i32 %wrap, ptr %rx, ptr %ry)
+  %inb = icmp ne i32 %ok, 0
+  br i1 %inb, label %load_val, label %ret_zero
+
+ret_zero:
+  ret <4 x float> zeroinitializer
+
+load_val:
+  %x = load i32, ptr %rx, align 4
+  %y = load i32, ptr %ry, align 4
+  %y64 = sext i32 %y to i64
+  %w64 = sext i32 %w to i64
+  %x64 = sext i32 %x to i64
+  %ch64 = sext i32 %ch to i64
+  %yw = mul i64 %y64, %w64
+  %px = add i64 %yw, %x64
+  %base = mul i64 %px, %ch64
+  %ge2 = icmp sge i32 %ch, 2
+  %ge3 = icmp sge i32 %ch, 3
+  %has_a = icmp sge i32 %ch, 4
+  %o1 = select i1 %ge2, i64 1, i64 0
+  %o2 = select i1 %ge3, i64 2, i64 0
+  %is_f = icmp eq i32 %fmt, 2
+  br i1 %is_f, label %rd_f32, label %chk_h
+
+rd_f32:
+  %fp0 = getelementptr float, ptr %pix, i64 %base
+  %fp1 = getelementptr float, ptr %fp0, i64 %o1
+  %fp2 = getelementptr float, ptr %fp0, i64 %o2
+  %fr = load float, ptr %fp0, align 4
+  %fg = load float, ptr %fp1, align 4
+  %fb = load float, ptr %fp2, align 4
+  br i1 %has_a, label %rd_f32_a, label %pack_res
+rd_f32_a:
+  %fp3 = getelementptr float, ptr %fp0, i64 3
+  %fa = load float, ptr %fp3, align 4
+  br label %pack_res
+
+chk_h:
+  %is_h = icmp eq i32 %fmt, 1
+  br i1 %is_h, label %rd_f16, label %rd_u8
+
+rd_f16:
+  %hp0 = getelementptr i16, ptr %pix, i64 %base
+  %hv0 = load i16, ptr %hp0, align 2
+  %hr = call float @lml_half_to_f32(i16 %hv0)
+  br i1 %ge2, label %rd_f16_g, label %pack_h1
+pack_h1:
+  br label %pack_res
+rd_f16_g:
+  %hp1 = getelementptr i16, ptr %hp0, i64 1
+  %hv1 = load i16, ptr %hp1, align 2
+  %hg = call float @lml_half_to_f32(i16 %hv1)
+  br i1 %ge3, label %rd_f16_b, label %pack_h2
+pack_h2:
+  br label %pack_res
+rd_f16_b:
+  %hp2 = getelementptr i16, ptr %hp0, i64 2
+  %hv2 = load i16, ptr %hp2, align 2
+  %hb = call float @lml_half_to_f32(i16 %hv2)
+  br i1 %has_a, label %rd_f16_a, label %pack_res
+rd_f16_a:
+  %hp3 = getelementptr i16, ptr %hp0, i64 3
+  %hv3 = load i16, ptr %hp3, align 2
+  %ha = call float @lml_half_to_f32(i16 %hv3)
+  br label %pack_res
+
+rd_u8:
+  %bp0 = getelementptr i8, ptr %pix, i64 %base
+  %bp1 = getelementptr i8, ptr %bp0, i64 %o1
+  %bp2 = getelementptr i8, ptr %bp0, i64 %o2
+  %b0 = load i8, ptr %bp0, align 1
+  %b1 = load i8, ptr %bp1, align 1
+  %b2 = load i8, ptr %bp2, align 1
+  %is_srgb = icmp eq i32 %enc, 1
+  br i1 %is_srgb, label %rd_u8_srgb, label %rd_u8_lin
+
+rd_u8_srgb:
+  %i0 = zext i8 %b0 to i64
+  %i1 = zext i8 %b1 to i64
+  %i2 = zext i8 %b2 to i64
+  %lp0 = getelementptr inbounds [256 x float], ptr @g_srgb_u8_to_linear, i64 0, i64 %i0
+  %lp1 = getelementptr inbounds [256 x float], ptr @g_srgb_u8_to_linear, i64 0, i64 %i1
+  %lp2 = getelementptr inbounds [256 x float], ptr @g_srgb_u8_to_linear, i64 0, i64 %i2
+  %sr = load float, ptr %lp0, align 4
+  %sg = load float, ptr %lp1, align 4
+  %sb = load float, ptr %lp2, align 4
+  br i1 %has_a, label %rd_u8_srgb_a, label %pack_res
+rd_u8_srgb_a:
+  %bp3s = getelementptr i8, ptr %bp0, i64 3
+  %b3s = load i8, ptr %bp3s, align 1
+  %is_ch4 = icmp eq i32 %ch, 4
+  br i1 %is_ch4, label %rd_u8_srgb_alin, label %rd_u8_srgb_asrgb
+rd_u8_srgb_alin:
+  %d3s = uitofp i8 %b3s to double
+  %m3s = fmul double %d3s, 0x3F70101010101010
+  %sa_lin = fptrunc double %m3s to float
+  br label %pack_res
+rd_u8_srgb_asrgb:
+  %i3s = zext i8 %b3s to i64
+  %lp3s = getelementptr inbounds [256 x float], ptr @g_srgb_u8_to_linear, i64 0, i64 %i3s
+  %sa_srgb = load float, ptr %lp3s, align 4
+  br label %pack_res
+
+rd_u8_lin:
+  %d0 = uitofp i8 %b0 to double
+  %d1 = uitofp i8 %b1 to double
+  %d2 = uitofp i8 %b2 to double
+  %m0 = fmul double %d0, 0x3F70101010101010
+  %m1 = fmul double %d1, 0x3F70101010101010
+  %m2 = fmul double %d2, 0x3F70101010101010
+  %lr = fptrunc double %m0 to float
+  %lg = fptrunc double %m1 to float
+  %lb = fptrunc double %m2 to float
+  br i1 %has_a, label %rd_u8_lin_a, label %pack_res
+rd_u8_lin_a:
+  %bp3l = getelementptr i8, ptr %bp0, i64 3
+  %b3l = load i8, ptr %bp3l, align 1
+  %d3l = uitofp i8 %b3l to double
+  %m3l = fmul double %d3l, 0x3F70101010101010
+  %la = fptrunc double %m3l to float
+  br label %pack_res
+
+pack_res:
+  %or = phi float [ %fr, %rd_f32 ], [ %fr, %rd_f32_a ], [ %hr, %pack_h1 ], [ %hr, %pack_h2 ], [ %hr, %rd_f16_b ], [ %hr, %rd_f16_a ], [ %sr, %rd_u8_srgb ], [ %sr, %rd_u8_srgb_alin ], [ %sr, %rd_u8_srgb_asrgb ], [ %lr, %rd_u8_lin ], [ %lr, %rd_u8_lin_a ]
+  %og = phi float [ %fg, %rd_f32 ], [ %fg, %rd_f32_a ], [ %hr, %pack_h1 ], [ %hg, %pack_h2 ], [ %hg, %rd_f16_b ], [ %hg, %rd_f16_a ], [ %sg, %rd_u8_srgb ], [ %sg, %rd_u8_srgb_alin ], [ %sg, %rd_u8_srgb_asrgb ], [ %lg, %rd_u8_lin ], [ %lg, %rd_u8_lin_a ]
+  %ob = phi float [ %fb, %rd_f32 ], [ %fb, %rd_f32_a ], [ %hr, %pack_h1 ], [ %hr, %pack_h2 ], [ %hb, %rd_f16_b ], [ %hb, %rd_f16_a ], [ %sb, %rd_u8_srgb ], [ %sb, %rd_u8_srgb_alin ], [ %sb, %rd_u8_srgb_asrgb ], [ %lb, %rd_u8_lin ], [ %lb, %rd_u8_lin_a ]
+  %oa = phi float [ 1.0, %rd_f32 ], [ %fa, %rd_f32_a ], [ 1.0, %pack_h1 ], [ 1.0, %pack_h2 ], [ 1.0, %rd_f16_b ], [ %ha, %rd_f16_a ], [ 1.0, %rd_u8_srgb ], [ %sa_lin, %rd_u8_srgb_alin ], [ %sa_srgb, %rd_u8_srgb_asrgb ], [ 1.0, %rd_u8_lin ], [ %la, %rd_u8_lin_a ]
+  %v0 = insertelement <4 x float> poison, float %or, i64 0
+  %v1 = insertelement <4 x float> %v0, float %og, i64 1
+  %v2 = insertelement <4 x float> %v1, float %ob, i64 2
+  %v3 = insertelement <4 x float> %v2, float %oa, i64 3
+  ret <4 x float> %v3
 }
 
 define dso_local void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 %c, float %val) nounwind {

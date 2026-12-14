@@ -1,19 +1,25 @@
 ; lml-ext/img (png.ll) -- Portable Zero-CRT PNG decoder & encoder.
-; Decoder: IHDR, PLTE, tRNS, multi-IDAT, IEND with IEEE CRC32 validation;
+; Decoder: IHDR, PLTE, tRNS, single/multi-IDAT (zero-copy single-IDAT), IEND with IEEE CRC32 validation;
 ;          bit depths 1/2/4/8/16; color types 0 (Gray), 2 (RGB), 3 (Indexed),
-;          4 (Gray+A), 6 (RGBA); all 5 PNG scanline filters (None, Sub, Up, Average, Paeth).
-; Encoder: 8-bit sRGB (linear alpha) PNG with Sub row filter + zlib DEFLATE + IEEE CRC32.
+;          4 (Gray+A), 6 (RGBA); specialized SIMD scanline unfiltering & single-pass in-place compaction.
+; Encoder: 8-bit sRGB (linear alpha) PNG with U8 sRGB fast-path, SIMD Sub filter, zlib DEFLATE, zero-copy output.
 
 %struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 
-declare ptr @lml_alloc_zero(i64)
+declare ptr @lml_alloc(i64)
 declare void @lml_free(ptr)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
+declare i32 @lml_buf_reserve(ptr, i32)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
+declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 declare i32 @llvm.bswap.i32(i32)
+declare i32 @llvm.abs.i32(i32, i1)
+declare <4 x i32> @llvm.abs.v4i32(<4 x i32>, i1)
+declare <4 x i32> @llvm.umin.v4i32(<4 x i32>, <4 x i32>)
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 
@@ -36,25 +42,17 @@ declare float @llvm.fmuladd.f32(float, float, float)
 @c_iend = private constant [4 x i8] c"IEND", align 1
 
 ; ============================================================================
-; PNG Scanline Unfilter Helpers (Paeth predictor + row unfilter)
+; PNG Scanline Unfilter Helpers (Specialized SIMD per filter type & bpp)
 ; ============================================================================
 
 define internal i32 @paeth_pred(i32 %a, i32 %b, i32 %c) nounwind memory(none) {
 entry:
-  %ab = add i32 %a, %b
-  %p = sub i32 %ab, %c
-  %pa0 = sub i32 %p, %a
-  %pa_n = sub i32 0, %pa0
-  %pa_neg = icmp slt i32 %pa0, 0
-  %pa = select i1 %pa_neg, i32 %pa_n, i32 %pa0
-  %pb0 = sub i32 %p, %b
-  %pb_n = sub i32 0, %pb0
-  %pb_neg = icmp slt i32 %pb0, 0
-  %pb = select i1 %pb_neg, i32 %pb_n, i32 %pb0
-  %pc0 = sub i32 %p, %c
-  %pc_n = sub i32 0, %pc0
-  %pc_neg = icmp slt i32 %pc0, 0
-  %pc = select i1 %pc_neg, i32 %pc_n, i32 %pc0
+  %d1 = sub nsw i32 %b, %c
+  %d2 = sub nsw i32 %a, %c
+  %d3 = add nsw i32 %d1, %d2
+  %pa = call i32 @llvm.abs.i32(i32 %d1, i1 true)
+  %pb = call i32 @llvm.abs.i32(i32 %d2, i1 true)
+  %pc = call i32 @llvm.abs.i32(i32 %d3, i1 true)
   %le_ab = icmp sle i32 %pa, %pb
   %le_ac = icmp sle i32 %pa, %pc
   %pick_a = and i1 %le_ab, %le_ac
@@ -64,79 +62,690 @@ entry:
   ret i32 %res
 }
 
-define internal void @png_unfilter_row(ptr captures(none) %cur, ptr %prev, i64 %row_bytes, i64 %bpp, i8 %ftype) nounwind {
+; Complement-domain PNG Average pixel step:
+; floor((a+b)/2) = ~pavgb(~a, ~b)  =>  ~dst = pavgb(~a, ~b) - src (emits vpavgb/urhadd + sub, 2-cycle latency)
+define internal <4 x i8> @avg_step_v4i8(<4 x i8> %na, <4 x i8> %sv, <4 x i8> %nb) alwaysinline nounwind memory(none) {
 entry:
-  %is0 = icmp eq i8 %ftype, 0
-  br i1 %is0, label %done, label %loop
-loop:
-  %i = phi i64 [ 0, %entry ], [ %i1, %store_b ]
-  %end = icmp sge i64 %i, %row_bytes
-  br i1 %end, label %done, label %load_abc
-load_abc:
-  %cp = getelementptr i8, ptr %cur, i64 %i
-  %raw8 = load i8, ptr %cp, align 1
-  %raw = zext i8 %raw8 to i32
-  %has_a = icmp sge i64 %i, %bpp
-  br i1 %has_a, label %ld_a, label %no_a
-ld_a:
-  %ia = sub i64 %i, %bpp
-  %ap = getelementptr i8, ptr %cur, i64 %ia
-  %a8 = load i8, ptr %ap, align 1
-  %av = zext i8 %a8 to i32
-  br label %chk_b
-no_a:
-  br label %chk_b
-chk_b:
-  %a = phi i32 [ %av, %ld_a ], [ 0, %no_a ]
-  %has_prev = icmp ne ptr %prev, null
-  br i1 %has_prev, label %ld_b, label %no_b
-ld_b:
-  %bp = getelementptr i8, ptr %prev, i64 %i
-  %b8 = load i8, ptr %bp, align 1
-  %bv = zext i8 %b8 to i32
-  br i1 %has_a, label %ld_c, label %no_c
-ld_c:
-  %ic = sub i64 %i, %bpp
-  %c_p = getelementptr i8, ptr %prev, i64 %ic
-  %c8 = load i8, ptr %c_p, align 1
-  %cv = zext i8 %c8 to i32
-  br label %apply
-no_c:
-  br label %apply
-no_b:
-  br label %apply
-apply:
-  %b = phi i32 [ %bv, %ld_c ], [ %bv, %no_c ], [ 0, %no_b ]
-  %c = phi i32 [ %cv, %ld_c ], [ 0, %no_c ], [ 0, %no_b ]
-  %is1 = icmp eq i8 %ftype, 1
-  br i1 %is1, label %f_sub, label %chk2
-f_sub:
-  %r1 = add i32 %raw, %a
-  br label %store_b
-chk2:
-  %is2 = icmp eq i8 %ftype, 2
-  br i1 %is2, label %f_up, label %chk3
+  %na16 = zext <4 x i8> %na to <4 x i16>
+  %nb16 = zext <4 x i8> %nb to <4 x i16>
+  %sum0 = add nuw <4 x i16> %na16, %nb16
+  %sum1 = add nuw <4 x i16> %sum0, <i16 1, i16 1, i16 1, i16 1>
+  %avg16 = lshr <4 x i16> %sum1, <i16 1, i16 1, i16 1, i16 1>
+  %avg8 = trunc <4 x i16> %avg16 to <4 x i8>
+  %ndst = sub <4 x i8> %avg8, %sv
+  ret <4 x i8> %ndst
+}
+
+; Packed-key <4 x i32> branchless PNG Paeth pixel step via @llvm.abs.v4i32 + @llvm.umin.v4i32 (ties: a < b < c)
+define internal <4 x i32> @paeth_step_v4i32(<4 x i32> %a, <4 x i32> %b, <4 x i32> %c, <4 x i32> %s) alwaysinline nounwind memory(none) {
+entry:
+  %d1 = sub nsw <4 x i32> %b, %c
+  %d2 = sub nsw <4 x i32> %a, %c
+  %d3 = add nsw <4 x i32> %d1, %d2
+  %pa = call <4 x i32> @llvm.abs.v4i32(<4 x i32> %d1, i1 true)
+  %pb = call <4 x i32> @llvm.abs.v4i32(<4 x i32> %d2, i1 true)
+  %pc = call <4 x i32> @llvm.abs.v4i32(<4 x i32> %d3, i1 true)
+  %pa_s = shl nuw <4 x i32> %pa, <i32 10, i32 10, i32 10, i32 10>
+  %pb_s = shl nuw <4 x i32> %pb, <i32 10, i32 10, i32 10, i32 10>
+  %pc_s = shl nuw <4 x i32> %pc, <i32 10, i32 10, i32 10, i32 10>
+  %ka = or <4 x i32> %pa_s, %a
+  %btag = or <4 x i32> %b, <i32 256, i32 256, i32 256, i32 256>
+  %kb = or <4 x i32> %pb_s, %btag
+  %ctag = or <4 x i32> %c, <i32 512, i32 512, i32 512, i32 512>
+  %kc = or <4 x i32> %pc_s, %ctag
+  %m0 = call <4 x i32> @llvm.umin.v4i32(<4 x i32> %ka, <4 x i32> %kb)
+  %m1 = call <4 x i32> @llvm.umin.v4i32(<4 x i32> %m0, <4 x i32> %kc)
+  %res32 = add <4 x i32> %s, %m1
+  %an = and <4 x i32> %res32, <i32 255, i32 255, i32 255, i32 255>
+  ret <4 x i32> %an
+}
+
+; Unfilter one PNG scanline from %src into %dst using prior reconstructed row %prev (may be null).
+; Safe for both in-place (%dst == %src) and backward compaction (%dst < %src, disjoint from %prev).
+define internal void @png_unfilter_row(ptr captures(none) %dst, ptr captures(none) %src, ptr noalias readonly captures(none) %prev, i64 %row_bytes, i64 %bpp, i8 %ftype) nounwind {
+entry:
+  %empty = icmp sle i64 %row_bytes, 0
+  br i1 %empty, label %done, label %dispatch
+
+dispatch:
+  switch i8 %ftype, label %done [
+    i8 0, label %f_none
+    i8 1, label %f_sub
+    i8 2, label %f_up
+    i8 3, label %f_avg
+    i8 4, label %f_paeth
+  ]
+
+; ---- Filter 0: None (also Up on row 0) ----
+f_none:
+  %same_ptr = icmp eq ptr %dst, %src
+  br i1 %same_ptr, label %done, label %f_none_move
+f_none_move:
+  call void @llvm.memmove.p0.p0.i64(ptr %dst, ptr %src, i64 %row_bytes, i1 false)
+  ret void
+
+; ---- Filter 2: Up (32-byte + 16-byte SIMD vector add + scalar tail) ----
 f_up:
-  %r2 = add i32 %raw, %b
-  br label %store_b
-chk3:
-  %is3 = icmp eq i8 %ftype, 3
-  br i1 %is3, label %f_avg, label %f_paeth
+  %up_has_prev = icmp ne ptr %prev, null
+  br i1 %up_has_prev, label %f_up_v32_chk, label %f_none
+
+f_up_v32_chk:
+  %up_ge32 = icmp sge i64 %row_bytes, 32
+  br i1 %up_ge32, label %f_up_v32, label %f_up_v16_chk
+
+f_up_v32:
+  %u32_i = phi i64 [ 0, %f_up_v32_chk ], [ %u32_n, %f_up_v32 ]
+  %u32_sp = getelementptr i8, ptr %src, i64 %u32_i
+  %u32_pp = getelementptr i8, ptr %prev, i64 %u32_i
+  %u32_dp = getelementptr i8, ptr %dst, i64 %u32_i
+  %u32_sv = load <32 x i8>, ptr %u32_sp, align 1
+  %u32_pv = load <32 x i8>, ptr %u32_pp, align 1
+  %u32_sum = add <32 x i8> %u32_sv, %u32_pv
+  store <32 x i8> %u32_sum, ptr %u32_dp, align 1
+  %u32_n = add i64 %u32_i, 32
+  %u32_rem = sub i64 %row_bytes, %u32_n
+  %u32_more = icmp sge i64 %u32_rem, 32
+  br i1 %u32_more, label %f_up_v32, label %f_up_v16_chk
+
+f_up_v16_chk:
+  %u16_i = phi i64 [ 0, %f_up_v32_chk ], [ %u32_n, %f_up_v32 ]
+  %u16_rem = sub i64 %row_bytes, %u16_i
+  %u16_ok = icmp sge i64 %u16_rem, 16
+  br i1 %u16_ok, label %f_up_v16, label %f_up_tail_chk
+
+f_up_v16:
+  %u16_sp = getelementptr i8, ptr %src, i64 %u16_i
+  %u16_pp = getelementptr i8, ptr %prev, i64 %u16_i
+  %u16_dp = getelementptr i8, ptr %dst, i64 %u16_i
+  %u16_sv = load <16 x i8>, ptr %u16_sp, align 1
+  %u16_pv = load <16 x i8>, ptr %u16_pp, align 1
+  %u16_sum = add <16 x i8> %u16_sv, %u16_pv
+  store <16 x i8> %u16_sum, ptr %u16_dp, align 1
+  %u16_n = add i64 %u16_i, 16
+  br label %f_up_tail_chk
+
+f_up_tail_chk:
+  %ut_i0 = phi i64 [ %u16_i, %f_up_v16_chk ], [ %u16_n, %f_up_v16 ]
+  %ut_has = icmp slt i64 %ut_i0, %row_bytes
+  br i1 %ut_has, label %f_up_tail, label %done
+
+f_up_tail:
+  %ut_i = phi i64 [ %ut_i0, %f_up_tail_chk ], [ %ut_n, %f_up_tail ]
+  %ut_sp = getelementptr i8, ptr %src, i64 %ut_i
+  %ut_pp = getelementptr i8, ptr %prev, i64 %ut_i
+  %ut_dp = getelementptr i8, ptr %dst, i64 %ut_i
+  %ut_sv = load i8, ptr %ut_sp, align 1
+  %ut_pv = load i8, ptr %ut_pp, align 1
+  %ut_sum = add i8 %ut_sv, %ut_pv
+  store i8 %ut_sum, ptr %ut_dp, align 1
+  %ut_n = add i64 %ut_i, 1
+  %ut_more = icmp slt i64 %ut_n, %row_bytes
+  br i1 %ut_more, label %f_up_tail, label %done
+
+; ---- Filter 1: Sub (also Paeth on row 0 since Paeth(a,0,0) == a) ----
+f_sub:
+  %sub_is4 = icmp eq i64 %bpp, 4
+  br i1 %sub_is4, label %f_sub4, label %f_sub_chk3
+
+f_sub4:
+  %s4_ge16 = icmp sge i64 %row_bytes, 16
+  br i1 %s4_ge16, label %f_sub4_vec, label %f_sub4_small
+
+f_sub4_vec:
+  %s4_i = phi i64 [ 0, %f_sub4 ], [ %s4_i16, %f_sub4_vec ]
+  %s4_carry = phi <16 x i8> [ zeroinitializer, %f_sub4 ], [ %s4_carry_n, %f_sub4_vec ]
+  %s4_sp = getelementptr i8, ptr %src, i64 %s4_i
+  %s4_dp = getelementptr i8, ptr %dst, i64 %s4_i
+  %s4_v = load <16 x i8>, ptr %s4_sp, align 1
+  %s4_sh4 = shufflevector <16 x i8> zeroinitializer, <16 x i8> %s4_v, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 16, i32 17, i32 18, i32 19, i32 20, i32 21, i32 22, i32 23, i32 24, i32 25, i32 26, i32 27>
+  %s4_t1 = add <16 x i8> %s4_v, %s4_sh4
+  %s4_sh8 = shufflevector <16 x i8> zeroinitializer, <16 x i8> %s4_t1, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 16, i32 17, i32 18, i32 19, i32 20, i32 21, i32 22, i32 23>
+  %s4_t2 = add <16 x i8> %s4_t1, %s4_sh8
+  %s4_out = add <16 x i8> %s4_t2, %s4_carry
+  store <16 x i8> %s4_out, ptr %s4_dp, align 1
+  %s4_carry_n = shufflevector <16 x i8> %s4_out, <16 x i8> poison, <16 x i32> <i32 12, i32 13, i32 14, i32 15, i32 12, i32 13, i32 14, i32 15, i32 12, i32 13, i32 14, i32 15, i32 12, i32 13, i32 14, i32 15>
+  %s4_i16 = add i64 %s4_i, 16
+  %s4_rem = sub i64 %row_bytes, %s4_i16
+  %s4_more = icmp sge i64 %s4_rem, 16
+  br i1 %s4_more, label %f_sub4_vec, label %f_sub4_tail_chk
+
+f_sub4_small:
+  %s4_ge4 = icmp sge i64 %row_bytes, 4
+  br i1 %s4_ge4, label %f_sub4_cp4, label %f_sub_gen
+f_sub4_cp4:
+  %s4_w0 = load i32, ptr %src, align 1
+  store i32 %s4_w0, ptr %dst, align 1
+  br label %f_sub4_tail_chk
+
+f_sub4_tail_chk:
+  %s4_ti0 = phi i64 [ %s4_i16, %f_sub4_vec ], [ 4, %f_sub4_cp4 ]
+  %s4_thas = icmp slt i64 %s4_ti0, %row_bytes
+  br i1 %s4_thas, label %f_sub4_tail, label %done
+
+f_sub4_tail:
+  %s4_ti = phi i64 [ %s4_ti0, %f_sub4_tail_chk ], [ %s4_tn, %f_sub4_tail ]
+  %s4_sp_t = getelementptr i8, ptr %src, i64 %s4_ti
+  %s4_ia = sub i64 %s4_ti, 4
+  %s4_ap = getelementptr i8, ptr %dst, i64 %s4_ia
+  %s4_dp_t = getelementptr i8, ptr %dst, i64 %s4_ti
+  %s4_sv_t = load i8, ptr %s4_sp_t, align 1
+  %s4_av_t = load i8, ptr %s4_ap, align 1
+  %s4_sum_t = add i8 %s4_sv_t, %s4_av_t
+  store i8 %s4_sum_t, ptr %s4_dp_t, align 1
+  %s4_tn = add i64 %s4_ti, 1
+  %s4_tmore = icmp slt i64 %s4_tn, %row_bytes
+  br i1 %s4_tmore, label %f_sub4_tail, label %done
+
+f_sub_chk3:
+  %sub_is3 = icmp eq i64 %bpp, 3
+  br i1 %sub_is3, label %f_sub3, label %f_sub_gen
+
+f_sub3:
+  %s3_ge16 = icmp sge i64 %row_bytes, 16
+  br i1 %s3_ge16, label %f_sub3_vec, label %f_sub3_small
+
+f_sub3_vec:
+  %s3_i = phi i64 [ 0, %f_sub3 ], [ %s3_i12, %f_sub3_vec ]
+  %s3_carry = phi <16 x i8> [ zeroinitializer, %f_sub3 ], [ %s3_carry_n, %f_sub3_vec ]
+  %s3_sp = getelementptr i8, ptr %src, i64 %s3_i
+  %s3_dp = getelementptr i8, ptr %dst, i64 %s3_i
+  %s3_v = load <16 x i8>, ptr %s3_sp, align 1
+  %s3_sh3 = shufflevector <16 x i8> zeroinitializer, <16 x i8> %s3_v, <16 x i32> <i32 0, i32 1, i32 2, i32 16, i32 17, i32 18, i32 19, i32 20, i32 21, i32 22, i32 23, i32 24, i32 0, i32 0, i32 0, i32 0>
+  %s3_t1 = add <16 x i8> %s3_v, %s3_sh3
+  %s3_sh6 = shufflevector <16 x i8> zeroinitializer, <16 x i8> %s3_t1, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 16, i32 17, i32 18, i32 19, i32 20, i32 21, i32 0, i32 0, i32 0, i32 0>
+  %s3_t2 = add <16 x i8> %s3_t1, %s3_sh6
+  %s3_out = add <16 x i8> %s3_t2, %s3_carry
+  %s3_v64 = bitcast <16 x i8> %s3_out to <2 x i64>
+  %s3_lo8 = extractelement <2 x i64> %s3_v64, i64 0
+  %s3_v32 = bitcast <16 x i8> %s3_out to <4 x i32>
+  %s3_hi4 = extractelement <4 x i32> %s3_v32, i64 2
+  store i64 %s3_lo8, ptr %s3_dp, align 1
+  %s3_dp8 = getelementptr i8, ptr %s3_dp, i64 8
+  store i32 %s3_hi4, ptr %s3_dp8, align 1
+  %s3_carry_n = shufflevector <16 x i8> %s3_out, <16 x i8> zeroinitializer, <16 x i32> <i32 9, i32 10, i32 11, i32 9, i32 10, i32 11, i32 9, i32 10, i32 11, i32 9, i32 10, i32 11, i32 16, i32 16, i32 16, i32 16>
+  %s3_i12 = add i64 %s3_i, 12
+  %s3_rem = sub i64 %row_bytes, %s3_i12
+  %s3_more = icmp sge i64 %s3_rem, 16
+  br i1 %s3_more, label %f_sub3_vec, label %f_sub3_tail_chk
+
+f_sub3_small:
+  %s3_ge3 = icmp sge i64 %row_bytes, 3
+  br i1 %s3_ge3, label %f_sub3_cp3, label %f_sub_gen
+f_sub3_cp3:
+  %s3_sp1 = getelementptr i8, ptr %src, i64 1
+  %s3_sp2 = getelementptr i8, ptr %src, i64 2
+  %s3_b0 = load i8, ptr %src, align 1
+  %s3_b1 = load i8, ptr %s3_sp1, align 1
+  %s3_b2 = load i8, ptr %s3_sp2, align 1
+  %s3_dp1 = getelementptr i8, ptr %dst, i64 1
+  %s3_dp2 = getelementptr i8, ptr %dst, i64 2
+  store i8 %s3_b0, ptr %dst, align 1
+  store i8 %s3_b1, ptr %s3_dp1, align 1
+  store i8 %s3_b2, ptr %s3_dp2, align 1
+  br label %f_sub3_tail_chk
+
+f_sub3_tail_chk:
+  %s3_ti0 = phi i64 [ %s3_i12, %f_sub3_vec ], [ 3, %f_sub3_cp3 ]
+  %s3_thas = icmp slt i64 %s3_ti0, %row_bytes
+  br i1 %s3_thas, label %f_sub3_tail, label %done
+
+f_sub3_tail:
+  %s3_ti = phi i64 [ %s3_ti0, %f_sub3_tail_chk ], [ %s3_tn, %f_sub3_tail ]
+  %s3_sp_t = getelementptr i8, ptr %src, i64 %s3_ti
+  %s3_ia = sub i64 %s3_ti, 3
+  %s3_ap = getelementptr i8, ptr %dst, i64 %s3_ia
+  %s3_dp_t = getelementptr i8, ptr %dst, i64 %s3_ti
+  %s3_sv_t = load i8, ptr %s3_sp_t, align 1
+  %s3_av_t = load i8, ptr %s3_ap, align 1
+  %s3_sum_t = add i8 %s3_sv_t, %s3_av_t
+  store i8 %s3_sum_t, ptr %s3_dp_t, align 1
+  %s3_tn = add i64 %s3_ti, 1
+  %s3_tmore = icmp slt i64 %s3_tn, %row_bytes
+  br i1 %s3_tmore, label %f_sub3_tail, label %done
+
+f_sub_gen:
+  %sg_lim_lt = icmp slt i64 %bpp, %row_bytes
+  %sg_first = select i1 %sg_lim_lt, i64 %bpp, i64 %row_bytes
+  %sg_same = icmp eq ptr %dst, %src
+  br i1 %sg_same, label %f_sub_gen_main_chk, label %f_sub_gen_cp
+f_sub_gen_cp:
+  %sg_ci = phi i64 [ 0, %f_sub_gen ], [ %sg_cn, %f_sub_gen_cp ]
+  %sg_csp = getelementptr i8, ptr %src, i64 %sg_ci
+  %sg_cdp = getelementptr i8, ptr %dst, i64 %sg_ci
+  %sg_cv = load i8, ptr %sg_csp, align 1
+  store i8 %sg_cv, ptr %sg_cdp, align 1
+  %sg_cn = add i64 %sg_ci, 1
+  %sg_cmore = icmp slt i64 %sg_cn, %sg_first
+  br i1 %sg_cmore, label %f_sub_gen_cp, label %f_sub_gen_main_chk
+f_sub_gen_main_chk:
+  br i1 %sg_lim_lt, label %f_sub_gen_main, label %done
+f_sub_gen_main:
+  %sg_i = phi i64 [ %bpp, %f_sub_gen_main_chk ], [ %sg_in, %f_sub_gen_main ]
+  %sg_sp = getelementptr i8, ptr %src, i64 %sg_i
+  %sg_ia = sub i64 %sg_i, %bpp
+  %sg_ap = getelementptr i8, ptr %dst, i64 %sg_ia
+  %sg_dp = getelementptr i8, ptr %dst, i64 %sg_i
+  %sg_sv = load i8, ptr %sg_sp, align 1
+  %sg_av = load i8, ptr %sg_ap, align 1
+  %sg_sum = add i8 %sg_sv, %sg_av
+  store i8 %sg_sum, ptr %sg_dp, align 1
+  %sg_in = add i64 %sg_i, 1
+  %sg_more = icmp slt i64 %sg_in, %row_bytes
+  br i1 %sg_more, label %f_sub_gen_main, label %done
+
+; ---- Filter 3: Average ----
 f_avg:
-  %ab = add i32 %a, %b
-  %avg = lshr i32 %ab, 1
-  %r3 = add i32 %raw, %avg
-  br label %store_b
+  %avg_has_prev = icmp ne ptr %prev, null
+  br i1 %avg_has_prev, label %f_avg_prev, label %f_avg_noprev
+
+f_avg_noprev:
+  %an_lim_lt = icmp slt i64 %bpp, %row_bytes
+  %an_first = select i1 %an_lim_lt, i64 %bpp, i64 %row_bytes
+  %an_same = icmp eq ptr %dst, %src
+  br i1 %an_same, label %f_avg_np_main_chk, label %f_avg_np_cp
+f_avg_np_cp:
+  %an_ci = phi i64 [ 0, %f_avg_noprev ], [ %an_cn, %f_avg_np_cp ]
+  %an_csp = getelementptr i8, ptr %src, i64 %an_ci
+  %an_cdp = getelementptr i8, ptr %dst, i64 %an_ci
+  %an_cv = load i8, ptr %an_csp, align 1
+  store i8 %an_cv, ptr %an_cdp, align 1
+  %an_cn = add i64 %an_ci, 1
+  %an_cmore = icmp slt i64 %an_cn, %an_first
+  br i1 %an_cmore, label %f_avg_np_cp, label %f_avg_np_main_chk
+f_avg_np_main_chk:
+  br i1 %an_lim_lt, label %f_avg_np_main, label %done
+f_avg_np_main:
+  %an_i = phi i64 [ %bpp, %f_avg_np_main_chk ], [ %an_in, %f_avg_np_main ]
+  %an_sp = getelementptr i8, ptr %src, i64 %an_i
+  %an_ia = sub i64 %an_i, %bpp
+  %an_ap = getelementptr i8, ptr %dst, i64 %an_ia
+  %an_dp = getelementptr i8, ptr %dst, i64 %an_i
+  %an_sv = load i8, ptr %an_sp, align 1
+  %an_av = load i8, ptr %an_ap, align 1
+  %an_ah = lshr i8 %an_av, 1
+  %an_sum = add i8 %an_sv, %an_ah
+  store i8 %an_sum, ptr %an_dp, align 1
+  %an_in = add i64 %an_i, 1
+  %an_more = icmp slt i64 %an_in, %row_bytes
+  br i1 %an_more, label %f_avg_np_main, label %done
+
+f_avg_prev:
+  %avg_is4 = icmp eq i64 %bpp, 4
+  %avg_ge4 = icmp sge i64 %row_bytes, 4
+  %avg_do4 = and i1 %avg_is4, %avg_ge4
+  br i1 %avg_do4, label %f_avg4, label %f_avg_chk3
+
+f_avg4:
+  ; Complement-domain Average batched 4 RGBA pixels (16 bytes) per iteration
+  %a4_s0 = load <4 x i8>, ptr %src, align 1
+  %a4_b0 = load <4 x i8>, ptr %prev, align 1
+  %a4_b0h = lshr <4 x i8> %a4_b0, <i8 1, i8 1, i8 1, i8 1>
+  %a4_r0 = add <4 x i8> %a4_s0, %a4_b0h
+  store <4 x i8> %a4_r0, ptr %dst, align 1
+  %a4_na0 = xor <4 x i8> %a4_r0, <i8 -1, i8 -1, i8 -1, i8 -1>
+  %a4_ge20 = icmp sge i64 %row_bytes, 20
+  br i1 %a4_ge20, label %f_avg4_vec, label %f_avg4_tail_chk
+
+f_avg4_vec:
+  %a4_i = phi i64 [ 4, %f_avg4 ], [ %a4_i16, %f_avg4_vec ]
+  %a4_na = phi <4 x i8> [ %a4_na0, %f_avg4 ], [ %a4_n3, %f_avg4_vec ]
+  %a4_sp = getelementptr i8, ptr %src, i64 %a4_i
+  %a4_pp = getelementptr i8, ptr %prev, i64 %a4_i
+  %a4_dp = getelementptr i8, ptr %dst, i64 %a4_i
+  %a4_sv16 = load <16 x i8>, ptr %a4_sp, align 1
+  %a4_bv16 = load <16 x i8>, ptr %a4_pp, align 1
+  %a4_nb16 = xor <16 x i8> %a4_bv16, <i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1>
+  %a4_s_0 = shufflevector <16 x i8> %a4_sv16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %a4_s_1 = shufflevector <16 x i8> %a4_sv16, <16 x i8> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %a4_s_2 = shufflevector <16 x i8> %a4_sv16, <16 x i8> poison, <4 x i32> <i32 8, i32 9, i32 10, i32 11>
+  %a4_s_3 = shufflevector <16 x i8> %a4_sv16, <16 x i8> poison, <4 x i32> <i32 12, i32 13, i32 14, i32 15>
+  %a4_b_0 = shufflevector <16 x i8> %a4_nb16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %a4_b_1 = shufflevector <16 x i8> %a4_nb16, <16 x i8> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %a4_b_2 = shufflevector <16 x i8> %a4_nb16, <16 x i8> poison, <4 x i32> <i32 8, i32 9, i32 10, i32 11>
+  %a4_b_3 = shufflevector <16 x i8> %a4_nb16, <16 x i8> poison, <4 x i32> <i32 12, i32 13, i32 14, i32 15>
+  %a4_n0 = call <4 x i8> @avg_step_v4i8(<4 x i8> %a4_na, <4 x i8> %a4_s_0, <4 x i8> %a4_b_0)
+  %a4_n1 = call <4 x i8> @avg_step_v4i8(<4 x i8> %a4_n0, <4 x i8> %a4_s_1, <4 x i8> %a4_b_1)
+  %a4_n2 = call <4 x i8> @avg_step_v4i8(<4 x i8> %a4_n1, <4 x i8> %a4_s_2, <4 x i8> %a4_b_2)
+  %a4_n3 = call <4 x i8> @avg_step_v4i8(<4 x i8> %a4_n2, <4 x i8> %a4_s_3, <4 x i8> %a4_b_3)
+  %a4_p01 = shufflevector <4 x i8> %a4_n0, <4 x i8> %a4_n1, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %a4_p23 = shufflevector <4 x i8> %a4_n2, <4 x i8> %a4_n3, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %a4_p16n = shufflevector <8 x i8> %a4_p01, <8 x i8> %a4_p23, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15>
+  %a4_out16 = xor <16 x i8> %a4_p16n, <i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1>
+  store <16 x i8> %a4_out16, ptr %a4_dp, align 1
+  %a4_i16 = add i64 %a4_i, 16
+  %a4_rem = sub i64 %row_bytes, %a4_i16
+  %a4_more = icmp sge i64 %a4_rem, 16
+  br i1 %a4_more, label %f_avg4_vec, label %f_avg4_tail_chk
+
+f_avg4_tail_chk:
+  %a4_ti0 = phi i64 [ 4, %f_avg4 ], [ %a4_i16, %f_avg4_vec ]
+  %a4_thas = icmp slt i64 %a4_ti0, %row_bytes
+  br i1 %a4_thas, label %f_avg_tail_loop, label %done
+
+f_avg_chk3:
+  %avg_is3 = icmp eq i64 %bpp, 3
+  %avg_ge3 = icmp sge i64 %row_bytes, 3
+  %avg_do3 = and i1 %avg_is3, %avg_ge3
+  br i1 %avg_do3, label %f_avg3, label %f_avg_gen
+
+f_avg3:
+  ; Batched 4 RGB pixels (12 bytes) per iteration: eliminates 3-byte store-forwarding stalls
+  %a3_sp1 = getelementptr i8, ptr %src, i64 1
+  %a3_sp2 = getelementptr i8, ptr %src, i64 2
+  %a3_pp1 = getelementptr i8, ptr %prev, i64 1
+  %a3_pp2 = getelementptr i8, ptr %prev, i64 2
+  %a3_s0 = load i8, ptr %src, align 1
+  %a3_s1 = load i8, ptr %a3_sp1, align 1
+  %a3_s2 = load i8, ptr %a3_sp2, align 1
+  %a3_p0 = load i8, ptr %prev, align 1
+  %a3_p1 = load i8, ptr %a3_pp1, align 1
+  %a3_p2 = load i8, ptr %a3_pp2, align 1
+  %a3_h0 = lshr i8 %a3_p0, 1
+  %a3_h1 = lshr i8 %a3_p1, 1
+  %a3_h2 = lshr i8 %a3_p2, 1
+  %a3_r0 = add i8 %a3_s0, %a3_h0
+  %a3_r1 = add i8 %a3_s1, %a3_h1
+  %a3_r2 = add i8 %a3_s2, %a3_h2
+  %a3_dp1 = getelementptr i8, ptr %dst, i64 1
+  %a3_dp2 = getelementptr i8, ptr %dst, i64 2
+  store i8 %a3_r0, ptr %dst, align 1
+  store i8 %a3_r1, ptr %a3_dp1, align 1
+  store i8 %a3_r2, ptr %a3_dp2, align 1
+  %a3_v0 = insertelement <4 x i8> zeroinitializer, i8 %a3_r0, i64 0
+  %a3_v1 = insertelement <4 x i8> %a3_v0, i8 %a3_r1, i64 1
+  %a3_v2 = insertelement <4 x i8> %a3_v1, i8 %a3_r2, i64 2
+  %a3_na0 = xor <4 x i8> %a3_v2, <i8 -1, i8 -1, i8 -1, i8 -1>
+  %a3_ge19 = icmp sge i64 %row_bytes, 19
+  br i1 %a3_ge19, label %f_avg3_vec, label %f_avg3_tail_chk
+
+f_avg3_vec:
+  %a3_i = phi i64 [ 3, %f_avg3 ], [ %a3_i12, %f_avg3_vec ]
+  %a3_na = phi <4 x i8> [ %a3_na0, %f_avg3 ], [ %a3_n3, %f_avg3_vec ]
+  %a3_sp = getelementptr i8, ptr %src, i64 %a3_i
+  %a3_pp = getelementptr i8, ptr %prev, i64 %a3_i
+  %a3_dp = getelementptr i8, ptr %dst, i64 %a3_i
+  %a3_sv16 = load <16 x i8>, ptr %a3_sp, align 1
+  %a3_bv16 = load <16 x i8>, ptr %a3_pp, align 1
+  %a3_nb16 = xor <16 x i8> %a3_bv16, <i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1>
+  %a3_s_0 = shufflevector <16 x i8> %a3_sv16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %a3_s_1 = shufflevector <16 x i8> %a3_sv16, <16 x i8> poison, <4 x i32> <i32 3, i32 4, i32 5, i32 6>
+  %a3_s_2 = shufflevector <16 x i8> %a3_sv16, <16 x i8> poison, <4 x i32> <i32 6, i32 7, i32 8, i32 9>
+  %a3_s_3 = shufflevector <16 x i8> %a3_sv16, <16 x i8> poison, <4 x i32> <i32 9, i32 10, i32 11, i32 12>
+  %a3_b_0 = shufflevector <16 x i8> %a3_nb16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %a3_b_1 = shufflevector <16 x i8> %a3_nb16, <16 x i8> poison, <4 x i32> <i32 3, i32 4, i32 5, i32 6>
+  %a3_b_2 = shufflevector <16 x i8> %a3_nb16, <16 x i8> poison, <4 x i32> <i32 6, i32 7, i32 8, i32 9>
+  %a3_b_3 = shufflevector <16 x i8> %a3_nb16, <16 x i8> poison, <4 x i32> <i32 9, i32 10, i32 11, i32 12>
+  %a3_n0 = call <4 x i8> @avg_step_v4i8(<4 x i8> %a3_na, <4 x i8> %a3_s_0, <4 x i8> %a3_b_0)
+  %a3_n1 = call <4 x i8> @avg_step_v4i8(<4 x i8> %a3_n0, <4 x i8> %a3_s_1, <4 x i8> %a3_b_1)
+  %a3_n2 = call <4 x i8> @avg_step_v4i8(<4 x i8> %a3_n1, <4 x i8> %a3_s_2, <4 x i8> %a3_b_2)
+  %a3_n3 = call <4 x i8> @avg_step_v4i8(<4 x i8> %a3_n2, <4 x i8> %a3_s_3, <4 x i8> %a3_b_3)
+  %a3_p01 = shufflevector <4 x i8> %a3_n0, <4 x i8> %a3_n1, <8 x i32> <i32 0, i32 1, i32 2, i32 4, i32 5, i32 6, i32 0, i32 0>
+  %a3_p23 = shufflevector <4 x i8> %a3_n2, <4 x i8> %a3_n3, <8 x i32> <i32 0, i32 1, i32 2, i32 4, i32 5, i32 6, i32 0, i32 0>
+  %a3_p16n = shufflevector <8 x i8> %a3_p01, <8 x i8> %a3_p23, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 0, i32 0, i32 0, i32 0>
+  %a3_p16 = xor <16 x i8> %a3_p16n, <i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1>
+  %a3_v64 = bitcast <16 x i8> %a3_p16 to <2 x i64>
+  %a3_lo8 = extractelement <2 x i64> %a3_v64, i64 0
+  %a3_v32 = bitcast <16 x i8> %a3_p16 to <4 x i32>
+  %a3_hi4 = extractelement <4 x i32> %a3_v32, i64 2
+  store i64 %a3_lo8, ptr %a3_dp, align 1
+  %a3_dp8 = getelementptr i8, ptr %a3_dp, i64 8
+  store i32 %a3_hi4, ptr %a3_dp8, align 1
+  %a3_i12 = add i64 %a3_i, 12
+  %a3_rem = sub i64 %row_bytes, %a3_i12
+  %a3_more = icmp sge i64 %a3_rem, 16
+  br i1 %a3_more, label %f_avg3_vec, label %f_avg3_tail_chk
+
+f_avg3_tail_chk:
+  %a3_ti0 = phi i64 [ 3, %f_avg3 ], [ %a3_i12, %f_avg3_vec ]
+  %a3_thas = icmp slt i64 %a3_ti0, %row_bytes
+  br i1 %a3_thas, label %f_avg_tail_loop, label %done
+
+f_avg_gen:
+  %ag_lim_lt = icmp slt i64 %bpp, %row_bytes
+  %ag_first = select i1 %ag_lim_lt, i64 %bpp, i64 %row_bytes
+  br label %f_avg_gen_head
+f_avg_gen_head:
+  %ag_hi = phi i64 [ 0, %f_avg_gen ], [ %ag_hn, %f_avg_gen_head ]
+  %ag_hsp = getelementptr i8, ptr %src, i64 %ag_hi
+  %ag_hpp = getelementptr i8, ptr %prev, i64 %ag_hi
+  %ag_hdp = getelementptr i8, ptr %dst, i64 %ag_hi
+  %ag_hs = load i8, ptr %ag_hsp, align 1
+  %ag_hp = load i8, ptr %ag_hpp, align 1
+  %ag_hh = lshr i8 %ag_hp, 1
+  %ag_hr = add i8 %ag_hs, %ag_hh
+  store i8 %ag_hr, ptr %ag_hdp, align 1
+  %ag_hn = add i64 %ag_hi, 1
+  %ag_hmore = icmp slt i64 %ag_hn, %ag_first
+  br i1 %ag_hmore, label %f_avg_gen_head, label %f_avg_gen_chk
+f_avg_gen_chk:
+  br i1 %ag_lim_lt, label %f_avg_tail_loop, label %done
+
+f_avg_tail_loop:
+  %at_i = phi i64 [ %a4_ti0, %f_avg4_tail_chk ], [ %a3_ti0, %f_avg3_tail_chk ], [ %bpp, %f_avg_gen_chk ], [ %at_in, %f_avg_tail_loop ]
+  %at_sp = getelementptr i8, ptr %src, i64 %at_i
+  %at_pp = getelementptr i8, ptr %prev, i64 %at_i
+  %at_ia = sub i64 %at_i, %bpp
+  %at_ap = getelementptr i8, ptr %dst, i64 %at_ia
+  %at_dp = getelementptr i8, ptr %dst, i64 %at_i
+  %at_sv = load i8, ptr %at_sp, align 1
+  %at_av = load i8, ptr %at_ap, align 1
+  %at_bv = load i8, ptr %at_pp, align 1
+  %at_a32 = zext i8 %at_av to i32
+  %at_b32 = zext i8 %at_bv to i32
+  %at_ab = add nuw i32 %at_a32, %at_b32
+  %at_avg = lshr i32 %at_ab, 1
+  %at_avg8 = trunc i32 %at_avg to i8
+  %at_res = add i8 %at_sv, %at_avg8
+  store i8 %at_res, ptr %at_dp, align 1
+  %at_in = add i64 %at_i, 1
+  %at_more = icmp slt i64 %at_in, %row_bytes
+  br i1 %at_more, label %f_avg_tail_loop, label %done
+
+; ---- Filter 4: Paeth (row 0 reduces identically to Sub!) ----
 f_paeth:
-  %pp = call i32 @paeth_pred(i32 %a, i32 %b, i32 %c)
-  %r4 = add i32 %raw, %pp
-  br label %store_b
-store_b:
-  %rv = phi i32 [ %r1, %f_sub ], [ %r2, %f_up ], [ %r3, %f_avg ], [ %r4, %f_paeth ]
-  %rb = trunc i32 %rv to i8
-  store i8 %rb, ptr %cp, align 1
-  %i1 = add i64 %i, 1
-  br label %loop
+  %p_has_prev = icmp ne ptr %prev, null
+  br i1 %p_has_prev, label %f_paeth_prev, label %f_sub
+
+f_paeth_prev:
+  %p_is4 = icmp eq i64 %bpp, 4
+  %p_ge4 = icmp sge i64 %row_bytes, 4
+  %p_do4 = and i1 %p_is4, %p_ge4
+  br i1 %p_do4, label %f_paeth4, label %f_paeth_chk3
+
+f_paeth4:
+  ; Packed-key <4 x i32> branchless Paeth batched 4 RGBA pixels (16 bytes) per iteration
+  %p4_s0 = load <4 x i8>, ptr %src, align 1
+  %p4_b0 = load <4 x i8>, ptr %prev, align 1
+  %p4_r0 = add <4 x i8> %p4_s0, %p4_b0
+  store <4 x i8> %p4_r0, ptr %dst, align 1
+  %p4_a0 = zext <4 x i8> %p4_r0 to <4 x i32>
+  %p4_c0 = zext <4 x i8> %p4_b0 to <4 x i32>
+  %p4_ge20 = icmp sge i64 %row_bytes, 20
+  br i1 %p4_ge20, label %f_paeth4_vec, label %f_paeth4_tail_chk
+
+f_paeth4_vec:
+  %p4_i = phi i64 [ 4, %f_paeth4 ], [ %p4_i16, %f_paeth4_vec ]
+  %p4_a = phi <4 x i32> [ %p4_a0, %f_paeth4 ], [ %p4_a4, %f_paeth4_vec ]
+  %p4_c = phi <4 x i32> [ %p4_c0, %f_paeth4 ], [ %p4_b3_32, %f_paeth4_vec ]
+  %p4_sp = getelementptr i8, ptr %src, i64 %p4_i
+  %p4_pp = getelementptr i8, ptr %prev, i64 %p4_i
+  %p4_dp = getelementptr i8, ptr %dst, i64 %p4_i
+  %p4_sv16 = load <16 x i8>, ptr %p4_sp, align 1
+  %p4_bv16 = load <16 x i8>, ptr %p4_pp, align 1
+  %p4_s0_8 = shufflevector <16 x i8> %p4_sv16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p4_s1_8 = shufflevector <16 x i8> %p4_sv16, <16 x i8> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p4_s2_8 = shufflevector <16 x i8> %p4_sv16, <16 x i8> poison, <4 x i32> <i32 8, i32 9, i32 10, i32 11>
+  %p4_s3_8 = shufflevector <16 x i8> %p4_sv16, <16 x i8> poison, <4 x i32> <i32 12, i32 13, i32 14, i32 15>
+  %p4_b0_8 = shufflevector <16 x i8> %p4_bv16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p4_b1_8 = shufflevector <16 x i8> %p4_bv16, <16 x i8> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p4_b2_8 = shufflevector <16 x i8> %p4_bv16, <16 x i8> poison, <4 x i32> <i32 8, i32 9, i32 10, i32 11>
+  %p4_b3_8 = shufflevector <16 x i8> %p4_bv16, <16 x i8> poison, <4 x i32> <i32 12, i32 13, i32 14, i32 15>
+  %p4_s0_32 = zext <4 x i8> %p4_s0_8 to <4 x i32>
+  %p4_s1_32 = zext <4 x i8> %p4_s1_8 to <4 x i32>
+  %p4_s2_32 = zext <4 x i8> %p4_s2_8 to <4 x i32>
+  %p4_s3_32 = zext <4 x i8> %p4_s3_8 to <4 x i32>
+  %p4_b0_32 = zext <4 x i8> %p4_b0_8 to <4 x i32>
+  %p4_b1_32 = zext <4 x i8> %p4_b1_8 to <4 x i32>
+  %p4_b2_32 = zext <4 x i8> %p4_b2_8 to <4 x i32>
+  %p4_b3_32 = zext <4 x i8> %p4_b3_8 to <4 x i32>
+  %p4_a1 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p4_a, <4 x i32> %p4_b0_32, <4 x i32> %p4_c, <4 x i32> %p4_s0_32)
+  %p4_a2 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p4_a1, <4 x i32> %p4_b1_32, <4 x i32> %p4_b0_32, <4 x i32> %p4_s1_32)
+  %p4_a3 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p4_a2, <4 x i32> %p4_b2_32, <4 x i32> %p4_b1_32, <4 x i32> %p4_s2_32)
+  %p4_a4 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p4_a3, <4 x i32> %p4_b3_32, <4 x i32> %p4_b2_32, <4 x i32> %p4_s3_32)
+  %p4_r0_8 = trunc <4 x i32> %p4_a1 to <4 x i8>
+  %p4_r1_8 = trunc <4 x i32> %p4_a2 to <4 x i8>
+  %p4_r2_8 = trunc <4 x i32> %p4_a3 to <4 x i8>
+  %p4_r3_8 = trunc <4 x i32> %p4_a4 to <4 x i8>
+  %p4_p01 = shufflevector <4 x i8> %p4_r0_8, <4 x i8> %p4_r1_8, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %p4_p23 = shufflevector <4 x i8> %p4_r2_8, <4 x i8> %p4_r3_8, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %p4_out16 = shufflevector <8 x i8> %p4_p01, <8 x i8> %p4_p23, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15>
+  store <16 x i8> %p4_out16, ptr %p4_dp, align 1
+  %p4_i16 = add i64 %p4_i, 16
+  %p4_rem = sub i64 %row_bytes, %p4_i16
+  %p4_more = icmp sge i64 %p4_rem, 16
+  br i1 %p4_more, label %f_paeth4_vec, label %f_paeth4_tail_chk
+
+f_paeth4_tail_chk:
+  %p4_ti0 = phi i64 [ 4, %f_paeth4 ], [ %p4_i16, %f_paeth4_vec ]
+  %p4_thas = icmp slt i64 %p4_ti0, %row_bytes
+  br i1 %p4_thas, label %f_paeth_tail_loop, label %done
+
+f_paeth_chk3:
+  %p_is3 = icmp eq i64 %bpp, 3
+  %p_ge3 = icmp sge i64 %row_bytes, 3
+  %p_do3 = and i1 %p_is3, %p_ge3
+  br i1 %p_do3, label %f_paeth3, label %f_paeth_gen
+
+f_paeth3:
+  ; Packed-key <4 x i32> branchless Paeth batched 4 RGB pixels (12 bytes) per iteration
+  %p3_sp1 = getelementptr i8, ptr %src, i64 1
+  %p3_sp2 = getelementptr i8, ptr %src, i64 2
+  %p3_pp1 = getelementptr i8, ptr %prev, i64 1
+  %p3_pp2 = getelementptr i8, ptr %prev, i64 2
+  %p3_s0 = load i8, ptr %src, align 1
+  %p3_s1 = load i8, ptr %p3_sp1, align 1
+  %p3_s2 = load i8, ptr %p3_sp2, align 1
+  %p3_p0 = load i8, ptr %prev, align 1
+  %p3_p1 = load i8, ptr %p3_pp1, align 1
+  %p3_p2 = load i8, ptr %p3_pp2, align 1
+  %p3_r0 = add i8 %p3_s0, %p3_p0
+  %p3_r1 = add i8 %p3_s1, %p3_p1
+  %p3_r2 = add i8 %p3_s2, %p3_p2
+  %p3_dp1 = getelementptr i8, ptr %dst, i64 1
+  %p3_dp2 = getelementptr i8, ptr %dst, i64 2
+  store i8 %p3_r0, ptr %dst, align 1
+  store i8 %p3_r1, ptr %p3_dp1, align 1
+  store i8 %p3_r2, ptr %p3_dp2, align 1
+  %p3_za0 = zext i8 %p3_r0 to i32
+  %p3_za1 = zext i8 %p3_r1 to i32
+  %p3_za2 = zext i8 %p3_r2 to i32
+  %p3_va0 = insertelement <4 x i32> zeroinitializer, i32 %p3_za0, i64 0
+  %p3_va1 = insertelement <4 x i32> %p3_va0, i32 %p3_za1, i64 1
+  %p3_a0 = insertelement <4 x i32> %p3_va1, i32 %p3_za2, i64 2
+  %p3_zc0 = zext i8 %p3_p0 to i32
+  %p3_zc1 = zext i8 %p3_p1 to i32
+  %p3_zc2 = zext i8 %p3_p2 to i32
+  %p3_vc0 = insertelement <4 x i32> zeroinitializer, i32 %p3_zc0, i64 0
+  %p3_vc1 = insertelement <4 x i32> %p3_vc0, i32 %p3_zc1, i64 1
+  %p3_c0 = insertelement <4 x i32> %p3_vc1, i32 %p3_zc2, i64 2
+  %p3_ge19 = icmp sge i64 %row_bytes, 19
+  br i1 %p3_ge19, label %f_paeth3_vec, label %f_paeth3_tail_chk
+
+f_paeth3_vec:
+  %p3_i = phi i64 [ 3, %f_paeth3 ], [ %p3_i12, %f_paeth3_vec ]
+  %p3_a = phi <4 x i32> [ %p3_a0, %f_paeth3 ], [ %p3_a4, %f_paeth3_vec ]
+  %p3_c = phi <4 x i32> [ %p3_c0, %f_paeth3 ], [ %p3_b3_32, %f_paeth3_vec ]
+  %p3_sp = getelementptr i8, ptr %src, i64 %p3_i
+  %p3_pp = getelementptr i8, ptr %prev, i64 %p3_i
+  %p3_dp = getelementptr i8, ptr %dst, i64 %p3_i
+  %p3_sv16 = load <16 x i8>, ptr %p3_sp, align 1
+  %p3_bv16 = load <16 x i8>, ptr %p3_pp, align 1
+  %p3_s0_8 = shufflevector <16 x i8> %p3_sv16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p3_s1_8 = shufflevector <16 x i8> %p3_sv16, <16 x i8> poison, <4 x i32> <i32 3, i32 4, i32 5, i32 6>
+  %p3_s2_8 = shufflevector <16 x i8> %p3_sv16, <16 x i8> poison, <4 x i32> <i32 6, i32 7, i32 8, i32 9>
+  %p3_s3_8 = shufflevector <16 x i8> %p3_sv16, <16 x i8> poison, <4 x i32> <i32 9, i32 10, i32 11, i32 12>
+  %p3_b0_8 = shufflevector <16 x i8> %p3_bv16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p3_b1_8 = shufflevector <16 x i8> %p3_bv16, <16 x i8> poison, <4 x i32> <i32 3, i32 4, i32 5, i32 6>
+  %p3_b2_8 = shufflevector <16 x i8> %p3_bv16, <16 x i8> poison, <4 x i32> <i32 6, i32 7, i32 8, i32 9>
+  %p3_b3_8 = shufflevector <16 x i8> %p3_bv16, <16 x i8> poison, <4 x i32> <i32 9, i32 10, i32 11, i32 12>
+  %p3_s0_32 = zext <4 x i8> %p3_s0_8 to <4 x i32>
+  %p3_s1_32 = zext <4 x i8> %p3_s1_8 to <4 x i32>
+  %p3_s2_32 = zext <4 x i8> %p3_s2_8 to <4 x i32>
+  %p3_s3_32 = zext <4 x i8> %p3_s3_8 to <4 x i32>
+  %p3_b0_32 = zext <4 x i8> %p3_b0_8 to <4 x i32>
+  %p3_b1_32 = zext <4 x i8> %p3_b1_8 to <4 x i32>
+  %p3_b2_32 = zext <4 x i8> %p3_b2_8 to <4 x i32>
+  %p3_b3_32 = zext <4 x i8> %p3_b3_8 to <4 x i32>
+  %p3_a1 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p3_a, <4 x i32> %p3_b0_32, <4 x i32> %p3_c, <4 x i32> %p3_s0_32)
+  %p3_a2 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p3_a1, <4 x i32> %p3_b1_32, <4 x i32> %p3_b0_32, <4 x i32> %p3_s1_32)
+  %p3_a3 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p3_a2, <4 x i32> %p3_b2_32, <4 x i32> %p3_b1_32, <4 x i32> %p3_s2_32)
+  %p3_a4 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p3_a3, <4 x i32> %p3_b3_32, <4 x i32> %p3_b2_32, <4 x i32> %p3_s3_32)
+  %p3_r0_8 = trunc <4 x i32> %p3_a1 to <4 x i8>
+  %p3_r1_8 = trunc <4 x i32> %p3_a2 to <4 x i8>
+  %p3_r2_8 = trunc <4 x i32> %p3_a3 to <4 x i8>
+  %p3_r3_8 = trunc <4 x i32> %p3_a4 to <4 x i8>
+  %p3_p01 = shufflevector <4 x i8> %p3_r0_8, <4 x i8> %p3_r1_8, <8 x i32> <i32 0, i32 1, i32 2, i32 4, i32 5, i32 6, i32 0, i32 0>
+  %p3_p23 = shufflevector <4 x i8> %p3_r2_8, <4 x i8> %p3_r3_8, <8 x i32> <i32 0, i32 1, i32 2, i32 4, i32 5, i32 6, i32 0, i32 0>
+  %p3_p16 = shufflevector <8 x i8> %p3_p01, <8 x i8> %p3_p23, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 0, i32 0, i32 0, i32 0>
+  %p3_v64 = bitcast <16 x i8> %p3_p16 to <2 x i64>
+  %p3_lo8 = extractelement <2 x i64> %p3_v64, i64 0
+  %p3_v32 = bitcast <16 x i8> %p3_p16 to <4 x i32>
+  %p3_hi4 = extractelement <4 x i32> %p3_v32, i64 2
+  store i64 %p3_lo8, ptr %p3_dp, align 1
+  %p3_dp8 = getelementptr i8, ptr %p3_dp, i64 8
+  store i32 %p3_hi4, ptr %p3_dp8, align 1
+  %p3_i12 = add i64 %p3_i, 12
+  %p3_rem = sub i64 %row_bytes, %p3_i12
+  %p3_more = icmp sge i64 %p3_rem, 16
+  br i1 %p3_more, label %f_paeth3_vec, label %f_paeth3_tail_chk
+
+f_paeth3_tail_chk:
+  %p3_ti0 = phi i64 [ 3, %f_paeth3 ], [ %p3_i12, %f_paeth3_vec ]
+  %p3_thas = icmp slt i64 %p3_ti0, %row_bytes
+  br i1 %p3_thas, label %f_paeth_tail_loop, label %done
+
+f_paeth_gen:
+  %pg_lim_lt = icmp slt i64 %bpp, %row_bytes
+  %pg_first = select i1 %pg_lim_lt, i64 %bpp, i64 %row_bytes
+  br label %f_paeth_gen_head
+f_paeth_gen_head:
+  %pg_hi = phi i64 [ 0, %f_paeth_gen ], [ %pg_hn, %f_paeth_gen_head ]
+  %pg_hsp = getelementptr i8, ptr %src, i64 %pg_hi
+  %pg_hpp = getelementptr i8, ptr %prev, i64 %pg_hi
+  %pg_hdp = getelementptr i8, ptr %dst, i64 %pg_hi
+  %pg_hs = load i8, ptr %pg_hsp, align 1
+  %pg_hp = load i8, ptr %pg_hpp, align 1
+  %pg_hr = add i8 %pg_hs, %pg_hp
+  store i8 %pg_hr, ptr %pg_hdp, align 1
+  %pg_hn = add i64 %pg_hi, 1
+  %pg_hmore = icmp slt i64 %pg_hn, %pg_first
+  br i1 %pg_hmore, label %f_paeth_gen_head, label %f_paeth_gen_chk
+f_paeth_gen_chk:
+  br i1 %pg_lim_lt, label %f_paeth_tail_loop, label %done
+
+f_paeth_tail_loop:
+  %pt_i = phi i64 [ %p4_ti0, %f_paeth4_tail_chk ], [ %p3_ti0, %f_paeth3_tail_chk ], [ %bpp, %f_paeth_gen_chk ], [ %pt_in, %f_paeth_tail_loop ]
+  %pt_sp = getelementptr i8, ptr %src, i64 %pt_i
+  %pt_pp = getelementptr i8, ptr %prev, i64 %pt_i
+  %pt_ia = sub i64 %pt_i, %bpp
+  %pt_ap = getelementptr i8, ptr %dst, i64 %pt_ia
+  %pt_cp = getelementptr i8, ptr %prev, i64 %pt_ia
+  %pt_dp = getelementptr i8, ptr %dst, i64 %pt_i
+  %pt_sv = load i8, ptr %pt_sp, align 1
+  %pt_av = load i8, ptr %pt_ap, align 1
+  %pt_bv = load i8, ptr %pt_pp, align 1
+  %pt_cv = load i8, ptr %pt_cp, align 1
+  %pt_a32 = zext i8 %pt_av to i32
+  %pt_b32 = zext i8 %pt_bv to i32
+  %pt_c32 = zext i8 %pt_cv to i32
+  %pt_pred = call i32 @paeth_pred(i32 %pt_a32, i32 %pt_b32, i32 %pt_c32)
+  %pt_p8 = trunc i32 %pt_pred to i8
+  %pt_res = add i8 %pt_sv, %pt_p8
+  store i8 %pt_res, ptr %pt_dp, align 1
+  %pt_in = add i64 %pt_i, 1
+  %pt_more = icmp slt i64 %pt_in, %row_bytes
+  br i1 %pt_more, label %f_paeth_tail_loop, label %done
+
 done:
   ret void
 }
@@ -189,6 +798,9 @@ chunk_loop:
   %seen_plte = phi i1 [ false, %parse_chunks ], [ %seen_plte_n, %chunk_next ]
   %seen_trns = phi i1 [ false, %parse_chunks ], [ %seen_trns_n, %chunk_next ]
   %idat_st = phi i32 [ 0, %parse_chunks ], [ %idat_st_n, %chunk_next ]
+  %idat_cnt = phi i32 [ 0, %parse_chunks ], [ %idat_cnt_n, %chunk_next ]
+  %first_ip = phi ptr [ null, %parse_chunks ], [ %first_ip_n, %chunk_next ]
+  %first_il = phi i32 [ 0, %parse_chunks ], [ %first_il_n, %chunk_next ]
 
   %rem_h = sub i64 %len, %pos
   %has_hdr = icmp sge i64 %rem_h, 12
@@ -320,7 +932,31 @@ c_idat:
   br i1 %idat_ord_ok, label %c_idat_chk, label %fail_buf
 c_idat_chk:
   %cl_nz = icmp sgt i32 %cl32, 0
-  br i1 %cl_nz, label %c_idat_push, label %chunk_next
+  br i1 %cl_nz, label %c_idat_disp, label %chunk_next
+c_idat_disp:
+  ; Zero-copy single-IDAT: record first slice directly without allocating/copying into %idat.
+  %is_id0 = icmp eq i32 %idat_cnt, 0
+  br i1 %is_id0, label %c_idat_first, label %c_idat_chk2
+c_idat_first:
+  br label %chunk_next
+c_idat_chk2:
+  %is_id1 = icmp eq i32 %idat_cnt, 1
+  br i1 %is_id1, label %c_idat_second, label %c_idat_push
+c_idat_second:
+  ; Second non-empty IDAT: pre-reserve %idat and copy first + second slices
+  %fil64 = zext i32 %first_il to i64
+  %sum_id = add i64 %fil64, %cl64
+  %sum_ok = icmp ule i64 %sum_id, 134217727
+  br i1 %sum_ok, label %c_idat_res, label %fail_buf
+c_idat_res:
+  %sum32 = trunc i64 %sum_id to i32
+  %rok_id = call i32 @lml_buf_reserve(ptr %idat, i32 %sum32)
+  %rok_ok = icmp ne i32 %rok_id, 0
+  br i1 %rok_ok, label %c_idat_push1, label %fail_buf
+c_idat_push1:
+  %p1ok = call i32 @lml_buf_push_bytes(ptr %idat, ptr %first_ip, i32 %first_il)
+  %p1_good = icmp ne i32 %p1ok, 0
+  br i1 %p1_good, label %c_idat_push, label %fail_buf
 c_idat_push:
   %pok = call i32 @lml_buf_push_bytes(ptr %idat, ptr %cdata, i32 %cl32)
   %pok_ok = icmp ne i32 %pok, 0
@@ -344,18 +980,21 @@ chk_unknown:
   br i1 %is_anc, label %chunk_next, label %fail_buf
 
 chunk_next:
-  %w_n = phi i32 [ %w_v, %rd_ihdr_ok ], [ %w_cur, %c_plte_ok ], [ %w_cur, %c_trns ], [ %w_cur, %c_idat_chk ], [ %w_cur, %c_idat_push ], [ %w_cur, %chk_unknown ]
-  %h_n = phi i32 [ %h_v, %rd_ihdr_ok ], [ %h_cur, %c_plte_ok ], [ %h_cur, %c_trns ], [ %h_cur, %c_idat_chk ], [ %h_cur, %c_idat_push ], [ %h_cur, %chk_unknown ]
-  %bd_n = phi i32 [ %bd_v, %rd_ihdr_ok ], [ %bd_cur, %c_plte_ok ], [ %bd_cur, %c_trns ], [ %bd_cur, %c_idat_chk ], [ %bd_cur, %c_idat_push ], [ %bd_cur, %chk_unknown ]
-  %ct_n = phi i32 [ %ct_v, %rd_ihdr_ok ], [ %ct_cur, %c_plte_ok ], [ %ct_cur, %c_trns ], [ %ct_cur, %c_idat_chk ], [ %ct_cur, %c_idat_push ], [ %ct_cur, %chk_unknown ]
-  %plte_n = phi ptr [ %plte_p, %rd_ihdr_ok ], [ %cdata, %c_plte_ok ], [ %plte_p, %c_trns ], [ %plte_p, %c_idat_chk ], [ %plte_p, %c_idat_push ], [ %plte_p, %chk_unknown ]
-  %plte_cnt_n = phi i32 [ %plte_n_cur, %rd_ihdr_ok ], [ %pcnt, %c_plte_ok ], [ %plte_n_cur, %c_trns ], [ %plte_n_cur, %c_idat_chk ], [ %plte_n_cur, %c_idat_push ], [ %plte_n_cur, %chk_unknown ]
-  %trns_n = phi ptr [ %trns_p, %rd_ihdr_ok ], [ %trns_p, %c_plte_ok ], [ %cdata, %c_trns ], [ %trns_p, %c_idat_chk ], [ %trns_p, %c_idat_push ], [ %trns_p, %chk_unknown ]
-  %trns_len_n = phi i32 [ %trns_l_cur, %rd_ihdr_ok ], [ %trns_l_cur, %c_plte_ok ], [ %cl32, %c_trns ], [ %trns_l_cur, %c_idat_chk ], [ %trns_l_cur, %c_idat_push ], [ %trns_l_cur, %chk_unknown ]
-  %seen_ihdr_n = phi i1 [ true, %rd_ihdr_ok ], [ %seen_ihdr, %c_plte_ok ], [ %seen_ihdr, %c_trns ], [ %seen_ihdr, %c_idat_chk ], [ %seen_ihdr, %c_idat_push ], [ %seen_ihdr, %chk_unknown ]
-  %seen_plte_n = phi i1 [ %seen_plte, %rd_ihdr_ok ], [ true, %c_plte_ok ], [ %seen_plte, %c_trns ], [ %seen_plte, %c_idat_chk ], [ %seen_plte, %c_idat_push ], [ %seen_plte, %chk_unknown ]
-  %seen_trns_n = phi i1 [ %seen_trns, %rd_ihdr_ok ], [ %seen_trns, %c_plte_ok ], [ true, %c_trns ], [ %seen_trns, %c_idat_chk ], [ %seen_trns, %c_idat_push ], [ %seen_trns, %chk_unknown ]
-  %idat_st_n = phi i32 [ %idat_st, %rd_ihdr_ok ], [ %idat_st, %c_plte_ok ], [ %idat_st, %c_trns ], [ 1, %c_idat_chk ], [ 1, %c_idat_push ], [ %idat_st_unk, %chk_unknown ]
+  %w_n = phi i32 [ %w_v, %rd_ihdr_ok ], [ %w_cur, %c_plte_ok ], [ %w_cur, %c_trns ], [ %w_cur, %c_idat_chk ], [ %w_cur, %c_idat_first ], [ %w_cur, %c_idat_push ], [ %w_cur, %chk_unknown ]
+  %h_n = phi i32 [ %h_v, %rd_ihdr_ok ], [ %h_cur, %c_plte_ok ], [ %h_cur, %c_trns ], [ %h_cur, %c_idat_chk ], [ %h_cur, %c_idat_first ], [ %h_cur, %c_idat_push ], [ %h_cur, %chk_unknown ]
+  %bd_n = phi i32 [ %bd_v, %rd_ihdr_ok ], [ %bd_cur, %c_plte_ok ], [ %bd_cur, %c_trns ], [ %bd_cur, %c_idat_chk ], [ %bd_cur, %c_idat_first ], [ %bd_cur, %c_idat_push ], [ %bd_cur, %chk_unknown ]
+  %ct_n = phi i32 [ %ct_v, %rd_ihdr_ok ], [ %ct_cur, %c_plte_ok ], [ %ct_cur, %c_trns ], [ %ct_cur, %c_idat_chk ], [ %ct_cur, %c_idat_first ], [ %ct_cur, %c_idat_push ], [ %ct_cur, %chk_unknown ]
+  %plte_n = phi ptr [ %plte_p, %rd_ihdr_ok ], [ %cdata, %c_plte_ok ], [ %plte_p, %c_trns ], [ %plte_p, %c_idat_chk ], [ %plte_p, %c_idat_first ], [ %plte_p, %c_idat_push ], [ %plte_p, %chk_unknown ]
+  %plte_cnt_n = phi i32 [ %plte_n_cur, %rd_ihdr_ok ], [ %pcnt, %c_plte_ok ], [ %plte_n_cur, %c_trns ], [ %plte_n_cur, %c_idat_chk ], [ %plte_n_cur, %c_idat_first ], [ %plte_n_cur, %c_idat_push ], [ %plte_n_cur, %chk_unknown ]
+  %trns_n = phi ptr [ %trns_p, %rd_ihdr_ok ], [ %trns_p, %c_plte_ok ], [ %cdata, %c_trns ], [ %trns_p, %c_idat_chk ], [ %trns_p, %c_idat_first ], [ %trns_p, %c_idat_push ], [ %trns_p, %chk_unknown ]
+  %trns_len_n = phi i32 [ %trns_l_cur, %rd_ihdr_ok ], [ %trns_l_cur, %c_plte_ok ], [ %cl32, %c_trns ], [ %trns_l_cur, %c_idat_chk ], [ %trns_l_cur, %c_idat_first ], [ %trns_l_cur, %c_idat_push ], [ %trns_l_cur, %chk_unknown ]
+  %seen_ihdr_n = phi i1 [ true, %rd_ihdr_ok ], [ %seen_ihdr, %c_plte_ok ], [ %seen_ihdr, %c_trns ], [ %seen_ihdr, %c_idat_chk ], [ %seen_ihdr, %c_idat_first ], [ %seen_ihdr, %c_idat_push ], [ %seen_ihdr, %chk_unknown ]
+  %seen_plte_n = phi i1 [ %seen_plte, %rd_ihdr_ok ], [ true, %c_plte_ok ], [ %seen_plte, %c_trns ], [ %seen_plte, %c_idat_chk ], [ %seen_plte, %c_idat_first ], [ %seen_plte, %c_idat_push ], [ %seen_plte, %chk_unknown ]
+  %seen_trns_n = phi i1 [ %seen_trns, %rd_ihdr_ok ], [ %seen_trns, %c_plte_ok ], [ true, %c_trns ], [ %seen_trns, %c_idat_chk ], [ %seen_trns, %c_idat_first ], [ %seen_trns, %c_idat_push ], [ %seen_trns, %chk_unknown ]
+  %idat_st_n = phi i32 [ %idat_st, %rd_ihdr_ok ], [ %idat_st, %c_plte_ok ], [ %idat_st, %c_trns ], [ 1, %c_idat_chk ], [ 1, %c_idat_first ], [ 1, %c_idat_push ], [ %idat_st_unk, %chk_unknown ]
+  %idat_cnt_n = phi i32 [ %idat_cnt, %rd_ihdr_ok ], [ %idat_cnt, %c_plte_ok ], [ %idat_cnt, %c_trns ], [ %idat_cnt, %c_idat_chk ], [ 1, %c_idat_first ], [ 2, %c_idat_push ], [ %idat_cnt, %chk_unknown ]
+  %first_ip_n = phi ptr [ %first_ip, %rd_ihdr_ok ], [ %first_ip, %c_plte_ok ], [ %first_ip, %c_trns ], [ %first_ip, %c_idat_chk ], [ %cdata, %c_idat_first ], [ %first_ip, %c_idat_push ], [ %first_ip, %chk_unknown ]
+  %first_il_n = phi i32 [ %first_il, %rd_ihdr_ok ], [ %first_il, %c_plte_ok ], [ %first_il, %c_trns ], [ %first_il, %c_idat_chk ], [ %cl32, %c_idat_first ], [ %first_il, %c_idat_push ], [ %first_il, %chk_unknown ]
   br label %chunk_loop
 
 chunks_done:
@@ -451,17 +1090,28 @@ inflate_data:
   br i1 %sz_bad, label %fail_buf, label %chk_idat_nonempty
 
 chk_idat_nonempty:
+  %id_none = icmp eq i32 %idat_cnt, 0
+  br i1 %id_none, label %fail_buf, label %sel_idat
+
+sel_idat:
+  %id_single = icmp eq i32 %idat_cnt, 1
+  br i1 %id_single, label %alloc_raw, label %load_idat_buf
+
+load_idat_buf:
   %idp = getelementptr %struct.LmlByteBuf, ptr %idat, i64 0, i32 0
   %ilp = getelementptr %struct.LmlByteBuf, ptr %idat, i64 0, i32 1
-  %idata = load ptr, ptr %idp, align 8
-  %ilen32 = load i32, ptr %ilp, align 4
-  %id_null = icmp eq ptr %idata, null
-  %id_empty = icmp sle i32 %ilen32, 0
+  %ibuf_data = load ptr, ptr %idp, align 8
+  %ibuf_len32 = load i32, ptr %ilp, align 4
+  %id_null = icmp eq ptr %ibuf_data, null
+  %id_empty = icmp sle i32 %ibuf_len32, 0
   %id_bad = or i1 %id_null, %id_empty
   br i1 %id_bad, label %fail_buf, label %alloc_raw
 
 alloc_raw:
-  %raw = call ptr @lml_alloc_zero(i64 %raw_sz)
+  %idata = phi ptr [ %first_ip, %sel_idat ], [ %ibuf_data, %load_idat_buf ]
+  %ilen32 = phi i32 [ %first_il, %sel_idat ], [ %ibuf_len32, %load_idat_buf ]
+  ; Uninitialized allocation: zlib writes all raw_sz bytes (verified via dlen == raw_sz)
+  %raw = call ptr @lml_alloc(i64 %raw_sz)
   %raw_null = icmp eq ptr %raw, null
   br i1 %raw_null, label %fail_buf, label %do_zlib
 
@@ -474,13 +1124,70 @@ do_zlib:
   %dlen = load i64, ptr %dec_len, align 8
   %len_ok = icmp eq i64 %dlen, %raw_sz
   %z_all_ok = and i1 %z_good, %len_ok
-  br i1 %z_all_ok, label %unfilter, label %fail_raw
+  br i1 %z_all_ok, label %decide_layout, label %fail_raw
 
-unfilter:
-  br label %uf_loop
+decide_layout:
+  ; Standard 8-bit non-indexed/non-GA/non-tRNS PNGs (ct=0/2/6, bd=8):
+  ; unfilter + compact in-place in a single pass and transfer %raw directly to out_img->pixels!
+  %not_ct4 = xor i1 %is_ct4, true
+  %not_trns = xor i1 %use_trns, true
+  %can_fast0 = and i1 %not_ct3, %not_ct4
+  %can_fast1 = and i1 %can_fast0, %not_trns
+  %can_direct = and i1 %is_bd8, %can_fast1
+  br i1 %can_direct, label %uf_direct_loop, label %uf_loop
+
+; Single-pass fused unfilter + in-place compaction:
+; row y src = raw + y*(row_bytes+1) + 1 -> dst = raw + y*row_bytes (strictly backward shift by y+1 >= 1).
+uf_direct_loop:
+  %dy = phi i64 [ 0, %decide_layout ], [ %dy1, %uf_direct_apply ]
+  %ds_off = phi i64 [ 0, %decide_layout ], [ %ds_off_n, %uf_direct_apply ]
+  %dd_off = phi i64 [ 0, %decide_layout ], [ %dd_off_n, %uf_direct_apply ]
+  %dfp = getelementptr i8, ptr %raw, i64 %ds_off
+  %dftype = load i8, ptr %dfp, align 1
+  %dft_ok = icmp ule i8 %dftype, 4
+  br i1 %dft_ok, label %uf_direct_apply, label %fail_raw
+
+uf_direct_apply:
+  %ds_row_off = add i64 %ds_off, 1
+  %dsrc_row = getelementptr i8, ptr %raw, i64 %ds_row_off
+  %ddst_row = getelementptr i8, ptr %raw, i64 %dd_off
+  %dis_y0 = icmp eq i64 %dy, 0
+  %dprev_off = sub i64 %dd_off, %row_bytes
+  %dprev_cand = getelementptr i8, ptr %raw, i64 %dprev_off
+  %dprev_row = select i1 %dis_y0, ptr null, ptr %dprev_cand
+  call void @png_unfilter_row(ptr %ddst_row, ptr %dsrc_row, ptr %dprev_row, i64 %row_bytes, i64 %bpp, i8 %dftype)
+  %dy1 = add i64 %dy, 1
+  %ds_off_n = add i64 %ds_off, %stride
+  %dd_off_n = add i64 %dd_off, %row_bytes
+  %dmore = icmp slt i64 %dy1, %h64
+  br i1 %dmore, label %uf_direct_loop, label %done_direct
+
+done_direct:
+  %dir_ch0 = select i1 %is_ct6, i32 4, i32 3
+  %dir_ch = select i1 %is_ct0, i32 1, i32 %dir_ch0
+  %dir_bytes = mul i64 %h64, %row_bytes
+  %o0 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 0
+  %o1 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 1
+  %o2 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 2
+  %o3 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 3
+  %o4 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 4
+  %o5 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 5
+  %o6 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 6
+  %o7 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 7
+  store i32 %w_cur, ptr %o0, align 4
+  store i32 %h_cur, ptr %o1, align 4
+  store i32 %dir_ch, ptr %o2, align 4
+  store i32 0, ptr %o3, align 4
+  store i32 1, ptr %o4, align 4
+  store i32 0, ptr %o5, align 4
+  store ptr %raw, ptr %o6, align 8
+  store i64 %dir_bytes, ptr %o7, align 8
+  ret i32 1
+
+; Non-direct PNGs (16-bit, sub-8-bit, paletted, Gray+Alpha, or tRNS): unfilter in-place then expand.
 uf_loop:
-  %uy = phi i64 [ 0, %unfilter ], [ %uy1, %uf_apply ]
-  %uoff = mul i64 %uy, %stride
+  %uy = phi i64 [ 0, %decide_layout ], [ %uy1, %uf_apply ]
+  %uoff = phi i64 [ 0, %decide_layout ], [ %uoff_n, %uf_apply ]
   %fp = getelementptr i8, ptr %raw, i64 %uoff
   %ftype = load i8, ptr %fp, align 1
   ; PNG spec defines only filter types 0..4; reject 5..255
@@ -490,13 +1197,12 @@ uf_apply:
   %c_off = add i64 %uoff, 1
   %cur_row = getelementptr i8, ptr %raw, i64 %c_off
   %is_y0 = icmp eq i64 %uy, 0
-  %pm1 = sub i64 %uy, 1
-  %poff0 = mul i64 %pm1, %stride
-  %poff = add i64 %poff0, 1
+  %poff = sub i64 %c_off, %stride
   %prev_cand = getelementptr i8, ptr %raw, i64 %poff
   %prev_row = select i1 %is_y0, ptr null, ptr %prev_cand
-  call void @png_unfilter_row(ptr %cur_row, ptr %prev_row, i64 %row_bytes, i64 %bpp, i8 %ftype)
+  call void @png_unfilter_row(ptr %cur_row, ptr %cur_row, ptr %prev_row, i64 %row_bytes, i64 %bpp, i8 %ftype)
   %uy1 = add i64 %uy, 1
+  %uoff_n = add i64 %uoff, %stride
   %umore = icmp slt i64 %uy1, %h64
   br i1 %umore, label %uf_loop, label %expand
 
@@ -569,11 +1275,6 @@ copy_pixels:
   %pixp = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 6
   %dst = load ptr, ptr %pixp, align 8
   %och64 = zext i32 %out_ch to i64
-  %not_ct4 = xor i1 %is_ct4, true
-  %not_trns = xor i1 %use_trns, true
-  %can_fast0 = and i1 %not_ct3, %not_ct4
-  %can_fast1 = and i1 %can_fast0, %not_trns
-  %can_memcpy = and i1 %is_bd8, %can_fast1
   br label %py_loop
 
 py_loop:
@@ -589,11 +1290,7 @@ px_init:
   %drow_off = mul i64 %drow_px, %och64
   %drow8 = getelementptr i8, ptr %dst, i64 %drow_off
   %drow16 = getelementptr i16, ptr %dst, i64 %drow_off
-  br i1 %can_memcpy, label %row_memcpy, label %px_loop
-
-row_memcpy:
-  call void @llvm.memcpy.p0.p0.i64(ptr %drow8, ptr %srow, i64 %row_bytes, i1 false)
-  br label %py_next
+  br label %px_loop
 
 px_loop:
   %x = phi i64 [ 0, %px_init ], [ %x1, %px_next ]
@@ -680,7 +1377,7 @@ do_ga8:
   br label %px_next
 
 chk_ct0_t8:
-  ; Only reached when !can_memcpy && is_bd8 && !is_ct3 && !is_ct4 => ct=0 or ct=2 with tRNS
+  ; Reached when !can_direct && is_bd8 && !is_ct3 && !is_ct4 => ct=0 or ct=2 with tRNS
   br i1 %is_ct0, label %do_ct0_t8, label %do_ct2_t8
 
 do_ct0_t8:
@@ -756,11 +1453,11 @@ do_16_ga:
   %ga16_ahs = shl i32 %ga16_ah32, 8
   %ga16_au = or i32 %ga16_ahs, %ga16_al32
   %ga16_yf = uitofp i32 %ga16_yu to float
-  %ga16_y0 = fdiv float %ga16_yf, 65535.0
+  %ga16_y0 = fmul float %ga16_yf, 0x3EF0001000000000 ; 1.0f / 65535.0f
   %ga16_ylin = call float @lml_srgb_to_linear(float %ga16_y0)
   %ga16_yh16 = call i16 @lml_f32_to_half(float %ga16_ylin)
   %ga16_af = uitofp i32 %ga16_au to float
-  %ga16_a0 = fdiv float %ga16_af, 65535.0
+  %ga16_a0 = fmul float %ga16_af, 0x3EF0001000000000 ; 1.0f / 65535.0f
   %ga16_ah16 = call i16 @lml_f32_to_half(float %ga16_a0)
   %ga16_d1 = getelementptr i16, ptr %dp16_base, i64 1
   %ga16_d2 = getelementptr i16, ptr %dp16_base, i64 2
@@ -786,7 +1483,7 @@ do_16_ct0_t:
   %g16_hs = shl i32 %g16_h32, 8
   %g16_u = or i32 %g16_hs, %g16_l32
   %g16_vf = uitofp i32 %g16_u to float
-  %g16_v0 = fdiv float %g16_vf, 65535.0
+  %g16_v0 = fmul float %g16_vf, 0x3EF0001000000000 ; 1.0f / 65535.0f
   %g16_vl = call float @lml_srgb_to_linear(float %g16_v0)
   %g16_h = call i16 @lml_f32_to_half(float %g16_vl)
   %g16_tr = icmp eq i32 %g16_u, %trns_gray
@@ -833,15 +1530,15 @@ do_16_ct2_t:
   %r16_bhs = shl i32 %r16_bh32, 8
   %r16_bu = or i32 %r16_bhs, %r16_bl32
   %r16_rf = uitofp i32 %r16_ru to float
-  %r16_r0 = fdiv float %r16_rf, 65535.0
+  %r16_r0 = fmul float %r16_rf, 0x3EF0001000000000 ; 1.0f / 65535.0f
   %r16_rlv = call float @lml_srgb_to_linear(float %r16_r0)
   %r16_rhv = call i16 @lml_f32_to_half(float %r16_rlv)
   %r16_gf = uitofp i32 %r16_gu to float
-  %r16_g0 = fdiv float %r16_gf, 65535.0
+  %r16_g0 = fmul float %r16_gf, 0x3EF0001000000000
   %r16_glv = call float @lml_srgb_to_linear(float %r16_g0)
   %r16_ghv = call i16 @lml_f32_to_half(float %r16_glv)
   %r16_bf = uitofp i32 %r16_bu to float
-  %r16_b0 = fdiv float %r16_bf, 65535.0
+  %r16_b0 = fmul float %r16_bf, 0x3EF0001000000000
   %r16_blv = call float @lml_srgb_to_linear(float %r16_b0)
   %r16_bhv = call i16 @lml_f32_to_half(float %r16_blv)
   %r16_mr = icmp eq i32 %r16_ru, %trns_r
@@ -874,7 +1571,7 @@ c16_loop:
   %hi_sh = shl i32 %hi32, 8
   %u16v = or i32 %hi_sh, %lo32
   %vf = uitofp i32 %u16v to float
-  %v0 = fdiv float %vf, 65535.0
+  %v0 = fmul float %vf, 0x3EF0001000000000 ; 1.0f / 65535.0f
   ; Keep RGBA alpha channel (out_ch == 4 && ci == 3) linear per PNG spec
   %is_a16 = icmp eq i64 %ci, 3
   br i1 %is_a16, label %c16_store, label %c16_srgb
@@ -937,21 +1634,29 @@ done_ok:
 
 fail_img_raw:
   call void @lml_img_free(ptr %out_img)
-  br label %fail_raw
+  call void @lml_free(ptr %raw)
+  ret i32 0
 
 fail_raw:
   call void @lml_free(ptr %raw)
-  ret i32 0
+  br label %fail
 
 fail_buf:
   call void @lml_buf_free(ptr %idat)
   br label %fail
+
 fail:
+  %has_o = icmp ne ptr %out_img, null
+  br i1 %has_o, label %zero_o, label %ret_fail
+zero_o:
+  call void @llvm.memset.p0.i8.i64(ptr %out_img, i8 0, i64 40, i1 false)
+  br label %ret_fail
+ret_fail:
   ret i32 0
 }
 
 ; ============================================================================
-; PNG Encoder (8-bit sRGB + linear alpha + Sub Filter + zlib + CRC32)
+; PNG Encoder (8-bit sRGB + linear alpha + SIMD Sub Filter + zlib + CRC32)
 ; ============================================================================
 
 define internal i32 @png_push_chunk(ptr %bb, ptr %type4, ptr %data, i32 %len) nounwind {
@@ -1010,6 +1715,70 @@ quant:
   ret i8 %b
 }
 
+; Vectorized PNG Filter 1 (Sub): dst[0..bpp-1] = src[0..bpp-1]; dst[i] = src[i] - src[i-bpp]
+define internal void @png_filter_sub_row(ptr noalias captures(none) %dst, ptr noalias readonly captures(none) %src, i64 %row_bytes, i64 %bpp) nounwind {
+entry:
+  %has_more = icmp slt i64 %bpp, %row_bytes
+  %head_n = select i1 %has_more, i64 %bpp, i64 %row_bytes
+  %head_pos = icmp sgt i64 %head_n, 0
+  br i1 %head_pos, label %head_loop, label %done
+
+head_loop:
+  %hi = phi i64 [ 0, %entry ], [ %hi1, %head_loop ]
+  %hsp = getelementptr i8, ptr %src, i64 %hi
+  %hdp = getelementptr i8, ptr %dst, i64 %hi
+  %hb = load i8, ptr %hsp, align 1
+  store i8 %hb, ptr %hdp, align 1
+  %hi1 = add i64 %hi, 1
+  %hmore = icmp slt i64 %hi1, %head_n
+  br i1 %hmore, label %head_loop, label %chk_vec
+
+chk_vec:
+  br i1 %has_more, label %vec_chk, label %done
+
+vec_chk:
+  %rem0 = sub i64 %row_bytes, %bpp
+  %ge16 = icmp sge i64 %rem0, 16
+  br i1 %ge16, label %vec_loop, label %tail_chk
+
+vec_loop:
+  %vi = phi i64 [ %bpp, %vec_chk ], [ %vi16, %vec_loop ]
+  %vsp = getelementptr i8, ptr %src, i64 %vi
+  %vli = sub i64 %vi, %bpp
+  %vlp = getelementptr i8, ptr %src, i64 %vli
+  %vdp = getelementptr i8, ptr %dst, i64 %vi
+  %vcur = load <16 x i8>, ptr %vsp, align 1
+  %vlft = load <16 x i8>, ptr %vlp, align 1
+  %vdif = sub <16 x i8> %vcur, %vlft
+  store <16 x i8> %vdif, ptr %vdp, align 1
+  %vi16 = add i64 %vi, 16
+  %vrem = sub i64 %row_bytes, %vi16
+  %vmore = icmp sge i64 %vrem, 16
+  br i1 %vmore, label %vec_loop, label %tail_chk
+
+tail_chk:
+  %ti0 = phi i64 [ %bpp, %vec_chk ], [ %vi16, %vec_loop ]
+  %thas = icmp slt i64 %ti0, %row_bytes
+  br i1 %thas, label %tail_loop, label %done
+
+tail_loop:
+  %ti = phi i64 [ %ti0, %tail_chk ], [ %ti1, %tail_loop ]
+  %tsp = getelementptr i8, ptr %src, i64 %ti
+  %tli = sub i64 %ti, %bpp
+  %tlp = getelementptr i8, ptr %src, i64 %tli
+  %tdp = getelementptr i8, ptr %dst, i64 %ti
+  %tcur = load i8, ptr %tsp, align 1
+  %tlft = load i8, ptr %tlp, align 1
+  %tdif = sub i8 %tcur, %tlft
+  store i8 %tdif, ptr %tdp, align 1
+  %ti1 = add i64 %ti, 1
+  %tmore = icmp slt i64 %ti1, %row_bytes
+  br i1 %tmore, label %tail_loop, label %done
+
+done:
+  ret void
+}
+
 define dso_local i32 @lml_png_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %ihdr = alloca [13 x i8], align 1
@@ -1028,10 +1797,14 @@ chk_meta:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 4
   %p6 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
   %w = load i32, ptr %p0, align 4
   %h = load i32, ptr %p1, align 4
   %ch0 = load i32, ptr %p2, align 4
+  %fmt = load i32, ptr %p3, align 4
+  %enc = load i32, ptr %p4, align 4
   %pix = load ptr, ptr %p6, align 8
   %bad_w = icmp sle i32 %w, 0
   %bad_h = icmp sle i32 %h, 0
@@ -1076,19 +1849,44 @@ calc_sz:
   br i1 %any_ov, label %fail, label %alloc_raw
 
 alloc_raw:
-  %raw = call ptr @lml_alloc_zero(i64 %raw_sz)
+  %raw = call ptr @lml_alloc(i64 %raw_sz)
   %raw_null = icmp eq ptr %raw, null
-  br i1 %raw_null, label %fail, label %alloc_row
+  br i1 %raw_null, label %fail, label %chk_fast_u8
+
+chk_fast_u8:
+  ; Fast path: already U8 sRGB with matching channel count (Gray=1, RGB=3, RGBA=4)
+  %f_u8 = icmp eq i32 %fmt, 0
+  %f_srgb = icmp eq i32 %enc, 1
+  %f_ch = icmp eq i32 %ch0, %out_ch
+  %f01 = and i1 %f_u8, %f_srgb
+  %is_fast_u8 = and i1 %f01, %f_ch
+  br i1 %is_fast_u8, label %fast_yloop, label %alloc_row
+
+fast_yloop:
+  %fy = phi i64 [ 0, %chk_fast_u8 ], [ %fy1, %fast_yloop ]
+  %f_soff = phi i64 [ 0, %chk_fast_u8 ], [ %f_soff_n, %fast_yloop ]
+  %f_doff = phi i64 [ 0, %chk_fast_u8 ], [ %f_doff_n, %fast_yloop ]
+  %f_fp = getelementptr i8, ptr %raw, i64 %f_doff
+  store i8 1, ptr %f_fp, align 1
+  %f_dp0 = add i64 %f_doff, 1
+  %f_dp = getelementptr i8, ptr %raw, i64 %f_dp0
+  %f_sp = getelementptr i8, ptr %pix, i64 %f_soff
+  call void @png_filter_sub_row(ptr %f_dp, ptr %f_sp, i64 %row_bytes, i64 %ch64)
+  %fy1 = add i64 %fy, 1
+  %f_soff_n = add i64 %f_soff, %row_bytes
+  %f_doff_n = add i64 %f_doff, %stride
+  %f_ymore = icmp slt i64 %fy1, %h64
+  br i1 %f_ymore, label %fast_yloop, label %compress_direct
 
 alloc_row:
-  %row_tmp = call ptr @lml_alloc_zero(i64 %row_bytes)
+  %row_tmp = call ptr @lml_alloc(i64 %row_bytes)
   %rt_null = icmp eq ptr %row_tmp, null
   br i1 %rt_null, label %fail_raw, label %yloop
 
 yloop:
   %y = phi i32 [ 0, %alloc_row ], [ %y1, %ynext ]
   %ydone = icmp sge i32 %y, %h
-  br i1 %ydone, label %compress, label %xloop
+  br i1 %ydone, label %free_row_tmp, label %xloop
 xloop:
   %x = phi i32 [ 0, %yloop ], [ %x1, %xnext ]
   %xdone = icmp sge i32 %x, %w
@@ -1113,38 +1911,25 @@ xnext:
   br label %xloop
 
 filter_row:
-  ; Apply PNG Filter 1 (Sub) for compact compression
   %y64 = zext i32 %y to i64
   %roff = mul i64 %y64, %stride
   %fp = getelementptr i8, ptr %raw, i64 %roff
   store i8 1, ptr %fp, align 1
   %d_off = add i64 %roff, 1
   %dp_row = getelementptr i8, ptr %raw, i64 %d_off
-  br label %floop
-floop:
-  %fi = phi i64 [ 0, %filter_row ], [ %fi1, %floop ]
-  %sp_f = getelementptr i8, ptr %row_tmp, i64 %fi
-  %cur_b = load i8, ptr %sp_f, align 1
-  %has_left = icmp sge i64 %fi, %ch64
-  %li = sub i64 %fi, %ch64
-  %li_safe = select i1 %has_left, i64 %li, i64 0
-  %lp_f = getelementptr i8, ptr %row_tmp, i64 %li_safe
-  %lb_raw = load i8, ptr %lp_f, align 1
-  %left_b = select i1 %has_left, i8 %lb_raw, i8 0
-  %diff_b = sub i8 %cur_b, %left_b
-  %dp_f = getelementptr i8, ptr %dp_row, i64 %fi
-  store i8 %diff_b, ptr %dp_f, align 1
-  %fi1 = add i64 %fi, 1
-  %fmore = icmp slt i64 %fi1, %row_bytes
-  br i1 %fmore, label %floop, label %ynext
+  call void @png_filter_sub_row(ptr %dp_row, ptr %row_tmp, i64 %row_bytes, i64 %ch64)
+  br label %ynext
 
 ynext:
   %y1 = add i32 %y, 1
   br label %yloop
 
-compress:
+free_row_tmp:
   call void @lml_free(ptr %row_tmp)
-  %zbuf = call ptr @lml_alloc_zero(i64 %zcap)
+  br label %compress_direct
+
+compress_direct:
+  %zbuf = call ptr @lml_alloc(i64 %zcap)
   %zb_null = icmp eq ptr %zbuf, null
   br i1 %zb_null, label %fail_raw, label %do_compress
 
@@ -1154,12 +1939,20 @@ do_compress:
   call void @lml_free(ptr %raw)
   %z_good = icmp ne i32 %zok, 0
   %zl64 = load i64, ptr %zlen, align 8
-  %zl_fit = icmp ule i64 %zl64, 2147483647
+  %zl_fit = icmp ule i64 %zl64, 2147483577
   %z_ok = and i1 %z_good, %zl_fit
   br i1 %z_ok, label %emit_png, label %fail_z
 
 emit_png:
   call void @lml_buf_init(ptr %bb)
+  %zl32 = trunc i64 %zl64 to i32
+  ; Pre-reserve exact PNG byte count: 8 (sig) + 25 (IHDR) + 13 (sRGB) + 12+zl32 (IDAT) + 12 (IEND) = 70 + zl32
+  %tot_png = add i32 %zl32, 70
+  %r_bb = call i32 @lml_buf_reserve(ptr %bb, i32 %tot_png)
+  %ok_rbb = icmp ne i32 %r_bb, 0
+  br i1 %ok_rbb, label %emit_sig, label %fail_bb_z
+
+emit_sig:
   %e_sig = call i32 @lml_buf_push_bytes(ptr %bb, ptr @c_png_sig, i32 8)
   %ok_sig = icmp ne i32 %e_sig, 0
   br i1 %ok_sig, label %emit_ihdr, label %fail_bb_z
@@ -1196,7 +1989,6 @@ emit_srgb:
 
 emit_idat:
   ; IDAT
-  %zl32 = trunc i64 %zl64 to i32
   %c_id = call i32 @png_push_chunk(ptr %bb, ptr @c_idat, ptr %zbuf, i32 %zl32)
   call void @lml_free(ptr %zbuf)
   %ok_id = icmp ne i32 %c_id, 0
@@ -1209,20 +2001,17 @@ emit_iend:
   br i1 %ok_ie, label %finalize, label %fail_bb
 
 finalize:
-  ; Copy out buffer cleanly
+  ; Transfer %bb->data ownership directly to caller (zero-copy; freed by @lml_free)
   %bdp = getelementptr %struct.LmlByteBuf, ptr %bb, i64 0, i32 0
   %blp = getelementptr %struct.LmlByteBuf, ptr %bb, i64 0, i32 1
   %bd = load ptr, ptr %bdp, align 8
   %bl32 = load i32, ptr %blp, align 4
-  %bl = zext i32 %bl32 to i64
-  %final = call ptr @lml_alloc_zero(i64 %bl)
-  %fin_null = icmp eq ptr %final, null
-  br i1 %fin_null, label %fail_bb, label %done_ok
+  %bd_null = icmp eq ptr %bd, null
+  br i1 %bd_null, label %fail_bb, label %done_ok
 
 done_ok:
-  call void @llvm.memcpy.p0.p0.i64(ptr %final, ptr %bd, i64 %bl, i1 false)
-  call void @lml_buf_free(ptr %bb)
-  store ptr %final, ptr %out_buf, align 8
+  %bl = zext i32 %bl32 to i64
+  store ptr %bd, ptr %out_buf, align 8
   store i64 %bl, ptr %out_len, align 8
   ret i32 1
 

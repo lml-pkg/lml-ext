@@ -1,0 +1,13 @@
+{
+  "name": "lml-ext/exr",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT pure LLVM IR OpenEXR 2.0 decoder (NONE/RLE/ZIPS/ZIP/PIZ/PXR24/DWAA/DWAB, scanline/tiled/multipart) and encoder",
+  "platforms": ["windows", "linux", "macos"],
+  "sources": ["exr.ll", "exr_dwa.ll"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/math": "github:lml-pkg/lml-std@main#math",
+    "lml/compress": "github:lml-pkg/lml-std@main#compress",
+    "lml-ext/img": "path:../img"
+  }
+}

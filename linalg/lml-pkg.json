@@ -1,0 +1,11 @@
+{
+  "name": "lml-ext/linalg",
+  "version": "0.0.1",
+  "description": "Cross-platform zero-CRT 3D linear algebra (Vec3f, Bounds3f, Frame, Mat3, SIMD Mat4, Transform), Perlin noise, and cubic Bezier curves",
+  "platforms": ["windows", "linux", "macos"],
+  "sources": ["vecmath.ll", "matrix.ll", "noise_splines.ll"],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/math": "github:lml-pkg/lml-std@main#math"
+  }
+}
