@@ -1078,12 +1078,12 @@ fy_next:
   br label %fy_loop
 
 run_point:
-  ; 1. Point (mode=0, Repeat): n_levels == 1, fmt==0, enc==0, err < 1e-5
+  ; 1. Point (mode=0, Repeat): full pyramid (n_levels == 5), fmt==0, enc==0, err < 1e-3 at top LOD
   %mp_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 0, float 8.0)
   %mp_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 0, float 8.0)
-  %mp_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 1, i32 0, i32 0)
-  %mp_sr = call i1 @mip_check_storage(ptr %mm_r, i32 1, i32 1, i32 2, i32 0)
-  %mp_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3EE4F8B580000000) ; 1e-5
+  %mp_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 1, i32 0, i32 0)
+  %mp_sr = call i1 @mip_check_storage(ptr %mm_r, i32 5, i32 1, i32 2, i32 0)
+  %mp_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000) ; 1e-3
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
   %p0 = icmp ne i32 %mp_u, 0
@@ -1095,11 +1095,11 @@ run_point:
   br i1 %pok, label %run_bilerp_rep, label %fail_free
 
 run_bilerp_rep:
-  ; 2. Bilinear (mode=1, Repeat): n_levels == 1, fmt==0, enc==0, err < 1e-5
+  ; 2. Bilinear (mode=1, Repeat): full pyramid (n_levels == 5), fmt==0, enc==0, err < 1e-3 at top LOD
   %mb_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 1, float 8.0)
   %mb_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 1, float 8.0)
-  %mb_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 1, i32 0, i32 0)
-  %mb_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3EE4F8B580000000) ; 1e-5
+  %mb_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 1, i32 0, i32 0)
+  %mb_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000) ; 1e-3
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
   %b0 = icmp ne i32 %mb_u, 0
@@ -1110,10 +1110,10 @@ run_bilerp_rep:
   br i1 %bok, label %run_bilerp_clamp, label %fail_free
 
 run_bilerp_clamp:
-  ; 3. Bilinear (mode=1, Clamp): exercises slow_lerp path, n_levels == 1, err < 1e-5
+  ; 3. Bilinear (mode=1, Clamp): exercises slow_lerp path, n_levels == 5, level 0 err < 1e-5
   %mbc_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 1, i32 1, float 8.0)
   %mbc_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 1, i32 1, float 8.0)
-  %mbc_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 1, i32 0, i32 0)
+  %mbc_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 1, i32 0, i32 0)
   %mbc_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float 0x3EE4F8B580000000) ; 1e-5
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
@@ -1293,11 +1293,11 @@ fy_next:
   br label %fy_loop
 
 run_modes:
-  ; 1. Point (0, Repeat): n_levels == 1, fmt==0, enc==0, err < 1e-5
+  ; 1. Point (0, Repeat): full pyramid (n_levels == 5), fmt==0, enc==0, err < 1e-3 at top LOD
   %mp_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 0, float 8.0)
   %mp_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 0, float 8.0)
-  %mp_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 3, i32 0, i32 0)
-  %mp_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3EE4F8B580000000)
+  %mp_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 3, i32 0, i32 0)
+  %mp_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000)
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
   %p0 = icmp ne i32 %mp_u, 0
@@ -1308,11 +1308,11 @@ run_modes:
   br i1 %pok, label %run_bilerp, label %fail_free
 
 run_bilerp:
-  ; 2. Bilinear (1, Repeat & Clamp): n_levels == 1, fmt==0, enc==0, err < 1e-5
+  ; 2. Bilinear (1, Repeat & Clamp): full pyramid (n_levels == 5), fmt==0, enc==0
   %mb_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 1, float 8.0)
   %mb_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 1, float 8.0)
-  %mb_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 3, i32 0, i32 0)
-  %mb_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3EE4F8B580000000)
+  %mb_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 3, i32 0, i32 0)
+  %mb_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000)
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
@@ -1583,11 +1583,11 @@ ny_next:
   br label %ny_loop
 
 chk_4ch:
-  ; A. 4-ch non-opaque Bilinear (nl==1, ch==4, fmt==0, enc==0, tol 1e-5) + EWA (nl==5, ch==4, tol 1e-3)
+  ; A. 4-ch non-opaque Bilinear (nl==5, ch==4, fmt==0, enc==0, tol 1e-3 at top LOD) + EWA (nl==5, ch==4, tol 1e-3)
   %m4b_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src4_u, i32 2, i32 1, float 8.0)
   %m4b_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src4_f, i32 2, i32 1, float 8.0)
-  %m4b_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 4, i32 0, i32 0)
-  %m4b_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3EE4F8B580000000)
+  %m4b_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 4, i32 0, i32 0)
+  %m4b_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000)
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
@@ -1612,9 +1612,9 @@ chk_4ch:
   br i1 %a_ok, label %chk_strip, label %fail_free
 
 chk_strip:
-  ; B. 4-ch all-opaque alpha stripped to 3-ch, fmt==0, enc==0, nl==1 (Bilinear)
+  ; B. 4-ch all-opaque alpha stripped to 3-ch, fmt==0, enc==0, nl==4 (full pyramid for Bilinear)
   %mop = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src4_op, i32 2, i32 1, float 8.0)
-  %mop_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 3, i32 0, i32 0)
+  %mop_st = call i1 @mip_check_storage(ptr %mm_u, i32 4, i32 3, i32 0, i32 0)
   %cop = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm_u, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
   call void @lml_mipmap_free(ptr %mm_u)
   %op_g = extractvalue { float, float, float } %cop, 1
@@ -1635,7 +1635,7 @@ chk_npot:
 
   %mn3_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %npot_u, i32 3, i32 1, float 8.0)
   %mn3_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %npot_f, i32 3, i32 1, float 8.0)
-  %mn3_st = call i1 @mip_check_storage(ptr %mm_u, i32 1, i32 3, i32 0, i32 0)
+  %mn3_st = call i1 @mip_check_storage(ptr %mm_u, i32 4, i32 3, i32 0, i32 0)
   %mn3_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float 0x3F70624DE0000000) ; < 0.004
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
@@ -1688,14 +1688,14 @@ fill:
   %ps = load ptr, ptr %ps_p, align 8
   call void @llvm.memset.p0.i8.i64(ptr %ps, i8 -128, i64 256, i1 false) ; 128 in all RGBA channels
 
-  ; U8 sRGB Point(0) -> nl == 1, fmt == 0, enc == 1
+  ; U8 sRGB Point(0) -> full pyramid nl == 4, fmt == 0, enc == 1
   %ms0 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_srgb, i32 2, i32 0, float 8.0)
-  %ks0 = call i1 @mip_check_storage(ptr %mm, i32 1, i32 4, i32 0, i32 1)
+  %ks0 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 4, i32 0, i32 1)
   call void @lml_mipmap_free(ptr %mm)
 
-  ; U8 sRGB Bilinear(1) -> nl == 1, fmt == 0, enc == 1
+  ; U8 sRGB Bilinear(1) -> full pyramid nl == 4, fmt == 0, enc == 1
   %ms1 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_srgb, i32 2, i32 1, float 8.0)
-  %ks1 = call i1 @mip_check_storage(ptr %mm, i32 1, i32 4, i32 0, i32 1)
+  %ks1 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 4, i32 0, i32 1)
   %c1 = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
   %a1 = call float @lml_mipmap_lookup_float(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
   call void @lml_mipmap_free(ptr %mm)
@@ -1717,13 +1717,51 @@ fill:
   %kr3 = call i1 @img_near(float %r3, float 0x3FCBA15120000000, float 0x3F70624DE0000000)
   %ka3 = call i1 @img_near(float %a3, float 0x3FE0101020000000, float 0x3F50624DE0000000)
 
-  ; Float32 Point(0)/Bilinear(1) -> nl == 1 vs Trilinear(2)/EWA(3) -> nl == 4
+  ; Float32 Point(0)/Bilinear(1)/Trilinear(2)/EWA(3) -> all nl == 4 + verify LOD selection on Bilinear
+  %pf_p = getelementptr %struct.LmlImage, ptr %src_f32, i64 0, i32 6
+  %pf = load ptr, ptr %pf_p, align 8
+  ; Fill left half (x < 4) with 1.0, right half (x >= 4) with 0.0 -> lvl0 at u=0.25 is 1.0, top lvl (1x1) is 0.5
+  call void @llvm.memset.p0.i8.i64(ptr %pf, i8 0, i64 768, i1 false)
+  br label %f32_fill_y
+f32_fill_y:
+  %fy = phi i32 [ 0, %fill ], [ %fy1, %f32_fill_yn ]
+  %fyd = icmp sge i32 %fy, 8
+  br i1 %fyd, label %f32_modes, label %f32_fill_x
+f32_fill_x:
+  %fx = phi i32 [ 0, %f32_fill_y ], [ %fx1, %f32_fill_x ]
+  %fidx0 = shl i32 %fy, 3
+  %fidx1 = add i32 %fidx0, %fx
+  %fidx64 = zext i32 %fidx1 to i64
+  %fo0 = mul i64 %fidx64, 3
+  %fp0 = getelementptr float, ptr %pf, i64 %fo0
+  store float 1.0, ptr %fp0, align 4
+  %fx1 = add i32 %fx, 1
+  %fxm = icmp slt i32 %fx1, 4
+  br i1 %fxm, label %f32_fill_x, label %f32_fill_yn
+f32_fill_yn:
+  %fy1 = add i32 %fy, 1
+  br label %f32_fill_y
+f32_modes:
   %mf0 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_f32, i32 2, i32 0, float 8.0)
-  %kf0 = call i1 @mip_check_storage(ptr %mm, i32 1, i32 3, i32 2, i32 0)
+  %kf0 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 3, i32 2, i32 0)
+  %p_lo = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float 0.25, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  %p_hi = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float 0.25, float 0.5, float 1.0, float 0.0, float 0.0, float 1.0)
   call void @lml_mipmap_free(ptr %mm)
+  %pr_lo = extractvalue { float, float, float } %p_lo, 0
+  %pr_hi = extractvalue { float, float, float } %p_hi, 0
+  %kp_lo = call i1 @img_near(float %pr_lo, float 1.0, float 0x3EE4F8B580000000)
+  %kp_hi = call i1 @img_near(float %pr_hi, float 0.5, float 0x3EE4F8B580000000)
+
   %mf1 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_f32, i32 2, i32 1, float 8.0)
-  %kf1 = call i1 @mip_check_storage(ptr %mm, i32 1, i32 3, i32 2, i32 0)
+  %kf1 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 3, i32 2, i32 0)
+  %b_lo = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float 0.25, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  %b_hi = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float 0.25, float 0.5, float 1.0, float 0.0, float 0.0, float 1.0)
   call void @lml_mipmap_free(ptr %mm)
+  %br_lo = extractvalue { float, float, float } %b_lo, 0
+  %br_hi = extractvalue { float, float, float } %b_hi, 0
+  %kb_lo = call i1 @img_near(float %br_lo, float 1.0, float 0x3EE4F8B580000000)
+  %kb_hi = call i1 @img_near(float %br_hi, float 0.5, float 0x3EE4F8B580000000)
+
   %mf2 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_f32, i32 2, i32 2, float 8.0)
   %kf2 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 3, i32 2, i32 0)
   call void @lml_mipmap_free(ptr %mm)
@@ -1748,11 +1786,15 @@ fill:
   %k67 = and i1 %kr3, %ka3
   %k89 = and i1 %kf0, %kf1
   %kab = and i1 %kf2, %kf3
+  %klod0 = and i1 %kp_lo, %kp_hi
+  %klod1 = and i1 %kb_lo, %kb_hi
+  %klod = and i1 %klod0, %klod1
   %p0 = and i1 %k01, %k23
   %p1 = and i1 %k45, %k67
   %p2 = and i1 %k89, %kab
   %p01 = and i1 %p0, %p1
-  %p2m = and i1 %p2, %m_ok_b
+  %p2m0 = and i1 %p2, %m_ok_b
+  %p2m = and i1 %p2m0, %klod
   %ok = and i1 %p01, %p2m
   %res = zext i1 %ok to i32
   ret i32 %res

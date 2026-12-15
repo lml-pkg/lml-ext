@@ -2164,25 +2164,21 @@ cnt_init:
   %u8_pmode = select i1 %s_is_srgb, i32 2, i32 1
   %pyr_mode = select i1 %s_is_u8, i32 %u8_pmode, i32 0
 
-  ; Point(0) and Bilinear(1) only sample level 0 -> allocate nl = 1 and skip pyramid build
-  %is_single_lvl = icmp ule i32 %filter_mode, 1
-  br i1 %is_single_lvl, label %alloc_lvls, label %cnt_lvl_prep
-
-cnt_lvl_prep:
+  ; Build full MIP pyramid for all filter modes (Point/Bilinear/Trilinear/EWA)
   %gt = icmp sgt i32 %pw, %ph
   %max_d = select i1 %gt, i32 %pw, i32 %ph
   br label %cnt_lvl
 
 cnt_lvl:
-  %d = phi i32 [ %max_d, %cnt_lvl_prep ], [ %d1, %cnt_lvl ]
-  %nl_c = phi i32 [ 1, %cnt_lvl_prep ], [ %nl1, %cnt_lvl ]
+  %d = phi i32 [ %max_d, %cnt_init ], [ %d1, %cnt_lvl ]
+  %nl_c = phi i32 [ 1, %cnt_init ], [ %nl1, %cnt_lvl ]
   %gt1 = icmp sgt i32 %d, 1
   %d1 = lshr i32 %d, 1
   %nl1 = add i32 %nl_c, 1
   br i1 %gt1, label %cnt_lvl, label %alloc_lvls
 
 alloc_lvls:
-  %nl = phi i32 [ 1, %cnt_init ], [ %nl_c, %cnt_lvl ]
+  %nl = phi i32 [ %nl_c, %cnt_lvl ]
   %nl64 = sext i32 %nl to i64
   %arr_bytes = mul i64 %nl64, 40 ; sizeof(%struct.LmlImage) = 40
   %lvls = call ptr @lml_alloc_zero(i64 %arr_bytes)
@@ -3445,6 +3441,55 @@ ret_z:
   ret { float, float, float } %z
 }
 
+; Select discrete MIP level for Point / Bilinear filtering matching pbrt-v4 MIPMap::Filter
+define internal i32 @mipmap_select_level(i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(none) alwaysinline {
+entry:
+  %only1 = icmp sle i32 %nl, 1
+  br i1 %only1, label %ret0, label %chk_nan
+chk_nan:
+  %nan0 = fcmp uno float %dsdx, %dtdx
+  %nan1 = fcmp uno float %dsdy, %dtdy
+  %any_nan = or i1 %nan0, %nan1
+  br i1 %any_nan, label %ret0, label %calc_w
+calc_w:
+  %ax = call float @llvm.fabs.f32(float %dsdx)
+  %ay = call float @llvm.fabs.f32(float %dtdx)
+  %bx = call float @llvm.fabs.f32(float %dsdy)
+  %by = call float @llvm.fabs.f32(float %dtdy)
+  %gt1 = fcmp ogt float %ax, %ay
+  %m1 = select i1 %gt1, float %ax, float %ay
+  %gt2 = fcmp ogt float %bx, %by
+  %m2 = select i1 %gt2, float %bx, float %by
+  %gt3 = fcmp ogt float %m1, %m2
+  %w0 = select i1 %gt3, float %m1, float %m2
+  %width = fmul float %w0, 2.0
+  ; Fast path: width <= 2^-27 (~7.45e-9) always maps to level 0
+  %w_tiny = fcmp ule float %width, 0x3E40000000000000
+  br i1 %w_tiny, label %ret0, label %calc_lv
+calc_lv:
+  %nl_m1 = sub i32 %nl, 1
+  %nl_m1f = sitofp i32 %nl_m1 to float
+  %lw = call float @lml_log2f(float %width)
+  %lvf = fadd float %nl_m1f, %lw
+  %le0 = fcmp ule float %lvf, 0.0
+  br i1 %le0, label %ret0, label %chk_top
+chk_top:
+  %ge_top = fcmp uge float %lvf, %nl_m1f
+  br i1 %ge_top, label %ret_top, label %fl_lv
+fl_lv:
+  %fl_r = call { i32, float } @fast_floor_inrange(float %lvf)
+  %li0 = extractvalue { i32, float } %fl_r, 0
+  %lo = icmp slt i32 %li0, 0
+  %li1 = select i1 %lo, i32 0, i32 %li0
+  %hi = icmp sgt i32 %li1, %nl_m1
+  %li = select i1 %hi, i32 %nl_m1, i32 %li1
+  ret i32 %li
+ret_top:
+  ret i32 %nl_m1
+ret0:
+  ret i32 0
+}
+
 define dso_local { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind {
 entry:
   %mm_null = icmp eq ptr %mm, null
@@ -3468,12 +3513,29 @@ disp_mode:
   %is_pt = icmp eq i32 %fmode, 0
   br i1 %is_pt, label %mode_point, label %chk_bilerp
 mode_point:
-  %rp = call { float, float, float } @image_point_rgb(ptr %lvls, float %s, float %t, i32 %wrap)
+  %plv = call i32 @mipmap_select_level(i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %plv64 = sext i32 %plv to i64
+  %p_img = getelementptr %struct.LmlImage, ptr %lvls, i64 %plv64
+  %p_nlm1 = sub i32 %nl, 1
+  %p_top = icmp eq i32 %plv, %p_nlm1
+  %ps = select i1 %p_top, float 0.5, float %s
+  %pt = select i1 %p_top, float 0.5, float %t
+  %rp = call { float, float, float } @image_point_rgb(ptr %p_img, float %ps, float %pt, i32 %wrap)
   ret { float, float, float } %rp
 
 chk_bilerp:
   %is_bi = icmp eq i32 %fmode, 1
-  br i1 %is_bi, label %lvl0, label %chk_ewa
+  br i1 %is_bi, label %mode_bilerp, label %chk_ewa
+mode_bilerp:
+  %blv = call i32 @mipmap_select_level(i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %blv64 = sext i32 %blv to i64
+  %b_img = getelementptr %struct.LmlImage, ptr %lvls, i64 %blv64
+  %b_nlm1 = sub i32 %nl, 1
+  %b_top = icmp eq i32 %blv, %b_nlm1
+  %bs = select i1 %b_top, float 0.5, float %s
+  %bt = select i1 %b_top, float 0.5, float %t
+  %rb = call { float, float, float } @lml_img_bilerp_rgb(ptr %b_img, float %bs, float %bt, i32 %wrap)
+  ret { float, float, float } %rb
 
 chk_ewa:
   %is_ewa = icmp eq i32 %fmode, 3
@@ -3522,12 +3584,29 @@ entry:
   %is_pt = icmp eq i32 %fmode, 0
   br i1 %is_pt, label %mode_point, label %chk_bilerp
 mode_point:
-  %rp = call float @image_point_ch(ptr %lvls, float %s, float %t, i32 %c, i32 %wrap)
+  %plv = call i32 @mipmap_select_level(i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %plv64 = sext i32 %plv to i64
+  %p_img = getelementptr %struct.LmlImage, ptr %lvls, i64 %plv64
+  %p_nlm1 = sub i32 %nl, 1
+  %p_top = icmp eq i32 %plv, %p_nlm1
+  %ps = select i1 %p_top, float 0.5, float %s
+  %pt = select i1 %p_top, float 0.5, float %t
+  %rp = call float @image_point_ch(ptr %p_img, float %ps, float %pt, i32 %c, i32 %wrap)
   ret float %rp
 
 chk_bilerp:
   %is_bi = icmp eq i32 %fmode, 1
-  br i1 %is_bi, label %lvl0, label %chk_diffs
+  br i1 %is_bi, label %mode_bilerp, label %chk_diffs
+mode_bilerp:
+  %blv = call i32 @mipmap_select_level(i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %blv64 = sext i32 %blv to i64
+  %b_img = getelementptr %struct.LmlImage, ptr %lvls, i64 %blv64
+  %b_nlm1 = sub i32 %nl, 1
+  %b_top = icmp eq i32 %blv, %b_nlm1
+  %bs = select i1 %b_top, float 0.5, float %s
+  %bt = select i1 %b_top, float 0.5, float %t
+  %rb = call float @lml_img_bilerp_channel(ptr %b_img, float %bs, float %bt, i32 %c, i32 %wrap)
+  ret float %rb
 
 chk_diffs:
   %nan0 = fcmp uno float %dsdx, %dtdx
