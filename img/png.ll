@@ -18,8 +18,9 @@ declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 declare i32 @llvm.bswap.i32(i32)
 declare i32 @llvm.abs.i32(i32, i1)
-declare <4 x i32> @llvm.abs.v4i32(<4 x i32>, i1)
-declare <4 x i32> @llvm.umin.v4i32(<4 x i32>, <4 x i32>)
+declare <4 x i16> @llvm.abs.v4i16(<4 x i16>, i1)
+declare <4 x i16> @llvm.smin.v4i16(<4 x i16>, <4 x i16>)
+declare <8 x i16> @llvm.abs.v8i16(<8 x i16>, i1)
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 
@@ -76,28 +77,23 @@ entry:
   ret <4 x i8> %ndst
 }
 
-; Packed-key <4 x i32> branchless PNG Paeth pixel step via @llvm.abs.v4i32 + @llvm.umin.v4i32 (ties: a < b < c)
-define internal <4 x i32> @paeth_step_v4i32(<4 x i32> %a, <4 x i32> %b, <4 x i32> %c, <4 x i32> %s) alwaysinline nounwind memory(none) {
+; 16-bit SIMD PNG Paeth pixel step via @llvm.abs.v4i16 + @llvm.smin.v4i16 (ties: a < b < c).
+; Precomputed %d1 = b - c, %pa = |b - c|, %bs = (b + s) & 255, %cs = (c + s) & 255 keep all
+; b/c/s work off the serial %a dependency chain; int_min_poison=false preserves 1-cycle signed pcmpgtw.
+define internal <4 x i16> @paeth_step_v4i16(<4 x i16> %a, <4 x i16> %c, <4 x i16> %s, <4 x i16> %d1, <4 x i16> %pa, <4 x i16> %bs, <4 x i16> %cs) alwaysinline nounwind memory(none) {
 entry:
-  %d1 = sub nsw <4 x i32> %b, %c
-  %d2 = sub nsw <4 x i32> %a, %c
-  %d3 = add nsw <4 x i32> %d1, %d2
-  %pa = call <4 x i32> @llvm.abs.v4i32(<4 x i32> %d1, i1 true)
-  %pb = call <4 x i32> @llvm.abs.v4i32(<4 x i32> %d2, i1 true)
-  %pc = call <4 x i32> @llvm.abs.v4i32(<4 x i32> %d3, i1 true)
-  %pa_s = shl nuw <4 x i32> %pa, <i32 10, i32 10, i32 10, i32 10>
-  %pb_s = shl nuw <4 x i32> %pb, <i32 10, i32 10, i32 10, i32 10>
-  %pc_s = shl nuw <4 x i32> %pc, <i32 10, i32 10, i32 10, i32 10>
-  %ka = or <4 x i32> %pa_s, %a
-  %btag = or <4 x i32> %b, <i32 256, i32 256, i32 256, i32 256>
-  %kb = or <4 x i32> %pb_s, %btag
-  %ctag = or <4 x i32> %c, <i32 512, i32 512, i32 512, i32 512>
-  %kc = or <4 x i32> %pc_s, %ctag
-  %m0 = call <4 x i32> @llvm.umin.v4i32(<4 x i32> %ka, <4 x i32> %kb)
-  %m1 = call <4 x i32> @llvm.umin.v4i32(<4 x i32> %m0, <4 x i32> %kc)
-  %res32 = add <4 x i32> %s, %m1
-  %an = and <4 x i32> %res32, <i32 255, i32 255, i32 255, i32 255>
-  ret <4 x i32> %an
+  %d2 = sub nsw <4 x i16> %a, %c
+  %d3 = add nsw <4 x i16> %d1, %d2
+  %pb = call <4 x i16> @llvm.abs.v4i16(<4 x i16> %d2, i1 false)
+  %pc = call <4 x i16> @llvm.abs.v4i16(<4 x i16> %d3, i1 false)
+  %as0 = add <4 x i16> %a, %s
+  %as = and <4 x i16> %as0, <i16 255, i16 255, i16 255, i16 255>
+  %pick_b = icmp sgt <4 x i16> %pa, %pb
+  %min_ab = call <4 x i16> @llvm.smin.v4i16(<4 x i16> %pa, <4 x i16> %pb)
+  %ab = select <4 x i1> %pick_b, <4 x i16> %bs, <4 x i16> %as
+  %pick_c = icmp sgt <4 x i16> %min_ab, %pc
+  %res = select <4 x i1> %pick_c, <4 x i16> %cs, <4 x i16> %ab
+  ret <4 x i16> %res
 }
 
 ; Unfilter one PNG scanline from %src into %dst using prior reconstructed row %prev (may be null).
@@ -553,60 +549,58 @@ f_paeth_prev:
   br i1 %p_do4, label %f_paeth4, label %f_paeth_chk3
 
 f_paeth4:
-  ; Packed-key <4 x i32> branchless Paeth batched 4 RGBA pixels (16 bytes) per iteration
+  ; 16-bit SIMD Paeth: <8 x i16> preload + 2x @paeth_step_v4i16 per iteration (2 RGBA pixels = 8 bytes, zero XMM spills)
   %p4_s0 = load <4 x i8>, ptr %src, align 1
   %p4_b0 = load <4 x i8>, ptr %prev, align 1
   %p4_r0 = add <4 x i8> %p4_s0, %p4_b0
   store <4 x i8> %p4_r0, ptr %dst, align 1
-  %p4_a0 = zext <4 x i8> %p4_r0 to <4 x i32>
-  %p4_c0 = zext <4 x i8> %p4_b0 to <4 x i32>
-  %p4_ge20 = icmp sge i64 %row_bytes, 20
-  br i1 %p4_ge20, label %f_paeth4_vec, label %f_paeth4_tail_chk
+  %p4_a0 = zext <4 x i8> %p4_r0 to <4 x i16>
+  %p4_c0 = zext <4 x i8> %p4_b0 to <4 x i16>
+  %p4_ge12 = icmp sge i64 %row_bytes, 12
+  br i1 %p4_ge12, label %f_paeth4_vec, label %f_paeth4_tail_chk
 
 f_paeth4_vec:
-  %p4_i = phi i64 [ 4, %f_paeth4 ], [ %p4_i16, %f_paeth4_vec ]
-  %p4_a = phi <4 x i32> [ %p4_a0, %f_paeth4 ], [ %p4_a4, %f_paeth4_vec ]
-  %p4_c = phi <4 x i32> [ %p4_c0, %f_paeth4 ], [ %p4_b3_32, %f_paeth4_vec ]
+  %p4_i = phi i64 [ 4, %f_paeth4 ], [ %p4_i8, %f_paeth4_vec ]
+  %p4_a = phi <4 x i16> [ %p4_a0, %f_paeth4 ], [ %p4_a2, %f_paeth4_vec ]
+  %p4_c = phi <4 x i16> [ %p4_c0, %f_paeth4 ], [ %p4_b1_16, %f_paeth4_vec ]
   %p4_sp = getelementptr i8, ptr %src, i64 %p4_i
   %p4_pp = getelementptr i8, ptr %prev, i64 %p4_i
   %p4_dp = getelementptr i8, ptr %dst, i64 %p4_i
-  %p4_sv16 = load <16 x i8>, ptr %p4_sp, align 1
-  %p4_bv16 = load <16 x i8>, ptr %p4_pp, align 1
-  %p4_s0_8 = shufflevector <16 x i8> %p4_sv16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
-  %p4_s1_8 = shufflevector <16 x i8> %p4_sv16, <16 x i8> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
-  %p4_s2_8 = shufflevector <16 x i8> %p4_sv16, <16 x i8> poison, <4 x i32> <i32 8, i32 9, i32 10, i32 11>
-  %p4_s3_8 = shufflevector <16 x i8> %p4_sv16, <16 x i8> poison, <4 x i32> <i32 12, i32 13, i32 14, i32 15>
-  %p4_b0_8 = shufflevector <16 x i8> %p4_bv16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
-  %p4_b1_8 = shufflevector <16 x i8> %p4_bv16, <16 x i8> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
-  %p4_b2_8 = shufflevector <16 x i8> %p4_bv16, <16 x i8> poison, <4 x i32> <i32 8, i32 9, i32 10, i32 11>
-  %p4_b3_8 = shufflevector <16 x i8> %p4_bv16, <16 x i8> poison, <4 x i32> <i32 12, i32 13, i32 14, i32 15>
-  %p4_s0_32 = zext <4 x i8> %p4_s0_8 to <4 x i32>
-  %p4_s1_32 = zext <4 x i8> %p4_s1_8 to <4 x i32>
-  %p4_s2_32 = zext <4 x i8> %p4_s2_8 to <4 x i32>
-  %p4_s3_32 = zext <4 x i8> %p4_s3_8 to <4 x i32>
-  %p4_b0_32 = zext <4 x i8> %p4_b0_8 to <4 x i32>
-  %p4_b1_32 = zext <4 x i8> %p4_b1_8 to <4 x i32>
-  %p4_b2_32 = zext <4 x i8> %p4_b2_8 to <4 x i32>
-  %p4_b3_32 = zext <4 x i8> %p4_b3_8 to <4 x i32>
-  %p4_a1 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p4_a, <4 x i32> %p4_b0_32, <4 x i32> %p4_c, <4 x i32> %p4_s0_32)
-  %p4_a2 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p4_a1, <4 x i32> %p4_b1_32, <4 x i32> %p4_b0_32, <4 x i32> %p4_s1_32)
-  %p4_a3 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p4_a2, <4 x i32> %p4_b2_32, <4 x i32> %p4_b1_32, <4 x i32> %p4_s2_32)
-  %p4_a4 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p4_a3, <4 x i32> %p4_b3_32, <4 x i32> %p4_b2_32, <4 x i32> %p4_s3_32)
-  %p4_r0_8 = trunc <4 x i32> %p4_a1 to <4 x i8>
-  %p4_r1_8 = trunc <4 x i32> %p4_a2 to <4 x i8>
-  %p4_r2_8 = trunc <4 x i32> %p4_a3 to <4 x i8>
-  %p4_r3_8 = trunc <4 x i32> %p4_a4 to <4 x i8>
-  %p4_p01 = shufflevector <4 x i8> %p4_r0_8, <4 x i8> %p4_r1_8, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
-  %p4_p23 = shufflevector <4 x i8> %p4_r2_8, <4 x i8> %p4_r3_8, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
-  %p4_out16 = shufflevector <8 x i8> %p4_p01, <8 x i8> %p4_p23, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15>
-  store <16 x i8> %p4_out16, ptr %p4_dp, align 1
-  %p4_i16 = add i64 %p4_i, 16
-  %p4_rem = sub i64 %row_bytes, %p4_i16
-  %p4_more = icmp sge i64 %p4_rem, 16
+  %p4_sv8 = load <8 x i8>, ptr %p4_sp, align 1
+  %p4_bv8 = load <8 x i8>, ptr %p4_pp, align 1
+  %p4_s_16 = zext <8 x i8> %p4_sv8 to <8 x i16>
+  %p4_b_16 = zext <8 x i8> %p4_bv8 to <8 x i16>
+  %p4_b0_16 = shufflevector <8 x i16> %p4_b_16, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p4_b1_16 = shufflevector <8 x i16> %p4_b_16, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p4_c_16 = shufflevector <4 x i16> %p4_c, <4 x i16> %p4_b0_16, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %p4_d1_v8 = sub nsw <8 x i16> %p4_b_16, %p4_c_16
+  %p4_pa_v8 = call <8 x i16> @llvm.abs.v8i16(<8 x i16> %p4_d1_v8, i1 false)
+  %p4_bs0 = add <8 x i16> %p4_b_16, %p4_s_16
+  %p4_bs_v8 = and <8 x i16> %p4_bs0, <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>
+  %p4_cs0 = add <8 x i16> %p4_c_16, %p4_s_16
+  %p4_cs_v8 = and <8 x i16> %p4_cs0, <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>
+  %p4_s0_16 = shufflevector <8 x i16> %p4_s_16, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p4_s1_16 = shufflevector <8 x i16> %p4_s_16, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p4_d1_0 = shufflevector <8 x i16> %p4_d1_v8, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p4_d1_1 = shufflevector <8 x i16> %p4_d1_v8, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p4_pa_0 = shufflevector <8 x i16> %p4_pa_v8, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p4_pa_1 = shufflevector <8 x i16> %p4_pa_v8, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p4_bs_0 = shufflevector <8 x i16> %p4_bs_v8, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p4_bs_1 = shufflevector <8 x i16> %p4_bs_v8, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p4_cs_0 = shufflevector <8 x i16> %p4_cs_v8, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p4_cs_1 = shufflevector <8 x i16> %p4_cs_v8, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p4_a1 = call <4 x i16> @paeth_step_v4i16(<4 x i16> %p4_a, <4 x i16> %p4_c, <4 x i16> %p4_s0_16, <4 x i16> %p4_d1_0, <4 x i16> %p4_pa_0, <4 x i16> %p4_bs_0, <4 x i16> %p4_cs_0)
+  %p4_a2 = call <4 x i16> @paeth_step_v4i16(<4 x i16> %p4_a1, <4 x i16> %p4_b0_16, <4 x i16> %p4_s1_16, <4 x i16> %p4_d1_1, <4 x i16> %p4_pa_1, <4 x i16> %p4_bs_1, <4 x i16> %p4_cs_1)
+  %p4_a12 = shufflevector <4 x i16> %p4_a1, <4 x i16> %p4_a2, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %p4_out8 = trunc <8 x i16> %p4_a12 to <8 x i8>
+  store <8 x i8> %p4_out8, ptr %p4_dp, align 1
+  %p4_i8 = add i64 %p4_i, 8
+  %p4_rem = sub i64 %row_bytes, %p4_i8
+  %p4_more = icmp sge i64 %p4_rem, 8
   br i1 %p4_more, label %f_paeth4_vec, label %f_paeth4_tail_chk
 
 f_paeth4_tail_chk:
-  %p4_ti0 = phi i64 [ 4, %f_paeth4 ], [ %p4_i16, %f_paeth4_vec ]
+  %p4_ti0 = phi i64 [ 4, %f_paeth4 ], [ %p4_i8, %f_paeth4_vec ]
   %p4_thas = icmp slt i64 %p4_ti0, %row_bytes
   br i1 %p4_thas, label %f_paeth_tail_loop, label %done
 
@@ -617,7 +611,7 @@ f_paeth_chk3:
   br i1 %p_do3, label %f_paeth3, label %f_paeth_gen
 
 f_paeth3:
-  ; Packed-key <4 x i32> branchless Paeth batched 4 RGB pixels (12 bytes) per iteration
+  ; 16-bit SIMD Paeth: <8 x i16> preload + 2x @paeth_step_v4i16 per iteration (2 RGB pixels = 6 exact bytes, in-place safe)
   %p3_sp1 = getelementptr i8, ptr %src, i64 1
   %p3_sp2 = getelementptr i8, ptr %src, i64 2
   %p3_pp1 = getelementptr i8, ptr %prev, i64 1
@@ -636,71 +630,79 @@ f_paeth3:
   store i8 %p3_r0, ptr %dst, align 1
   store i8 %p3_r1, ptr %p3_dp1, align 1
   store i8 %p3_r2, ptr %p3_dp2, align 1
-  %p3_za0 = zext i8 %p3_r0 to i32
-  %p3_za1 = zext i8 %p3_r1 to i32
-  %p3_za2 = zext i8 %p3_r2 to i32
-  %p3_va0 = insertelement <4 x i32> zeroinitializer, i32 %p3_za0, i64 0
-  %p3_va1 = insertelement <4 x i32> %p3_va0, i32 %p3_za1, i64 1
-  %p3_a0 = insertelement <4 x i32> %p3_va1, i32 %p3_za2, i64 2
-  %p3_zc0 = zext i8 %p3_p0 to i32
-  %p3_zc1 = zext i8 %p3_p1 to i32
-  %p3_zc2 = zext i8 %p3_p2 to i32
-  %p3_vc0 = insertelement <4 x i32> zeroinitializer, i32 %p3_zc0, i64 0
-  %p3_vc1 = insertelement <4 x i32> %p3_vc0, i32 %p3_zc1, i64 1
-  %p3_c0 = insertelement <4 x i32> %p3_vc1, i32 %p3_zc2, i64 2
-  %p3_ge19 = icmp sge i64 %row_bytes, 19
-  br i1 %p3_ge19, label %f_paeth3_vec, label %f_paeth3_tail_chk
+  %p3_za0 = zext i8 %p3_r0 to i16
+  %p3_za1 = zext i8 %p3_r1 to i16
+  %p3_za2 = zext i8 %p3_r2 to i16
+  %p3_va0 = insertelement <4 x i16> zeroinitializer, i16 %p3_za0, i64 0
+  %p3_va1 = insertelement <4 x i16> %p3_va0, i16 %p3_za1, i64 1
+  %p3_a0 = insertelement <4 x i16> %p3_va1, i16 %p3_za2, i64 2
+  %p3_zc0 = zext i8 %p3_p0 to i16
+  %p3_zc1 = zext i8 %p3_p1 to i16
+  %p3_zc2 = zext i8 %p3_p2 to i16
+  %p3_vc0 = insertelement <4 x i16> zeroinitializer, i16 %p3_zc0, i64 0
+  %p3_vc1 = insertelement <4 x i16> %p3_vc0, i16 %p3_zc1, i64 1
+  %p3_c0 = insertelement <4 x i16> %p3_vc1, i16 %p3_zc2, i64 2
+  %p3_ge10 = icmp sge i64 %row_bytes, 10
+  br i1 %p3_ge10, label %f_paeth3_vec, label %f_paeth3_tail_chk
 
 f_paeth3_vec:
-  %p3_i = phi i64 [ 3, %f_paeth3 ], [ %p3_i12, %f_paeth3_vec ]
-  %p3_a = phi <4 x i32> [ %p3_a0, %f_paeth3 ], [ %p3_a4, %f_paeth3_vec ]
-  %p3_c = phi <4 x i32> [ %p3_c0, %f_paeth3 ], [ %p3_b3_32, %f_paeth3_vec ]
+  %p3_i = phi i64 [ 3, %f_paeth3 ], [ %p3_i6, %f_paeth3_vec ]
+  %p3_a = phi <4 x i16> [ %p3_a0, %f_paeth3 ], [ %p3_a2, %f_paeth3_vec ]
+  %p3_c = phi <4 x i16> [ %p3_c0, %f_paeth3 ], [ %p3_b1_16, %f_paeth3_vec ]
   %p3_sp = getelementptr i8, ptr %src, i64 %p3_i
+  %p3_sp3 = getelementptr i8, ptr %p3_sp, i64 3
   %p3_pp = getelementptr i8, ptr %prev, i64 %p3_i
+  %p3_pp3 = getelementptr i8, ptr %p3_pp, i64 3
   %p3_dp = getelementptr i8, ptr %dst, i64 %p3_i
-  %p3_sv16 = load <16 x i8>, ptr %p3_sp, align 1
-  %p3_bv16 = load <16 x i8>, ptr %p3_pp, align 1
-  %p3_s0_8 = shufflevector <16 x i8> %p3_sv16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
-  %p3_s1_8 = shufflevector <16 x i8> %p3_sv16, <16 x i8> poison, <4 x i32> <i32 3, i32 4, i32 5, i32 6>
-  %p3_s2_8 = shufflevector <16 x i8> %p3_sv16, <16 x i8> poison, <4 x i32> <i32 6, i32 7, i32 8, i32 9>
-  %p3_s3_8 = shufflevector <16 x i8> %p3_sv16, <16 x i8> poison, <4 x i32> <i32 9, i32 10, i32 11, i32 12>
-  %p3_b0_8 = shufflevector <16 x i8> %p3_bv16, <16 x i8> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
-  %p3_b1_8 = shufflevector <16 x i8> %p3_bv16, <16 x i8> poison, <4 x i32> <i32 3, i32 4, i32 5, i32 6>
-  %p3_b2_8 = shufflevector <16 x i8> %p3_bv16, <16 x i8> poison, <4 x i32> <i32 6, i32 7, i32 8, i32 9>
-  %p3_b3_8 = shufflevector <16 x i8> %p3_bv16, <16 x i8> poison, <4 x i32> <i32 9, i32 10, i32 11, i32 12>
-  %p3_s0_32 = zext <4 x i8> %p3_s0_8 to <4 x i32>
-  %p3_s1_32 = zext <4 x i8> %p3_s1_8 to <4 x i32>
-  %p3_s2_32 = zext <4 x i8> %p3_s2_8 to <4 x i32>
-  %p3_s3_32 = zext <4 x i8> %p3_s3_8 to <4 x i32>
-  %p3_b0_32 = zext <4 x i8> %p3_b0_8 to <4 x i32>
-  %p3_b1_32 = zext <4 x i8> %p3_b1_8 to <4 x i32>
-  %p3_b2_32 = zext <4 x i8> %p3_b2_8 to <4 x i32>
-  %p3_b3_32 = zext <4 x i8> %p3_b3_8 to <4 x i32>
-  %p3_a1 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p3_a, <4 x i32> %p3_b0_32, <4 x i32> %p3_c, <4 x i32> %p3_s0_32)
-  %p3_a2 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p3_a1, <4 x i32> %p3_b1_32, <4 x i32> %p3_b0_32, <4 x i32> %p3_s1_32)
-  %p3_a3 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p3_a2, <4 x i32> %p3_b2_32, <4 x i32> %p3_b1_32, <4 x i32> %p3_s2_32)
-  %p3_a4 = call <4 x i32> @paeth_step_v4i32(<4 x i32> %p3_a3, <4 x i32> %p3_b3_32, <4 x i32> %p3_b2_32, <4 x i32> %p3_s3_32)
-  %p3_r0_8 = trunc <4 x i32> %p3_a1 to <4 x i8>
-  %p3_r1_8 = trunc <4 x i32> %p3_a2 to <4 x i8>
-  %p3_r2_8 = trunc <4 x i32> %p3_a3 to <4 x i8>
-  %p3_r3_8 = trunc <4 x i32> %p3_a4 to <4 x i8>
-  %p3_p01 = shufflevector <4 x i8> %p3_r0_8, <4 x i8> %p3_r1_8, <8 x i32> <i32 0, i32 1, i32 2, i32 4, i32 5, i32 6, i32 0, i32 0>
-  %p3_p23 = shufflevector <4 x i8> %p3_r2_8, <4 x i8> %p3_r3_8, <8 x i32> <i32 0, i32 1, i32 2, i32 4, i32 5, i32 6, i32 0, i32 0>
-  %p3_p16 = shufflevector <8 x i8> %p3_p01, <8 x i8> %p3_p23, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 0, i32 0, i32 0, i32 0>
-  %p3_v64 = bitcast <16 x i8> %p3_p16 to <2 x i64>
-  %p3_lo8 = extractelement <2 x i64> %p3_v64, i64 0
-  %p3_v32 = bitcast <16 x i8> %p3_p16 to <4 x i32>
-  %p3_hi4 = extractelement <4 x i32> %p3_v32, i64 2
-  store i64 %p3_lo8, ptr %p3_dp, align 1
-  %p3_dp8 = getelementptr i8, ptr %p3_dp, i64 8
-  store i32 %p3_hi4, ptr %p3_dp8, align 1
-  %p3_i12 = add i64 %p3_i, 12
-  %p3_rem = sub i64 %row_bytes, %p3_i12
-  %p3_more = icmp sge i64 %p3_rem, 16
+  %p3_s0_8 = load <4 x i8>, ptr %p3_sp, align 1
+  %p3_s1_8 = load <4 x i8>, ptr %p3_sp3, align 1
+  %p3_b0_8 = load <4 x i8>, ptr %p3_pp, align 1
+  %p3_b1_8 = load <4 x i8>, ptr %p3_pp3, align 1
+  %p3_sv8 = shufflevector <4 x i8> %p3_s0_8, <4 x i8> %p3_s1_8, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %p3_bv8 = shufflevector <4 x i8> %p3_b0_8, <4 x i8> %p3_b1_8, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %p3_s_16 = zext <8 x i8> %p3_sv8 to <8 x i16>
+  %p3_b_16 = zext <8 x i8> %p3_bv8 to <8 x i16>
+  %p3_b0_16 = shufflevector <8 x i16> %p3_b_16, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p3_b1_16 = shufflevector <8 x i16> %p3_b_16, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p3_c_16 = shufflevector <4 x i16> %p3_c, <4 x i16> %p3_b0_16, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %p3_d1_v8 = sub nsw <8 x i16> %p3_b_16, %p3_c_16
+  %p3_pa_v8 = call <8 x i16> @llvm.abs.v8i16(<8 x i16> %p3_d1_v8, i1 false)
+  %p3_bs0 = add <8 x i16> %p3_b_16, %p3_s_16
+  %p3_bs_v8 = and <8 x i16> %p3_bs0, <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>
+  %p3_cs0 = add <8 x i16> %p3_c_16, %p3_s_16
+  %p3_cs_v8 = and <8 x i16> %p3_cs0, <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>
+  %p3_s0_16 = shufflevector <8 x i16> %p3_s_16, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p3_s1_16 = shufflevector <8 x i16> %p3_s_16, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p3_d1_0 = shufflevector <8 x i16> %p3_d1_v8, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p3_d1_1 = shufflevector <8 x i16> %p3_d1_v8, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p3_pa_0 = shufflevector <8 x i16> %p3_pa_v8, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p3_pa_1 = shufflevector <8 x i16> %p3_pa_v8, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p3_bs_0 = shufflevector <8 x i16> %p3_bs_v8, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p3_bs_1 = shufflevector <8 x i16> %p3_bs_v8, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p3_cs_0 = shufflevector <8 x i16> %p3_cs_v8, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %p3_cs_1 = shufflevector <8 x i16> %p3_cs_v8, <8 x i16> poison, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %p3_a1 = call <4 x i16> @paeth_step_v4i16(<4 x i16> %p3_a, <4 x i16> %p3_c, <4 x i16> %p3_s0_16, <4 x i16> %p3_d1_0, <4 x i16> %p3_pa_0, <4 x i16> %p3_bs_0, <4 x i16> %p3_cs_0)
+  %p3_a2 = call <4 x i16> @paeth_step_v4i16(<4 x i16> %p3_a1, <4 x i16> %p3_b0_16, <4 x i16> %p3_s1_16, <4 x i16> %p3_d1_1, <4 x i16> %p3_pa_1, <4 x i16> %p3_bs_1, <4 x i16> %p3_cs_1)
+  %p3_a12 = shufflevector <4 x i16> %p3_a1, <4 x i16> %p3_a2, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %p3_p8 = trunc <8 x i16> %p3_a12 to <8 x i8>
+  %p3_u64 = bitcast <8 x i8> %p3_p8 to i64
+  %p3_lo = and i64 %p3_u64, 16777215
+  %p3_hi0 = lshr i64 %p3_u64, 32
+  %p3_hi = shl i64 %p3_hi0, 24
+  %p3_pack = or i64 %p3_lo, %p3_hi
+  %p3_w32 = trunc i64 %p3_pack to i32
+  %p3_w16_0 = lshr i64 %p3_pack, 32
+  %p3_w16 = trunc i64 %p3_w16_0 to i16
+  store i32 %p3_w32, ptr %p3_dp, align 1
+  %p3_dp4 = getelementptr i8, ptr %p3_dp, i64 4
+  store i16 %p3_w16, ptr %p3_dp4, align 1
+  %p3_i6 = add i64 %p3_i, 6
+  %p3_rem = sub i64 %row_bytes, %p3_i6
+  %p3_more = icmp sge i64 %p3_rem, 7
   br i1 %p3_more, label %f_paeth3_vec, label %f_paeth3_tail_chk
 
 f_paeth3_tail_chk:
-  %p3_ti0 = phi i64 [ 3, %f_paeth3 ], [ %p3_i12, %f_paeth3_vec ]
+  %p3_ti0 = phi i64 [ 3, %f_paeth3 ], [ %p3_i6, %f_paeth3_vec ]
   %p3_thas = icmp slt i64 %p3_ti0, %row_bytes
   br i1 %p3_thas, label %f_paeth_tail_loop, label %done
 

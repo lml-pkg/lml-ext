@@ -14,6 +14,7 @@ declare void @lml_img_set_channel(ptr, i32, i32, i32, float)
 declare i32 @lml_img_decode(ptr, i64, ptr)
 declare i32 @lml_img_encode(ptr, i32, ptr, ptr)
 declare i32 @lml_png_decode(ptr, i64, ptr)
+declare i32 @lml_crc32(ptr, i64, i32)
 declare i32 @lml_qoi_decode(ptr, i64, ptr)
 declare i32 @lml_pfm_decode(ptr, i64, ptr)
 declare i32 @lml_hdr_decode(ptr, i64, ptr)
@@ -45,6 +46,7 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 @t_img_ext_m9 = private unnamed_addr constant [31 x i8] c"img/ext_m9_hdr_old_rle_fmt_exp\00", align 1
 @t_img_ext_l1_l7 = private unnamed_addr constant [32 x i8] c"img/ext_l1_png_ord_l7_remap_i64\00", align 1
 @t_img_srgb_lut = private unnamed_addr constant [22 x i8] c"img/srgb_u8_lut_exact\00", align 1
+@t_img_paeth16 = private unnamed_addr constant [25 x i8] c"img/png_paeth16_tie_wrap\00", align 1
 @t_mip_u8l_1ch = private unnamed_addr constant [29 x i8] c"imgproc/mipmap_u8_linear_1ch\00", align 1
 @t_mip_u8l_3ch = private unnamed_addr constant [29 x i8] c"imgproc/mipmap_u8_linear_3ch\00", align 1
 @t_mip_u8l_4ch = private unnamed_addr constant [34 x i8] c"imgproc/mipmap_u8_linear_4ch_npot\00", align 1
@@ -88,6 +90,12 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 @c_hdr_oom_med = private constant [24 x i8] [ i8 35, i8 63, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 48, i8 48, i8 48, i8 32, i8 43, i8 88, i8 32, i8 49, i8 48, i8 48, i8 48, i8 10, i8 65, i8 65, i8 65, i8 65 ], align 1
 @c_hdr_old_rle = private constant [53 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 70, i8 79, i8 82, i8 77, i8 65, i8 84, i8 61, i8 51, i8 50, i8 45, i8 98, i8 105, i8 116, i8 95, i8 114, i8 108, i8 101, i8 95, i8 114, i8 103, i8 98, i8 101, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 32, i8 43, i8 88, i8 32, i8 52, i8 10, i8 -128, i8 64, i8 -64, i8 -127, i8 1, i8 1, i8 1, i8 3 ], align 1
 @c_hdr_old_rle_bad = private constant [30 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 32, i8 43, i8 88, i8 32, i8 52, i8 10, i8 1, i8 1, i8 1, i8 3, i8 -128, i8 64, i8 -64, i8 -127 ], align 1
+
+; 16-bit SIMD Paeth unfilter edge-case vectors (tie-breaking pa==pb, pa==pc, pb==pc, pa==pb==pc & 0/255 wraparound):
+; 17x4 RGB direct, 18x4 RGBA direct, and 17x4 RGB+tRNS (exercises in-place dst==src unfilter path)
+@c_png_paeth_rgb = private constant [249 x i8] [ i8 -119, i8 80, i8 78, i8 71, i8 13, i8 10, i8 26, i8 10, i8 0, i8 0, i8 0, i8 13, i8 73, i8 72, i8 68, i8 82, i8 0, i8 0, i8 0, i8 17, i8 0, i8 0, i8 0, i8 4, i8 8, i8 2, i8 0, i8 0, i8 0, i8 -25, i8 20, i8 67, i8 -123, i8 0, i8 0, i8 0, i8 -64, i8 73, i8 68, i8 65, i8 84, i8 120, i8 -38, i8 99, i8 97, i8 -8, i8 -49, i8 -112, i8 50, i8 39, i8 -123, i8 -127, i8 -127, i8 65, i8 -28, i8 13, i8 8, i8 -34, i8 -48, i8 -72, i8 -31, i8 -78, i8 -57, i8 -123, i8 1, i8 12, i8 26, i8 26, i8 26, i8 -128, i8 -28, i8 127, i8 -58, i8 -1, i8 64, i8 -110, i8 -15, i8 63, i8 35, i8 -100, i8 -51, i8 2, i8 -44, i8 -80, i8 48, i8 126, i8 -95, i8 -7, i8 73, i8 -13, i8 125, i8 78, i8 -5, i8 -22, i8 -102, i8 -22, i8 78, i8 -101, i8 -98, i8 6, i8 -22, i8 -87, i8 111, i8 -84, i8 -121, i8 107, i8 99, i8 -5, i8 5, i8 -126, i8 64, i8 -60, i8 -6, i8 -101, i8 -107, i8 -23, i8 31, i8 19, i8 80, i8 27, i8 11, i8 3, i8 67, i8 121, i8 113, i8 111, i8 -25, i8 -111, i8 74, i8 -111, i8 -84, i8 -1, i8 -110, i8 34, i8 -116, i8 34, i8 63, i8 42, i8 -116, i8 25, i8 27, i8 -49, i8 -44, i8 -1, i8 -113, i8 103, i8 100, i8 16, i8 -5, i8 -49, i8 40, i8 -40, i8 -48, i8 -108, i8 -8, i8 -5, i8 -17, i8 122, i8 6, i8 6, i8 11, i8 22, i8 -93, i8 -21, i8 76, i8 41, i8 -42, i8 -1, i8 58, i8 -13, i8 79, i8 -38, i8 -52, i8 98, i8 -71, i8 -95, i8 -31, i8 -95, i8 97, i8 35, i8 98, i8 83, i8 121, i8 -14, i8 8, i8 -93, i8 -16, i8 -111, i8 -1, i8 -109, i8 -38, i8 27, i8 68, i8 -2, i8 -41, i8 -117, i8 48, i8 50, i8 10, i8 52, i8 -4, i8 23, i8 105, i8 -4, i8 39, i8 -14, i8 -97, i8 -39, i8 -107, i8 -111, i8 73, i8 -111, i8 -23, i8 -65, i8 -23, i8 -33, i8 115, i8 49, i8 -1, i8 -66, i8 93, i8 103, i8 -68, i8 113, i8 -47, i8 -24, i8 -120, i8 39, i8 0, i8 -109, i8 123, i8 80, i8 -40, i8 -111, i8 2, i8 -26, i8 41, i8 0, i8 0, i8 0, i8 0, i8 73, i8 69, i8 78, i8 68, i8 -82, i8 66, i8 96, i8 -126 ], align 1
+@c_png_paeth_rgba = private constant [315 x i8] [ i8 -119, i8 80, i8 78, i8 71, i8 13, i8 10, i8 26, i8 10, i8 0, i8 0, i8 0, i8 13, i8 73, i8 72, i8 68, i8 82, i8 0, i8 0, i8 0, i8 18, i8 0, i8 0, i8 0, i8 4, i8 8, i8 6, i8 0, i8 0, i8 0, i8 -125, i8 65, i8 111, i8 -47, i8 0, i8 0, i8 1, i8 2, i8 73, i8 68, i8 65, i8 84, i8 120, i8 -38, i8 99, i8 97, i8 -8, i8 -49, i8 -16, i8 63, i8 101, i8 78, i8 -54, i8 28, i8 6, i8 32, i8 16, i8 121, i8 35, i8 -14, i8 6, i8 -120, i8 68, i8 110, i8 104, i8 -36, i8 -48, i8 112, i8 -39, i8 -29, i8 -78, i8 -121, i8 1, i8 10, i8 26, i8 -128, i8 0, i8 68, i8 -1, i8 103, i8 -4, i8 -49, i8 8, i8 -94, i8 -127, i8 -44, i8 127, i8 116, i8 62, i8 11, i8 -56, i8 -112, i8 -123, i8 -15, i8 11, i8 -29, i8 -51, i8 79, i8 -102, i8 -97, i8 -36, i8 -25, i8 -76, i8 -49, i8 -87, i8 -82, i8 -87, i8 -82, i8 -23, i8 -76, i8 -23, i8 105, i8 83, i8 -112, i8 65, i8 -11, i8 -115, i8 -11, i8 -115, i8 -56, i8 -122, i8 -79, i8 -3, i8 98, i8 -5, i8 -11, i8 -117, i8 13, i8 2, i8 89, i8 127, i8 -77, i8 -2, i8 102, i8 -6, i8 -57, i8 -12, i8 15, i8 100, i8 24, i8 8, i8 -78, i8 48, i8 48, i8 -108, i8 -17, i8 42, i8 -18, i8 -19, i8 -28, i8 63, i8 82, i8 41, i8 -62, i8 -112, i8 -11, i8 95, i8 50, i8 64, i8 -124, i8 81, i8 -28, i8 -20, i8 -113, i8 10, i8 -29, i8 -51, i8 -116, i8 -115, i8 103, i8 -82, i8 -43, i8 -1, i8 -113, i8 79, i8 98, i8 100, i8 16, i8 -69, i8 -11, i8 -97, i8 81, i8 -48, i8 -65, i8 -95, i8 41, i8 -15, i8 -14, i8 -17, i8 -65, i8 15, i8 -113, i8 48, i8 48, i8 -88, i8 -100, i8 99, i8 49, i8 82, i8 103, i8 97, i8 50, i8 -70, i8 -34, i8 -4, i8 111, i8 110, i8 -12, i8 -102, i8 -109, i8 111, i8 -44, i8 87, i8 79, i8 63, i8 44, i8 -73, i8 -118, i8 -27, i8 -122, i8 -122, i8 -57, i8 85, i8 13, i8 27, i8 17, i8 6, i8 -101, i8 -54, i8 -109, i8 -95, i8 71, i8 24, i8 -123, i8 -61, i8 -114, i8 -4, i8 -97, i8 -76, i8 -78, i8 -67, i8 65, i8 100, i8 -43, i8 -1, i8 122, i8 -111, i8 80, i8 70, i8 70, i8 -127, i8 119, i8 13, i8 -1, i8 69, i8 62, i8 55, i8 -2, i8 19, i8 57, i8 -15, i8 -97, i8 -39, i8 -43, i8 -126, i8 -111, i8 -23, i8 -127, i8 13, i8 -45, i8 -1, i8 -128, i8 35, i8 127, i8 -49, i8 -103, i8 -118, i8 -4, i8 51, i8 -114, i8 97, i8 96, i8 60, i8 124, i8 125, i8 -75, i8 -47, i8 -115, i8 -117, i8 -95, i8 103, i8 -113, i8 120, i8 54, i8 0, i8 0, i8 -3, i8 51, i8 119, i8 63, i8 -123, i8 -55, i8 -81, i8 85, i8 0, i8 0, i8 0, i8 0, i8 73, i8 69, i8 78, i8 68, i8 -82, i8 66, i8 96, i8 -126 ], align 1
+@c_png_paeth_rgb_trns = private constant [267 x i8] [ i8 -119, i8 80, i8 78, i8 71, i8 13, i8 10, i8 26, i8 10, i8 0, i8 0, i8 0, i8 13, i8 73, i8 72, i8 68, i8 82, i8 0, i8 0, i8 0, i8 17, i8 0, i8 0, i8 0, i8 4, i8 8, i8 2, i8 0, i8 0, i8 0, i8 -25, i8 20, i8 67, i8 -123, i8 0, i8 0, i8 0, i8 6, i8 116, i8 82, i8 78, i8 83, i8 0, i8 0, i8 0, i8 -1, i8 0, i8 0, i8 -48, i8 62, i8 51, i8 124, i8 0, i8 0, i8 0, i8 -64, i8 73, i8 68, i8 65, i8 84, i8 120, i8 -38, i8 99, i8 97, i8 -8, i8 -49, i8 -112, i8 50, i8 39, i8 -123, i8 -127, i8 -127, i8 65, i8 -28, i8 13, i8 8, i8 -34, i8 -48, i8 -72, i8 -31, i8 -78, i8 -57, i8 -123, i8 1, i8 12, i8 26, i8 26, i8 26, i8 -128, i8 -28, i8 127, i8 -58, i8 -1, i8 64, i8 -110, i8 -15, i8 63, i8 35, i8 -100, i8 -51, i8 2, i8 -44, i8 -80, i8 48, i8 126, i8 -95, i8 -7, i8 73, i8 -13, i8 125, i8 78, i8 -5, i8 -22, i8 -102, i8 -22, i8 78, i8 -101, i8 -98, i8 6, i8 -22, i8 -87, i8 111, i8 -84, i8 -121, i8 107, i8 99, i8 -5, i8 5, i8 -126, i8 64, i8 -60, i8 -6, i8 -101, i8 -107, i8 -23, i8 31, i8 19, i8 80, i8 27, i8 11, i8 3, i8 67, i8 121, i8 113, i8 111, i8 -25, i8 -111, i8 74, i8 -111, i8 -84, i8 -1, i8 -110, i8 34, i8 -116, i8 34, i8 63, i8 42, i8 -116, i8 25, i8 27, i8 -49, i8 -44, i8 -1, i8 -113, i8 103, i8 100, i8 16, i8 -5, i8 -49, i8 40, i8 -40, i8 -48, i8 -108, i8 -8, i8 -5, i8 -17, i8 122, i8 6, i8 6, i8 11, i8 22, i8 -93, i8 -21, i8 76, i8 41, i8 -42, i8 -1, i8 58, i8 -13, i8 79, i8 -38, i8 -52, i8 98, i8 -71, i8 -95, i8 -31, i8 -95, i8 97, i8 35, i8 98, i8 83, i8 121, i8 -14, i8 8, i8 -93, i8 -16, i8 -111, i8 -1, i8 -109, i8 -38, i8 27, i8 68, i8 -2, i8 -41, i8 -117, i8 48, i8 50, i8 10, i8 52, i8 -4, i8 23, i8 105, i8 -4, i8 39, i8 -14, i8 -97, i8 -39, i8 -107, i8 -111, i8 73, i8 -111, i8 -23, i8 -65, i8 -23, i8 -33, i8 115, i8 49, i8 -1, i8 -66, i8 93, i8 103, i8 -68, i8 113, i8 -47, i8 -24, i8 -120, i8 39, i8 0, i8 -109, i8 123, i8 80, i8 -40, i8 -111, i8 2, i8 -26, i8 41, i8 0, i8 0, i8 0, i8 0, i8 73, i8 69, i8 78, i8 68, i8 -82, i8 66, i8 96, i8 -126 ], align 1
 @c_hdr_xyze = private constant [49 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 70, i8 79, i8 82, i8 77, i8 65, i8 84, i8 61, i8 51, i8 50, i8 45, i8 98, i8 105, i8 116, i8 95, i8 114, i8 108, i8 101, i8 95, i8 120, i8 121, i8 122, i8 101, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 32, i8 43, i8 88, i8 32, i8 49, i8 10, i8 -128, i8 64, i8 -64, i8 -127 ], align 1
 @c_hdr_exp2 = private constant [62 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 70, i8 79, i8 82, i8 77, i8 65, i8 84, i8 61, i8 51, i8 50, i8 45, i8 98, i8 105, i8 116, i8 95, i8 114, i8 108, i8 101, i8 95, i8 114, i8 103, i8 98, i8 101, i8 10, i8 69, i8 88, i8 80, i8 79, i8 83, i8 85, i8 82, i8 69, i8 61, i8 50, i8 46, i8 48, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 32, i8 43, i8 88, i8 32, i8 49, i8 10, i8 -128, i8 64, i8 -64, i8 -127 ], align 1
 @c_hdr_exp0 = private constant [39 x i8] [ i8 35, i8 63, i8 82, i8 65, i8 68, i8 73, i8 65, i8 78, i8 67, i8 69, i8 10, i8 69, i8 88, i8 80, i8 79, i8 83, i8 85, i8 82, i8 69, i8 61, i8 48, i8 46, i8 48, i8 10, i8 10, i8 45, i8 89, i8 32, i8 49, i8 32, i8 43, i8 88, i8 32, i8 49, i8 10, i8 -128, i8 64, i8 -64, i8 -127 ], align 1
@@ -1911,6 +1919,10 @@ entry:
   %slut = call i32 @test_srgb_u8_lut()
   call void @lml_test_record(ptr @t_img_srgb_lut, i32 %slut)
 
+  ; Verify 16-bit SIMD Paeth RGB/RGBA/tRNS tie-breaking and 0/255 wraparound
+  %p16 = call i32 @test_png_paeth16_tie_wrap()
+  call void @lml_test_record(ptr @t_img_paeth16, i32 %p16)
+
   ; Verify MIPMap Compact U8 Linear (1-ch, 3-ch, 4-ch, NPOT) & Single-Level Point/Bilinear
   %m1 = call i32 @test_mipmap_u8_linear_1ch()
   call void @lml_test_record(ptr @t_mip_u8l_1ch, i32 %m1)
@@ -1922,4 +1934,92 @@ entry:
   call void @lml_test_record(ptr @t_mip_srgb_nl, i32 %ms)
 
   ret void
+}
+
+define internal i32 @test_png_paeth16_tie_wrap() nounwind {
+entry:
+  %im = alloca %struct.LmlImage, align 8
+  %wp = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 0
+  %hp = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 1
+  %cp = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 2
+  %pp = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 6
+  %np = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 7
+
+  ; 1. 17x4 8-bit RGB Paeth (direct backward compaction; 7 SIMD 2-pixel iters + 2 tail pixels)
+  %ok1 = call i32 @lml_png_decode(ptr @c_png_paeth_rgb, i64 249, ptr %im)
+  %is_ok1 = icmp ne i32 %ok1, 0
+  br i1 %is_ok1, label %chk1, label %fail
+
+chk1:
+  %w1 = load i32, ptr %wp, align 4
+  %h1 = load i32, ptr %hp, align 4
+  %c1 = load i32, ptr %cp, align 4
+  %p1 = load ptr, ptr %pp, align 8
+  %n1 = load i64, ptr %np, align 8
+  %crc1 = call i32 @lml_crc32(ptr %p1, i64 %n1, i32 0)
+  call void @lml_img_free(ptr %im)
+  %k1a = icmp eq i32 %w1, 17
+  %k1b = icmp eq i32 %h1, 4
+  %k1c = icmp eq i32 %c1, 3
+  %k1d = icmp eq i64 %n1, 204
+  %k1e = icmp eq i32 %crc1, 2056864457
+  %k1_01 = and i1 %k1a, %k1b
+  %k1_23 = and i1 %k1c, %k1d
+  %k1_03 = and i1 %k1_01, %k1_23
+  %k1_ok = and i1 %k1_03, %k1e
+  br i1 %k1_ok, label %step2, label %fail
+
+step2:
+  ; 2. 18x4 8-bit RGBA Paeth (direct backward compaction; 8 SIMD 2-pixel iters + 1 tail pixel)
+  %ok2 = call i32 @lml_png_decode(ptr @c_png_paeth_rgba, i64 315, ptr %im)
+  %is_ok2 = icmp ne i32 %ok2, 0
+  br i1 %is_ok2, label %chk2, label %fail
+
+chk2:
+  %w2 = load i32, ptr %wp, align 4
+  %h2 = load i32, ptr %hp, align 4
+  %c2 = load i32, ptr %cp, align 4
+  %p2 = load ptr, ptr %pp, align 8
+  %n2 = load i64, ptr %np, align 8
+  %crc2 = call i32 @lml_crc32(ptr %p2, i64 %n2, i32 0)
+  call void @lml_img_free(ptr %im)
+  %k2a = icmp eq i32 %w2, 18
+  %k2b = icmp eq i32 %h2, 4
+  %k2c = icmp eq i32 %c2, 4
+  %k2d = icmp eq i64 %n2, 288
+  %k2e = icmp eq i32 %crc2, -689427822
+  %k2_01 = and i1 %k2a, %k2b
+  %k2_23 = and i1 %k2c, %k2d
+  %k2_03 = and i1 %k2_01, %k2_23
+  %k2_ok = and i1 %k2_03, %k2e
+  br i1 %k2_ok, label %step3, label %fail
+
+step3:
+  ; 3. 17x4 8-bit RGB+tRNS Paeth (non-direct in-place dst==src unfilter + tRNS alpha expansion)
+  %ok3 = call i32 @lml_png_decode(ptr @c_png_paeth_rgb_trns, i64 267, ptr %im)
+  %is_ok3 = icmp ne i32 %ok3, 0
+  br i1 %is_ok3, label %chk3, label %fail
+
+chk3:
+  %w3 = load i32, ptr %wp, align 4
+  %h3 = load i32, ptr %hp, align 4
+  %c3 = load i32, ptr %cp, align 4
+  %p3 = load ptr, ptr %pp, align 8
+  %n3 = load i64, ptr %np, align 8
+  %crc3 = call i32 @lml_crc32(ptr %p3, i64 %n3, i32 0)
+  call void @lml_img_free(ptr %im)
+  %k3a = icmp eq i32 %w3, 17
+  %k3b = icmp eq i32 %h3, 4
+  %k3c = icmp eq i32 %c3, 4
+  %k3d = icmp eq i64 %n3, 272
+  %k3e = icmp eq i32 %crc3, 42539032
+  %k3_01 = and i1 %k3a, %k3b
+  %k3_23 = and i1 %k3c, %k3d
+  %k3_03 = and i1 %k3_01, %k3_23
+  %k3_ok = and i1 %k3_03, %k3e
+  %retv = zext i1 %k3_ok to i32
+  ret i32 %retv
+
+fail:
+  ret i32 0
 }
