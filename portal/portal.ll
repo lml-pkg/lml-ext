@@ -144,7 +144,7 @@ declare void @g_variant_unref(ptr)
 ; Internal Helpers
 ; ============================================================================
 
-define internal ptr @ensure_conn() minsize optsize nounwind {
+define internal ptr @ensure_conn() nounwind {
 entry:
   %c = load ptr, ptr @g_conn, align 8
   %ok = icmp ne ptr %c, null
@@ -158,7 +158,7 @@ ret_c:
 }
 
 ; Copies src into dst[0..cap-1] without splitting a multi-byte UTF-8 sequence.
-define internal i32 @utf8_copy_safe(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
+define internal i32 @utf8_copy_safe(ptr %dst, i32 %cap, ptr %src) nounwind {
 entry:
   %ok_d = icmp ne ptr %dst, null
   %ok_c = icmp sgt i32 %cap, 0
@@ -240,7 +240,7 @@ ret0:
   ret i32 0
 }
 
-define internal ptr @safe_variant_string(ptr %s) minsize optsize nounwind {
+define internal ptr @safe_variant_string(ptr %s) nounwind {
 entry:
   %ok = icmp ne ptr %s, null
   br i1 %ok, label %chk_utf8, label %fallback
@@ -261,7 +261,7 @@ fallback:
 
 ; Copies a D-Bus object path only if non-empty, fits without truncation (< cap),
 ; and passes g_variant_is_object_path. Clears dst and returns 0 on failure.
-define internal i32 @copy_obj_path_checked(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
+define internal i32 @copy_obj_path_checked(ptr %dst, i32 %cap, ptr %src) nounwind {
 entry:
   store i8 0, ptr %dst, align 1
   %has_s = icmp ne ptr %src, null
@@ -283,7 +283,7 @@ ret0:
   ret i32 0
 }
 
-define internal void @dict_str(ptr %builder, ptr %k, ptr %v) minsize optsize nounwind {
+define internal void @dict_str(ptr %builder, ptr %k, ptr %v) nounwind {
 entry:
   %vk = call ptr @safe_variant_string(ptr %k)
   %vs = call ptr @safe_variant_string(ptr %v)
@@ -293,7 +293,7 @@ entry:
   ret void
 }
 
-define internal void @dict_u32(ptr %builder, ptr %k, i32 %v) minsize optsize nounwind {
+define internal void @dict_u32(ptr %builder, ptr %k, i32 %v) nounwind {
 entry:
   %vk = call ptr @g_variant_new_string(ptr %k)
   %vu = call ptr @g_variant_new_uint32(i32 %v)
@@ -304,7 +304,7 @@ entry:
 }
 
 ; Formats a unique monotonic D-Bus portal token "<prefix><seq>" into out_buf[0..cap-1].
-define internal void @make_portal_token(ptr %pfx, ptr %out_buf, i32 %cap) minsize optsize nounwind {
+define internal void @make_portal_token(ptr %pfx, ptr %out_buf, i32 %cap) nounwind {
 entry:
   %digs = alloca [16 x i8], align 1
   %s0 = atomicrmw add ptr @g_tok_seq, i32 1 monotonic, align 4
@@ -351,7 +351,7 @@ finish:
   ret void
 }
 
-define internal void @close_portal_session(ptr %conn, ptr %sess_buf) minsize optsize nounwind {
+define internal void @close_portal_session(ptr %conn, ptr %sess_buf) nounwind {
 entry:
   %s0 = load i8, ptr %sess_buf, align 1
   %has = icmp ne i8 %s0, 0
@@ -374,7 +374,7 @@ clr:
   ret void
 }
 
-define internal void @gs_cleanup(ptr %conn) minsize optsize nounwind {
+define internal void @gs_cleanup(ptr %conn) nounwind {
 entry:
   call void @gs_cancel_fire_timer()
   call void @close_portal_session(ptr %conn, ptr @g_gs_sess)
@@ -409,7 +409,7 @@ zero_subs:
   ret void
 }
 
-define internal void @rd_cleanup(ptr %conn) minsize optsize nounwind {
+define internal void @rd_cleanup(ptr %conn) nounwind {
 entry:
   store i32 0, ptr @g_rd_ready, align 4
   call void @close_portal_session(ptr %conn, ptr @g_rd_sess)
@@ -442,7 +442,7 @@ zero_subs:
 ; Settings Portal (color-scheme)
 ; ============================================================================
 
-define internal i32 @unwrap_color_scheme(ptr %v_in) minsize optsize nounwind {
+define internal i32 @unwrap_color_scheme(ptr %v_in) nounwind {
 entry:
   %in_ok = icmp ne ptr %v_in, null
   br i1 %in_ok, label %loop, label %ret0_null
@@ -488,7 +488,7 @@ ret_res:
   ret i32 %res
 }
 
-define dso_local i32 @lml_portal_color_scheme_dark() minsize optsize nounwind {
+define dso_local i32 @lml_portal_color_scheme_dark() nounwind {
 entry:
   %args = alloca [2 x ptr], align 8
   %conn = call ptr @ensure_conn()
@@ -532,7 +532,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @chan_d_to_u8(double %d, ptr captures(none) %out_ok) minsize optsize nounwind {
+define internal i32 @chan_d_to_u8(double %d, ptr captures(none) %out_ok) nounwind {
 entry:
   %ge0 = fcmp oge double %d, 0.0
   %le1 = fcmp ole double %d, 1.0
@@ -553,7 +553,7 @@ bad:
   ret i32 0
 }
 
-define internal i32 @unwrap_accent_rgb(ptr %v_in, ptr captures(none) %out_rgb) minsize optsize nounwind {
+define internal i32 @unwrap_accent_rgb(ptr %v_in, ptr captures(none) %out_rgb) nounwind {
 entry:
   %ok_r = alloca i32, align 4
   %ok_g = alloca i32, align 4
@@ -624,7 +624,7 @@ ret_res:
   ret i32 %res
 }
 
-define dso_local i32 @lml_portal_accent_color_rgb(i32 %dark_mode) minsize optsize nounwind {
+define dso_local i32 @lml_portal_accent_color_rgb(i32 %dark_mode) nounwind {
 entry:
   %args = alloca [2 x ptr], align 8
   %rgb = alloca i32, align 4
@@ -675,7 +675,7 @@ ret_def:
   ret i32 %def_rgb
 }
 
-define internal void @on_setting_changed(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
+define internal void @on_setting_changed(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) nounwind {
 entry:
   %rgb = alloca i32, align 4
   %has_p = icmp ne ptr %params, null
@@ -732,7 +732,7 @@ done:
   ret void
 }
 
-define internal void @ensure_settings_sub() minsize optsize nounwind {
+define internal void @ensure_settings_sub() nounwind {
 entry:
   %conn = call ptr @ensure_conn()
   %cok = icmp ne ptr %conn, null
@@ -749,7 +749,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_portal_watch_color_scheme(ptr %on_dark_cb, ptr %userdata) minsize optsize nounwind {
+define dso_local void @lml_portal_watch_color_scheme(ptr %on_dark_cb, ptr %userdata) nounwind {
 entry:
   store ptr %on_dark_cb, ptr @g_theme_cb, align 8
   store ptr %userdata, ptr @g_theme_ud, align 8
@@ -757,7 +757,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_portal_watch_accent_color(ptr %on_accent_cb, ptr %userdata) minsize optsize nounwind {
+define dso_local void @lml_portal_watch_accent_color(ptr %on_accent_cb, ptr %userdata) nounwind {
 entry:
   store ptr %on_accent_cb, ptr @g_accent_cb, align 8
   store ptr %userdata, ptr @g_accent_ud, align 8
@@ -769,7 +769,7 @@ entry:
 ; GlobalShortcuts Portal
 ; ============================================================================
 
-define internal i32 @on_gs_fire_timer(ptr %ud) minsize optsize nounwind {
+define internal i32 @on_gs_fire_timer(ptr %ud) nounwind {
 entry:
   store i32 0, ptr @g_gs_fire_tm, align 4
   %cb = load ptr, ptr @g_gs_cb, align 8
@@ -783,7 +783,7 @@ done:
   ret i32 0
 }
 
-define internal void @gs_cancel_fire_timer() minsize optsize nounwind {
+define internal void @gs_cancel_fire_timer() nounwind {
 entry:
   %t = load i32, ptr @g_gs_fire_tm, align 4
   %has = icmp ne i32 %t, 0
@@ -796,7 +796,7 @@ done:
   ret void
 }
 
-define internal void @on_gs_activated(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
+define internal void @on_gs_activated(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) nounwind {
 entry:
   %has_p = icmp ne ptr %params, null
   br i1 %has_p, label %chk_tup, label %done
@@ -831,7 +831,7 @@ done:
   ret void
 }
 
-define internal void @on_gs_deactivated(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
+define internal void @on_gs_deactivated(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) nounwind {
 entry:
   %has_p = icmp ne ptr %params, null
   br i1 %has_p, label %chk_tup, label %done
@@ -870,7 +870,7 @@ done:
   ret void
 }
 
-define internal void @gs_call_bind(ptr %conn) minsize optsize nounwind {
+define internal void @gs_call_bind(ptr %conn) nounwind {
 entry:
   %b_sopts = alloca [128 x i8], align 8
   %b_sarr = alloca [128 x i8], align 8
@@ -926,7 +926,7 @@ done:
   ret void
 }
 
-define internal void @on_gs_request_resp(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
+define internal void @on_gs_request_resp(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) nounwind {
 entry:
   %has_p = icmp ne ptr %params, null
   %has_path = icmp ne ptr %path, null
@@ -966,7 +966,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_portal_shortcuts_start(ptr %id_u8, ptr %desc_u8, ptr %trigger_u8, ptr %on_trigger_cb, ptr %userdata) minsize optsize nounwind {
+define dso_local void @lml_portal_shortcuts_start(ptr %id_u8, ptr %desc_u8, ptr %trigger_u8, ptr %on_trigger_cb, ptr %userdata) nounwind {
 entry:
   %b_opts = alloca [128 x i8], align 8
   %arg1 = alloca [1 x ptr], align 8
@@ -1036,14 +1036,14 @@ done:
 ; RemoteDesktop v2 Portal (Keyboard)
 ; ============================================================================
 
-define internal void @on_rd_session_closed(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
+define internal void @on_rd_session_closed(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) nounwind {
 entry:
   store i32 0, ptr @g_rd_ready, align 4
   store i8 0, ptr @g_rd_sess, align 1
   ret void
 }
 
-define internal void @rd_begin_create_session(ptr %conn) minsize optsize nounwind {
+define internal void @rd_begin_create_session(ptr %conn) nounwind {
 entry:
   %b_opts = alloca [128 x i8], align 8
   %arg1 = alloca [1 x ptr], align 8
@@ -1083,7 +1083,7 @@ done:
   ret void
 }
 
-define internal void @on_rd_request_resp(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
+define internal void @on_rd_request_resp(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) nounwind {
 entry:
   %b_opts = alloca [128 x i8], align 8
   %args2 = alloca [2 x ptr], align 8
@@ -1295,7 +1295,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_portal_rd_start(ptr %restore_token_opt, ptr %on_token_cb, ptr %userdata) minsize optsize nounwind {
+define dso_local void @lml_portal_rd_start(ptr %restore_token_opt, ptr %on_token_cb, ptr %userdata) nounwind {
 entry:
   %old_conn = load ptr, ptr @g_conn, align 8
   call void @rd_cleanup(ptr %old_conn)
@@ -1324,13 +1324,13 @@ done:
   ret void
 }
 
-define dso_local i32 @lml_portal_rd_is_ready() minsize optsize nounwind memory(read) {
+define dso_local i32 @lml_portal_rd_is_ready() nounwind memory(read) {
 entry:
   %r = load i32, ptr @g_rd_ready, align 4
   ret i32 %r
 }
 
-define dso_local i32 @lml_portal_rd_send_key(i32 %keycode, i32 %state) minsize optsize nounwind {
+define dso_local i32 @lml_portal_rd_send_key(i32 %keycode, i32 %state) nounwind {
 entry:
   %b_opts = alloca [128 x i8], align 8
   %args = alloca [4 x ptr], align 8
@@ -1373,7 +1373,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local void @lml_portal_rd_release_modifiers() minsize optsize nounwind {
+define dso_local void @lml_portal_rd_release_modifiers() nounwind {
 entry:
   %k0 = call i32 @lml_portal_rd_send_key(i32 42, i32 0)  ; KEY_LEFTSHIFT
   %k1 = call i32 @lml_portal_rd_send_key(i32 54, i32 0)  ; KEY_RIGHTSHIFT
@@ -1386,7 +1386,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_portal_rd_send_ctrl_key(i32 %keycode) minsize optsize nounwind {
+define dso_local i32 @lml_portal_rd_send_ctrl_key(i32 %keycode) nounwind {
 entry:
   %r1 = call i32 @lml_portal_rd_send_key(i32 29, i32 1) ; KEY_LEFTCTRL down
   %ok1 = icmp ne i32 %r1, 0
@@ -1403,7 +1403,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local void @lml_portal_stop() minsize optsize nounwind {
+define dso_local void @lml_portal_stop() nounwind {
 entry:
   %conn = load ptr, ptr @g_conn, align 8
   call void @gs_cleanup(ptr %conn)

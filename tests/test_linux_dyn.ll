@@ -171,7 +171,7 @@ declare ptr @lml_wl_clipboard_capture_trigger_u8(ptr, ptr, i32, ptr, ptr)
 @s_empty = private unnamed_addr constant [1 x i8] c"\00", align 1
 @w_hi = private unnamed_addr constant [3 x i16] [i16 72, i16 105, i16 0], align 2
 
-define internal void @test_linux_ipc() minsize optsize nounwind {
+define internal void @test_linux_ipc() nounwind {
 entry:
   %sock_path = alloca [256 x i8], align 1
   %rbuf = alloca [64 x i8], align 1
@@ -228,7 +228,7 @@ fail:
 
 ; Regression (M4/H9): ipc_try_send against a peer that closes immediately must NOT kill
 ; the process with SIGPIPE (MSG_NOSIGNAL), and invalid app_id traversal must be rejected.
-define internal void @test_linux_ipc_hardening() minsize optsize nounwind {
+define internal void @test_linux_ipc_hardening() nounwind {
 entry:
   %sock_path = alloca [256 x i8], align 1
   %bad_path = alloca [256 x i8], align 1
@@ -309,7 +309,7 @@ fail:
   ret void
 }
 
-define internal void @test_linux_autostart(ptr %tmp_dir) minsize optsize nounwind {
+define internal void @test_linux_autostart(ptr %tmp_dir) nounwind {
 entry:
   %fpath = alloca [512 x i8], align 1
   %adir = alloca [512 x i8], align 1
@@ -380,7 +380,7 @@ after_read:
 }
 
 ; Regression (H9): .desktop % -> %% field-code escaping + newline/CR/traversal rejection.
-define internal void @test_linux_autostart_security(ptr %tmp_dir) minsize optsize nounwind {
+define internal void @test_linux_autostart_security(ptr %tmp_dir) nounwind {
 entry:
   %self_exe = alloca [512 x i8], align 1
   %pct_dir = alloca [512 x i8], align 1
@@ -512,7 +512,7 @@ fail:
 }
 
 ; Counts how many pixels in a 24x24 buffer match %target.
-define internal i32 @count_px_24(ptr captures(none) %pixels, i32 %target) minsize optsize nounwind memory(read) {
+define internal i32 @count_px_24(ptr captures(none) %pixels, i32 %target) nounwind memory(read) {
 entry:
   br label %loop
 loop:
@@ -532,7 +532,7 @@ done:
 }
 
 ; Regression (M2): gfx_canvas NaN/Inf guards + +-1e10f off-screen clipping + color_scaled overflow.
-define internal void @test_gfx_canvas_regress() minsize optsize nounwind {
+define internal void @test_gfx_canvas_regress() nounwind {
 entry:
   %pixels = alloca [576 x i32], align 4
   %cv = alloca %struct.LmlCanvas, align 8
@@ -614,7 +614,7 @@ entry:
   ret void
 }
 
-define internal void @test_cairo() minsize optsize nounwind {
+define internal void @test_cairo() nounwind {
 entry:
   %cs = alloca %struct.LmlCairoSurface, align 8
   %cv = alloca %struct.LmlCanvas, align 8
@@ -672,7 +672,7 @@ fail:
 }
 
 ; Regression (M3 & L2): null out_w/out_h in measure_text_{u8,w}, rad=0.0 border, and 144 DPI fractional HiDPI.
-define internal void @test_cairo_regress() minsize optsize nounwind {
+define internal void @test_cairo_regress() nounwind {
 entry:
   %cs = alloca %struct.LmlCairoSurface, align 8
   %cv = alloca %struct.LmlCanvas, align 8
@@ -766,7 +766,7 @@ entry:
 
 ; Regression (H6 & H7): tray_linux set_menu(tray, >0, NULL) guard + UTF-8 boundary truncation
 ; verified directly with GLib g_utf8_validate & g_variant_new_string (no live D-Bus required).
-define internal void @test_tray_regress() minsize optsize nounwind {
+define internal void @test_tray_regress() nounwind {
 entry:
   %tray = alloca %struct.LmlTrayLinux, align 8
   %tip_src = alloca [280 x i8], align 1
@@ -887,7 +887,7 @@ finish:
   ret void
 }
 
-define internal void @test_desktop_symbols() minsize optsize nounwind {
+define internal void @test_desktop_symbols() nounwind {
 entry:
   call void @lml_tray_linux_set_icon_argb_be(ptr null, i32 0, i32 0, ptr null)
   call void @lml_tray_linux_set_scroll_cb(ptr null, ptr null)
@@ -917,7 +917,7 @@ entry:
 
 ; Regression (EXT-M2, EXT-M3, EXT-L2): legacy DPI=2 scale, 40000x40000 error surface,
 ; max_w*1024 overflow clamp, w<=0 blit_rounded_at guard, and >2048B UTF-16 text measurement/draw.
-define internal void @test_cairo_ext_audit() minsize optsize nounwind {
+define internal void @test_cairo_ext_audit() nounwind {
 entry:
   %cs = alloca %struct.LmlCairoSurface, align 8
   %cv = alloca %struct.LmlCanvas, align 8
@@ -1022,7 +1022,7 @@ fail:
 }
 
 ; Regression (EXT-M6, EXT-L4): reject sun_path > 107 bytes + full multi-chunk read in accept_cmd.
-define internal void @test_linux_ipc_ext_audit() minsize optsize nounwind {
+define internal void @test_linux_ipc_ext_audit() nounwind {
 entry:
   %long_id = alloca [108 x i8], align 1
   %out_p = alloca [256 x i8], align 1
@@ -1105,7 +1105,7 @@ fail:
   ret void
 }
 
-define dso_local void @test_ext_platform_extra() minsize optsize nounwind {
+define dso_local void @test_ext_platform_extra() nounwind {
 entry:
   call void @test_linux_ipc()
   call void @test_linux_ipc_hardening()
@@ -1121,7 +1121,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @main(i32 %argc, ptr %argv) minsize optsize nounwind {
+define dso_local i32 @main(i32 %argc, ptr %argv) nounwind {
 entry:
   %tbuf = alloca %struct.LmlByteBuf, align 8
   %env_cfg = alloca [300 x i8], align 1

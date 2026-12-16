@@ -59,7 +59,7 @@ declare i32 @clock_gettime(i32, ptr)
 
 ; Returns 1 iff app_id is non-empty, contains no '/', '\', '..', or ASCII control
 ; bytes (< 0x20 or 0x7F), and is not ".".
-define internal i32 @is_valid_app_id(ptr %s) minsize optsize nounwind memory(read) {
+define internal i32 @is_valid_app_id(ptr %s) nounwind memory(read) {
 entry:
   %ok = icmp ne ptr %s, null
   br i1 %ok, label %chk0, label %ret0
@@ -102,7 +102,7 @@ ret0:
 }
 
 ; Returns 1 if string contains any ASCII control character (< 0x20 or 0x7F).
-define internal i32 @has_ctrl_chars(ptr %s) minsize optsize nounwind memory(read) {
+define internal i32 @has_ctrl_chars(ptr %s) nounwind memory(read) {
 entry:
   %ok = icmp ne ptr %s, null
   br i1 %ok, label %loop, label %ret0
@@ -126,7 +126,7 @@ ret0:
   ret i32 0
 }
 
-define internal i64 @monotonic_ms() minsize optsize nounwind {
+define internal i64 @monotonic_ms() nounwind {
 entry:
   %ts = alloca %struct.Timespec, align 8
   %r = call i32 @clock_gettime(i32 1, ptr %ts) ; CLOCK_MONOTONIC = 1
@@ -146,7 +146,7 @@ ret0:
 }
 
 ; Builds private per-user fallback directory "/tmp/lml-ipc-<uid>".
-define internal i32 @build_tmp_ipc_dir(ptr %out_dir, i32 %cap) minsize optsize nounwind {
+define internal i32 @build_tmp_ipc_dir(ptr %out_dir, i32 %cap) nounwind {
 entry:
   %ubuf = alloca %struct.LmlByteBuf, align 8
   call void @lml_buf_init(ptr %ubuf)
@@ -169,7 +169,7 @@ fail:
 }
 
 ; Ensures "/tmp/lml-ipc-<uid>" exists, is not a symlink, and is owner-only (0700).
-define internal i32 @ensure_tmp_ipc_dir() minsize optsize nounwind {
+define internal i32 @ensure_tmp_ipc_dir() nounwind {
 entry:
   %dir = alloca [64 x i8], align 1
   %rl = alloca [2 x i8], align 1
@@ -202,7 +202,7 @@ ret0:
 ; Single-Instance Unix Domain Socket IPC
 ; ============================================================================
 
-define dso_local void @lml_linux_ipc_sock_path(ptr %app_id, ptr %out_path, i32 %cap) minsize optsize nounwind {
+define dso_local void @lml_linux_ipc_sock_path(ptr %app_id, ptr %out_path, i32 %cap) nounwind {
 entry:
   %rdir = alloca [256 x i8], align 1
   %tdir = alloca [64 x i8], align 1
@@ -251,7 +251,7 @@ done:
   ret void
 }
 
-define dso_local i32 @lml_linux_ipc_try_send(ptr %app_id, ptr %cmd_u8) minsize optsize nounwind {
+define dso_local i32 @lml_linux_ipc_try_send(ptr %app_id, ptr %cmd_u8) nounwind {
 entry:
   %sa = alloca [110 x i8], align 2
   %vid = call i32 @is_valid_app_id(ptr %app_id)
@@ -318,7 +318,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_linux_ipc_listen(ptr %app_id, ptr %out_sock_path, i32 %path_cap) minsize optsize nounwind {
+define dso_local i32 @lml_linux_ipc_listen(ptr %app_id, ptr %out_sock_path, i32 %path_cap) nounwind {
 entry:
   %sa = alloca [110 x i8], align 2
   %rdir = alloca [256 x i8], align 1
@@ -416,7 +416,7 @@ ret_neg:
   ret i32 -1
 }
 
-define dso_local i32 @lml_linux_ipc_accept_cmd(i32 %listen_fd, ptr %out_buf, i32 %buf_cap, i32 %timeout_ms) minsize optsize nounwind {
+define dso_local i32 @lml_linux_ipc_accept_cmd(i32 %listen_fd, ptr %out_buf, i32 %buf_cap, i32 %timeout_ms) nounwind {
 entry:
   %pfd = alloca %struct.PollFd, align 4
   %ok1 = icmp sge i32 %listen_fd, 0
@@ -533,7 +533,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local void @lml_linux_ipc_close(i32 %listen_fd, ptr %sock_path) minsize optsize nounwind {
+define dso_local void @lml_linux_ipc_close(i32 %listen_fd, ptr %sock_path) nounwind {
 entry:
   %has_fd = icmp sge i32 %listen_fd, 0
   br i1 %has_fd, label %do_cl, label %chk_path
@@ -558,7 +558,7 @@ done:
 ; XDG Autostart .desktop Entry
 ; ============================================================================
 
-define internal i32 @build_autostart_paths(ptr %app_id, ptr %dir, i32 %dcap, ptr %file, i32 %fcap) minsize optsize nounwind {
+define internal i32 @build_autostart_paths(ptr %app_id, ptr %dir, i32 %dcap, ptr %file, i32 %fcap) nounwind {
 entry:
   %vid = call i32 @is_valid_app_id(ptr %app_id)
   %ok1 = icmp ne i32 %vid, 0
@@ -583,7 +583,7 @@ ret0:
 ; Escapes an executable path for a double-quoted Exec="..." argument per the
 ; freedesktop Desktop Entry Specification (string-value, quoted-arg, and % field-code escaping).
 ; Rejects ASCII control characters (< 0x20 or 0x7F).
-define internal i32 @push_desktop_exec_escaped(ptr %buf, ptr captures(none) %exe) minsize optsize nounwind {
+define internal i32 @push_desktop_exec_escaped(ptr %buf, ptr captures(none) %exe) nounwind {
 entry:
   br label %loop
 loop:
@@ -647,7 +647,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_linux_startup_is_enabled(ptr %app_id) minsize optsize nounwind {
+define dso_local i32 @lml_linux_startup_is_enabled(ptr %app_id) nounwind {
 entry:
   %dir = alloca [1024 x i8], align 1
   %file = alloca [1024 x i8], align 1
@@ -661,7 +661,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_linux_startup_set_enabled(ptr %app_id, ptr %app_name, i32 %enable) minsize optsize nounwind {
+define dso_local i32 @lml_linux_startup_set_enabled(ptr %app_id, ptr %app_name, i32 %enable) nounwind {
 entry:
   %dir = alloca [1024 x i8], align 1
   %file = alloca [1024 x i8], align 1

@@ -46,13 +46,13 @@ declare dllimport i32 @DrawTextW(ptr, ptr, i32, ptr, i32)
 ; 32-bit Top-Down DIB Double-Buffer Lifecycle
 ; ============================================================================
 
-define dso_local void @lml_dib_init(ptr captures(none) %dib) minsize optsize nounwind {
+define dso_local void @lml_dib_init(ptr captures(none) %dib) nounwind {
 entry:
   %z = call ptr @memset(ptr %dib, i32 0, i64 40)
   ret void
 }
 
-define dso_local void @lml_dib_destroy(ptr captures(none) %dib) minsize optsize nounwind {
+define dso_local void @lml_dib_destroy(ptr captures(none) %dib) nounwind {
 entry:
   %p0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
   %p1 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 1
@@ -83,7 +83,7 @@ clear:
   ret void
 }
 
-define dso_local i32 @lml_dib_ensure(ptr captures(none) %dib, i32 %w, i32 %h, i32 %grow_only) minsize optsize nounwind {
+define dso_local i32 @lml_dib_ensure(ptr captures(none) %dib, i32 %w, i32 %h, i32 %grow_only) nounwind {
 entry:
   %bmi = alloca [44 x i8], align 4
   %raw_bits = alloca ptr, align 8
@@ -175,7 +175,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local void @lml_dib_begin_canvas(ptr captures(none) %dib, ptr captures(none) %canvas, i32 %w, i32 %h) minsize optsize nounwind {
+define dso_local void @lml_dib_begin_canvas(ptr captures(none) %dib, ptr captures(none) %canvas, i32 %w, i32 %h) nounwind {
 entry:
   %p3 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 3
   %p4 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 4
@@ -185,7 +185,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @lml_dib_present(ptr captures(none) %dib, ptr %dst_dc, i32 %w, i32 %h) minsize optsize nounwind {
+define dso_local i32 @lml_dib_present(ptr captures(none) %dib, ptr %dst_dc, i32 %w, i32 %h) nounwind {
 entry:
   %p0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
   %src_dc = load ptr, ptr %p0, align 8
@@ -206,14 +206,14 @@ ret0:
 ; Multi-DPI GDI ClearType Fonts & Text Drawing
 ; ============================================================================
 
-define internal i32 @lml_enum_font_cb(ptr captures(none) %lf, ptr captures(none) %tm, i32 %ft, i64 %lparam) minsize optsize nounwind {
+define internal i32 @lml_enum_font_cb(ptr captures(none) %lf, ptr captures(none) %tm, i32 %ft, i64 %lparam) nounwind {
 entry:
   %p = inttoptr i64 %lparam to ptr
   store i32 1, ptr %p, align 4
   ret i32 0
 }
 
-define dso_local ptr @lml_icon_font_family(ptr %dc) minsize optsize nounwind {
+define dso_local ptr @lml_icon_font_family(ptr %dc) nounwind {
 entry:
   %lf = alloca [92 x i8], align 4
   %found = alloca i32, align 4
@@ -251,7 +251,7 @@ pick:
   ret ptr %fam
 }
 
-define dso_local ptr @lml_font_create(ptr %family_w, float %dip_size, i32 %weight, i32 %dpi) minsize optsize nounwind {
+define dso_local ptr @lml_font_create(ptr %family_w, float %dip_size, i32 %weight, i32 %dpi) nounwind {
 entry:
   %dpif = sitofp i32 %dpi to float
   %sc = fdiv float %dpif, 9.600000e+01
@@ -266,14 +266,14 @@ entry:
   ret ptr %f
 }
 
-define dso_local void @lml_font_cache_init(ptr captures(none) %fc) minsize optsize nounwind {
+define dso_local void @lml_font_cache_init(ptr captures(none) %fc) nounwind {
 entry:
   ; sizeof(LmlFontCache): i32(4) + i32(4) + 4 * (i32(4)+pad(4)+8*8(64) = 72) = 296 bytes
   %z = call ptr @memset(ptr %fc, i32 0, i64 296)
   ret void
 }
 
-define internal void @lml_font_cache_destroy_slot(ptr captures(none) %fc, i32 %slot) minsize optsize nounwind {
+define internal void @lml_font_cache_destroy_slot(ptr captures(none) %fc, i32 %slot) nounwind {
 entry:
   %s64 = zext i32 %slot to i64
   br label %loop
@@ -298,7 +298,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_font_cache_destroy(ptr captures(none) %fc) minsize optsize nounwind {
+define dso_local void @lml_font_cache_destroy(ptr captures(none) %fc) nounwind {
 entry:
   br label %loop
 loop:
@@ -315,7 +315,7 @@ done:
   ret void
 }
 
-define dso_local ptr @lml_font_cache_get(ptr %fc, ptr %dc, i32 %dpi_in, ptr %specs, i32 %spec_count_in, i32 %slot_idx) minsize optsize nounwind {
+define dso_local ptr @lml_font_cache_get(ptr %fc, ptr %dc, i32 %dpi_in, ptr %specs, i32 %spec_count_in, i32 %slot_idx) nounwind {
 entry:
   %tmp_set = alloca %struct.LmlFontSet, align 8
   %sc_ok = call i32 @lml_iclamp(i32 %spec_count_in, i32 0, i32 8)
@@ -434,7 +434,7 @@ ret_null:
   ret ptr null
 }
 
-define dso_local void @lml_measure_text(ptr %dc, ptr %hfont, ptr %text_w, i32 %max_w, i32 %flags, ptr %out_w, ptr %out_h) minsize optsize nounwind {
+define dso_local void @lml_measure_text(ptr %dc, ptr %hfont, ptr %text_w, i32 %max_w, i32 %flags, ptr %out_w, ptr %out_h) nounwind {
 entry:
   %rc = alloca %struct.LmlRect, align 4
   %has_txt = icmp ne ptr %text_w, null
@@ -495,7 +495,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_draw_text(ptr %dc, ptr %hfont, ptr %text_w, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) minsize optsize nounwind {
+define dso_local void @lml_draw_text(ptr %dc, ptr %hfont, ptr %text_w, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) nounwind {
 entry:
   %rc = alloca %struct.LmlRect, align 4
   %ok1 = icmp ne ptr %dc, null
@@ -523,7 +523,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_draw_glyph(ptr %dc, ptr %hfont, i16 %codepoint, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb) minsize optsize nounwind {
+define dso_local void @lml_draw_glyph(ptr %dc, ptr %hfont, i16 %codepoint, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb) nounwind {
 entry:
   %buf = alloca [2 x i16], align 2
   store i16 %codepoint, ptr %buf, align 2

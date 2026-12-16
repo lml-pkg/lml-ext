@@ -153,7 +153,7 @@ declare void @g_variant_unref(ptr)
 ; ============================================================================
 
 ; Copies src into dst[0..cap-1] without splitting a multi-byte UTF-8 sequence.
-define internal i32 @utf8_copy_safe(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
+define internal i32 @utf8_copy_safe(ptr %dst, i32 %cap, ptr %src) nounwind {
 entry:
   %ok_d = icmp ne ptr %dst, null
   %ok_c = icmp sgt i32 %cap, 0
@@ -236,7 +236,7 @@ ret0:
 }
 
 ; Validates UTF-8 and guards g_variant_new_string against NULL return (falls back to "").
-define internal ptr @safe_variant_string(ptr %s) minsize optsize nounwind {
+define internal ptr @safe_variant_string(ptr %s) nounwind {
 entry:
   %ok = icmp ne ptr %s, null
   br i1 %ok, label %chk_utf8, label %fallback
@@ -255,7 +255,7 @@ fallback:
   ret ptr %ve
 }
 
-define internal void @dict_add_str(ptr %builder, ptr %key, ptr %val) minsize optsize nounwind {
+define internal void @dict_add_str(ptr %builder, ptr %key, ptr %val) nounwind {
 entry:
   %vk = call ptr @safe_variant_string(ptr %key)
   %vs = call ptr @safe_variant_string(ptr %val)
@@ -265,7 +265,7 @@ entry:
   ret void
 }
 
-define internal void @dict_add_bool(ptr %builder, ptr %key, i32 %val) minsize optsize nounwind {
+define internal void @dict_add_bool(ptr %builder, ptr %key, i32 %val) nounwind {
 entry:
   %vk = call ptr @g_variant_new_string(ptr %key)
   %vb = call ptr @g_variant_new_boolean(i32 %val)
@@ -275,7 +275,7 @@ entry:
   ret void
 }
 
-define internal ptr @build_empty_pixmap_array() minsize optsize nounwind {
+define internal ptr @build_empty_pixmap_array() nounwind {
 entry:
   %b = alloca [128 x i8], align 8
   call void @g_variant_builder_init(ptr %b, ptr @vt_pixmap)
@@ -283,7 +283,7 @@ entry:
   ret ptr %v
 }
 
-define internal ptr @build_icon_pixmap_array(ptr captures(none) %tray) minsize optsize nounwind {
+define internal ptr @build_icon_pixmap_array(ptr captures(none) %tray) nounwind {
 entry:
   %b = alloca [128 x i8], align 8
   %tup = alloca [3 x ptr], align 8
@@ -322,7 +322,7 @@ done:
   ret ptr %arr
 }
 
-define internal ptr @build_item_props(ptr %tray, i32 %idx) minsize optsize nounwind {
+define internal ptr @build_item_props(ptr %tray, i32 %idx) nounwind {
 entry:
   %b = alloca [128 x i8], align 8
   call void @g_variant_builder_init(ptr %b, ptr @vt_asv)
@@ -350,7 +350,7 @@ done:
 ; StatusNotifierItem D-Bus Handlers
 ; ============================================================================
 
-define internal void @sni_method_call(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %method, ptr %params, ptr %inv, ptr %ud) minsize optsize nounwind {
+define internal void @sni_method_call(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %method, ptr %params, ptr %inv, ptr %ud) nounwind {
 entry:
   %is_act = call i32 @lml_str_eq(ptr %method, ptr @s_m_activate)
   %act_b = icmp ne i32 %is_act, 0
@@ -410,7 +410,7 @@ reply:
   ret void
 }
 
-define internal ptr @sni_get_prop(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %prop, ptr %err, ptr %ud) minsize optsize nounwind {
+define internal ptr @sni_get_prop(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %prop, ptr %err, ptr %ud) nounwind {
 entry:
   %tip_t = alloca [4 x ptr], align 8
   %c1 = call i32 @lml_str_eq(ptr %prop, ptr @s_p_cat)
@@ -531,7 +531,7 @@ ret_null:
 ; com.canonical.dbusmenu D-Bus Handlers
 ; ============================================================================
 
-define internal ptr @build_root_props() minsize optsize nounwind {
+define internal ptr @build_root_props() nounwind {
 entry:
   %b = alloca [128 x i8], align 8
   call void @g_variant_builder_init(ptr %b, ptr @vt_asv)
@@ -540,7 +540,7 @@ entry:
   ret ptr %v
 }
 
-define internal i32 @find_item_idx(ptr captures(none) %tray, i32 %id) minsize optsize nounwind memory(read) {
+define internal i32 @find_item_idx(ptr captures(none) %tray, i32 %id) nounwind memory(read) {
 entry:
   %cntp = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 13
   %cnt = load i32, ptr %cntp, align 4
@@ -564,7 +564,7 @@ not_found:
   ret i32 -1
 }
 
-define internal void @menu_method_call(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %method, ptr %params, ptr %inv, ptr %ud) minsize optsize nounwind {
+define internal void @menu_method_call(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %method, ptr %params, ptr %inv, ptr %ud) nounwind {
 entry:
   %b_empty_props = alloca [128 x i8], align 8
   %b_children = alloca [128 x i8], align 8
@@ -851,7 +851,7 @@ def_reply:
   ret void
 }
 
-define internal ptr @menu_get_prop(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %prop, ptr %err, ptr %ud) minsize optsize nounwind {
+define internal ptr @menu_get_prop(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %prop, ptr %err, ptr %ud) nounwind {
 entry:
   %b_as = alloca [128 x i8], align 8
   %c1 = call i32 @lml_str_eq(ptr %prop, ptr @s_mp_ver)
@@ -896,7 +896,7 @@ ret_null:
 ; StatusNotifierWatcher Registration (auto-recovers on plasmashell restart)
 ; ============================================================================
 
-define internal void @on_watcher_appeared(ptr %conn, ptr %name, ptr %owner, ptr %ud) minsize optsize nounwind {
+define internal void @on_watcher_appeared(ptr %conn, ptr %name, ptr %owner, ptr %ud) nounwind {
 entry:
   %arg1 = alloca [1 x ptr], align 8
   %vs = call ptr @g_variant_new_string(ptr @s_sni_path)
@@ -911,7 +911,7 @@ entry:
 ; Public API
 ; ============================================================================
 
-define dso_local ptr @lml_tray_linux_create(ptr %id_u8, ptr %title_u8, ptr %on_activate, ptr %on_menu, ptr %userdata) minsize optsize nounwind {
+define dso_local ptr @lml_tray_linux_create(ptr %id_u8, ptr %title_u8, ptr %on_activate, ptr %on_menu, ptr %userdata) nounwind {
 entry:
   %err = alloca ptr, align 8
   store ptr null, ptr %err, align 8
@@ -1005,7 +1005,7 @@ ret_null:
 }
 
 ; Sets icon pixmap (width x height, ARGB32 big-endian / network byte order) and emits NewIcon.
-define dso_local void @lml_tray_linux_set_icon_argb_be(ptr %tray, i32 %w, i32 %h, ptr %pixels) minsize optsize nounwind {
+define dso_local void @lml_tray_linux_set_icon_argb_be(ptr %tray, i32 %w, i32 %h, ptr %pixels) nounwind {
 entry:
   %ok_t = icmp ne ptr %tray, null
   %ok_w = icmp sgt i32 %w, 0
@@ -1044,7 +1044,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_tray_linux_set_tooltip(ptr %tray, ptr %tip_u8) minsize optsize nounwind {
+define dso_local void @lml_tray_linux_set_tooltip(ptr %tray, ptr %tip_u8) nounwind {
 entry:
   %ok1 = icmp ne ptr %tray, null
   %ok2 = icmp ne ptr %tip_u8, null
@@ -1069,7 +1069,7 @@ done:
 }
 
 ; Replaces menu items (max 16) and emits DBusMenu LayoutUpdated.
-define dso_local void @lml_tray_linux_set_menu(ptr %tray, i32 %count, ptr %items) minsize optsize nounwind {
+define dso_local void @lml_tray_linux_set_menu(ptr %tray, i32 %count, ptr %items) nounwind {
 entry:
   %sig_t = alloca [2 x ptr], align 8
   %ok_t = icmp ne ptr %tray, null
@@ -1134,7 +1134,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_tray_linux_set_scroll_cb(ptr %tray, ptr %on_scroll_cb) minsize optsize nounwind {
+define dso_local void @lml_tray_linux_set_scroll_cb(ptr %tray, ptr %on_scroll_cb) nounwind {
 entry:
   %ok = icmp ne ptr %tray, null
   br i1 %ok, label %set, label %done
@@ -1146,7 +1146,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_tray_linux_destroy(ptr %tray) minsize optsize nounwind {
+define dso_local void @lml_tray_linux_destroy(ptr %tray) nounwind {
 entry:
   %ok = icmp ne ptr %tray, null
   br i1 %ok, label %clean, label %done

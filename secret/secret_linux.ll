@@ -67,7 +67,7 @@ declare void @g_variant_unref(ptr)
 @vt_ss_asv = private unnamed_addr constant [6 x i8] c"a{sv}\00", align 1
 
 ; Explicitly scrubs sensitive memory with a volatile memset so the optimizer cannot elide it.
-define internal void @ss_scrub(ptr %p, i64 %n) minsize optsize nounwind {
+define internal void @ss_scrub(ptr %p, i64 %n) nounwind {
 entry:
   %ok_p = icmp ne ptr %p, null
   %ok_n = icmp sgt i64 %n, 0
@@ -80,7 +80,7 @@ done:
   ret void
 }
 
-define internal i32 @copy_obj_path_checked(ptr %dst, i32 %cap, ptr %src) minsize optsize nounwind {
+define internal i32 @copy_obj_path_checked(ptr %dst, i32 %cap, ptr %src) nounwind {
 entry:
   store i8 0, ptr %dst, align 1
   %has_s = icmp ne ptr %src, null
@@ -102,7 +102,7 @@ ret0:
   ret i32 0
 }
 
-define internal ptr @ss_build_attrs(ptr %service_u8, ptr %account_u8) minsize optsize nounwind {
+define internal ptr @ss_build_attrs(ptr %service_u8, ptr %account_u8) nounwind {
 entry:
   %b = alloca [128 x i8], align 8
   %v_s = call i32 @g_utf8_validate(ptr %service_u8, i64 -1, ptr null)
@@ -127,7 +127,7 @@ ret_null:
   ret ptr null
 }
 
-define internal i32 @ss_open_session(ptr %conn, ptr %out_sess, i32 %cap) minsize optsize nounwind {
+define internal i32 @ss_open_session(ptr %conn, ptr %out_sess, i32 %cap) nounwind {
 entry:
   %args = alloca [2 x ptr], align 8
   %va = call ptr @g_variant_new_string(ptr @s_ss_plain)
@@ -159,7 +159,7 @@ ret0:
   ret i32 0
 }
 
-define internal void @ss_close_session(ptr %conn, ptr %sess_path) minsize optsize nounwind {
+define internal void @ss_close_session(ptr %conn, ptr %sess_path) nounwind {
 entry:
   %rep = call ptr @g_dbus_connection_call_sync(ptr %conn, ptr @s_ss_bus, ptr %sess_path, ptr @s_ss_if_sess, ptr @s_ss_m_close, ptr null, ptr @vt_ss_unit, i32 0, i32 1000, ptr null, ptr null)
   %ok = icmp ne ptr %rep, null
@@ -172,7 +172,7 @@ done:
 }
 
 ; Returns: 1 = found (valid path in out_item), 0 = genuinely absent, -1 = error/invalid/unlock-failed.
-define internal i32 @ss_find_item(ptr %conn, ptr %service_u8, ptr %account_u8, ptr %out_item, i32 %cap) minsize optsize nounwind {
+define internal i32 @ss_find_item(ptr %conn, ptr %service_u8, ptr %account_u8, ptr %out_item, i32 %cap) nounwind {
 entry:
   %arg1 = alloca [1 x ptr], align 8
   %b_ao = alloca [128 x i8], align 8
@@ -256,7 +256,7 @@ ret_err:
   ret i32 -1
 }
 
-define dso_local i32 @lml_secret_load(ptr %service_u8, ptr %account_u8, ptr %out_u8, i32 %cap) minsize optsize nounwind {
+define dso_local i32 @lml_secret_load(ptr %service_u8, ptr %account_u8, ptr %out_u8, i32 %cap) nounwind {
 entry:
   %sess = alloca [256 x i8], align 1
   %item = alloca [256 x i8], align 1
@@ -371,7 +371,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_secret_save(ptr %service_u8, ptr %account_u8, ptr %label_u8, ptr %secret_u8, i32 %secret_len) minsize optsize nounwind {
+define dso_local i32 @lml_secret_save(ptr %service_u8, ptr %account_u8, ptr %label_u8, ptr %secret_u8, i32 %secret_len) nounwind {
 entry:
   %sess = alloca [256 x i8], align 1
   %b_props = alloca [128 x i8], align 8
@@ -496,7 +496,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_secret_delete(ptr %service_u8, ptr %account_u8) minsize optsize nounwind {
+define dso_local i32 @lml_secret_delete(ptr %service_u8, ptr %account_u8) nounwind {
 entry:
   %item = alloca [256 x i8], align 1
   %ok1 = icmp ne ptr %service_u8, null

@@ -7,7 +7,7 @@
 
 declare i32 @lml_iclamp(i32, i32, i32)
 
-define dso_local i32 @lml_point_in_rect(i32 %x, i32 %y, ptr captures(none) %rect) minsize optsize nounwind memory(read) {
+define dso_local i32 @lml_point_in_rect(i32 %x, i32 %y, ptr captures(none) %rect) nounwind memory(read) {
 entry:
   %pl = getelementptr %struct.LmlRect, ptr %rect, i64 0, i32 0
   %pt = getelementptr %struct.LmlRect, ptr %rect, i64 0, i32 1
@@ -28,7 +28,7 @@ entry:
   ret i32 %res
 }
 
-define dso_local void @lml_place_shift_into(ptr captures(none) %wa, i32 %x, i32 %y, i32 %w, i32 %h, i32 %margin, ptr captures(none) %out_x, ptr captures(none) %out_y) minsize optsize nounwind {
+define dso_local void @lml_place_shift_into(ptr captures(none) %wa, i32 %x, i32 %y, i32 %w, i32 %h, i32 %margin, ptr captures(none) %out_x, ptr captures(none) %out_y) nounwind {
 entry:
   %pl = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 0
   %pt = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 1
@@ -58,7 +58,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_place_center(ptr captures(none) %wa, i32 %w, i32 %h, ptr captures(none) %out_x, ptr captures(none) %out_y) minsize optsize nounwind {
+define dso_local void @lml_place_center(ptr captures(none) %wa, i32 %w, i32 %h, ptr captures(none) %out_x, ptr captures(none) %out_y) nounwind {
 entry:
   %pl = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 0
   %pt = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 1
@@ -81,7 +81,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_place_near_point(ptr captures(none) %wa, i32 %ax, i32 %ay, i32 %w, i32 %h, i32 %gap, i32 %margin, ptr captures(none) %out_x, ptr captures(none) %out_y) minsize optsize nounwind {
+define dso_local void @lml_place_near_point(ptr captures(none) %wa, i32 %ax, i32 %ay, i32 %w, i32 %h, i32 %gap, i32 %margin, ptr captures(none) %out_x, ptr captures(none) %out_y) nounwind {
 entry:
   %pt = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 1
   %pb = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 3

@@ -35,7 +35,7 @@ declare void @test_img_all()
 @t_gfx_r0 = private unnamed_addr constant [20 x i8] c"gfx/stroke_rrect_r0\00", align 1
 @t_gfx_plc = private unnamed_addr constant [23 x i8] c"gfx/placement_and_rect\00", align 1
 
-define internal void @test_gfx() minsize optsize nounwind {
+define internal void @test_gfx() nounwind {
 entry:
   %pixels = alloca [1024 x i32], align 4
   %cv = alloca %struct.LmlCanvas, align 8
@@ -148,7 +148,7 @@ entry:
   ret void
 }
 
-define dso_local i32 @ext_test_run() minsize optsize nounwind {
+define dso_local i32 @ext_test_run() nounwind {
 entry:
   call void @lml_test_reset()
   call void @test_gfx()

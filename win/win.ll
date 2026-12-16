@@ -77,7 +77,7 @@ declare dllimport i32 @DwmSetWindowAttribute(ptr, i32, ptr, i32)
 
 ; Acquires a named mutex. Stores handle in *out_handle if non-null.
 ; Returns: 1 = acquired (owner), 0 = already running, -1 = OS error.
-define dso_local i32 @lml_single_instance_acquire(ptr %mutex_name_w, ptr %out_handle) minsize optsize nounwind {
+define dso_local i32 @lml_single_instance_acquire(ptr %mutex_name_w, ptr %out_handle) nounwind {
 entry:
   %has_out = icmp ne ptr %out_handle, null
   br i1 %has_out, label %zero_out, label %create
@@ -106,7 +106,7 @@ err:
   ret i32 -1
 }
 
-define dso_local void @lml_single_instance_release(ptr %handle) minsize optsize nounwind {
+define dso_local void @lml_single_instance_release(ptr %handle) nounwind {
 entry:
   %ok = icmp ne ptr %handle, null
   br i1 %ok, label %do_close, label %done
@@ -117,7 +117,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_trim_working_set() minsize optsize nounwind {
+define dso_local void @lml_trim_working_set() nounwind {
 entry:
   %p = call ptr @GetCurrentProcess()
   %r = call i32 @SetProcessWorkingSetSize(ptr %p, i64 -1, i64 -1)
@@ -128,13 +128,13 @@ entry:
 ; DPI, Monitors & Window Placement
 ; ============================================================================
 
-define dso_local void @lml_enable_per_monitor_dpi() minsize optsize nounwind {
+define dso_local void @lml_enable_per_monitor_dpi() nounwind {
 entry:
   %r = call i32 @SetProcessDpiAwarenessContext(ptr inttoptr (i64 -4 to ptr)) ; PER_MONITOR_AWARE_V2
   ret void
 }
 
-define dso_local float @lml_system_scale() minsize optsize nounwind {
+define dso_local float @lml_system_scale() nounwind {
 entry:
   %dpi = call i32 @GetDpiForSystem()
   %ok = icmp ugt i32 %dpi, 0
@@ -147,7 +147,7 @@ def:
   ret float 1.0
 }
 
-define dso_local void @lml_icon_sizes(ptr %out_small, ptr %out_large) minsize optsize nounwind {
+define dso_local void @lml_icon_sizes(ptr %out_small, ptr %out_large) nounwind {
 entry:
   %dpi = call i32 @GetDpiForSystem()
   %sm0 = call i32 @GetSystemMetricsForDpi(i32 49, i32 %dpi) ; SM_CXSMICON
@@ -171,7 +171,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_work_area_for_point(i32 %x, i32 %y, ptr captures(none) %out_wa) minsize optsize nounwind {
+define dso_local void @lml_work_area_for_point(i32 %x, i32 %y, ptr captures(none) %out_wa) nounwind {
 entry:
   %mi = alloca [40 x i8], align 4
   %dx = alloca i32, align 4
@@ -235,7 +235,7 @@ fallback:
   ret void
 }
 
-define dso_local void @lml_work_area_near_cursor(ptr captures(none) %out_wa) minsize optsize nounwind {
+define dso_local void @lml_work_area_near_cursor(ptr captures(none) %out_wa) nounwind {
 entry:
   %pt = alloca %struct.LmlPoint, align 4
   store i32 0, ptr %pt, align 4
@@ -252,7 +252,7 @@ entry:
 ; Theme, Accent, uxtheme Dark Menus & DWM Window Styling
 ; ============================================================================
 
-define internal i32 @lml_personalize_is_dark(ptr %val_name) minsize optsize nounwind {
+define internal i32 @lml_personalize_is_dark(ptr %val_name) nounwind {
 entry:
   %val = alloca i32, align 4
   %vtype = alloca i32, align 4
@@ -273,20 +273,20 @@ entry:
   ret i32 %res
 }
 
-define dso_local i32 @lml_theme_apps_dark() minsize optsize nounwind {
+define dso_local i32 @lml_theme_apps_dark() nounwind {
 entry:
   %r = call i32 @lml_personalize_is_dark(ptr @w_lml_apps_light)
   ret i32 %r
 }
 
-define dso_local i32 @lml_theme_system_dark() minsize optsize nounwind {
+define dso_local i32 @lml_theme_system_dark() nounwind {
 entry:
   %r = call i32 @lml_personalize_is_dark(ptr @w_lml_sys_light)
   ret i32 %r
 }
 
 ; Returns packed 0x00RRGGBB accent color from Explorer\Accent\AccentPalette.
-define dso_local i32 @lml_theme_accent_rgb(i32 %dark_mode) minsize optsize nounwind {
+define dso_local i32 @lml_theme_accent_rgb(i32 %dark_mode) nounwind {
 entry:
   %buf = alloca [32 x i8], align 4
   %sz = alloca i32, align 4
@@ -323,7 +323,7 @@ fallback:
   ret i32 %def
 }
 
-define dso_local void @lml_theme_set_menu_dark(i32 %dark_mode) minsize optsize nounwind {
+define dso_local void @lml_theme_set_menu_dark(i32 %dark_mode) nounwind {
 entry:
   %is_dark = icmp ne i32 %dark_mode, 0
   %target = select i1 %is_dark, i32 2, i32 1
@@ -370,7 +370,7 @@ done:
 ; Applies DWM immersive dark mode, corner preference (e.g., 2=DWMWCP_ROUND, -1=skip),
 ; and optional border color (0x00RRGGBB, -1=skip, -2=DWMWA_COLOR_NONE).
 ; Returns 1 if corner preference succeeded (Win11+), else 0.
-define dso_local i32 @lml_dwm_apply_window(ptr %hwnd, i32 %dark_mode, i32 %corner_pref, i32 %border_rgb) minsize optsize nounwind {
+define dso_local i32 @lml_dwm_apply_window(ptr %hwnd, i32 %dark_mode, i32 %corner_pref, i32 %border_rgb) nounwind {
 entry:
   %v_dark = alloca i32, align 4
   %v_corner = alloca i32, align 4
@@ -425,7 +425,7 @@ ret0:
 ; Foreground, Startup Registry & Input Helpers
 ; ============================================================================
 
-define dso_local i32 @lml_bring_to_foreground(ptr %hwnd) minsize optsize nounwind {
+define dso_local i32 @lml_bring_to_foreground(ptr %hwnd) nounwind {
 entry:
   %valid = call i32 @IsWindow(ptr %hwnd)
   %is_v = icmp ne i32 %valid, 0
@@ -466,7 +466,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_startup_is_enabled(ptr %value_name_w) minsize optsize nounwind {
+define dso_local i32 @lml_startup_is_enabled(ptr %value_name_w) nounwind {
 entry:
   %sz = alloca i32, align 4
   %appr = alloca [12 x i8], align 1
@@ -507,7 +507,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_startup_set_enabled(ptr %value_name_w, i32 %enabled) minsize optsize nounwind {
+define dso_local i32 @lml_startup_set_enabled(ptr %value_name_w, i32 %enabled) nounwind {
 entry:
   %exe_w = alloca [520 x i16], align 2
   %cmd_w = alloca [540 x i16], align 2
@@ -558,7 +558,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @lml_key_is_down(i32 %vk) minsize optsize nounwind {
+define dso_local i32 @lml_key_is_down(i32 %vk) nounwind {
 entry:
   %s = call i16 @GetAsyncKeyState(i32 %vk)
   %down = icmp slt i16 %s, 0
@@ -566,7 +566,7 @@ entry:
   ret i32 %r
 }
 
-define dso_local i32 @lml_cursor_in_rect(ptr captures(none) %rect) minsize optsize nounwind {
+define dso_local i32 @lml_cursor_in_rect(ptr captures(none) %rect) nounwind {
 entry:
   %pt = alloca %struct.LmlPoint, align 4
   %ok = call i32 @GetCursorPos(ptr %pt)
