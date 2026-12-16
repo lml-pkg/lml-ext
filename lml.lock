@@ -3,23 +3,23 @@
   "packages": {
     "lml/core": {
       "spec": "github:lml-pkg/lml-std@main#core",
-      "commit": "899e45c95e16355bfe69eae940e7d69048ec0d73"
+      "commit": "ac88cbc9a66fed531639d46512d30eeea03ee1b0"
     },
     "lml/math": {
       "spec": "github:lml-pkg/lml-std@main#math",
-      "commit": "899e45c95e16355bfe69eae940e7d69048ec0d73"
+      "commit": "ac88cbc9a66fed531639d46512d30eeea03ee1b0"
     },
     "lml/compress": {
       "spec": "github:lml-pkg/lml-std@main#compress",
-      "commit": "899e45c95e16355bfe69eae940e7d69048ec0d73"
+      "commit": "ac88cbc9a66fed531639d46512d30eeea03ee1b0"
     },
     "lml/fs": {
       "spec": "github:lml-pkg/lml-std@main#fs",
-      "commit": "899e45c95e16355bfe69eae940e7d69048ec0d73"
+      "commit": "ac88cbc9a66fed531639d46512d30eeea03ee1b0"
     },
     "lml/test": {
       "spec": "github:lml-pkg/lml-std@main#test",
-      "commit": "899e45c95e16355bfe69eae940e7d69048ec0d73"
+      "commit": "ac88cbc9a66fed531639d46512d30eeea03ee1b0"
     },
     "lml-ext/gfx": {
       "spec": "path:gfx"
