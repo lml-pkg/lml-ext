@@ -23,8 +23,6 @@ declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
-declare i32 @lml_buf_push_cstr(ptr, ptr)
-declare i32 @lml_buf_push_u32_dec(ptr, i32)
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 declare i32 @lml_str_append(ptr, i32, ptr)
@@ -44,7 +42,6 @@ declare i32 @lml_test_finish()
 declare extern_weak i32 @ext_test_run()
 
 ; POSIX libc
-declare i32 @getpid()
 declare i32 @socket(i32, i32, i32)
 declare i32 @accept4(i32, ptr, ptr, i32)
 declare i32 @connect(i32, ptr, i32)
@@ -137,9 +134,14 @@ declare ptr @lml_wl_clipboard_capture_trigger_u8(ptr, ptr, i32, ptr, ptr)
 @t_tray_reg = private unnamed_addr constant [31 x i8] c"tray/null_items_and_utf8_trunc\00", align 1
 @t_cairo_ext = private unnamed_addr constant [37 x i8] c"cairo/ext_m2_dpi2_m3_40k_l2_long_wch\00", align 1
 @t_ipc_ext = private unnamed_addr constant [35 x i8] c"linux/ext_m6_sunpath_l4_multichunk\00", align 1
+@wl_fd = private constant [15 x i8] c"WAYLAND_SOCKET\00"
+@wl_display = private constant [16 x i8] c"WAYLAND_DISPLAY\00"
+@bus = private constant [25 x i8] c"DBUS_SESSION_BUS_ADDRESS\00"
+@offline = private constant [10 x i8] c"/dev/null\00"
+@no_bus = private constant [20 x i8] c"unix:path=/dev/null\00"
 @t_syms = private unnamed_addr constant [26 x i8] c"ext/linux_desktop_symbols\00", align 1
 
-@s_tmp_pfx = private unnamed_addr constant [18 x i8] c"/tmp/lml-ext-dyn-\00", align 1
+@s_tmp_pfx = private unnamed_addr constant [24 x i8] c"/tmp/lml-ext-dyn-XXXXXX\00", align 1
 @s_env_cfg = private unnamed_addr constant [17 x i8] c"XDG_CONFIG_HOME=\00", align 1
 @s_env_run = private unnamed_addr constant [17 x i8] c"XDG_RUNTIME_DIR=\00", align 1
 @s_app_ipc = private unnamed_addr constant [8 x i8] c"ext-ipc\00", align 1
@@ -154,6 +156,7 @@ declare ptr @lml_wl_clipboard_capture_trigger_u8(ptr, ptr, i32, ptr, ptr)
 @s_app_pct = private unnamed_addr constant [8 x i8] c"ext-pct\00", align 1
 @s_nm_pct = private unnamed_addr constant [8 x i8] c"Pct App\00", align 1
 @s_auto_sub = private unnamed_addr constant [11 x i8] c"/autostart\00", align 1
+@hidden = private constant [46 x i8] c"[Desktop Entry]\0AType=Application\0AHidden=true\0A\00"
 @s_auto_file = private unnamed_addr constant [28 x i8] c"/autostart/ext-auto.desktop\00", align 1
 @s_pct_dir = private unnamed_addr constant [12 x i8] c"/dir%f_test\00", align 1
 @s_pct_app = private unnamed_addr constant [16 x i8] c"/dir%f_test/app\00", align 1
@@ -171,6 +174,216 @@ declare ptr @lml_wl_clipboard_capture_trigger_u8(ptr, ptr, i32, ptr, ptr)
 @s_empty = private unnamed_addr constant [1 x i8] c"\00", align 1
 @w_hi = private unnamed_addr constant [3 x i16] [i16 72, i16 105, i16 0], align 2
 
+declare i32 @clock_gettime(i32, ptr)
+declare i32 @clock_nanosleep(i32, i32, ptr, ptr)
+declare ptr @__errno_location()
+declare i32 @kill(i32, i32)
+declare i32 @getsockopt(i32, i32, i32, ptr, ptr)
+declare ptr @mkdtemp(ptr)
+declare i32 @faccessat(i32, ptr, i32, i32)
+declare i32 @setenv(ptr, ptr, i32)
+declare i32 @unsetenv(ptr)
+declare i32 @cairo_surface_status(ptr)
+declare i32 @cairo_status(ptr)
+declare void @cairo_move_to(ptr, double, double)
+declare void @cairo_get_current_point(ptr, ptr, ptr)
+declare i32 @memcmp(ptr, ptr, i64) memory(read)
+
+define internal i64 @test_now_ns() nounwind {
+entry:
+  %ts = alloca { i64, i64 }, align 8
+  %r = call i32 @clock_gettime(i32 1, ptr %ts)
+  %ok = icmp eq i32 %r, 0
+  br i1 %ok, label %read, label %error
+read:
+  %t = load { i64, i64 }, ptr %ts, align 8
+  %s = extractvalue { i64, i64 } %t, 0
+  %ns = extractvalue { i64, i64 } %t, 1
+  %base = mul i64 %s, 1000000000
+  %now = add i64 %base, %ns
+  ret i64 %now
+error:
+  ret i64 -1
+}
+
+define internal i1 @interrupted() nounwind {
+entry:
+  %p = call ptr @__errno_location()
+  %v = load i32, ptr %p, align 4
+  %intr = icmp eq i32 %v, 4
+  ret i1 %intr
+}
+
+; Wait for POLLIN, recomputing the remaining timeout after interruptions.
+define internal i1 @wait_readable(i32 %fd) nounwind {
+entry:
+  %p = alloca %struct.PollFd, align 4
+  %f = insertvalue %struct.PollFd {i32 0, i16 1, i16 0}, i32 %fd, 0
+  store %struct.PollFd %f, ptr %p, align 4
+  %start = call i64 @test_now_ns()
+  %end = add i64 %start, 2000000000
+  br label %loop
+loop:
+  %now = call i64 @test_now_ns()
+  %left = sub i64 %end, %now
+  %live = icmp ult i64 %now, %end
+  br i1 %live, label %wait, label %fail
+wait:
+  %round = add i64 %left, 999999
+  %ms = udiv i64 %round, 1000000
+  %timeout = trunc i64 %ms to i32
+  %n = call i32 @poll(ptr %p, i64 1, i32 %timeout)
+  switch i32 %n, label %fail [ i32 1, label %ready
+                             i32 -1, label %retry ]
+retry:
+  %intr = call i1 @interrupted()
+  br i1 %intr, label %loop, label %fail
+ready:
+  %rp = getelementptr %struct.PollFd, ptr %p, i64 0, i32 2
+  %re = load i16, ptr %rp, align 2
+  %in = and i16 %re, 1
+  %readable = icmp ne i16 %in, 0
+  ret i1 %readable
+fail:
+  ret i1 false
+}
+
+; WNOHANG keeps a broken child from hanging the runner. Only a normal
+; exit with status zero passes. Never pass a process group to waitpid/kill.
+define internal i1 @wait_child(i32 %pid) nounwind {
+entry:
+  %status = alloca i32, align 4
+  %valid = icmp sgt i32 %pid, 0
+  br i1 %valid, label %start, label %fail
+start:
+  %t = call i64 @test_now_ns()
+  %deadline = add i64 %t, 5000000000
+  br label %loop
+loop:
+  %wp = call i32 @waitpid(i32 %pid, ptr %status, i32 1)
+  %done = icmp eq i32 %wp, %pid
+  br i1 %done, label %check, label %pending
+pending:
+  %running = icmp eq i32 %wp, 0
+  br i1 %running, label %pause, label %error
+error:
+  %intr = call i1 @interrupted()
+  br i1 %intr, label %pause, label %fail
+pause:
+  %now = call i64 @test_now_ns()
+  %time = icmp ult i64 %now, %deadline
+  br i1 %time, label %sleep, label %stop
+sleep:
+  call i32 @usleep(i32 2000)
+  br label %loop
+stop:
+  %k = call i32 @kill(i32 %pid, i32 9)
+  %killed = icmp eq i32 %k, 0
+  br i1 %killed, label %reap, label %fail
+reap:
+  %reaped = call i32 @waitpid(i32 %pid, ptr %status, i32 0)
+  %err = icmp eq i32 %reaped, -1
+  br i1 %err, label %retry, label %fail
+retry:
+  %again = call i1 @interrupted()
+  br i1 %again, label %reap, label %fail
+check:
+  %st = load i32, ptr %status, align 4
+  %success = icmp eq i32 %st, 0
+  ret i1 %success
+fail:
+  ret i1 false
+}
+
+; Nonblocking five-byte fragments, including short writes and EINTR.
+define internal i1 @send_chunk(i32 %fd, ptr %data) nounwind {
+entry:
+  %start = call i64 @test_now_ns()
+  %end = add i64 %start, 250000000
+  br label %loop
+loop:
+  %off = phi i64 [ 0, %entry ], [ %next, %advance ], [ %off, %retry ]
+  %now = call i64 @test_now_ns()
+  %time = icmp ult i64 %now, %end
+  br i1 %time, label %write, label %fail
+write:
+  %p = getelementptr i8, ptr %data, i64 %off
+  %rem = sub i64 5, %off
+  %n = call i64 @send(i32 %fd, ptr %p, i64 %rem, i32 16448)
+  %pos = icmp sgt i64 %n, 0
+  br i1 %pos, label %advance, label %error
+error:
+  %neg = icmp eq i64 %n, -1
+  br i1 %neg, label %retry, label %fail
+retry:
+  %intr = call i1 @interrupted()
+  br i1 %intr, label %loop, label %fail
+advance:
+  %next = add i64 %off, %n
+  %complete = icmp eq i64 %next, 5
+  br i1 %complete, label %done, label %loop
+done:
+  ret i1 true
+fail:
+  ret i1 false
+}
+
+; The implementation deliberately retains lock inodes. Remove only the
+; test's own locks once all clients, children and listeners have finished.
+@lock_suffix = private constant [6 x i8] c".lock\00"
+define internal void @remove_test_lock(ptr %app) nounwind {
+entry:
+  %path = alloca [128 x i8], align 1
+  call void @lml_linux_ipc_sock_path(ptr %app, ptr %path, i32 128)
+  %first = load i8, ptr %path
+  %absolute = icmp eq i8 %first, 47
+  br i1 %absolute, label %remove, label %done
+remove:
+  call i32 @lml_str_append(ptr %path, i32 128, ptr @lock_suffix)
+  call i32 @lml_fs_remove(ptr %path)
+  br label %done
+done:
+  ret void
+}
+
+@t_path = private constant [22 x i8] c"linux/ipc_path_guards\00"
+define internal void @test_ipc_paths() nounwind {
+entry:
+  %path = alloca [128 x i8], align 1
+  %tiny = alloca [4 x i8], align 1
+  %contents = alloca %struct.LmlByteBuf, align 8
+  call void @lml_linux_ipc_sock_path(ptr @s_app_ipc, ptr %path, i32 128)
+  store i8 1, ptr %tiny
+  %fd = call i32 @lml_linux_ipc_listen(ptr @s_app_ipc, ptr %tiny, i32 4)
+  %head = load i8, ptr %tiny
+  call void @lml_linux_ipc_close(i32 %fd, ptr %path)
+  %short = icmp eq i32 %fd, -1
+  %empty = icmp eq i8 %head, 0
+  %cap = and i1 %short, %empty
+  %wr = call i32 @lml_fs_write_file_atomic(ptr %path, ptr @s_cmd_tog, i32 6, i32 384, ptr null)
+  %written = icmp eq i32 %wr, 1
+  br i1 %written, label %probe, label %fail
+probe:
+  %other = call i32 @lml_linux_ipc_listen(ptr @s_app_ipc, ptr null, i32 0)
+  call void @lml_linux_ipc_close(i32 %other, ptr %path)
+  %refused = icmp eq i32 %other, -1
+  call void @lml_buf_init(ptr %contents)
+  %rd = call i32 @lml_fs_read_file(ptr %path, ptr %contents, i32 64, ptr null)
+  %data = load ptr, ptr %contents, align 8
+  %same = call i32 @lml_str_eq(ptr %data, ptr @s_cmd_tog)
+  call void @lml_buf_free(ptr %contents)
+  %rm = call i32 @lml_fs_remove(ptr %path)
+  %read = and i32 %rd, %same
+  %intact = and i32 %read, %rm
+  %both = and i1 %cap, %refused
+  %rc = select i1 %both, i32 %intact, i32 0
+  call void @lml_test_record(ptr @t_path, i32 %rc)
+  ret void
+fail:
+  call void @lml_test_record(ptr @t_path, i32 0)
+  ret void
+}
+
 define internal void @test_linux_ipc() nounwind {
 entry:
   %sock_path = alloca [256 x i8], align 1
@@ -186,19 +399,28 @@ send_cmd:
   %n1 = call i32 @lml_linux_ipc_accept_cmd(i32 %lfd, ptr %rbuf, i32 64, i32 100)
   %eq1 = call i32 @lml_str_eq(ptr %rbuf, ptr @s_cmd_tog)
 
-  ; Live-instance protection (M4): second listen must fail (-1) without unlinking active socket.
-  %dup_fd = call i32 @lml_linux_ipc_listen(ptr @s_app_ipc, ptr null, i32 0)
-  %ex_live = call i32 @lml_fs_exists(ptr %sock_path)
-
   ; Open a silent peer that never writes and verify accept_cmd times out cleanly.
   %z = call ptr @memset(ptr %sa, i32 0, i64 110)
   store i16 1, ptr %sa, align 2
   %sp = getelementptr i8, ptr %sa, i64 2
   %cp = call i32 @lml_str_copy(ptr %sp, i32 108, ptr %sock_path)
-  %cfd = call i32 @socket(i32 1, i32 524289, i32 0)
+  %cfd = call i32 @socket(i32 1, i32 526337, i32 0)
   %cr = call i32 @connect(i32 %cfd, ptr %sa, i32 110)
+  %start = call i64 @test_now_ns()
   %n_to = call i32 @lml_linux_ipc_accept_cmd(i32 %lfd, ptr %rbuf, i32 64, i32 30)
+  %end = call i64 @test_now_ns()
+  %elapsed = sub i64 %end, %start
+  %clock = icmp sge i64 %start, 0
+  %slow = icmp sge i64 %elapsed, 25000000
+  %timed = and i1 %clock, %slow
   %cl = call i32 @close(i32 %cfd)
+
+  ; Probe only after the timed accept so its EOF cannot satisfy the test.
+  ; Live-instance protection (M4): second listen must fail (-1) without unlinking active socket.
+  %dup_fd = call i32 @lml_linux_ipc_listen(ptr @s_app_ipc, ptr null, i32 0)
+  %ex_live = call i32 @lml_fs_exists(ptr %sock_path)
+
+  call void @lml_linux_ipc_close(i32 %dup_fd, ptr %sock_path)
   call void @lml_linux_ipc_close(i32 %lfd, ptr %sock_path)
   %ex = call i32 @lml_fs_exists(ptr %sock_path)
 
@@ -206,7 +428,8 @@ send_cmd:
   %c2 = icmp eq i32 %n1, 6
   %c3 = icmp ne i32 %eq1, 0
   %c4 = icmp eq i32 %cr, 0
-  %c5 = icmp eq i32 %n_to, 0
+  %none = icmp eq i32 %n_to, 0
+  %c5 = and i1 %none, %timed
   %c6 = icmp eq i32 %ex, 0
   %c7 = icmp eq i32 %dup_fd, -1
   %c8 = icmp eq i32 %ex_live, 1
@@ -232,8 +455,8 @@ define internal void @test_linux_ipc_hardening() nounwind {
 entry:
   %sock_path = alloca [256 x i8], align 1
   %bad_path = alloca [256 x i8], align 1
-  %pfd = alloca %struct.PollFd, align 4
-  %wstat = alloca i32, align 4
+  %snd = alloca i32, align 4
+  %size = alloca i32, align 4
 
   ; Reject invalid app_id with '/' or '..'
   call void @lml_linux_ipc_sock_path(ptr @s_bad_trav, ptr %bad_path, i32 256)
@@ -241,56 +464,64 @@ entry:
   %bl_fd = call i32 @lml_linux_ipc_listen(ptr @s_bad_sl, ptr null, i32 0)
   %bs_r = call i32 @lml_linux_ipc_try_send(ptr @s_bad_dd, ptr @s_cmd_tog)
 
-  ; Open listening socket and fork a peer that accepts and immediately closes without reading.
+  ; The listener is ready before fork. Use the system AF_UNIX default
+  ; SO_SNDBUF to force backpressure even on hosts with large buffers.
   %lfd = call i32 @lml_linux_ipc_listen(ptr @s_app_pipe, ptr %sock_path, i32 256)
   %lok = icmp sge i32 %lfd, 0
-  br i1 %lok, label %alloc_big, label %fail
-
+  br i1 %lok, label %get_size, label %fail
+get_size:
+  store i32 4, ptr %size, align 4
+  store i32 0, ptr %snd, align 4
+  %opt = call i32 @getsockopt(i32 %lfd, i32 1, i32 7, ptr %snd, ptr %size)
+  %limit = load i32, ptr %snd, align 4
+  %sz = load i32, ptr %size, align 4
+  %complete = icmp eq i32 %sz, 4
+  %success = icmp eq i32 %opt, 0
+  %got = and i1 %success, %complete
+  %positive = icmp sgt i32 %limit, 0
+  %usable = and i1 %got, %positive
+  br i1 %usable, label %alloc_big, label %fail_close
 alloc_big:
-  ; 512 KiB payload exceeds Unix socket SO_SNDBUF so send() reliably hits EPIPE.
-  %big = call ptr @lml_alloc_zero(i64 524289)
+  %capacity = zext i32 %limit to i64
+  %bytes = shl i64 %capacity, 1
+  %total = add i64 %bytes, 1
+  %big = call ptr @lml_alloc_zero(i64 %total)
   %bok = icmp ne ptr %big, null
   br i1 %bok, label %fill_big, label %fail_close
-
 fill_big:
-  %mf = call ptr @memset(ptr %big, i32 65, i64 524288)
+  call ptr @memset(ptr %big, i32 65, i64 %bytes)
   %pid = call i32 @fork()
   %is_child = icmp eq i32 %pid, 0
   br i1 %is_child, label %child, label %chk_fork
-
 child:
-  %pf_fd = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
-  %pf_ev = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
-  %pf_re = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
-  store i32 %lfd, ptr %pf_fd, align 4
-  store i16 1, ptr %pf_ev, align 2
-  store i16 0, ptr %pf_re, align 2
-  %pv = call i32 @poll(ptr %pfd, i64 1, i32 2000)
-  %cfd = call i32 @accept4(i32 %lfd, ptr null, ptr null, i32 526336)
-  %hc = icmp sge i32 %cfd, 0
-  br i1 %hc, label %child_cl, label %child_ex
-child_cl:
-  %c1 = call i32 @close(i32 %cfd)
-  br label %child_ex
-child_ex:
-  call void @_exit(i32 0)
+  ; A SIGPIPE in the sender must be reported as a failed child status.
+  %sr = call i32 @lml_linux_ipc_try_send(ptr @s_app_pipe, ptr %big)
+  call void @_exit(i32 %sr)
   unreachable
-
 chk_fork:
   %fok = icmp sgt i32 %pid, 0
   br i1 %fok, label %parent, label %fail_free
-
 parent:
-  %sr = call i32 @lml_linux_ipc_try_send(ptr @s_app_pipe, ptr %big)
-  store i32 0, ptr %wstat, align 4
-  %wp = call i32 @waitpid(i32 %pid, ptr %wstat, i32 0)
+  %ready = call i1 @wait_readable(i32 %lfd)
+  br i1 %ready, label %accept, label %join
+accept:
+  %cfd = call i32 @accept4(i32 %lfd, ptr null, ptr null, i32 526336)
+  %hc = icmp sge i32 %cfd, 0
+  br i1 %hc, label %drop, label %join
+drop:
+  %cl = call i32 @close(i32 %cfd)
+  %closed = icmp eq i32 %cl, 0
+  br label %join
+join:
+  %dropped = phi i1 [ false, %parent ], [ false, %accept ], [ %closed, %drop ]
+  %child_ok = call i1 @wait_child(i32 %pid)
   call void @lml_free(ptr %big)
   call void @lml_linux_ipc_close(i32 %lfd, ptr %sock_path)
 
   %k1 = icmp eq i8 %bp0, 0
   %k2 = icmp eq i32 %bl_fd, -1
   %k3 = icmp eq i32 %bs_r, 0
-  %k4 = icmp eq i32 %sr, 0
+  %k4 = and i1 %dropped, %child_ok
   %a1 = and i1 %k1, %k2
   %a2 = and i1 %k3, %k4
   %ok = and i1 %a1, %a2
@@ -350,9 +581,35 @@ after_read:
   %c3 = call i32 @lml_str_copy(ptr %adir, i32 512, ptr %tmp_dir)
   %c4 = call i32 @lml_str_append(ptr %adir, i32 512, ptr @s_auto_sub)
   %ch_ro = call i32 @chmod(ptr %adir, i32 365) ; 0555
+  %ro = icmp eq i32 %ch_ro, 0
+  br i1 %ro, label %probe_access, label %restore
+probe_access:
+  ; AT_EACCESS checks effective credentials, including DAC overrides.
+  %access = call i32 @faccessat(i32 -100, ptr %adir, i32 2, i32 512)
+  %override = icmp eq i32 %access, 0
+  br i1 %override, label %restore, label %check_errno
+check_errno:
+  %ep = call ptr @__errno_location()
+  %errno = load i32, ptr %ep, align 4
+  %denied = icmp eq i32 %errno, 13
+  br i1 %denied, label %deny, label %restore
+deny:
   %dis_ro = call i32 @lml_linux_startup_set_enabled(ptr @s_app_auto, ptr @s_app_name, i32 0)
-  %ch_rw = call i32 @chmod(ptr %adir, i32 493) ; 0755
-
+  %exists = call i32 @lml_fs_exists(ptr %fpath)
+  %blocked = icmp eq i32 %dis_ro, 0
+  %remains = icmp eq i32 %exists, 1
+  %deny_ok = and i1 %blocked, %remains
+  br label %restore
+restore:
+  %permissions = phi i1 [ false, %after_read ], [ true, %probe_access ], [ false, %check_errno ], [ %deny_ok, %deny ]
+  %ch_rw = call i32 @chmod(ptr %adir, i32 493)
+  %rw = icmp eq i32 %ch_rw, 0
+  %mode = and i1 %permissions, %rw
+  %wr_hidden = call i32 @lml_fs_write_file_atomic(ptr %fpath, ptr @hidden, i32 45, i32 384, ptr null)
+  %enabled = call i32 @lml_linux_startup_is_enabled(ptr @s_app_auto)
+  %wrote = icmp eq i32 %wr_hidden, 1
+  %disabled = icmp eq i32 %enabled, 0
+  %hidden = and i1 %wrote, %disabled
   %dis = call i32 @lml_linux_startup_set_enabled(ptr @s_app_auto, ptr @s_app_name, i32 0)
   %is2 = call i32 @lml_linux_startup_is_enabled(ptr @s_app_auto)
 
@@ -365,7 +622,7 @@ after_read:
   %k5 = icmp sgt i32 %dl, 40
   %k6 = icmp eq i32 %dis, 1
   %k7 = icmp eq i32 %is2, 0
-  %k8 = icmp eq i32 %dis_ro, 0
+  %k8 = and i1 %mode, %hidden
   %ka = and i1 %k1, %k2
   %kb = and i1 %k3, %k4
   %kc = and i1 %k5, %h_ok
@@ -391,7 +648,6 @@ entry:
   %dbuf = alloca %struct.LmlByteBuf, align 8
   %ferr = alloca i32, align 4
   %cargv = alloca [4 x ptr], align 8
-  %wstat = alloca i32, align 4
 
   ; Reject traversal in app_id and newline/CR injection in app_name
   %r_trav = call i32 @lml_linux_startup_set_enabled(ptr @s_bad_trav, ptr @s_app_name, i32 1)
@@ -416,6 +672,9 @@ write_pct:
   %d1 = call i32 @lml_str_copy(ptr %pct_dir, i32 512, ptr %tmp_dir)
   %d2 = call i32 @lml_str_append(ptr %pct_dir, i32 512, ptr @s_pct_dir)
   %mk1 = call i32 @lml_fs_mkdir_p(ptr %pct_dir, i32 493)
+  %created = icmp eq i32 %mk1, 1
+  br i1 %created, label %copy_pct, label %fail_ebuf
+copy_pct:
   %p1 = call i32 @lml_str_copy(ptr %pct_exe, i32 512, ptr %tmp_dir)
   %p2 = call i32 @lml_str_append(ptr %pct_exe, i32 512, ptr @s_pct_app)
   %edp = getelementptr %struct.LmlByteBuf, ptr %ebuf, i64 0, i32 0
@@ -438,7 +697,10 @@ run_pct:
   store ptr null, ptr %ca3, align 8
   %pid = call i32 @fork()
   %is_ch = icmp eq i32 %pid, 0
-  br i1 %is_ch, label %do_exec, label %do_wait
+  br i1 %is_ch, label %do_exec, label %fork_check
+fork_check:
+  %forked = icmp sgt i32 %pid, 0
+  br i1 %forked, label %do_wait, label %cleanup_fail
 
 do_exec:
   %exr = call i32 @execv(ptr %pct_exe, ptr %cargv)
@@ -446,10 +708,7 @@ do_exec:
   unreachable
 
 do_wait:
-  store i32 -1, ptr %wstat, align 4
-  %wp = call i32 @waitpid(i32 %pid, ptr %wstat, i32 0)
-  %st = load i32, ptr %wstat, align 4
-
+  %k7 = call i1 @wait_child(i32 %pid)
   %f1 = call i32 @lml_str_copy(ptr %pct_desk, i32 512, ptr %tmp_dir)
   %f2 = call i32 @lml_str_append(ptr %pct_desk, i32 512, ptr @s_pct_desk)
   call void @lml_buf_init(ptr %dbuf)
@@ -487,7 +746,6 @@ after_pct:
   %k4 = icmp eq i32 %r_nl, 0
   %k5 = icmp eq i32 %r_cr, 0
   %k6 = icmp eq i32 %inj_ex, 0
-  %k7 = icmp eq i32 %st, 0
   %g1 = and i1 %k1, %k2
   %g2 = and i1 %k3, %k4
   %g3 = and i1 %k5, %k6
@@ -614,6 +872,88 @@ entry:
   ret void
 }
 
+; Cairo returns an error surface on allocation failure. Never inspect its data.
+define internal ptr @checked_pixels(ptr %surface) nounwind {
+entry:
+  call void @cairo_surface_flush(ptr %surface)
+  %status = call i32 @cairo_surface_status(ptr %surface)
+  %ok = icmp eq i32 %status, 0
+  br i1 %ok, label %read, label %fail
+read:
+  %ptr = call ptr @cairo_image_surface_get_data(ptr %surface)
+  ret ptr %ptr
+fail:
+  ret ptr null
+}
+
+define internal i1 @path_preserved(ptr %cr) nounwind {
+entry:
+  %x = alloca double, align 8
+  %y = alloca double, align 8
+  call void @cairo_get_current_point(ptr %cr, ptr %x, ptr %y)
+  %a = load double, ptr %x, align 8
+  %b = load double, ptr %y, align 8
+  %left = fcmp oeq double %a, 3.0
+  %top = fcmp oeq double %b, 7.0
+  %ok = and i1 %left, %top
+  ret i1 %ok
+}
+
+; Compare right-aligned text in a narrow box with a naturally sized line
+; translated to the same right edge and clipped. Wrapping changes the ink.
+@t_right = private constant [26 x i8] c"cairo/right_align_no_wrap\00"
+define internal void @test_right_align() nounwind {
+entry:
+  %w = alloca i32, align 4
+  %s = call ptr @cairo_image_surface_create(i32 0, i32 64, i32 64)
+  %cr = call ptr @cairo_create(ptr %s)
+  call void @lml_cairo_measure_text_u8(ptr %cr, ptr @s_sans, double 18.0, i32 400, ptr @s_hello, i32 11, i32 0, ptr %w, ptr null)
+  %width = load i32, ptr %w, align 4
+  %left = sub i32 64, %width
+  call void @lml_cairo_draw_text_u8(ptr %cr, ptr @s_sans, double 18.0, i32 400, ptr @s_hello, i32 11, i32 0, i32 0, i32 32, i32 64, i32 16777215, i32 2)
+  call void @lml_cairo_clip_push(ptr %cr, i32 32, i32 0, i32 64, i32 64)
+  call void @lml_cairo_draw_text_u8(ptr %cr, ptr @s_sans, double 18.0, i32 400, ptr @s_hello, i32 11, i32 %left, i32 0, i32 64, i32 64, i32 16777215, i32 0)
+  call void @lml_cairo_clip_pop(ptr %cr)
+  %status = call i32 @cairo_status(ptr %cr)
+  %drawn = icmp eq i32 %status, 0
+  %narrow = icmp sgt i32 %width, 32
+  %valid = and i1 %drawn, %narrow
+  %p = call ptr @checked_pixels(ptr %s)
+  %data = icmp ne ptr %p, null
+  %ready = and i1 %valid, %data
+  br i1 %ready, label %start, label %fail
+start:
+  %stride = call i32 @cairo_image_surface_get_stride(ptr %s)
+  %step = sext i32 %stride to i64
+  br label %row
+row:
+  %y = phi i64 [ 0, %start ], [ %next, %advance ]
+  %ink = phi i1 [ false, %start ], [ %any, %advance ]
+  %off = mul i64 %y, %step
+  %a = getelementptr i8, ptr %p, i64 %off
+  %b = getelementptr i8, ptr %a, i64 128
+  %cmp = call i32 @memcmp(ptr %a, ptr %b, i64 128)
+  %equal = icmp eq i32 %cmp, 0
+  br i1 %equal, label %advance, label %fail
+advance:
+  %blank = call i32 @memcmp(ptr %a, ptr @empty_row, i64 128)
+  %visible = icmp ne i32 %blank, 0
+  %any = or i1 %ink, %visible
+  %next = add i64 %y, 1
+  %more = icmp ult i64 %next, 64
+  br i1 %more, label %row, label %cleanup
+fail:
+  br label %cleanup
+cleanup:
+  %pass = phi i1 [ false, %fail ], [ %any, %advance ]
+  call void @cairo_destroy(ptr %cr)
+  call void @cairo_surface_destroy(ptr %s)
+  %rc = zext i1 %pass to i32
+  call void @lml_test_record(ptr @t_right, i32 %rc)
+  ret void
+}
+@empty_row = private constant [128 x i8] zeroinitializer
+
 define internal void @test_cairo() nounwind {
 entry:
   %cs = alloca %struct.LmlCairoSurface, align 8
@@ -642,8 +982,13 @@ draw:
   %ds = call ptr @cairo_image_surface_create(i32 0, i32 80, i32 40)
   %dcr = call ptr @cairo_create(ptr %ds)
   call void @lml_cairo_surface_blit(ptr %cs, ptr %dcr)
+  call void @cairo_move_to(ptr %dcr, double 3.0, double 7.0)
+  call void @lml_cairo_clip_push(ptr %dcr, i32 0, i32 0, i32 80, i32 40)
+  call void @lml_cairo_clip_pop(ptr %dcr)
+  %clip_path = call i1 @path_preserved(ptr %dcr)
   call void @lml_cairo_surface_blit_rounded(ptr %cs, ptr %dcr, i32 80, i32 40, double 8.0, i32 0)
   call void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dcr, double 0.0, double 0.0, i32 80, i32 40, double 8.0, i32 1, i32 2236962)
+  %blit_path = call i1 @path_preserved(ptr %dcr)
   call void @cairo_destroy(ptr %dcr)
   call void @cairo_surface_destroy(ptr %ds)
   call void @lml_cairo_surface_destroy(ptr %cs)
@@ -659,7 +1004,9 @@ draw:
   %c4 = icmp sgt i32 %h2, 0
   %a1 = and i1 %c1, %c2
   %a2 = and i1 %c3, %c4
-  %ok = and i1 %a1, %a2
+  %text = and i1 %a1, %a2
+  %paths = and i1 %clip_path, %blit_path
+  %ok = and i1 %text, %paths
   %oki = zext i1 %ok to i32
   call void @lml_test_record(ptr @t_cairo, i32 %oki)
   ret void
@@ -697,12 +1044,21 @@ entry:
   ; 2. blit_rounded_at with rad=0.0, has_border=1 must draw full-opacity red border at (0,0) and (10,0)
   call void @lml_cairo_surface_init(ptr %cs)
   %cr1 = call ptr @lml_cairo_surface_begin(ptr %cs, i32 20, i32 20, i32 96, ptr %cv)
+  %begun1 = icmp ne ptr %cr1, null
+  br i1 %begun1, label %draw1, label %fail
+draw1:
   call void @lml_canvas_clear(ptr %cv, i32 0)
   %ds1 = call ptr @cairo_image_surface_create(i32 0, i32 20, i32 20)
   %dcr1 = call ptr @cairo_create(ptr %ds1)
   call void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dcr1, double 0.0, double 0.0, i32 20, i32 20, double 0.0, i32 1, i32 16711680)
-  call void @cairo_surface_flush(ptr %ds1)
-  %d1_ptr = call ptr @cairo_image_surface_get_data(ptr %ds1)
+  %d1_ptr = call ptr @checked_pixels(ptr %ds1)
+  %pixels1 = icmp ne ptr %d1_ptr, null
+  br i1 %pixels1, label %read1, label %bad_surface1
+bad_surface1:
+  call void @cairo_destroy(ptr %dcr1)
+  call void @cairo_surface_destroy(ptr %ds1)
+  br label %fail
+read1:
   %d1_st = call i32 @cairo_image_surface_get_stride(ptr %ds1)
   %px_tl = load i32, ptr %d1_ptr, align 4
   %p_top10 = getelementptr i32, ptr %d1_ptr, i64 10
@@ -718,6 +1074,9 @@ entry:
   ; 3. Fractional HiDPI (144 DPI = 1.5x): physical x in [90..120) maps to logical x in [60..80).
   ;    Under the old integer dpi/96=1 bug, x>=90 was off-screen past 80.
   %cr2 = call ptr @lml_cairo_surface_begin(ptr %cs, i32 120, i32 60, i32 144, ptr %cv)
+  %begun2 = icmp ne ptr %cr2, null
+  br i1 %begun2, label %draw2, label %fail
+draw2:
   call void @lml_canvas_clear(ptr %cv, i32 0)
   call void @lml_canvas_fill_rect(ptr %cv, float 9.000000e+01, float 0.0, float 1.200000e+02, float 6.000000e+01, i32 65280, float 1.0)
   %dpi_p = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 4
@@ -725,8 +1084,14 @@ entry:
   %ds2 = call ptr @cairo_image_surface_create(i32 0, i32 80, i32 40)
   %dcr2 = call ptr @cairo_create(ptr %ds2)
   call void @lml_cairo_surface_blit(ptr %cs, ptr %dcr2)
-  call void @cairo_surface_flush(ptr %ds2)
-  %d2_ptr = call ptr @cairo_image_surface_get_data(ptr %ds2)
+  %d2_ptr = call ptr @checked_pixels(ptr %ds2)
+  %pixels2 = icmp ne ptr %d2_ptr, null
+  br i1 %pixels2, label %read2, label %bad_surface2
+bad_surface2:
+  call void @cairo_destroy(ptr %dcr2)
+  call void @cairo_surface_destroy(ptr %ds2)
+  br label %fail
+read2:
   %d2_st = call i32 @cairo_image_surface_get_stride(ptr %ds2)
   %st2_64 = sext i32 %d2_st to i64
   %row20_b = mul i64 %st2_64, 20
@@ -761,6 +1126,11 @@ entry:
   %ok = and i1 %a14, %a5
   %oki = zext i1 %ok to i32
   call void @lml_test_record(ptr @t_cairo_reg, i32 %oki)
+  ret void
+fail:
+  call void @lml_cairo_surface_destroy(ptr %cs)
+  call void @lml_cairo_shutdown()
+  call void @lml_test_record(ptr @t_cairo_reg, i32 0)
   ret void
 }
 
@@ -889,29 +1259,59 @@ finish:
 
 define internal void @test_desktop_symbols() nounwind {
 entry:
+  %len = alloca i32, align 4
+  %prev = alloca ptr, align 8
   call void @lml_tray_linux_set_icon_argb_be(ptr null, i32 0, i32 0, ptr null)
   call void @lml_tray_linux_set_scroll_cb(ptr null, ptr null)
   call void @lml_tray_linux_destroy(ptr null)
   %rd0 = call i32 @lml_portal_rd_is_ready()
   call void @lml_portal_stop()
 
-  %p1 = icmp ne ptr @lml_secret_load, null
-  %p2 = icmp ne ptr @lml_secret_save, null
-  %p3 = icmp ne ptr @lml_secret_delete, null
-  %p4 = icmp ne ptr @lml_wl_clipboard_read_u8, null
-  %p5 = icmp ne ptr @lml_wl_clipboard_capture_trigger_u8, null
-  %p6 = icmp eq i32 %rd0, 0
-  %p7 = icmp ne ptr @lml_portal_accent_color_rgb, null
-  %p8 = icmp ne ptr @lml_portal_watch_accent_color, null
-  %a1 = and i1 %p1, %p2
-  %a2 = and i1 %p3, %p4
-  %a3 = and i1 %p5, %p6
-  %a4 = and i1 %p7, %p8
-  %a12 = and i1 %a1, %a2
-  %a34 = and i1 %a3, %a4
-  %ok = and i1 %a12, %a34
+  %l = call i32 @lml_secret_load(ptr null, ptr null, ptr null, i32 0)
+  %s = call i32 @lml_secret_save(ptr null, ptr null, ptr null, ptr null, i32 -1)
+  %d = call i32 @lml_secret_delete(ptr null, ptr null)
+  %ls = or i32 %l, %s
+  %lsd = or i32 %ls, %d
+  %state = or i32 %lsd, %rd0
+  %safe = icmp eq i32 %state, 0
+
+  ; Last test in the process. Force connection failure without ever reading
+  ; the user's clipboard or contacting a session bus.
+  %unset = call i32 @unsetenv(ptr @wl_fd)
+  %display = call i32 @setenv(ptr @wl_display, ptr @offline, i32 1)
+  %bus = call i32 @setenv(ptr @bus, ptr @no_bus, i32 1)
+  %wl = or i32 %unset, %display
+  %env = or i32 %wl, %bus
+  %isolated = icmp eq i32 %env, 0
+  br i1 %isolated, label %offline, label %fail
+offline:
+  store i32 -1, ptr %len
+  %read = call ptr @lml_wl_clipboard_read_u8(i32 0, ptr %len)
+  %n = load i32, ptr %len
+  store i32 -1, ptr %len
+  store ptr @s_empty, ptr %prev
+  %capture = call ptr @lml_wl_clipboard_capture_trigger_u8(ptr null, ptr null, i32 1, ptr %prev, ptr %len)
+  %old = load ptr, ptr %prev
+  %m = load i32, ptr %len
+  %accent = call i32 @lml_portal_accent_color_rgb(i32 0)
+  call void @lml_portal_watch_accent_color(ptr null, ptr null)
+  call void @lml_portal_stop()
+  %a = icmp eq ptr %read, null
+  %b = icmp eq ptr %capture, null
+  %c = icmp eq ptr %old, null
+  %sizes = or i32 %n, %m
+  %zero = icmp eq i32 %sizes, 0
+  %default = icmp eq i32 %accent, 26560
+  %ab = and i1 %a, %b
+  %cz = and i1 %c, %zero
+  %outputs = and i1 %ab, %cz
+  %portal = and i1 %safe, %default
+  %ok = and i1 %outputs, %portal
   %oki = zext i1 %ok to i32
   call void @lml_test_record(ptr @t_syms, i32 %oki)
+  ret void
+fail:
+  call void @lml_test_record(ptr @t_syms, i32 0)
   ret void
 }
 
@@ -921,6 +1321,7 @@ define internal void @test_cairo_ext_audit() nounwind {
 entry:
   %cs = alloca %struct.LmlCairoSurface, align 8
   %cv = alloca %struct.LmlCanvas, align 8
+  %long_u8 = alloca [2401 x i8], align 1
   %long_w = alloca [801 x i16], align 2
   %mw_big = alloca i32, align 4
   %mh_big = alloca i32, align 4
@@ -943,8 +1344,14 @@ chk_m2:
   ; EXT-L2: w<=0 / h<=0 blit_rounded_at must be a safe no-op
   call void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dcr, double 0.0, double 0.0, i32 0, i32 40, double 8.0, i32 1, i32 16711680)
   call void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dcr, double 0.0, double 0.0, i32 40, i32 -5, double 8.0, i32 1, i32 16711680)
-  call void @cairo_surface_flush(ptr %ds)
-  %d_ptr = call ptr @cairo_image_surface_get_data(ptr %ds)
+  %d_ptr = call ptr @checked_pixels(ptr %ds)
+  %pixels = icmp ne ptr %d_ptr, null
+  br i1 %pixels, label %read, label %bad_surface
+bad_surface:
+  call void @cairo_destroy(ptr %dcr)
+  call void @cairo_surface_destroy(ptr %ds)
+  br label %fail
+read:
   %d_st = call i32 @cairo_image_surface_get_stride(ptr %ds)
   %st64 = sext i32 %d_st to i64
   %row20_b = mul i64 %st64, 20
@@ -963,15 +1370,21 @@ chk_m2:
   %wb = load i32, ptr %mw_big, align 4
   br label %fill_lw
 fill_lw:
-  %wi = phi i32 [ 0, %chk_m2 ], [ %wi1, %fill_lw ]
+  %wi = phi i32 [ 0, %read ], [ %wi1, %fill_lw ]
   %wi64 = zext i32 %wi to i64
   %wp = getelementptr [801 x i16], ptr %long_w, i64 0, i64 %wi64
   ; U+AC00 ('가') = 3 UTF-8 bytes each -> 800 * 3 = 2400 bytes > 2048B stack buffer
   store i16 -21504, ptr %wp, align 2
+  %u = getelementptr [3 x i8], ptr %long_u8, i64 %wi64
+  store [3 x i8] c"\EA\B0\80", ptr %u, align 1
   %wi1 = add i32 %wi, 1
   %wmore = icmp slt i32 %wi1, 800
   br i1 %wmore, label %fill_lw, label %after_lw
 after_lw:
+  %nul = getelementptr i8, ptr %long_u8, i64 2400
+  store i8 0, ptr %nul
+  call void @lml_cairo_measure_text_u8(ptr %cr2, ptr @s_sans, double 12.0, i32 400, ptr %long_u8, i32 2400, i32 0, ptr %mw_l, ptr %mh_l)
+  %u8_width = load i32, ptr %mw_l, align 4
   %wend = getelementptr [801 x i16], ptr %long_w, i64 0, i64 800
   store i16 0, ptr %wend, align 2
   store i32 0, ptr %mw_l, align 4
@@ -996,7 +1409,9 @@ after_lw:
   %k2 = icmp eq i32 %px50, -16777216
   %k3 = icmp eq i32 %px70, -16711936
   %k4 = icmp sgt i32 %wb, 0
-  %k5 = icmp sgt i32 %wl, 2000
+  %measured = icmp sgt i32 %wl, 0
+  %same_width = icmp eq i32 %wl, %u8_width
+  %k5 = and i1 %measured, %same_width
   %k6 = icmp sgt i32 %hl, 0
   %k7 = icmp eq ptr %cr_bad, null
   %k8 = icmp eq ptr %cs_s, null
@@ -1024,12 +1439,12 @@ fail:
 ; Regression (EXT-M6, EXT-L4): reject sun_path > 107 bytes + full multi-chunk read in accept_cmd.
 define internal void @test_linux_ipc_ext_audit() nounwind {
 entry:
+  %wake = alloca { i64, i64 }, align 8
   %long_id = alloca [108 x i8], align 1
   %out_p = alloca [256 x i8], align 1
   %sock_path = alloca [256 x i8], align 1
   %rbuf = alloca [64 x i8], align 1
   %sa = alloca [110 x i8], align 2
-  %wstat = alloca i32, align 4
 
   ; 1. EXT-M6: 105-char app_id exceeds 107-byte sun_path limit -> must fail cleanly
   %zm = call ptr @memset(ptr %long_id, i32 97, i64 105)
@@ -1053,35 +1468,52 @@ child:
   store i16 1, ptr %sa, align 2
   %sp = getelementptr i8, ptr %sa, i64 2
   %cp = call i32 @lml_str_copy(ptr %sp, i32 108, ptr %sock_path)
-  %cfd = call i32 @socket(i32 1, i32 524289, i32 0)
+  %cfd = call i32 @socket(i32 1, i32 526337, i32 0)
   %cr = call i32 @connect(i32 %cfd, ptr %sa, i32 110)
-  %s1 = call i64 @send(i32 %cfd, ptr @s_chunk_p1, i64 5, i32 16384)
-  %slp = call i32 @usleep(i32 15000)
-  %s2 = call i64 @send(i32 %cfd, ptr @s_chunk_p2, i64 5, i32 16384)
+  %connected = icmp eq i32 %cr, 0
+  br i1 %connected, label %first, label %child_fail
+first:
+  %sent1 = call i1 @send_chunk(i32 %cfd, ptr @s_chunk_p1)
+  br i1 %sent1, label %delay, label %child_fail
+delay:
+  ; CLOCK_MONOTONIC + TIMER_ABSTIME keeps the gap bounded across EINTR.
+  %now = call i64 @test_now_ns()
+  %valid = icmp sge i64 %now, 0
+  %when = add i64 %now, 15000000
+  %sec = udiv i64 %when, 1000000000
+  %ns = urem i64 %when, 1000000000
+  %time = insertvalue { i64, i64 } poison, i64 %sec, 0
+  %ts = insertvalue { i64, i64 } %time, i64 %ns, 1
+  store { i64, i64 } %ts, ptr %wake, align 8
+  br i1 %valid, label %sleep, label %child_fail
+sleep:
+  %slp = call i32 @clock_nanosleep(i32 1, i32 1, ptr %wake, ptr null)
+  switch i32 %slp, label %child_fail [ i32 4, label %sleep
+                                      i32 0, label %second ]
+second:
+  %sent2 = call i1 @send_chunk(i32 %cfd, ptr @s_chunk_p2)
   %ccl = call i32 @close(i32 %cfd)
-  call void @_exit(i32 0)
+  %closed = icmp eq i32 %ccl, 0
+  %all = and i1 %sent2, %closed
+  %status = select i1 %all, i32 0, i32 1
+  call void @_exit(i32 %status)
+  unreachable
+child_fail:
+  call void @_exit(i32 1)
   unreachable
 chk_pid:
   %fok = icmp sgt i32 %pid, 0
   br i1 %fok, label %parent_wait, label %fail_close
 parent_wait:
-  ; Wait until child connects (accept_cmd returns 0 if no connection yet, retry briefly)
-  br label %acc_retry
-acc_retry:
-  %try = phi i32 [ 0, %parent_wait ], [ %try1, %acc_sleep ]
-  %n_got = call i32 @lml_linux_ipc_accept_cmd(i32 %lfd, ptr %rbuf, i32 64, i32 250)
-  %got_any = icmp sgt i32 %n_got, 0
-  br i1 %got_any, label %got_msg, label %acc_chk
-acc_chk:
-  %try1 = add i32 %try, 1
-  %more_try = icmp slt i32 %try1, 100
-  br i1 %more_try, label %acc_sleep, label %got_msg
-acc_sleep:
-  %slp2 = call i32 @usleep(i32 5000)
-  br label %acc_retry
-got_msg:
-  store i32 0, ptr %wstat, align 4
-  %wp = call i32 @waitpid(i32 %pid, ptr %wstat, i32 0)
+  store i8 0, ptr %rbuf, align 1
+  %ready = call i1 @wait_readable(i32 %lfd)
+  br i1 %ready, label %receive, label %join
+receive:
+  %n = call i32 @lml_linux_ipc_accept_cmd(i32 %lfd, ptr %rbuf, i32 64, i32 1000)
+  br label %join
+join:
+  %n_got = phi i32 [ 0, %parent_wait ], [ %n, %receive ]
+  %child_ok = call i1 @wait_child(i32 %pid)
   call void @lml_linux_ipc_close(i32 %lfd, ptr %sock_path)
   %eq_all = call i32 @lml_str_eq(ptr %rbuf, ptr @s_chunk_all)
 
@@ -1089,7 +1521,8 @@ got_msg:
   %k2 = icmp eq i32 %l_bad, -1
   %k3 = icmp eq i32 %s_bad, 0
   %k4 = icmp eq i32 %n_got, 10
-  %k5 = icmp ne i32 %eq_all, 0
+  %matches = icmp ne i32 %eq_all, 0
+  %k5 = and i1 %matches, %child_ok
   %a1 = and i1 %k1, %k2
   %a2 = and i1 %k3, %k4
   %a12 = and i1 %a1, %a2
@@ -1107,6 +1540,7 @@ fail:
 
 define dso_local void @test_ext_platform_extra() nounwind {
 entry:
+  call void @test_ipc_paths()
   call void @test_linux_ipc()
   call void @test_linux_ipc_hardening()
   call void @test_linux_ipc_ext_audit()
@@ -1114,6 +1548,7 @@ entry:
   call void @test_linux_autostart_security(ptr @g_dyn_tmp_dir)
   call void @test_gfx_canvas_regress()
   call void @test_cairo()
+  call void @test_right_align()
   call void @test_cairo_regress()
   call void @test_cairo_ext_audit()
   call void @test_tray_regress()
@@ -1123,7 +1558,6 @@ entry:
 
 define dso_local i32 @main(i32 %argc, ptr %argv) nounwind {
 entry:
-  %tbuf = alloca %struct.LmlByteBuf, align 8
   %env_cfg = alloca [300 x i8], align 1
   %env_run = alloca [300 x i8], align 1
   %envp = alloca [3 x ptr], align 8
@@ -1155,17 +1589,15 @@ run_pct_child:
   ret i32 %prc
 
 normal_run:
-  call void @lml_buf_init(ptr %tbuf)
-  %b1 = call i32 @lml_buf_push_cstr(ptr %tbuf, ptr @s_tmp_pfx)
-  %pid = call i32 @getpid()
-  %b2 = call i32 @lml_buf_push_u32_dec(ptr %tbuf, i32 %pid)
-  %dp = getelementptr %struct.LmlByteBuf, ptr %tbuf, i64 0, i32 0
-  %ds = load ptr, ptr %dp, align 8
-  %c0 = call i32 @lml_str_copy(ptr @g_dyn_tmp_dir, i32 256, ptr %ds)
-  call void @lml_buf_free(ptr %tbuf)
-
-  %mk = call i32 @lml_fs_mkdir_p(ptr @g_dyn_tmp_dir, i32 448)
-
+  ; mkdtemp creates a fresh 0700 directory atomically, even after PID reuse.
+  %template = load [24 x i8], ptr @s_tmp_pfx, align 1
+  store [24 x i8] %template, ptr @g_dyn_tmp_dir, align 1
+  %tmp = call ptr @mkdtemp(ptr @g_dyn_tmp_dir)
+  %made = icmp ne ptr %tmp, null
+  br i1 %made, label %setup, label %setup_fail
+setup_fail:
+  ret i32 1
+setup:
   %e1 = call i32 @lml_str_copy(ptr %env_cfg, i32 300, ptr @s_env_cfg)
   %e2 = call i32 @lml_str_append(ptr %env_cfg, i32 300, ptr @g_dyn_tmp_dir)
   %e3 = call i32 @lml_str_copy(ptr %env_run, i32 300, ptr @s_env_run)
@@ -1193,6 +1625,11 @@ run_dyn_only:
 
 finish:
   %rc = phi i32 [ %rc_full, %run_full ], [ %rc_dyn, %run_dyn_only ]
+  call void @remove_test_lock(ptr @s_app_ipc)
+  call void @remove_test_lock(ptr @s_app_pipe)
+  call void @remove_test_lock(ptr @s_app_chunk)
   %rm = call i32 @rmdir(ptr @g_dyn_tmp_dir)
-  ret i32 %rc
+  %removed = icmp eq i32 %rm, 0
+  %exit = select i1 %removed, i32 %rc, i32 1
+  ret i32 %exit
 }

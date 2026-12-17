@@ -1,4 +1,4 @@
-; tests/test_ext.ll -- Portable lml-ext/gfx unit tests (Windows, Linux, macOS).
+; tests/test_ext.ll -- Portable lml-ext unit tests (Windows, Linux, macOS).
 
 %struct.LmlCanvas = type { ptr, i32, i32, i32, i32, i32, i32, i32 }
 %struct.LmlRect = type { i32, i32, i32, i32 }
@@ -127,6 +127,8 @@ entry:
   %pin2 = call i32 @lml_point_in_rect(i32 30, i32 20, ptr %rc)
   %cx = load i32, ptr %ox, align 4
   %cy = load i32, ptr %oy, align 4
+  %nx = load i32, ptr %ox2, align 4
+  %nxok = icmp eq i32 %nx, 400
   %ny = load i32, ptr %oy2, align 4
   %shx = load i32, ptr %sx, align 4
   %shy = load i32, ptr %sy, align 4
@@ -142,9 +144,45 @@ entry:
   %pc = and i1 %p5, %p6
   %pab = and i1 %pa, %pb
   %pabc = and i1 %pab, %pc
-  %pok = and i1 %pabc, %p7
+  %pall = and i1 %pabc, %p7
+  %pok = and i1 %pall, %nxok
   %poki = zext i1 %pok to i32
   call void @lml_test_record(ptr @t_gfx_plc, i32 %poki)
+
+  ; Only 10 and 6 pixels remain, so shrink the margins independently.
+  call void @lml_place_near_point(ptr %wa, i32 0, i32 0, i32 990, i32 594, i32 10, i32 20, ptr %ox, ptr %oy)
+  %mx = load i32, ptr %ox, align 4
+  %my = load i32, ptr %oy, align 4
+  %mxok = icmp eq i32 %mx, 5
+  %myok = icmp eq i32 %my, 3
+  %margin = and i1 %mxok, %myok
+  %mi = zext i1 %margin to i32
+  call void @lml_test_record(ptr @t_margin, i32 %mi)
+
+  call void @lml_canvas_init(ptr %cv, ptr %pixels, i32 24, i32 24, i32 23)
+  %buf = load ptr, ptr %cv, align 8
+  %empty = icmp eq ptr %buf, null
+  %ei = zext i1 %empty to i32
+  call void @lml_test_record(ptr @t_stride, i32 %ei)
+
+  ; Pixel center on the stroke centerline. Coverage is capped at 1/4.
+  call void @lml_canvas_init(ptr %cv, ptr %pixels, i32 24, i32 24, i32 32)
+  call void @lml_canvas_clear(ptr %cv, i32 0)
+  call void @lml_canvas_stroke_rrect(ptr %cv, float 2.5, float 2.5, float 22.5, float 22.5, float 0.0, float 0.25, i32 16777215, float 1.0)
+  %edge = load i32, ptr %p_edg, align 4
+  %quarter = icmp eq i32 %edge, -12566464
+  %qi = zext i1 %quarter to i32
+  call void @lml_test_record(ptr @t_thin, i32 %qi)
+
+  ; #747474 against black has relative luminance ~0.174647.
+  %lum = call float @lml_relative_luminance(i32 7631988)
+  %bias = fadd float %lum, 0x3FA99999A0000000
+  %contrast = fmul float %bias, 20.0
+  %below = fcmp olt float %contrast, 4.5
+  %above = fcmp ogt float %contrast, 4.4921875
+  %wcag = and i1 %below, %above
+  %wi = zext i1 %wcag to i32
+  call void @lml_test_record(ptr @t_wcag, i32 %wi)
   ret void
 }
 
@@ -152,8 +190,306 @@ define dso_local i32 @ext_test_run() nounwind {
 entry:
   call void @lml_test_reset()
   call void @test_gfx()
+  call void @test_linalg()
+  %mixed = call i32 @test_mixed_mesh()
+  call void @lml_test_record(ptr @t_mixed, i32 %mixed)
+  %ears = call i32 @test_pentagon()
+  call void @lml_test_record(ptr @t_ears, i32 %ears)
   call void @test_img_all()
   call void @test_ext_platform_extra()
   %rc = call i32 @lml_test_finish()
+  ret i32 %rc
+}
+
+@t_margin = private constant [11 x i8] c"gfx/margin\00"
+@t_stride = private constant [11 x i8] c"gfx/stride\00"
+@t_thin = private constant [9 x i8] c"gfx/thin\00"
+@t_wcag = private constant [9 x i8] c"gfx/wcag\00"
+@t_singular = private constant [16 x i8] c"linalg/singular\00"
+@t_bounds = private constant [14 x i8] c"linalg/bounds\00"
+@t_projection = private constant [18 x i8] c"linalg/projection\00"
+@t_normalize = private constant [17 x i8] c"linalg/normalize\00"
+@t_derivative = private constant [18 x i8] c"linalg/derivative\00"
+@t_mixed = private constant [10 x i8] c"ply/mixed\00"
+@t_ears = private constant [9 x i8] c"ply/ears\00"
+
+%struct.LmlVec3f = type { float, float, float }
+%struct.LmlBounds3f = type { %struct.LmlVec3f, %struct.LmlVec3f }
+%struct.LmlMat4 = type { [4 x <4 x float>] }
+%struct.LmlTransform = type { %struct.LmlMat4, %struct.LmlMat4 }
+
+declare i32 @lml_mat3_invert(ptr captures(none), ptr captures(none))
+declare i32 @lml_mat4_invert(ptr captures(none), ptr captures(none))
+declare %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f) memory(none)
+declare %struct.LmlBounds3f @lml_bounds3_empty() memory(none)
+declare %struct.LmlBounds3f @lml_bounds3_union_box(%struct.LmlBounds3f, %struct.LmlBounds3f) memory(none)
+declare float @lml_bounds3_surface_area(%struct.LmlBounds3f) memory(none)
+declare void @lml_xform_perspective(float, float, float, ptr captures(none))
+declare %struct.LmlBounds3f @lml_xform_apply_bounds(ptr captures(none), %struct.LmlBounds3f) memory(read)
+declare %struct.LmlVec3f @lml_eval_cubic_bezier(ptr captures(none), float, ptr)
+
+; Duplicate rows can leave a nonzero pivot after rounded elimination.
+@singular3 = private constant [9 x float] [
+  float 1.0, float 1.0, float 1.0,
+  float 1.0, float 1.0, float 1.0,
+  float 0.0, float 0x3C80000000000000, float 1.0], align 4
+@singular4 = private constant [16 x float] [
+  float 5.0, float 3.0, float 0.0, float 0.0,
+  float 5.0, float 3.0, float 0.0, float 0.0,
+  float 0.0, float 0.0, float 1.0, float 0.0,
+  float 0.0, float 0.0, float 0.0, float 1.0], align 16
+@controls = private constant [4 x %struct.LmlVec3f] [
+  %struct.LmlVec3f {float 8388608.0, float 0.0, float 0.0},
+  %struct.LmlVec3f {float 8388608.0, float 0.0, float 0.0},
+  %struct.LmlVec3f {float 8388609.0, float 0.0, float 0.0},
+  %struct.LmlVec3f {float 8388609.0, float 0.0, float 0.0}]
+
+; Check all six coordinates, including both ends of a projected interval.
+define internal i1 @is_cube(%struct.LmlBounds3f %box, float %min, float %max) nounwind memory(none) {
+entry:
+  %a = extractvalue %struct.LmlBounds3f %box, 0, 0
+  %b = extractvalue %struct.LmlBounds3f %box, 0, 1
+  %c = extractvalue %struct.LmlBounds3f %box, 0, 2
+  %d = extractvalue %struct.LmlBounds3f %box, 1, 0
+  %e = extractvalue %struct.LmlBounds3f %box, 1, 1
+  %f = extractvalue %struct.LmlBounds3f %box, 1, 2
+  %ax = fcmp oeq float %a, %min
+  %ay = fcmp oeq float %b, %min
+  %az = fcmp oeq float %c, %min
+  %bx = fcmp oeq float %d, %max
+  %by = fcmp oeq float %e, %max
+  %bz = fcmp oeq float %f, %max
+  %x = and i1 %ax, %bx
+  %y = and i1 %ay, %by
+  %z = and i1 %az, %bz
+  %xy = and i1 %x, %y
+  %all = and i1 %xy, %z
+  ret i1 %all
+}
+
+define internal void @test_linalg() nounwind {
+entry:
+  %out = alloca %struct.LmlMat4, align 16
+  %xf = alloca %struct.LmlTransform, align 16
+  %deriv = alloca %struct.LmlVec3f, align 4
+  %a = call i32 @lml_mat3_invert(ptr @singular3, ptr %out)
+  %b = call i32 @lml_mat4_invert(ptr @singular4, ptr %out)
+  %either = or i32 %a, %b
+  %reject = icmp eq i32 %either, 0
+  %ri = zext i1 %reject to i32
+  call void @lml_test_record(ptr @t_singular, i32 %ri)
+
+  %empty = call %struct.LmlBounds3f @lml_bounds3_empty()
+  %area = call float @lml_bounds3_surface_area(%struct.LmlBounds3f %empty)
+  %zero = fcmp oeq float %area, 0.0
+  %box = insertvalue %struct.LmlBounds3f { %struct.LmlVec3f { float -1.0, float -1.0, float -1.0 }, %struct.LmlVec3f poison }, %struct.LmlVec3f { float 1.0, float 1.0, float 1.0 }, 1
+  %union = call %struct.LmlBounds3f @lml_bounds3_union_box(%struct.LmlBounds3f %box, %struct.LmlBounds3f %empty)
+  %reverse = call %struct.LmlBounds3f @lml_bounds3_union_box(%struct.LmlBounds3f %empty, %struct.LmlBounds3f %box)
+  %lhs = call i1 @is_cube(%struct.LmlBounds3f %union, float -1.0, float 1.0)
+  %rhs = call i1 @is_cube(%struct.LmlBounds3f %reverse, float -1.0, float 1.0)
+  %same = and i1 %lhs, %rhs
+  %bounds = and i1 %zero, %same
+  %bi = zext i1 %bounds to i32
+  call void @lml_test_record(ptr @t_bounds, i32 %bi)
+
+  call void @lml_xform_perspective(float 90.0, float 0.5, float 10.0, ptr %xf)
+  %project = call %struct.LmlBounds3f @lml_xform_apply_bounds(ptr %xf, %struct.LmlBounds3f %box)
+  %full = call i1 @is_cube(%struct.LmlBounds3f %project, float 0xFFF0000000000000, float 0x7FF0000000000000)
+  %fi = zext i1 %full to i32
+  call void @lml_test_record(ptr @t_projection, i32 %fi)
+
+  %big = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f {float 0x47E0000000000000, float 0.0, float 0.0})
+  %tiny = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f {float 0.0, float 0x3870000000000000, float 0.0})
+  %x = extractvalue %struct.LmlVec3f %big, 0
+  %y = extractvalue %struct.LmlVec3f %tiny, 1
+  %ux = fcmp oeq float %x, 1.0
+  %uy = fcmp oeq float %y, 1.0
+  %unit = and i1 %ux, %uy
+  %ui = zext i1 %unit to i32
+  call void @lml_test_record(ptr @t_normalize, i32 %ui)
+
+  %point = call %struct.LmlVec3f @lml_eval_cubic_bezier(ptr @controls, float 0.5, ptr %deriv)
+  %dx = load float, ptr %deriv, align 4
+  %exact = fcmp oeq float %dx, 1.5
+  %di = zext i1 %exact to i32
+  call void @lml_test_record(ptr @t_derivative, i32 %di)
+  ret void
+}
+
+%struct.LmlPlyTriQuadMesh = type { i32, i32, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr }
+%struct.LmlPlyMesh = type { i32, i32, ptr, ptr, ptr, ptr }
+%struct.LmlByteBuf = type { ptr, i32, i32 }
+declare i32 @lml_ply_triquad_read_buf(ptr, i64, ptr)
+declare i32 @lml_ply_triquad_read_file(ptr, ptr)
+declare i32 @lml_ply_triquad_write_file(ptr, ptr)
+declare i32 @lml_ply_triquad_to_triangles(ptr)
+declare void @lml_ply_triquad_free(ptr)
+declare i32 @lml_ply_read_buf(ptr, i64, ptr)
+declare void @lml_ply_free(ptr)
+declare void @lml_buf_init(ptr)
+declare void @lml_buf_free(ptr)
+declare i32 @lml_buf_push_cstr(ptr, ptr)
+declare i32 @lml_buf_push_u64_hex16(ptr, i64)
+declare i32 @lml_fs_remove(ptr)
+declare i32 @lml_fs_exists(ptr)
+declare i1 @llvm.vector.reduce.and.v4i1(<4 x i1>)
+declare i1 @llvm.vector.reduce.and.v3i1(<3 x i1>)
+
+@ply_prefix = private constant [10 x i8] c".lml-ply-\00"
+@mixed = private constant [228 x i8] c"ply\0Aformat ascii 1.0\0Aelement vertex 4\0Aproperty float x\0Aproperty float y\0Aproperty float z\0Aelement face 2\0Aproperty list uchar int vertex_indices\0Aproperty int face_indices\0Aend_header\0A0 0 0\0A3 0 0\0A3 3 0\0A0 3 0\0A4 0 1 2 3 42\0A3 0 1 2 17\0A"
+@concave = private constant [196 x i8] c"ply\0Aformat ascii 1.0\0Aelement vertex 5\0Aproperty float x\0Aproperty float y\0Aproperty float z\0Aelement face 1\0Aproperty list uchar int vertex_indices\0Aend_header\0A0 0 0\0A3 0 0\0A3 3 0\0A2 1 0\0A0 3 0\0A5 0 1 2 3 4\0A"
+
+; The file puts the quad first. In memory IDs follow triangle, quad order.
+define internal i1 @check_mixed(ptr captures(none) %mesh) nounwind memory(read) {
+entry:
+  %m = load %struct.LmlPlyTriQuadMesh, ptr %mesh, align 8
+  %t = extractvalue %struct.LmlPlyTriQuadMesh %m, 5
+  %q = extractvalue %struct.LmlPlyTriQuadMesh %m, 8
+  %n = extractvalue %struct.LmlPlyTriQuadMesh %m, 11
+  %quad = extractvalue %struct.LmlPlyTriQuadMesh %m, 10
+  %ids = extractvalue %struct.LmlPlyTriQuadMesh %m, 13
+  %t1 = icmp eq i32 %t, 3
+  %q1 = icmp eq i32 %q, 4
+  %n2 = icmp eq i32 %n, 2
+  %hasq = icmp ne ptr %quad, null
+  %hasids = icmp ne ptr %ids, null
+  %counts = and i1 %t1, %q1
+  %sizes = and i1 %counts, %n2
+  %data = and i1 %hasq, %hasids
+  %ok = and i1 %sizes, %data
+  br i1 %ok, label %check, label %fail
+check:
+  %v = load <4 x i32>, ptr %quad, align 4
+  %cmp = icmp eq <4 x i32> %v, <i32 0, i32 1, i32 3, i32 2>
+  %order = call i1 @llvm.vector.reduce.and.v4i1(<4 x i1> %cmp)
+  %id0 = load i32, ptr %ids, align 4
+  %p1 = getelementptr i32, ptr %ids, i64 1
+  %id1 = load i32, ptr %p1, align 4
+  %tri = icmp eq i32 %id0, 17
+  %four = icmp eq i32 %id1, 42
+  %both = and i1 %tri, %four
+  %valid = and i1 %order, %both
+  ret i1 %valid
+fail:
+  ret i1 false
+}
+
+define internal i32 @test_mixed_mesh() nounwind {
+entry:
+  %mesh = alloca %struct.LmlPlyTriQuadMesh, align 8
+  %buf = alloca %struct.LmlByteBuf, align 8
+  store %struct.LmlPlyTriQuadMesh zeroinitializer, ptr %mesh, align 8
+  call void @lml_buf_init(ptr %buf)
+  %read = call i32 @lml_ply_triquad_read_buf(ptr @mixed, i64 228, ptr %mesh)
+  %parsed = icmp eq i32 %read, 1
+  %initial = call i1 @check_mixed(ptr %mesh)
+  %good = and i1 %parsed, %initial
+  br i1 %good, label %name, label %fail
+name:
+  %token = ptrtoaddr ptr %mesh to i64
+  %prefix = call i32 @lml_buf_push_cstr(ptr %buf, ptr @ply_prefix)
+  %suffix = call i32 @lml_buf_push_u64_hex16(ptr %buf, i64 %token)
+  %pushed = and i32 %prefix, %suffix
+  %named = icmp eq i32 %pushed, 1
+  br i1 %named, label %check_path, label %fail
+check_path:
+  %path = load ptr, ptr %buf, align 8
+  %exists = call i32 @lml_fs_exists(ptr %path)
+  %free = icmp eq i32 %exists, 0
+  br i1 %free, label %write, label %fail
+write:
+  %wr = call i32 @lml_ply_triquad_write_file(ptr %path, ptr %mesh)
+  call void @lml_ply_triquad_free(ptr %mesh)
+  %rd = call i32 @lml_ply_triquad_read_file(ptr %path, ptr %mesh)
+  %rm = call i32 @lml_fs_remove(ptr %path)
+  %io = and i32 %wr, %rd
+  %done = and i32 %io, %rm
+  %roundtrip = icmp eq i32 %done, 1
+  %again = call i1 @check_mixed(ptr %mesh)
+  %valid = and i1 %roundtrip, %again
+  br i1 %valid, label %split, label %fail
+split:
+  %converted = call i32 @lml_ply_triquad_to_triangles(ptr %mesh)
+  %m = load %struct.LmlPlyTriQuadMesh, ptr %mesh, align 8
+  %n = extractvalue %struct.LmlPlyTriQuadMesh %m, 11
+  %ids = extractvalue %struct.LmlPlyTriQuadMesh %m, 13
+  %success = icmp eq i32 %converted, 1
+  %three = icmp eq i32 %n, 3
+  %present = icmp ne ptr %ids, null
+  %count = and i1 %three, %present
+  %check = and i1 %count, %success
+  br i1 %check, label %verify, label %fail
+verify:
+  %values = load <3 x i32>, ptr %ids, align 4
+  %matches = icmp eq <3 x i32> %values, <i32 17, i32 42, i32 42>
+  %ok = call i1 @llvm.vector.reduce.and.v3i1(<3 x i1> %matches)
+  br label %cleanup
+fail:
+  br label %cleanup
+cleanup:
+  %pass = phi i1 [ false, %fail ], [ %ok, %verify ]
+  call void @lml_ply_triquad_free(ptr %mesh)
+  call void @lml_buf_free(ptr %buf)
+  %rc = zext i1 %pass to i32
+  ret i32 %rc
+}
+
+; The fan from vertex 0 has a reversed triangle. Require three CCW
+; triangles whose signed double areas sum to 12, independent of ear order.
+@xy = private constant [5 x <2 x i32>] [<2 x i32> <i32 0, i32 0>, <2 x i32> <i32 3, i32 0>, <2 x i32> <i32 3, i32 3>, <2 x i32> <i32 2, i32 1>, <2 x i32> <i32 0, i32 3>]
+
+define internal i32 @test_pentagon() nounwind {
+entry:
+  %mesh = alloca %struct.LmlPlyMesh, align 8
+  store %struct.LmlPlyMesh zeroinitializer, ptr %mesh, align 8
+  %r = call i32 @lml_ply_read_buf(ptr @concave, i64 196, ptr %mesh)
+  %m = load %struct.LmlPlyMesh, ptr %mesh, align 8
+  %n = extractvalue %struct.LmlPlyMesh %m, 1
+  %indices = extractvalue %struct.LmlPlyMesh %m, 5
+  %parsed = icmp eq i32 %r, 1
+  %count = icmp eq i32 %n, 3
+  %has = icmp ne ptr %indices, null
+  %data = and i1 %count, %has
+  %ready = and i1 %parsed, %data
+  br i1 %ready, label %tri, label %fail
+tri:
+  %i = phi i64 [ 0, %entry ], [ %next, %advance ]
+  %sum = phi i32 [ 0, %entry ], [ %total, %advance ]
+  %p = getelementptr [3 x i32], ptr %indices, i64 %i
+  %v = load <3 x i32>, ptr %p, align 4
+  %range = icmp ult <3 x i32> %v, splat (i32 5)
+  %safe = call i1 @llvm.vector.reduce.and.v3i1(<3 x i1> %range)
+  br i1 %safe, label %area, label %fail
+area:
+  %a = extractelement <3 x i32> %v, i32 0
+  %b = extractelement <3 x i32> %v, i32 1
+  %c = extractelement <3 x i32> %v, i32 2
+  %ap = getelementptr <2 x i32>, ptr @xy, i32 %a
+  %bp = getelementptr <2 x i32>, ptr @xy, i32 %b
+  %cp = getelementptr <2 x i32>, ptr @xy, i32 %c
+  %av = load <2 x i32>, ptr %ap, align 4
+  %bv = load <2 x i32>, ptr %bp, align 4
+  %cv = load <2 x i32>, ptr %cp, align 4
+  %u = sub <2 x i32> %bv, %av
+  %w = sub <2 x i32> %cv, %av
+  %rev = shufflevector <2 x i32> %w, <2 x i32> poison, <2 x i32> <i32 1, i32 0>
+  %products = mul <2 x i32> %u, %rev
+  %lhs = extractelement <2 x i32> %products, i32 0
+  %rhs = extractelement <2 x i32> %products, i32 1
+  %cross = sub i32 %lhs, %rhs
+  %positive = icmp sgt i32 %cross, 0
+  br i1 %positive, label %advance, label %fail
+advance:
+  %total = add i32 %sum, %cross
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, 3
+  br i1 %more, label %tri, label %cleanup
+fail:
+  br label %cleanup
+cleanup:
+  %area2 = phi i32 [ 0, %fail ], [ %total, %advance ]
+  call void @lml_ply_free(ptr %mesh)
+  %ok = icmp eq i32 %area2, 12
+  %rc = zext i1 %ok to i32
   ret i32 %rc
 }

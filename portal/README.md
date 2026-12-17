@@ -24,3 +24,7 @@ Linux `xdg-desktop-portal` client over GDBus:
 - `@lml_portal_rd_send_ctrl_key(evdev_keycode) -> i32`
 - `@lml_portal_rd_release_modifiers()`
 - `@lml_portal_stop()`
+
+Shortcut IDs must be nonempty UTF-8 strings of at most 63 bytes. Callbacks require a confirmed binding, matching session and matching ID. Each release queues one callback on the subscription context after a 30 ms delay. Holding the shortcut does not trigger it. A backend that omits `Deactivated` cannot deliver a release callback.
+
+Restore tokens must fit in 255 UTF-8 bytes. RemoteDesktop becomes ready only when the portal grants keyboard access. Cancellation preserves the stored token. A Start error with response code 2 after using a token permits one fresh attempt. Token callbacks may call `lml_portal_stop` safely. Stopping closes pending requests and active sessions.

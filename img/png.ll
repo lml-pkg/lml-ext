@@ -1,18 +1,13 @@
 ; lml-ext/img (png.ll) -- Portable Zero-CRT PNG decoder & encoder.
-; Decoder: IHDR, PLTE, tRNS, single/multi-IDAT (zero-copy single-IDAT), IEND with IEEE CRC32 validation;
+; Decoder: plain or Adam7, IHDR, sRGB, gAMA, PLTE, tRNS, single/multi-IDAT (zero-copy single-IDAT), IEND with IEEE CRC32 validation;
 ;          bit depths 1/2/4/8/16; color types 0 (Gray), 2 (RGB), 3 (Indexed),
 ;          4 (Gray+A), 6 (RGBA); specialized SIMD scanline unfiltering & single-pass in-place compaction.
-; Encoder: 8-bit sRGB (linear alpha) PNG with U8 sRGB fast-path, SIMD Sub filter, zlib DEFLATE, zero-copy output.
+; Encoder: 8-bit linear or sRGB PNG with linear alpha, SIMD Sub filter and zlib DEFLATE.
 
 %struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }
-%struct.LmlByteBuf = type { ptr, i32, i32 }
 
 declare ptr @lml_alloc(i64)
 declare void @lml_free(ptr)
-declare void @lml_buf_init(ptr)
-declare void @lml_buf_free(ptr)
-declare i32 @lml_buf_reserve(ptr, i32)
-declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
@@ -25,8 +20,10 @@ declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 
 declare i32 @lml_crc32(ptr, i64, i32)
+declare i32 @lml_inflate_raw(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_zlib_decompress(ptr, i64, ptr, i64, ptr)
 declare i32 @lml_zlib_compress(ptr, i64, ptr, i64, ptr)
+declare i32 @lml_img_validate(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare i32 @lml_img_init(ptr, i32, i32, i32, i32, i32)
 declare void @lml_img_free(ptr)
 declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
@@ -38,6 +35,9 @@ declare float @llvm.fmuladd.f32(float, float, float)
 
 @c_png_sig = private constant [8 x i8] [ i8 -119, i8 80, i8 78, i8 71, i8 13, i8 10, i8 26, i8 10 ], align 1
 @c_ihdr = private constant [4 x i8] c"IHDR", align 1
+@c_gama = private constant [4 x i8] c"gAMA", align 1
+@c_linear = private constant [4 x i8] c"\00\01\86\A0", align 1
+@c_intent = private constant i8 0, align 1
 @c_srgb = private constant [4 x i8] c"sRGB", align 1
 @c_idat = private constant [4 x i8] c"IDAT", align 1
 @c_iend = private constant [4 x i8] c"IEND", align 1
@@ -98,7 +98,7 @@ entry:
 
 ; Unfilter one PNG scanline from %src into %dst using prior reconstructed row %prev (may be null).
 ; Safe for both in-place (%dst == %src) and backward compaction (%dst < %src, disjoint from %prev).
-define internal void @png_unfilter_row(ptr captures(none) %dst, ptr captures(none) %src, ptr noalias readonly captures(none) %prev, i64 %row_bytes, i64 %bpp, i8 %ftype) nounwind {
+define internal void @png_unfilter_row(ptr captures(none) %dst, ptr captures(none) %src, ptr noalias captures(address_is_null) %prev, i64 %row_bytes, i64 %bpp, i8 %ftype) nounwind memory(argmem: readwrite) {
 entry:
   %empty = icmp sle i64 %row_bytes, 0
   br i1 %empty, label %done, label %dispatch
@@ -756,10 +756,113 @@ done:
 ; PNG Decoder
 ; ============================================================================
 
+; lml_inflate_raw exposes output length only. If strict zlib decoding fails,
+; find the shortest complete DEFLATE prefix by bisection, reserving four
+; bytes for Adler-32 and at least one unused byte. Strictly decode that
+; exact slice to enforce CMF/FLG, window, consumption and checksum again.
+define internal i1 @png_inflate(ptr %src, i64 %len, ptr %dst, i64 %size) nounwind {
+entry:
+  %written = alloca i64, align 8
+  %strict = call i32 @lml_zlib_decompress(ptr %src, i64 %len, ptr %dst, i64 %size, ptr %written)
+  %ok = icmp ne i32 %strict, 0
+  br i1 %ok, label %check_size, label %fallback
+fallback:
+  %room = icmp uge i64 %len, 9
+  br i1 %room, label %probe, label %fail
+probe:
+  %body = getelementptr i8, ptr %src, i64 2
+  %limit = sub i64 %len, 7
+  %raw = call i32 @lml_inflate_raw(ptr %body, i64 %limit, ptr %dst, i64 %size, ptr %written)
+  %complete = icmp ne i32 %raw, 0
+  br i1 %complete, label %search, label %fail
+search:
+  %lo = phi i64 [ 2, %probe ], [ %next_lo, %bisect ]
+  %hi = phi i64 [ %limit, %probe ], [ %next_hi, %bisect ]
+  %found = icmp eq i64 %lo, %hi
+  br i1 %found, label %verify, label %bisect
+bisect:
+  %sum = add i64 %lo, %hi
+  %mid = lshr i64 %sum, 1
+  %res = call i32 @lml_inflate_raw(ptr %body, i64 %mid, ptr %dst, i64 %size, ptr %written)
+  %fits = icmp ne i32 %res, 0
+  %after = add i64 %mid, 1
+  %next_lo = select i1 %fits, i64 %lo, i64 %after
+  %next_hi = select i1 %fits, i64 %mid, i64 %hi
+  br label %search
+verify:
+  %exact = add i64 %lo, 6
+  %retry = call i32 @lml_zlib_decompress(ptr %src, i64 %exact, ptr %dst, i64 %size, ptr %written)
+  %valid = icmp ne i32 %retry, 0
+  br i1 %valid, label %check_size, label %fail
+check_size:
+  %n = load i64, ptr %written, align 8
+  %match = icmp eq i64 %n, %size
+  ret i1 %match
+fail:
+  ret i1 false
+}
+
+; Adam7 (x origin, y origin, x step, y step), followed by the plain pass.
+@png_grid = private constant [8 x <4 x i64>] [
+  <4 x i64> <i64 0, i64 0, i64 8, i64 8>,
+  <4 x i64> <i64 4, i64 0, i64 8, i64 8>,
+  <4 x i64> <i64 0, i64 4, i64 4, i64 8>,
+  <4 x i64> <i64 2, i64 0, i64 4, i64 4>,
+  <4 x i64> <i64 0, i64 2, i64 2, i64 4>,
+  <4 x i64> <i64 1, i64 0, i64 2, i64 2>,
+  <4 x i64> <i64 0, i64 1, i64 1, i64 2>,
+  <4 x i64> <i64 0, i64 0, i64 1, i64 1>
+], align 8
+
+; Return grid, pass width, pass height and packed row bytes. For each axis
+; origin < step, so (extent + step - 1 - origin) cannot underflow.
+%PngPass = type { <4 x i64>, i64, i64, i64 }
+define internal %PngPass @png_pass(i64 %index, i64 %w, i64 %h, i64 %bits) nounwind memory(read) {
+entry:
+  %p = getelementptr [8 x <4 x i64>], ptr @png_grid, i64 0, i64 %index
+  %grid = load <4 x i64>, ptr %p, align 8
+  %x0 = extractelement <4 x i64> %grid, i64 0
+  %y0 = extractelement <4 x i64> %grid, i64 1
+  %dx = extractelement <4 x i64> %grid, i64 2
+  %dy = extractelement <4 x i64> %grid, i64 3
+  %wx = add i64 %w, %dx
+  %hy = add i64 %h, %dy
+  %wx0 = sub i64 %wx, %x0
+  %hy0 = sub i64 %hy, %y0
+  %nx = sub i64 %wx0, 1
+  %ny = sub i64 %hy0, 1
+  %pw = udiv i64 %nx, %dx
+  %ph = udiv i64 %ny, %dy
+  %row_bits = mul i64 %pw, %bits
+  %rounded = add i64 %row_bits, 7
+  %bytes = lshr i64 %rounded, 3
+  %g = insertvalue %PngPass poison, <4 x i64> %grid, 0
+  %a = insertvalue %PngPass %g, i64 %pw, 1
+  %b = insertvalue %PngPass %a, i64 %ph, 2
+  %pass = insertvalue %PngPass %b, i64 %bytes, 3
+  ret %PngPass %pass
+}
+
+; PNG 16-bit samples become linear Half. Alpha always skips the transfer.
+define internal i16 @png_sample_half(i32 %sample, i1 %linear) nounwind memory(none) {
+entry:
+  %f = uitofp i32 %sample to float
+  %v = fmul float %f, 0x3EF0001000000000 ; 1.0f / 65535.0f
+  br i1 %linear, label %pack, label %convert
+convert:
+  %converted = call float @lml_srgb_to_linear(float %v)
+  br label %pack
+pack:
+  %value = phi float [ %v, %entry ], [ %converted, %convert ]
+  %half = call i16 @lml_f32_to_half(float %value)
+  ret i16 %half
+}
+
 define dso_local i32 @lml_png_decode(ptr %buf, i64 %len, ptr %out_img) nounwind {
 entry:
-  %idat = alloca %struct.LmlByteBuf, align 8
-  %dec_len = alloca i64, align 8
+  %interlace = alloca i8, align 1
+  %gamma = alloca i32, align 4
+  %srgb = alloca i1, align 1
   %null_b = icmp eq ptr %buf, null
   %null_o = icmp eq ptr %out_img, null
   %lt33 = icmp slt i64 %len, 33
@@ -783,7 +886,8 @@ sig_ok:
   br i1 %smore, label %sig_loop, label %parse_chunks
 
 parse_chunks:
-  call void @lml_buf_init(ptr %idat)
+  store i32 0, ptr %gamma, align 4
+  store i1 false, ptr %srgb, align 1
   br label %chunk_loop
 
 chunk_loop:
@@ -800,13 +904,13 @@ chunk_loop:
   %seen_plte = phi i1 [ false, %parse_chunks ], [ %seen_plte_n, %chunk_next ]
   %seen_trns = phi i1 [ false, %parse_chunks ], [ %seen_trns_n, %chunk_next ]
   %idat_st = phi i32 [ 0, %parse_chunks ], [ %idat_st_n, %chunk_next ]
-  %idat_cnt = phi i32 [ 0, %parse_chunks ], [ %idat_cnt_n, %chunk_next ]
+  %ilen = phi i64 [ 0, %parse_chunks ], [ %ilen_n, %chunk_next ]
   %first_ip = phi ptr [ null, %parse_chunks ], [ %first_ip_n, %chunk_next ]
-  %first_il = phi i32 [ 0, %parse_chunks ], [ %first_il_n, %chunk_next ]
+  %first_il = phi i64 [ 0, %parse_chunks ], [ %first_il_n, %chunk_next ]
 
   %rem_h = sub i64 %len, %pos
   %has_hdr = icmp sge i64 %rem_h, 12
-  br i1 %has_hdr, label %rd_chunk, label %fail_buf
+  br i1 %has_hdr, label %rd_chunk, label %fail
 
 rd_chunk:
   %clp = getelementptr i8, ptr %buf, i64 %pos
@@ -814,7 +918,7 @@ rd_chunk:
   %cl32 = call i32 @llvm.bswap.i32(i32 %cl_be)
   ; PNG chunk length must fit in signed 31-bit integer (<= 0x7FFFFFFF)
   %cl_nonneg = icmp sge i32 %cl32, 0
-  br i1 %cl_nonneg, label %rd_chunk_len_ok, label %fail_buf
+  br i1 %cl_nonneg, label %rd_chunk_len_ok, label %fail
 
 rd_chunk_len_ok:
   %cl64 = zext i32 %cl32 to i64
@@ -828,7 +932,15 @@ rd_chunk_len_ok:
   %fit_c = icmp ule i64 %need_c, %rem_c
   %next_pos0 = add i64 %data_off, %cl64
   %next_pos = add i64 %next_pos0, 4
-  br i1 %fit_c, label %chk_crc, label %fail_buf
+  ; Fold case and test each byte independently against 'A'..'Z'.
+  %letters = bitcast i32 %ctype_le to <4 x i8>
+  %upper = and <4 x i8> %letters, splat (i8 -33)
+  %indices = sub <4 x i8> %upper, splat (i8 65)
+  %ascii = icmp ult <4 x i8> %indices, splat (i8 26)
+  %flags = bitcast <4 x i1> %ascii to i4
+  %name_ok = icmp eq i4 %flags, -1
+  %chunk_ok = and i1 %fit_c, %name_ok
+  br i1 %chunk_ok, label %chk_crc, label %fail
 
 chk_crc:
   ; Verify PNG chunk IEEE CRC32 over 4-byte chunk type + cl64 data bytes
@@ -838,7 +950,7 @@ chk_crc:
   %exp_be = load i32, ptr %crc_p, align 1
   %exp_crc = call i32 @llvm.bswap.i32(i32 %exp_be)
   %crc_ok = icmp eq i32 %calc_crc, %exp_crc
-  br i1 %crc_ok, label %dispatch_c, label %fail_buf
+  br i1 %crc_ok, label %dispatch_c, label %fail
 
 dispatch_c:
   %cdata = getelementptr i8, ptr %buf, i64 %data_off
@@ -850,7 +962,7 @@ c_ihdr:
   %first_ih = xor i1 %seen_ihdr, true
   %len_ih = icmp eq i64 %cl64, 13
   %ok_ih = and i1 %first_ih, %len_ih
-  br i1 %ok_ih, label %rd_ihdr, label %fail_buf
+  br i1 %ok_ih, label %rd_ihdr, label %fail
 rd_ihdr:
   %wp = getelementptr i8, ptr %cdata, i64 0
   %hp = getelementptr i8, ptr %cdata, i64 4
@@ -870,18 +982,19 @@ rd_ihdr:
   %int8 = load i8, ptr %intp, align 1
   %c_z = icmp eq i8 %cmp8, 0
   %f_z = icmp eq i8 %flt8, 0
-  %i_z = icmp eq i8 %int8, 0
+  %i_z = icmp ule i8 %int8, 1
   %cf_z = and i1 %c_z, %f_z
   %cfi_z = and i1 %cf_z, %i_z
-  br i1 %cfi_z, label %rd_ihdr_ok, label %fail_buf
+  br i1 %cfi_z, label %rd_ihdr_ok, label %fail
 rd_ihdr_ok:
+  store i8 %int8, ptr %interlace, align 1
   %bd_v = zext i8 %bd8 to i32
   %ct_v = zext i8 %ct8 to i32
   br label %chunk_next
 
 chk_after_ihdr:
   ; Reject any chunk appearing before IHDR
-  br i1 %seen_ihdr, label %chk_plte, label %fail_buf
+  br i1 %seen_ihdr, label %chk_plte, label %fail
 
 chk_plte:
   ; 'PLTE' = 0x504C5445 = 1347179589; must be unique, before tRNS & IDAT, not ct=0/4
@@ -904,7 +1017,7 @@ c_plte:
   %po01 = and i1 %po0, %po1
   %po23 = and i1 %po2, %po3
   %plte_ok = and i1 %po01, %po23
-  br i1 %plte_ok, label %c_plte_ok, label %fail_buf
+  br i1 %plte_ok, label %c_plte_ok, label %fail
 c_plte_ok:
   %pcnt = udiv i32 %cl32, 3
   br label %chunk_next
@@ -920,7 +1033,7 @@ c_trns:
   %ct3_plte_ok = or i1 %not_ct3_t, %seen_plte
   %to0 = and i1 %no_trns_t, %pre_idat_t
   %trns_ord_ok = and i1 %to0, %ct3_plte_ok
-  br i1 %trns_ord_ok, label %chunk_next, label %fail_buf
+  br i1 %trns_ord_ok, label %chunk_next, label %fail
 
 chk_idat:
   ; 'IDAT' = 0x49444154 = 1229209940; must be contiguous and follow PLTE for ct=3
@@ -931,38 +1044,18 @@ c_idat:
   %not_ct3_i = icmp ne i32 %ct_cur, 3
   %idat_plte_ok = or i1 %not_ct3_i, %seen_plte
   %idat_ord_ok = and i1 %idat_contig, %idat_plte_ok
-  br i1 %idat_ord_ok, label %c_idat_chk, label %fail_buf
+  br i1 %idat_ord_ok, label %c_idat_chk, label %fail
 c_idat_chk:
-  %cl_nz = icmp sgt i32 %cl32, 0
-  br i1 %cl_nz, label %c_idat_disp, label %chunk_next
-c_idat_disp:
-  ; Zero-copy single-IDAT: record first slice directly without allocating/copying into %idat.
-  %is_id0 = icmp eq i32 %idat_cnt, 0
-  br i1 %is_id0, label %c_idat_first, label %c_idat_chk2
-c_idat_first:
-  br label %chunk_next
-c_idat_chk2:
-  %is_id1 = icmp eq i32 %idat_cnt, 1
-  br i1 %is_id1, label %c_idat_second, label %c_idat_push
-c_idat_second:
-  ; Second non-empty IDAT: pre-reserve %idat and copy first + second slices
-  %fil64 = zext i32 %first_il to i64
-  %sum_id = add i64 %fil64, %cl64
-  %sum_ok = icmp ule i64 %sum_id, 134217727
-  br i1 %sum_ok, label %c_idat_res, label %fail_buf
-c_idat_res:
-  %sum32 = trunc i64 %sum_id to i32
-  %rok_id = call i32 @lml_buf_reserve(ptr %idat, i32 %sum32)
-  %rok_ok = icmp ne i32 %rok_id, 0
-  br i1 %rok_ok, label %c_idat_push1, label %fail_buf
-c_idat_push1:
-  %p1ok = call i32 @lml_buf_push_bytes(ptr %idat, ptr %first_ip, i32 %first_il)
-  %p1_good = icmp ne i32 %p1ok, 0
-  br i1 %p1_good, label %c_idat_push, label %fail_buf
-c_idat_push:
-  %pok = call i32 @lml_buf_push_bytes(ptr %idat, ptr %cdata, i32 %cl32)
-  %pok_ok = icmp ne i32 %pok, 0
-  br i1 %pok_ok, label %chunk_next, label %fail_buf
+  ; Count before allocating. Keep the first nonempty slice for zero-copy decode.
+  %sum = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %ilen, i64 %cl64)
+  %total = extractvalue { i64, i1 } %sum, 0
+  %overflow = extractvalue { i64, i1 } %sum, 1
+  %over_cap = icmp ugt i64 %total, 268435456
+  %bad_total = or i1 %overflow, %over_cap
+  %first = icmp eq i64 %ilen, 0
+  %first_ptr = select i1 %first, ptr %cdata, ptr %first_ip
+  %first_size = select i1 %first, i64 %cl64, i64 %first_il
+  br i1 %bad_total, label %fail, label %chunk_next
 
 chk_iend:
   ; 'IEND' = 0x49454E44 = 1229278788
@@ -970,33 +1063,71 @@ chk_iend:
   br i1 %is_iend, label %c_iend, label %chk_unknown
 c_iend:
   %iend_ok = icmp eq i64 %cl64, 0
-  br i1 %iend_ok, label %chunks_done, label %fail_buf
+  br i1 %iend_ok, label %chunks_done, label %fail
 
 chk_unknown:
-  ; Reject unknown critical chunks: bit 5 (0x20) of first type byte must be 1 (ancillary)
+  %before_data = icmp eq i32 %idat_st, 0
+  %before_palette = xor i1 %seen_plte, true
+  %color_pos = and i1 %before_data, %before_palette
+  switch i32 %ctype, label %check_ancillary [
+    i32 1732332865, label %check_gamma
+    i32 1934772034, label %check_srgb
+  ]
+
+check_gamma:
+  %gamma_old = load i32, ptr %gamma, align 4
+  %gamma_new = icmp eq i32 %gamma_old, 0
+  %gamma_size = icmp eq i32 %cl32, 4
+  %gamma_ok = and i1 %gamma_new, %gamma_size
+  %gamma_hdr = and i1 %color_pos, %gamma_ok
+  br i1 %gamma_hdr, label %read_gamma, label %fail
+read_gamma:
+  %gamma_be = load i32, ptr %cdata, align 1
+  %gamma_val = call i32 @llvm.bswap.i32(i32 %gamma_be)
+  %gamma_valid = icmp sgt i32 %gamma_val, 0
+  store i32 %gamma_val, ptr %gamma, align 4
+  br i1 %gamma_valid, label %ancillary_done, label %fail
+
+check_srgb:
+  %srgb_seen = load i1, ptr %srgb, align 1
+  %srgb_new = xor i1 %srgb_seen, true
+  %srgb_size = icmp eq i32 %cl32, 1
+  %srgb_ok = and i1 %srgb_new, %srgb_size
+  %srgb_hdr = and i1 %color_pos, %srgb_ok
+  br i1 %srgb_hdr, label %read_srgb, label %fail
+read_srgb:
+  %intent = load i8, ptr %cdata, align 1
+  %intent_valid = icmp ule i8 %intent, 3
+  store i1 true, ptr %srgb, align 1
+  br i1 %intent_valid, label %ancillary_done, label %fail
+
+check_ancillary:
   %type0 = load i8, ptr %tp, align 1
   %anc_bit = and i8 %type0, 32
   %is_anc = icmp ne i8 %anc_bit, 0
+  br i1 %is_anc, label %ancillary_done, label %fail
+
+ancillary_done:
   %in_idat_u = icmp eq i32 %idat_st, 1
   %idat_st_unk = select i1 %in_idat_u, i32 2, i32 %idat_st
-  br i1 %is_anc, label %chunk_next, label %fail_buf
+  br label %chunk_next
 
 chunk_next:
-  %w_n = phi i32 [ %w_v, %rd_ihdr_ok ], [ %w_cur, %c_plte_ok ], [ %w_cur, %c_trns ], [ %w_cur, %c_idat_chk ], [ %w_cur, %c_idat_first ], [ %w_cur, %c_idat_push ], [ %w_cur, %chk_unknown ]
-  %h_n = phi i32 [ %h_v, %rd_ihdr_ok ], [ %h_cur, %c_plte_ok ], [ %h_cur, %c_trns ], [ %h_cur, %c_idat_chk ], [ %h_cur, %c_idat_first ], [ %h_cur, %c_idat_push ], [ %h_cur, %chk_unknown ]
-  %bd_n = phi i32 [ %bd_v, %rd_ihdr_ok ], [ %bd_cur, %c_plte_ok ], [ %bd_cur, %c_trns ], [ %bd_cur, %c_idat_chk ], [ %bd_cur, %c_idat_first ], [ %bd_cur, %c_idat_push ], [ %bd_cur, %chk_unknown ]
-  %ct_n = phi i32 [ %ct_v, %rd_ihdr_ok ], [ %ct_cur, %c_plte_ok ], [ %ct_cur, %c_trns ], [ %ct_cur, %c_idat_chk ], [ %ct_cur, %c_idat_first ], [ %ct_cur, %c_idat_push ], [ %ct_cur, %chk_unknown ]
-  %plte_n = phi ptr [ %plte_p, %rd_ihdr_ok ], [ %cdata, %c_plte_ok ], [ %plte_p, %c_trns ], [ %plte_p, %c_idat_chk ], [ %plte_p, %c_idat_first ], [ %plte_p, %c_idat_push ], [ %plte_p, %chk_unknown ]
-  %plte_cnt_n = phi i32 [ %plte_n_cur, %rd_ihdr_ok ], [ %pcnt, %c_plte_ok ], [ %plte_n_cur, %c_trns ], [ %plte_n_cur, %c_idat_chk ], [ %plte_n_cur, %c_idat_first ], [ %plte_n_cur, %c_idat_push ], [ %plte_n_cur, %chk_unknown ]
-  %trns_n = phi ptr [ %trns_p, %rd_ihdr_ok ], [ %trns_p, %c_plte_ok ], [ %cdata, %c_trns ], [ %trns_p, %c_idat_chk ], [ %trns_p, %c_idat_first ], [ %trns_p, %c_idat_push ], [ %trns_p, %chk_unknown ]
-  %trns_len_n = phi i32 [ %trns_l_cur, %rd_ihdr_ok ], [ %trns_l_cur, %c_plte_ok ], [ %cl32, %c_trns ], [ %trns_l_cur, %c_idat_chk ], [ %trns_l_cur, %c_idat_first ], [ %trns_l_cur, %c_idat_push ], [ %trns_l_cur, %chk_unknown ]
-  %seen_ihdr_n = phi i1 [ true, %rd_ihdr_ok ], [ %seen_ihdr, %c_plte_ok ], [ %seen_ihdr, %c_trns ], [ %seen_ihdr, %c_idat_chk ], [ %seen_ihdr, %c_idat_first ], [ %seen_ihdr, %c_idat_push ], [ %seen_ihdr, %chk_unknown ]
-  %seen_plte_n = phi i1 [ %seen_plte, %rd_ihdr_ok ], [ true, %c_plte_ok ], [ %seen_plte, %c_trns ], [ %seen_plte, %c_idat_chk ], [ %seen_plte, %c_idat_first ], [ %seen_plte, %c_idat_push ], [ %seen_plte, %chk_unknown ]
-  %seen_trns_n = phi i1 [ %seen_trns, %rd_ihdr_ok ], [ %seen_trns, %c_plte_ok ], [ true, %c_trns ], [ %seen_trns, %c_idat_chk ], [ %seen_trns, %c_idat_first ], [ %seen_trns, %c_idat_push ], [ %seen_trns, %chk_unknown ]
-  %idat_st_n = phi i32 [ %idat_st, %rd_ihdr_ok ], [ %idat_st, %c_plte_ok ], [ %idat_st, %c_trns ], [ 1, %c_idat_chk ], [ 1, %c_idat_first ], [ 1, %c_idat_push ], [ %idat_st_unk, %chk_unknown ]
-  %idat_cnt_n = phi i32 [ %idat_cnt, %rd_ihdr_ok ], [ %idat_cnt, %c_plte_ok ], [ %idat_cnt, %c_trns ], [ %idat_cnt, %c_idat_chk ], [ 1, %c_idat_first ], [ 2, %c_idat_push ], [ %idat_cnt, %chk_unknown ]
-  %first_ip_n = phi ptr [ %first_ip, %rd_ihdr_ok ], [ %first_ip, %c_plte_ok ], [ %first_ip, %c_trns ], [ %first_ip, %c_idat_chk ], [ %cdata, %c_idat_first ], [ %first_ip, %c_idat_push ], [ %first_ip, %chk_unknown ]
-  %first_il_n = phi i32 [ %first_il, %rd_ihdr_ok ], [ %first_il, %c_plte_ok ], [ %first_il, %c_trns ], [ %first_il, %c_idat_chk ], [ %cl32, %c_idat_first ], [ %first_il, %c_idat_push ], [ %first_il, %chk_unknown ]
+  %w_n = phi i32 [ %w_v, %rd_ihdr_ok ], [ %w_cur, %c_plte_ok ], [ %w_cur, %c_trns ], [ %w_cur, %c_idat_chk ], [ %w_cur, %ancillary_done ]
+  %h_n = phi i32 [ %h_v, %rd_ihdr_ok ], [ %h_cur, %c_plte_ok ], [ %h_cur, %c_trns ], [ %h_cur, %c_idat_chk ], [ %h_cur, %ancillary_done ]
+  %bd_n = phi i32 [ %bd_v, %rd_ihdr_ok ], [ %bd_cur, %c_plte_ok ], [ %bd_cur, %c_trns ], [ %bd_cur, %c_idat_chk ], [ %bd_cur, %ancillary_done ]
+  %ct_n = phi i32 [ %ct_v, %rd_ihdr_ok ], [ %ct_cur, %c_plte_ok ], [ %ct_cur, %c_trns ], [ %ct_cur, %c_idat_chk ], [ %ct_cur, %ancillary_done ]
+  %plte_n = phi ptr [ %plte_p, %rd_ihdr_ok ], [ %cdata, %c_plte_ok ], [ %plte_p, %c_trns ], [ %plte_p, %c_idat_chk ], [ %plte_p, %ancillary_done ]
+  %plte_cnt_n = phi i32 [ %plte_n_cur, %rd_ihdr_ok ], [ %pcnt, %c_plte_ok ], [ %plte_n_cur, %c_trns ], [ %plte_n_cur, %c_idat_chk ], [ %plte_n_cur, %ancillary_done ]
+  %trns_n = phi ptr [ %trns_p, %rd_ihdr_ok ], [ %trns_p, %c_plte_ok ], [ %cdata, %c_trns ], [ %trns_p, %c_idat_chk ], [ %trns_p, %ancillary_done ]
+  %trns_len_n = phi i32 [ %trns_l_cur, %rd_ihdr_ok ], [ %trns_l_cur, %c_plte_ok ], [ %cl32, %c_trns ], [ %trns_l_cur, %c_idat_chk ], [ %trns_l_cur, %ancillary_done ]
+  %seen_ihdr_n = phi i1 [ true, %rd_ihdr_ok ], [ %seen_ihdr, %c_plte_ok ], [ %seen_ihdr, %c_trns ], [ %seen_ihdr, %c_idat_chk ], [ %seen_ihdr, %ancillary_done ]
+  %seen_plte_n = phi i1 [ %seen_plte, %rd_ihdr_ok ], [ true, %c_plte_ok ], [ %seen_plte, %c_trns ], [ %seen_plte, %c_idat_chk ], [ %seen_plte, %ancillary_done ]
+  %seen_trns_n = phi i1 [ %seen_trns, %rd_ihdr_ok ], [ %seen_trns, %c_plte_ok ], [ true, %c_trns ], [ %seen_trns, %c_idat_chk ], [ %seen_trns, %ancillary_done ]
+  %idat_st_n = phi i32 [ %idat_st, %rd_ihdr_ok ], [ %idat_st, %c_plte_ok ], [ %idat_st, %c_trns ], [ 1, %c_idat_chk ], [ %idat_st_unk, %ancillary_done ]
+  %ilen_n = phi i64 [ %ilen, %rd_ihdr_ok ], [ %ilen, %c_plte_ok ], [ %ilen, %c_trns ], [ %total, %c_idat_chk ], [ %ilen, %ancillary_done ]
+  %first_ip_n = phi ptr [ %first_ip, %rd_ihdr_ok ], [ %first_ip, %c_plte_ok ], [ %first_ip, %c_trns ], [ %first_ptr, %c_idat_chk ], [ %first_ip, %ancillary_done ]
+  %first_il_n = phi i64 [ %first_il, %rd_ihdr_ok ], [ %first_il, %c_plte_ok ], [ %first_il, %c_trns ], [ %first_size, %c_idat_chk ], [ %first_il, %ancillary_done ]
   br label %chunk_loop
 
 chunks_done:
@@ -1025,7 +1156,12 @@ chunks_done:
   %pal_cnt = icmp sgt i32 %plte_n_cur, 0
   %pal_valid0 = and i1 %pal_has, %pal_cnt
   %not_bd16 = xor i1 %is_bd16, true
-  %pal_valid = and i1 %pal_valid0, %not_bd16
+  %safe_bd = select i1 %bd_ok, i32 %bd_cur, i32 0
+  %levels = shl i32 1, %safe_bd
+  %mask = sub i32 %levels, 1
+  %palette_fits = icmp ule i32 %plte_n_cur, %levels
+  %pal_valid1 = and i1 %pal_valid0, %not_bd16
+  %pal_valid = and i1 %pal_valid1, %palette_fits
   %not_ct3 = xor i1 %is_ct3, true
   %ct3_ok = or i1 %not_ct3, %pal_valid
   %sub_allowed = or i1 %is_ct0, %is_ct3
@@ -1050,7 +1186,7 @@ chunks_done:
   %hdr_ok2 = and i1 %hdr_ok1, %ct3_ok
   %hdr_ok3 = and i1 %hdr_ok2, %sub_ok
   %hdr_ok = and i1 %hdr_ok3, %trns_ok
-  br i1 %hdr_ok, label %inflate_data, label %fail_buf
+  br i1 %hdr_ok, label %inflate_data, label %fail
 
 inflate_data:
   ; Samples per pixel: ct 0->1, 2->3, 3->1, 4->2, 6->4
@@ -1063,70 +1199,96 @@ inflate_data:
   %spp64 = zext i32 %spp to i64
   %bd64 = zext i32 %bd_cur to i64
   %bits_px = mul i64 %spp64, %bd64
-  %br_ov = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %w64, i64 %bits_px)
-  %bits_row = extractvalue { i64, i1 } %br_ov, 0
-  %ov_br = extractvalue { i64, i1 } %br_ov, 1
-  %br7_ov = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %bits_row, i64 7)
-  %br7 = extractvalue { i64, i1 } %br7_ov, 0
-  %ov_br7 = extractvalue { i64, i1 } %br7_ov, 1
-  %row_bytes = lshr i64 %br7, 3
   %bpp0 = add i64 %bits_px, 7
-  %bpp1 = lshr i64 %bpp0, 3
-  %bpp_z = icmp eq i64 %bpp1, 0
-  %bpp = select i1 %bpp_z, i64 1, i64 %bpp1
-  %st_ov = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %row_bytes, i64 1)
-  %stride = extractvalue { i64, i1 } %st_ov, 0
-  %ov_st = extractvalue { i64, i1 } %st_ov, 1
-  %rsz_ov = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %h64, i64 %stride)
-  %raw_sz = extractvalue { i64, i1 } %rsz_ov, 0
-  %ov_rsz = extractvalue { i64, i1 } %rsz_ov, 1
+  %bpp = lshr i64 %bpp0, 3
 
-  ; Guard against 64-bit overflow and enforce 256 MiB decompressed scanline cap
-  %ov_a = or i1 %ov_br, %ov_br7
-  %ov_b = or i1 %ov_st, %ov_rsz
-  %any_ov = or i1 %ov_a, %ov_b
-  %rsz_z = icmp eq i64 %raw_sz, 0
-  %rsz_hi = icmp ugt i64 %raw_sz, 268435456
-  %cap_bad = or i1 %rsz_z, %rsz_hi
-  %sz_bad = or i1 %any_ov, %cap_bad
-  br i1 %sz_bad, label %fail_buf, label %chk_idat_nonempty
+  ; Determine the expanded layout before allocating any large buffers.
+  %has_alpha_ct = or i1 %is_ct4, %is_ct6
+  %ch_non_gray = select i1 %has_alpha_ct, i32 4, i32 3
+  %out_ch0 = select i1 %is_ct0, i32 1, i32 %ch_non_gray
+  %out_ch = select i1 %use_trns, i32 4, i32 %out_ch0
+  %out_fmt = select i1 %is_bd16, i32 1, i32 0
+  %has_srgb = load i1, ptr %srgb, align 1
+  %gam = load i32, ptr %gamma, align 4
+  %unit_gamma = icmp eq i32 %gam, 100000
+  %linear = select i1 %has_srgb, i1 false, i1 %unit_gamma
+  %linear_out = or i1 %is_bd16, %linear
+  %out_enc = select i1 %linear_out, i32 0, i32 1
+  %och64 = zext i32 %out_ch to i64
+  %out_sample_bytes = select i1 %is_bd16, i64 2, i64 1
+  %out_bpp = mul i64 %och64, %out_sample_bytes
+  ; Two positive signed i32 dimensions fit in an i64 product.
+  %pixels = mul i64 %w64, %h64
+  %capacity = udiv i64 268435456, %out_bpp
+  %fits_output = icmp ule i64 %pixels, %capacity
+  %have_data = icmp ne i64 %ilen, 0
+  %can_size = and i1 %fits_output, %have_data
+  %method = load i8, ptr %interlace, align 1
+  %plain = icmp eq i8 %method, 0
+  %first_pass = select i1 %plain, i64 7, i64 0
+  %last_pass = select i1 %plain, i64 7, i64 6
+  br i1 %can_size, label %size_pass, label %fail
 
-chk_idat_nonempty:
-  %id_none = icmp eq i32 %idat_cnt, 0
-  br i1 %id_none, label %fail_buf, label %sel_idat
+size_pass:
+  ; Each pass has <= 2^28 pixels and <= 64 bits/pixel, so all seven
+  ; stride products and their sum fit i64 even before the raw cap check.
+  %pi = phi i64 [ %first_pass, %inflate_data ], [ %pi1, %size_pass ]
+  %acc = phi i64 [ 0, %inflate_data ], [ %raw_sz, %size_pass ]
+  %pass_info = call %PngPass @png_pass(i64 %pi, i64 %w64, i64 %h64, i64 %bits_px)
+  %rows = extractvalue %PngPass %pass_info, 2
+  %row_bytes = extractvalue %PngPass %pass_info, 3
+  %stride = add i64 %row_bytes, 1
+  %empty = icmp eq i64 %row_bytes, 0
+  %size = mul i64 %stride, %rows
+  %pass_bytes = select i1 %empty, i64 0, i64 %size
+  %raw_sz = add i64 %acc, %pass_bytes
+  %pi1 = add i64 %pi, 1
+  %more_passes = icmp ult i64 %pi, %last_pass
+  br i1 %more_passes, label %size_pass, label %check_raw
 
-sel_idat:
-  %id_single = icmp eq i32 %idat_cnt, 1
-  br i1 %id_single, label %alloc_raw, label %load_idat_buf
-
-load_idat_buf:
-  %idp = getelementptr %struct.LmlByteBuf, ptr %idat, i64 0, i32 0
-  %ilp = getelementptr %struct.LmlByteBuf, ptr %idat, i64 0, i32 1
-  %ibuf_data = load ptr, ptr %idp, align 8
-  %ibuf_len32 = load i32, ptr %ilp, align 4
-  %id_null = icmp eq ptr %ibuf_data, null
-  %id_empty = icmp sle i32 %ibuf_len32, 0
-  %id_bad = or i1 %id_null, %id_empty
-  br i1 %id_bad, label %fail_buf, label %alloc_raw
+check_raw:
+  %fits_raw = icmp ule i64 %raw_sz, 268435456
+  br i1 %fits_raw, label %alloc_raw, label %fail
 
 alloc_raw:
-  %idata = phi ptr [ %first_ip, %sel_idat ], [ %ibuf_data, %load_idat_buf ]
-  %ilen32 = phi i32 [ %first_il, %sel_idat ], [ %ibuf_len32, %load_idat_buf ]
-  ; Uninitialized allocation: zlib writes all raw_sz bytes (verified via dlen == raw_sz)
   %raw = call ptr @lml_alloc(i64 %raw_sz)
   %raw_null = icmp eq ptr %raw, null
-  br i1 %raw_null, label %fail_buf, label %do_zlib
+  br i1 %raw_null, label %fail, label %select_data
 
-do_zlib:
-  %ilen = zext i32 %ilen32 to i64
-  store i64 0, ptr %dec_len, align 8
-  %zok = call i32 @lml_zlib_decompress(ptr %idata, i64 %ilen, ptr %raw, i64 %raw_sz, ptr %dec_len)
-  call void @lml_buf_free(ptr %idat)
-  %z_good = icmp ne i32 %zok, 0
-  %dlen = load i64, ptr %dec_len, align 8
-  %len_ok = icmp eq i64 %dlen, %raw_sz
-  %z_all_ok = and i1 %z_good, %len_ok
-  br i1 %z_all_ok, label %decide_layout, label %fail_raw
+select_data:
+  %single = icmp eq i64 %ilen, %first_il
+  br i1 %single, label %inflate_single, label %allocate_idat
+
+inflate_single:
+  %single_ok = call i1 @png_inflate(ptr %first_ip, i64 %ilen, ptr %raw, i64 %raw_sz)
+  br i1 %single_ok, label %decide_layout, label %fail_raw
+
+allocate_idat:
+  %joined = call ptr @lml_alloc(i64 %ilen)
+  %no_mem = icmp eq ptr %joined, null
+  br i1 %no_mem, label %fail_raw, label %copy_idat
+
+copy_idat:
+  ; The validated IDAT run is contiguous. Each payload is followed by
+  ; its CRC and the next chunk's length and type (12 bytes in total).
+  %slice = phi ptr [ %first_ip, %allocate_idat ], [ %next_slice, %copy_idat ]
+  %copied = phi i64 [ 0, %allocate_idat ], [ %copied_n, %copy_idat ]
+  %length_ptr = getelementptr i8, ptr %slice, i64 -8
+  %be = load i32, ptr %length_ptr, align 1
+  %length32 = call i32 @llvm.bswap.i32(i32 %be)
+  %length = zext i32 %length32 to i64
+  %target = getelementptr i8, ptr %joined, i64 %copied
+  call void @llvm.memcpy.p0.p0.i64(ptr %target, ptr %slice, i64 %length, i1 false)
+  %copied_n = add i64 %copied, %length
+  %advance = add i64 %length, 12
+  %next_slice = getelementptr i8, ptr %slice, i64 %advance
+  %more_data = icmp ult i64 %copied_n, %ilen
+  br i1 %more_data, label %copy_idat, label %inflate_joined
+
+inflate_joined:
+  %joined_ok = call i1 @png_inflate(ptr %joined, i64 %ilen, ptr %raw, i64 %raw_sz)
+  call void @lml_free(ptr %joined)
+  br i1 %joined_ok, label %decide_layout, label %fail_raw
 
 decide_layout:
   ; Standard 8-bit non-indexed/non-GA/non-tRNS PNGs (ct=0/2/6, bd=8):
@@ -1136,7 +1298,8 @@ decide_layout:
   %can_fast0 = and i1 %not_ct3, %not_ct4
   %can_fast1 = and i1 %can_fast0, %not_trns
   %can_direct = and i1 %is_bd8, %can_fast1
-  br i1 %can_direct, label %uf_direct_loop, label %uf_loop
+  %compact = and i1 %plain, %can_direct
+  br i1 %compact, label %uf_direct_loop, label %expand
 
 ; Single-pass fused unfilter + in-place compaction:
 ; row y src = raw + y*(row_bytes+1) + 1 -> dst = raw + y*row_bytes (strictly backward shift by y+1 >= 1).
@@ -1165,8 +1328,6 @@ uf_direct_apply:
   br i1 %dmore, label %uf_direct_loop, label %done_direct
 
 done_direct:
-  %dir_ch0 = select i1 %is_ct6, i32 4, i32 3
-  %dir_ch = select i1 %is_ct0, i32 1, i32 %dir_ch0
   %dir_bytes = mul i64 %h64, %row_bytes
   %o0 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 0
   %o1 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 1
@@ -1178,50 +1339,15 @@ done_direct:
   %o7 = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 7
   store i32 %w_cur, ptr %o0, align 4
   store i32 %h_cur, ptr %o1, align 4
-  store i32 %dir_ch, ptr %o2, align 4
+  store i32 %out_ch, ptr %o2, align 4
   store i32 0, ptr %o3, align 4
-  store i32 1, ptr %o4, align 4
+  store i32 %out_enc, ptr %o4, align 4
   store i32 0, ptr %o5, align 4
   store ptr %raw, ptr %o6, align 8
   store i64 %dir_bytes, ptr %o7, align 8
   ret i32 1
 
-; Non-direct PNGs (16-bit, sub-8-bit, paletted, Gray+Alpha, or tRNS): unfilter in-place then expand.
-uf_loop:
-  %uy = phi i64 [ 0, %decide_layout ], [ %uy1, %uf_apply ]
-  %uoff = phi i64 [ 0, %decide_layout ], [ %uoff_n, %uf_apply ]
-  %fp = getelementptr i8, ptr %raw, i64 %uoff
-  %ftype = load i8, ptr %fp, align 1
-  ; PNG spec defines only filter types 0..4; reject 5..255
-  %ft_ok = icmp ule i8 %ftype, 4
-  br i1 %ft_ok, label %uf_apply, label %fail_raw
-uf_apply:
-  %c_off = add i64 %uoff, 1
-  %cur_row = getelementptr i8, ptr %raw, i64 %c_off
-  %is_y0 = icmp eq i64 %uy, 0
-  %poff = sub i64 %c_off, %stride
-  %prev_cand = getelementptr i8, ptr %raw, i64 %poff
-  %prev_row = select i1 %is_y0, ptr null, ptr %prev_cand
-  call void @png_unfilter_row(ptr %cur_row, ptr %cur_row, ptr %prev_row, i64 %row_bytes, i64 %bpp, i8 %ftype)
-  %uy1 = add i64 %uy, 1
-  %uoff_n = add i64 %uoff, %stride
-  %umore = icmp slt i64 %uy1, %h64
-  br i1 %umore, label %uf_loop, label %expand
-
 expand:
-  ; Output layout:
-  ;   tRNS active (ct=0/2/3)           -> 4 channels ("R","G","B","A")
-  ;   ct=0 (Gray)                      -> 1 channel ("Y")
-  ;   ct=2 or ct=3 (RGB / Paletted)    -> 3 channels ("R","G","B")
-  ;   ct=4 (Gray+Alpha) or ct=6 (RGBA) -> 4 channels ("R","G","B","A")
-  ;   bd=16 -> Half (fmt=1), linear (enc=0); color channels sRGB->linear, alpha linear
-  ;   bd<=8 -> U8 (fmt=0), sRGB (enc=1); alpha channel stays linear in lml_img_{get,set}_channel
-  %has_alpha_ct = or i1 %is_ct4, %is_ct6
-  %ch_non_gray = select i1 %has_alpha_ct, i32 4, i32 3
-  %out_ch0 = select i1 %is_ct0, i32 1, i32 %ch_non_gray
-  %out_ch = select i1 %use_trns, i32 4, i32 %out_ch0
-  %out_fmt = select i1 %is_bd16, i32 1, i32 0
-  %out_enc = select i1 %is_bd16, i32 0, i32 1
   %iok = call i32 @lml_img_init(ptr %out_img, i32 %w_cur, i32 %h_cur, i32 %out_ch, i32 %out_fmt, i32 %out_enc)
   %ok_i = icmp ne i32 %iok, 0
   br i1 %ok_i, label %prep_trns, label %fail_raw
@@ -1237,7 +1363,8 @@ ld_trns0:
   %t0_hi = zext i8 %t0_b0 to i32
   %t0_lo = zext i8 %t0_b1 to i32
   %t0_hs = shl i32 %t0_hi, 8
-  %t0_val = or i32 %t0_hs, %t0_lo
+  %t0_val_raw = or i32 %t0_hs, %t0_lo
+  %t0_val = and i32 %t0_val_raw, %mask
   br label %chk_trns2
 chk_trns2:
   %trns_gray = phi i32 [ %t0_val, %ld_trns0 ], [ -1, %prep_trns ]
@@ -1259,15 +1386,18 @@ ld_trns2:
   %t2_rhi = zext i8 %t2_r0 to i32
   %t2_rlo = zext i8 %t2_r1 to i32
   %t2_rhs = shl i32 %t2_rhi, 8
-  %t2_rv = or i32 %t2_rhs, %t2_rlo
+  %t2_rv_raw = or i32 %t2_rhs, %t2_rlo
+  %t2_rv = and i32 %t2_rv_raw, %mask
   %t2_ghi = zext i8 %t2_g0 to i32
   %t2_glo = zext i8 %t2_g1 to i32
   %t2_ghs = shl i32 %t2_ghi, 8
-  %t2_gv = or i32 %t2_ghs, %t2_glo
+  %t2_gv_raw = or i32 %t2_ghs, %t2_glo
+  %t2_gv = and i32 %t2_gv_raw, %mask
   %t2_bhi = zext i8 %t2_b0 to i32
   %t2_blo = zext i8 %t2_b1 to i32
   %t2_bhs = shl i32 %t2_bhi, 8
-  %t2_bv = or i32 %t2_bhs, %t2_blo
+  %t2_bv_raw = or i32 %t2_bhs, %t2_blo
+  %t2_bv = and i32 %t2_bv_raw, %mask
   br label %copy_pixels
 
 copy_pixels:
@@ -1276,19 +1406,50 @@ copy_pixels:
   %trns_b = phi i32 [ %t2_bv, %ld_trns2 ], [ -1, %chk_trns2 ]
   %pixp = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 6
   %dst = load ptr, ptr %pixp, align 8
-  %och64 = zext i32 %out_ch to i64
+  br label %decode_pass
+
+decode_pass:
+  %pass = phi i64 [ %first_pass, %copy_pixels ], [ %pass_n, %pass_done ]
+  %offset = phi i64 [ 0, %copy_pixels ], [ %row_offset, %pass_done ]
+  %info = call %PngPass @png_pass(i64 %pass, i64 %w64, i64 %h64, i64 %bits_px)
+  %grid = extractvalue %PngPass %info, 0
+  %pw = extractvalue %PngPass %info, 1
+  %ph = extractvalue %PngPass %info, 2
+  %packed = extractvalue %PngPass %info, 3
+  %x0 = extractelement <4 x i64> %grid, i64 0
+  %y0 = extractelement <4 x i64> %grid, i64 1
+  %dx = extractelement <4 x i64> %grid, i64 2
+  %dy_step = extractelement <4 x i64> %grid, i64 3
+  %no_cols = icmp eq i64 %pw, 0
   br label %py_loop
 
 py_loop:
-  %y = phi i64 [ 0, %copy_pixels ], [ %y1, %py_next ]
-  %ydone = icmp sge i64 %y, %h64
-  br i1 %ydone, label %done_ok, label %px_init
+  %y = phi i64 [ 0, %decode_pass ], [ %y1, %py_next ]
+  %row_offset = phi i64 [ %offset, %decode_pass ], [ %row_next, %py_next ]
+  %prev = phi ptr [ null, %decode_pass ], [ %srow, %py_next ]
+  %last_row = icmp eq i64 %y, %ph
+  %ydone = or i1 %no_cols, %last_row
+  br i1 %ydone, label %pass_done, label %filter
+
+pass_done:
+  %pass_n = add i64 %pass, 1
+  %finished = icmp eq i64 %pass, %last_pass
+  br i1 %finished, label %done_ok, label %decode_pass
+
+filter:
+  %fp = getelementptr i8, ptr %raw, i64 %row_offset
+  %ftype = load i8, ptr %fp, align 1
+  %ft_ok = icmp ule i8 %ftype, 4
+  br i1 %ft_ok, label %px_init, label %fail_img_raw
 
 px_init:
-  %roff0 = mul i64 %y, %stride
-  %roff = add i64 %roff0, 1
-  %srow = getelementptr i8, ptr %raw, i64 %roff
-  %drow_px = mul i64 %y, %w64
+  %srow = getelementptr i8, ptr %fp, i64 1
+  call void @png_unfilter_row(ptr %srow, ptr %srow, ptr %prev, i64 %packed, i64 %bpp, i8 %ftype)
+  %row_data = add i64 %row_offset, 1
+  %row_next = add i64 %row_data, %packed
+  %y_step = mul i64 %y, %dy_step
+  %out_y = add i64 %y0, %y_step
+  %drow_px = mul i64 %out_y, %w64
   %drow_off = mul i64 %drow_px, %och64
   %drow8 = getelementptr i8, ptr %dst, i64 %drow_off
   %drow16 = getelementptr i16, ptr %dst, i64 %drow_off
@@ -1296,12 +1457,24 @@ px_init:
 
 px_loop:
   %x = phi i64 [ 0, %px_init ], [ %x1, %px_next ]
-  %xdone = icmp sge i64 %x, %w64
+  %xdone = icmp sge i64 %x, %pw
   br i1 %xdone, label %py_next, label %px_body
 
 px_body:
-  %doff = mul i64 %x, %och64
+  %x_step = mul i64 %x, %dx
+  %out_x = add i64 %x0, %x_step
+  %doff = mul i64 %out_x, %och64
   %dp = getelementptr i8, ptr %drow8, i64 %doff
+  br i1 %can_direct, label %scatter_u8, label %convert
+
+scatter_u8:
+  ; Adam7 Gray, RGB or RGBA without tRNS already matches the output.
+  %soff8 = mul i64 %x, %och64
+  %pixel8 = getelementptr i8, ptr %srow, i64 %soff8
+  call void @llvm.memcpy.p0.p0.i64(ptr %dp, ptr %pixel8, i64 %och64, i1 false)
+  br label %px_next
+
+convert:
   br i1 %is_ct3, label %do_pal, label %do_nonpal
 
 do_pal:
@@ -1316,8 +1489,6 @@ do_pal:
   %rem_sh = sub i64 %rem_sh0, %sub_b
   %sh32 = trunc i64 %rem_sh to i32
   %shifted = lshr i32 %sb32, %sh32
-  %bd32_sh = shl i32 1, %bd_cur
-  %mask = sub i32 %bd32_sh, 1
   %pidx = and i32 %shifted, %mask
   %p_inb = icmp slt i32 %pidx, %plte_n_cur
   br i1 %p_inb, label %pal_ld, label %fail_img_raw
@@ -1454,13 +1625,8 @@ do_16_ga:
   %ga16_al32 = zext i8 %ga16_al to i32
   %ga16_ahs = shl i32 %ga16_ah32, 8
   %ga16_au = or i32 %ga16_ahs, %ga16_al32
-  %ga16_yf = uitofp i32 %ga16_yu to float
-  %ga16_y0 = fmul float %ga16_yf, 0x3EF0001000000000 ; 1.0f / 65535.0f
-  %ga16_ylin = call float @lml_srgb_to_linear(float %ga16_y0)
-  %ga16_yh16 = call i16 @lml_f32_to_half(float %ga16_ylin)
-  %ga16_af = uitofp i32 %ga16_au to float
-  %ga16_a0 = fmul float %ga16_af, 0x3EF0001000000000 ; 1.0f / 65535.0f
-  %ga16_ah16 = call i16 @lml_f32_to_half(float %ga16_a0)
+  %ga16_yh16 = call i16 @png_sample_half(i32 %ga16_yu, i1 %linear)
+  %ga16_ah16 = call i16 @png_sample_half(i32 %ga16_au, i1 true)
   %ga16_d1 = getelementptr i16, ptr %dp16_base, i64 1
   %ga16_d2 = getelementptr i16, ptr %dp16_base, i64 2
   %ga16_d3 = getelementptr i16, ptr %dp16_base, i64 3
@@ -1484,10 +1650,7 @@ do_16_ct0_t:
   %g16_l32 = zext i8 %g16_lo to i32
   %g16_hs = shl i32 %g16_h32, 8
   %g16_u = or i32 %g16_hs, %g16_l32
-  %g16_vf = uitofp i32 %g16_u to float
-  %g16_v0 = fmul float %g16_vf, 0x3EF0001000000000 ; 1.0f / 65535.0f
-  %g16_vl = call float @lml_srgb_to_linear(float %g16_v0)
-  %g16_h = call i16 @lml_f32_to_half(float %g16_vl)
+  %g16_h = call i16 @png_sample_half(i32 %g16_u, i1 %linear)
   %g16_tr = icmp eq i32 %g16_u, %trns_gray
   %g16_a = select i1 %g16_tr, i16 0, i16 15360 ; 0.0h or 1.0h (0x3C00)
   %g16_d1 = getelementptr i16, ptr %dp16_base, i64 1
@@ -1531,18 +1694,9 @@ do_16_ct2_t:
   %r16_bl32 = zext i8 %r16_bl to i32
   %r16_bhs = shl i32 %r16_bh32, 8
   %r16_bu = or i32 %r16_bhs, %r16_bl32
-  %r16_rf = uitofp i32 %r16_ru to float
-  %r16_r0 = fmul float %r16_rf, 0x3EF0001000000000 ; 1.0f / 65535.0f
-  %r16_rlv = call float @lml_srgb_to_linear(float %r16_r0)
-  %r16_rhv = call i16 @lml_f32_to_half(float %r16_rlv)
-  %r16_gf = uitofp i32 %r16_gu to float
-  %r16_g0 = fmul float %r16_gf, 0x3EF0001000000000
-  %r16_glv = call float @lml_srgb_to_linear(float %r16_g0)
-  %r16_ghv = call i16 @lml_f32_to_half(float %r16_glv)
-  %r16_bf = uitofp i32 %r16_bu to float
-  %r16_b0 = fmul float %r16_bf, 0x3EF0001000000000
-  %r16_blv = call float @lml_srgb_to_linear(float %r16_b0)
-  %r16_bhv = call i16 @lml_f32_to_half(float %r16_blv)
+  %r16_rhv = call i16 @png_sample_half(i32 %r16_ru, i1 %linear)
+  %r16_ghv = call i16 @png_sample_half(i32 %r16_gu, i1 %linear)
+  %r16_bhv = call i16 @png_sample_half(i32 %r16_bu, i1 %linear)
   %r16_mr = icmp eq i32 %r16_ru, %trns_r
   %r16_mg = icmp eq i32 %r16_gu, %trns_g
   %r16_mb = icmp eq i32 %r16_bu, %trns_b
@@ -1559,7 +1713,7 @@ do_16_ct2_t:
   br label %px_next
 
 c16_loop:
-  %ci = phi i64 [ 0, %do_16_chk_ga ], [ %ci1, %c16_store ]
+  %ci = phi i64 [ 0, %do_16_chk_ga ], [ %ci1, %c16_loop ]
   %xs = mul i64 %x, %spp64
   %xsc = add i64 %xs, %ci
   %soff = shl i64 %xsc, 1
@@ -1572,17 +1726,9 @@ c16_loop:
   %lo32 = zext i8 %lo8 to i32
   %hi_sh = shl i32 %hi32, 8
   %u16v = or i32 %hi_sh, %lo32
-  %vf = uitofp i32 %u16v to float
-  %v0 = fmul float %vf, 0x3EF0001000000000 ; 1.0f / 65535.0f
-  ; Keep RGBA alpha channel (out_ch == 4 && ci == 3) linear per PNG spec
   %is_a16 = icmp eq i64 %ci, 3
-  br i1 %is_a16, label %c16_store, label %c16_srgb
-c16_srgb:
-  %vlin_c = call float @lml_srgb_to_linear(float %v0)
-  br label %c16_store
-c16_store:
-  %vlin = phi float [ %v0, %c16_loop ], [ %vlin_c, %c16_srgb ]
-  %h16 = call i16 @lml_f32_to_half(float %vlin)
+  %keep = or i1 %linear, %is_a16
+  %h16 = call i16 @png_sample_half(i32 %u16v, i1 %keep)
   %dp16 = getelementptr i16, ptr %dp16_base, i64 %ci
   store i16 %h16, ptr %dp16, align 2
   %ci1 = add i64 %ci, 1
@@ -1600,11 +1746,9 @@ do_sub8:
   %gsh = sub i64 %gsh0, %gsub
   %gsh32 = trunc i64 %gsh to i32
   %gval0 = lshr i32 %gsb32, %gsh32
-  %gmax0 = shl i32 1, %bd_cur
-  %gmax = sub i32 %gmax0, 1
-  %gval = and i32 %gval0, %gmax
+  %gval = and i32 %gval0, %mask
   %gsc0 = mul i32 %gval, 255
-  %gsc = udiv i32 %gsc0, %gmax
+  %gsc = udiv i32 %gsc0, %mask
   %gb = trunc i32 %gsc to i8
   br i1 %use_trns, label %sub8_trns, label %sub8_gray
 sub8_trns:
@@ -1643,10 +1787,6 @@ fail_raw:
   call void @lml_free(ptr %raw)
   br label %fail
 
-fail_buf:
-  call void @lml_buf_free(ptr %idat)
-  br label %fail
-
 fail:
   %has_o = icmp ne ptr %out_img, null
   br i1 %has_o, label %zero_o, label %ret_fail
@@ -1658,47 +1798,26 @@ ret_fail:
 }
 
 ; ============================================================================
-; PNG Encoder (8-bit sRGB + linear alpha + SIMD Sub Filter + zlib + CRC32)
+; PNG Encoder (8-bit linear or sRGB + linear alpha + SIMD Sub Filter + zlib + CRC32)
 ; ============================================================================
 
-define internal i32 @png_push_chunk(ptr %bb, ptr %type4, ptr %data, i32 %len) nounwind {
+; Write into an exactly sized PNG allocation. Return the next chunk position.
+define internal ptr @png_write_chunk(ptr %dst, ptr captures(none) %type4, ptr captures(none) %data, i64 %len) nounwind {
 entry:
-  %len_be = alloca i32, align 4
-  %crc_be = alloca i32, align 4
-  %neg = icmp slt i32 %len, 0
-  br i1 %neg, label %fail, label %push_hdr
-push_hdr:
-  %lb = call i32 @llvm.bswap.i32(i32 %len)
-  store i32 %lb, ptr %len_be, align 4
-  %e0 = call i32 @lml_buf_push_bytes(ptr %bb, ptr %len_be, i32 4)
-  %ok0 = icmp ne i32 %e0, 0
-  br i1 %ok0, label %push_type, label %fail
-push_type:
-  %e1 = call i32 @lml_buf_push_bytes(ptr %bb, ptr %type4, i32 4)
-  %ok1 = icmp ne i32 %e1, 0
-  br i1 %ok1, label %calc_c1, label %fail
-calc_c1:
-  %c1 = call i32 @lml_crc32(ptr %type4, i64 4, i32 0)
-  %has_d = icmp sgt i32 %len, 0
-  br i1 %has_d, label %push_d, label %finish
-push_d:
-  %e2 = call i32 @lml_buf_push_bytes(ptr %bb, ptr %data, i32 %len)
-  %ok2 = icmp ne i32 %e2, 0
-  br i1 %ok2, label %calc_c2, label %fail
-calc_c2:
-  %l64 = zext i32 %len to i64
-  %c2 = call i32 @lml_crc32(ptr %data, i64 %l64, i32 %c1)
-  br label %finish
-finish:
-  %crc = phi i32 [ %c1, %calc_c1 ], [ %c2, %calc_c2 ]
-  %cb = call i32 @llvm.bswap.i32(i32 %crc)
-  store i32 %cb, ptr %crc_be, align 4
-  %e3 = call i32 @lml_buf_push_bytes(ptr %bb, ptr %crc_be, i32 4)
-  %ok3 = icmp ne i32 %e3, 0
-  %res = zext i1 %ok3 to i32
-  ret i32 %res
-fail:
-  ret i32 0
+  %length = trunc i64 %len to i32
+  %be = call i32 @llvm.bswap.i32(i32 %length)
+  store i32 %be, ptr %dst, align 1
+  %type = getelementptr i8, ptr %dst, i64 4
+  call void @llvm.memcpy.p0.p0.i64(ptr %type, ptr %type4, i64 4, i1 false)
+  %payload = getelementptr i8, ptr %dst, i64 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %payload, ptr %data, i64 %len, i1 false)
+  %crc_len = add i64 %len, 4
+  %crc = call i32 @lml_crc32(ptr %type, i64 %crc_len, i32 0)
+  %crc_be = call i32 @llvm.bswap.i32(i32 %crc)
+  %end = getelementptr i8, ptr %payload, i64 %len
+  store i32 %crc_be, ptr %end, align 1
+  %next = getelementptr i8, ptr %end, i64 4
+  ret ptr %next
 }
 
 define internal i8 @png_f32_to_u8(float %v, i32 %srgb) nounwind memory(none) {
@@ -1718,7 +1837,7 @@ quant:
 }
 
 ; Vectorized PNG Filter 1 (Sub): dst[0..bpp-1] = src[0..bpp-1]; dst[i] = src[i] - src[i-bpp]
-define internal void @png_filter_sub_row(ptr noalias captures(none) %dst, ptr noalias readonly captures(none) %src, i64 %row_bytes, i64 %bpp) nounwind {
+define internal void @png_filter_sub_row(ptr noalias captures(none) %dst, ptr noalias captures(none) %src, i64 %row_bytes, i64 %bpp) nounwind memory(argmem: readwrite) {
 entry:
   %has_more = icmp slt i64 %bpp, %row_bytes
   %head_n = select i1 %has_more, i64 %bpp, i64 %row_bytes
@@ -1784,11 +1903,10 @@ done:
 define dso_local i32 @lml_png_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %ihdr = alloca [13 x i8], align 1
-  %srgb_d = alloca [1 x i8], align 1
-  %bb = alloca %struct.LmlByteBuf, align 8
   %zlen = alloca i64, align 8
 
-  %n0 = icmp eq ptr %img, null
+  %valid = call i32 @lml_img_validate(ptr %img)
+  %n0 = icmp eq i32 %valid, 0
   %n1 = icmp eq ptr %out_buf, null
   %n2 = icmp eq ptr %out_len, null
   %na = or i1 %n0, %n1
@@ -1808,14 +1926,8 @@ chk_meta:
   %fmt = load i32, ptr %p3, align 4
   %enc = load i32, ptr %p4, align 4
   %pix = load ptr, ptr %p6, align 8
-  %bad_w = icmp sle i32 %w, 0
-  %bad_h = icmp sle i32 %h, 0
-  %bad_c = icmp sle i32 %ch0, 0
-  %bad_p = icmp eq ptr %pix, null
-  %bm0 = or i1 %bad_w, %bad_h
-  %bm1 = or i1 %bad_c, %bad_p
-  %bad_m = or i1 %bm0, %bm1
-  br i1 %bad_m, label %fail, label %calc_sz
+  %too_many = icmp sgt i32 %ch0, 4
+  br i1 %too_many, label %fail, label %calc_sz
 
 calc_sz:
   %is1 = icmp eq i32 %ch0, 1
@@ -1837,31 +1949,30 @@ calc_sz:
   %rs_ov = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %h64, i64 %stride)
   %raw_sz = extractvalue { i64, i1 } %rs_ov, 0
   %ov_rs = extractvalue { i64, i1 } %rs_ov, 1
-  %pad0 = lshr i64 %raw_sz, 8
-  %zc0_ov = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %raw_sz, i64 %pad0)
-  %zcap0 = extractvalue { i64, i1 } %zc0_ov, 0
-  %ov_zc0 = extractvalue { i64, i1 } %zc0_ov, 1
-  %zc_ov = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %zcap0, i64 128)
-  %zcap = extractvalue { i64, i1 } %zc_ov, 0
-  %ov_zc = extractvalue { i64, i1 } %zc_ov, 1
-  %oa0 = or i1 %ov_rb, %ov_st
-  %oa1 = or i1 %ov_rs, %ov_zc0
-  %oa2 = or i1 %oa0, %oa1
-  %any_ov = or i1 %oa2, %ov_zc
-  br i1 %any_ov, label %fail, label %alloc_raw
+  %overflow = or i1 %ov_rb, %ov_st
+  %any_ov = or i1 %overflow, %ov_rs
+  %over_cap = icmp ugt i64 %raw_sz, 268435456
+  %bad_size = or i1 %any_ov, %over_cap
+  br i1 %bad_size, label %fail, label %alloc_raw
 
 alloc_raw:
+  ; Allow stored-block overhead up to the same IDAT cap as the decoder.
+  %pad = lshr i64 %raw_sz, 8
+  %padded = add i64 %raw_sz, %pad
+  %bound = add i64 %padded, 128
+  %large = icmp ugt i64 %bound, 268435456
+  %zcap = select i1 %large, i64 268435456, i64 %bound
   %raw = call ptr @lml_alloc(i64 %raw_sz)
   %raw_null = icmp eq ptr %raw, null
   br i1 %raw_null, label %fail, label %chk_fast_u8
 
 chk_fast_u8:
-  ; Fast path: already U8 sRGB with matching channel count (Gray=1, RGB=3, RGBA=4)
+  ; Preserve U8 samples and signal their transfer function in the header.
   %f_u8 = icmp eq i32 %fmt, 0
-  %f_srgb = icmp eq i32 %enc, 1
+  %linear = icmp eq i32 %enc, 0
+  %linear_u8 = and i1 %f_u8, %linear
   %f_ch = icmp eq i32 %ch0, %out_ch
-  %f01 = and i1 %f_u8, %f_srgb
-  %is_fast_u8 = and i1 %f01, %f_ch
+  %is_fast_u8 = and i1 %f_u8, %f_ch
   br i1 %is_fast_u8, label %fast_yloop, label %alloc_row
 
 fast_yloop:
@@ -1897,7 +2008,8 @@ cloop:
   %c = phi i32 [ 0, %xloop ], [ %c1, %cloop ]
   %fv = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 %c, i32 1)
   %is_alpha = icmp eq i32 %c, 3
-  %use_srgb = select i1 %is_alpha, i32 0, i32 1
+  %keep_linear = or i1 %is_alpha, %linear_u8
+  %use_srgb = select i1 %keep_linear, i32 0, i32 1
   %b8 = call i8 @png_f32_to_u8(float %fv, i32 %use_srgb)
   %x64 = zext i32 %x to i64
   %c64 = zext i32 %c to i64
@@ -1941,25 +2053,20 @@ do_compress:
   call void @lml_free(ptr %raw)
   %z_good = icmp ne i32 %zok, 0
   %zl64 = load i64, ptr %zlen, align 8
-  %zl_fit = icmp ule i64 %zl64, 2147483577
+  %zl_fit = icmp ule i64 %zl64, %zcap
   %z_ok = and i1 %z_good, %zl_fit
   br i1 %z_ok, label %emit_png, label %fail_z
 
 emit_png:
-  call void @lml_buf_init(ptr %bb)
-  %zl32 = trunc i64 %zl64 to i32
-  ; Pre-reserve exact PNG byte count: 8 (sig) + 25 (IHDR) + 13 (sRGB) + 12+zl32 (IDAT) + 12 (IEND) = 70 + zl32
-  %tot_png = add i32 %zl32, 70
-  %r_bb = call i32 @lml_buf_reserve(ptr %bb, i32 %tot_png)
-  %ok_rbb = icmp ne i32 %r_bb, 0
-  br i1 %ok_rbb, label %emit_sig, label %fail_bb_z
-
-emit_sig:
-  %e_sig = call i32 @lml_buf_push_bytes(ptr %bb, ptr @c_png_sig, i32 8)
-  %ok_sig = icmp ne i32 %e_sig, 0
-  br i1 %ok_sig, label %emit_ihdr, label %fail_bb_z
+  ; 8-byte signature + four chunk envelopes + 13-byte IHDR + gAMA or sRGB.
+  %overhead = select i1 %linear_u8, i64 73, i64 70
+  %total = add i64 %zl64, %overhead
+  %png = call ptr @lml_alloc(i64 %total)
+  %no_png = icmp eq ptr %png, null
+  br i1 %no_png, label %fail_z, label %emit_ihdr
 
 emit_ihdr:
+  call void @llvm.memcpy.p0.p0.i64(ptr %png, ptr @c_png_sig, i64 8, i1 false)
   ; IHDR (13 bytes)
   %w_be = call i32 @llvm.bswap.i32(i32 %w)
   %h_be = call i32 @llvm.bswap.i32(i32 %h)
@@ -1977,52 +2084,19 @@ emit_ihdr:
   store i8 0, ptr %ih10, align 1
   store i8 0, ptr %ih11, align 1
   store i8 0, ptr %ih12, align 1
-  %c_ih = call i32 @png_push_chunk(ptr %bb, ptr @c_ihdr, ptr %ih0, i32 13)
-  %ok_ih = icmp ne i32 %c_ih, 0
-  br i1 %ok_ih, label %emit_srgb, label %fail_bb_z
-
-emit_srgb:
-  ; sRGB (1 byte = 0 perceptual)
-  %s0 = getelementptr [1 x i8], ptr %srgb_d, i64 0, i64 0
-  store i8 0, ptr %s0, align 1
-  %c_sr = call i32 @png_push_chunk(ptr %bb, ptr @c_srgb, ptr %s0, i32 1)
-  %ok_sr = icmp ne i32 %c_sr, 0
-  br i1 %ok_sr, label %emit_idat, label %fail_bb_z
-
-emit_idat:
-  ; IDAT
-  %c_id = call i32 @png_push_chunk(ptr %bb, ptr @c_idat, ptr %zbuf, i32 %zl32)
+  %start = getelementptr i8, ptr %png, i64 8
+  %color = call ptr @png_write_chunk(ptr %start, ptr @c_ihdr, ptr %ih0, i64 13)
+  %tag = select i1 %linear_u8, ptr @c_gama, ptr @c_srgb
+  %value = select i1 %linear_u8, ptr @c_linear, ptr @c_intent
+  %size = select i1 %linear_u8, i64 4, i64 1
+  %idat = call ptr @png_write_chunk(ptr %color, ptr %tag, ptr %value, i64 %size)
+  %iend = call ptr @png_write_chunk(ptr %idat, ptr @c_idat, ptr %zbuf, i64 %zl64)
   call void @lml_free(ptr %zbuf)
-  %ok_id = icmp ne i32 %c_id, 0
-  br i1 %ok_id, label %emit_iend, label %fail_bb
-
-emit_iend:
-  ; IEND
-  %c_ie = call i32 @png_push_chunk(ptr %bb, ptr @c_iend, ptr null, i32 0)
-  %ok_ie = icmp ne i32 %c_ie, 0
-  br i1 %ok_ie, label %finalize, label %fail_bb
-
-finalize:
-  ; Transfer %bb->data ownership directly to caller (zero-copy; freed by @lml_free)
-  %bdp = getelementptr %struct.LmlByteBuf, ptr %bb, i64 0, i32 0
-  %blp = getelementptr %struct.LmlByteBuf, ptr %bb, i64 0, i32 1
-  %bd = load ptr, ptr %bdp, align 8
-  %bl32 = load i32, ptr %blp, align 4
-  %bd_null = icmp eq ptr %bd, null
-  br i1 %bd_null, label %fail_bb, label %done_ok
-
-done_ok:
-  %bl = zext i32 %bl32 to i64
-  store ptr %bd, ptr %out_buf, align 8
-  store i64 %bl, ptr %out_len, align 8
+  call ptr @png_write_chunk(ptr %iend, ptr @c_iend, ptr null, i64 0)
+  store ptr %png, ptr %out_buf, align 8
+  store i64 %total, ptr %out_len, align 8
   ret i32 1
 
-fail_bb_z:
-  call void @lml_free(ptr %zbuf)
-  br label %fail_bb
-fail_bb:
-  call void @lml_buf_free(ptr %bb)
-  ret i32 0
 fail_z:
   call void @lml_free(ptr %zbuf)
   ret i32 0

@@ -20,3 +20,10 @@ Portable software SDF 2D canvas, color math, and window placement math, with Win
 - **Fonts & ClearType text**: `@lml_icon_font_family`, `@lml_font_create`, `@lml_font_cache_init` / `_destroy` / `_get`, `@lml_measure_text`, `@lml_draw_text`, `@lml_draw_glyph`
 
 For Linux Cairo/Pango rendering, pair `lml-ext/gfx` with [`lml-ext/cairo`](../cairo/README.md).
+
+## Canvas and GDI lifetimes
+
+- Supply storage for at least (height − 1) × stride + width 32-bit pixels. Null storage, nonpositive dimensions or a stride smaller than the width produce an empty canvas. Stride counts pixels.
+- Use the DIB on one thread. After GDI drawing, call `@lml_dib_begin_canvas` before each new period of CPU access to flush pending GDI work. Finish CPU access before resuming GDI. An invalid extent or failed flush yields an empty canvas or a failed presentation. Discard borrowed pixels before resizing or destroying the DIB.
+- Initialize a fresh cache once. Treat font specs, including family strings, as immutable while cached. The key uses DPI and spec count. Call `@lml_font_cache_destroy` before changing any spec, even at the same count, then reuse the emptied cache directly. Failed font creation returns null and can be retried.
+- Cache fonts are borrowed. Deselect them from every DC before another cache lookup or destruction can evict them. Failed deletions retain handles for retry with destroy. Do not reinitialize over live handles. Text helpers ignore `DT_MODIFYSTRING`.

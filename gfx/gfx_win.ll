@@ -28,6 +28,8 @@ declare dllimport i32 @BitBlt(ptr, i32, i32, i32, i32, ptr, i32, i32, i32)
 declare dllimport ptr @CreateFontW(i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr)
 declare dllimport i32 @EnumFontFamiliesExW(ptr, ptr, ptr, i64, i32)
 declare dllimport i32 @GdiFlush()
+declare dllimport i32 @SaveDC(ptr)
+declare dllimport i32 @RestoreDC(ptr, i32)
 declare dllimport i32 @SetBkMode(ptr, i32)
 declare dllimport i32 @SetTextColor(ptr, i32)
 declare dllimport i32 @DrawTextW(ptr, ptr, i32, ptr, i32)
@@ -54,9 +56,23 @@ entry:
 
 define dso_local void @lml_dib_destroy(ptr captures(none) %dib) nounwind {
 entry:
+  %released = call i1 @dib_release(ptr %dib)
+  ret void
+}
+
+; Invalidate the drawable extent immediately. Keep each handle until
+; restoration/deletion succeeds, so ensure or destroy can retry cleanup.
+define internal i1 @dib_release(ptr captures(none) %dib) nounwind {
+entry:
   %p0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
   %p1 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 1
   %p2 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 2
+  %bits = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 3
+  %width = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 4
+  %height = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 5
+  store ptr null, ptr %bits, align 8
+  store i32 0, ptr %width, align 4
+  store i32 0, ptr %height, align 4
   %dc = load ptr, ptr %p0, align 8
   %bmp = load ptr, ptr %p1, align 8
   %old = load ptr, ptr %p2, align 8
@@ -66,21 +82,32 @@ entry:
   br i1 %do_sel, label %sel_old, label %del_bmp
 sel_old:
   %s = call ptr @SelectObject(ptr %dc, ptr %old)
+  %restored = icmp ne ptr %s, null
+  br i1 %restored, label %unbound, label %failed
+unbound:
+  store ptr null, ptr %p2, align 8
   br label %del_bmp
 del_bmp:
   %has_bmp = icmp ne ptr %bmp, null
   br i1 %has_bmp, label %do_del_bmp, label %del_dc
 do_del_bmp:
   %db = call i32 @DeleteObject(ptr %bmp)
+  %deleted = icmp ne i32 %db, 0
+  br i1 %deleted, label %free_bmp, label %failed
+free_bmp:
+  store ptr null, ptr %p1, align 8
   br label %del_dc
 del_dc:
   br i1 %has_dc, label %do_del_dc, label %clear
 do_del_dc:
   %dd = call i32 @DeleteDC(ptr %dc)
-  br label %clear
+  %released = icmp ne i32 %dd, 0
+  br i1 %released, label %clear, label %failed
 clear:
-  call void @lml_dib_init(ptr %dib)
-  ret void
+  store ptr null, ptr %p0, align 8
+  ret i1 true
+failed:
+  ret i1 false
 }
 
 define dso_local i32 @lml_dib_ensure(ptr captures(none) %dib, i32 %w, i32 %h, i32 %grow_only) nounwind {
@@ -122,7 +149,9 @@ chk_exact:
 recreate:
   %nw = phi i32 [ %nw_g, %calc_grow ], [ %w, %chk_exact ]
   %nh = phi i32 [ %nh_g, %calc_grow ], [ %h, %chk_exact ]
-  call void @lml_dib_destroy(ptr %dib)
+  %released = call i1 @dib_release(ptr %dib)
+  br i1 %released, label %create_dc, label %ret0
+create_dc:
   %dc = call ptr @CreateCompatibleDC(ptr null)
   %dc_null = icmp eq ptr %dc, null
   br i1 %dc_null, label %ret0, label %create_dib
@@ -144,30 +173,25 @@ create_dib:
   %b_ok = icmp ne ptr %bmp, null
   %p_ok = icmp ne ptr %bits, null
   %both = and i1 %b_ok, %p_ok
+  %d1 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 1
+  store ptr %dc, ptr %p0, align 8
+  store ptr %bmp, ptr %d1, align 8
   br i1 %both, label %bind, label %fail_dib
 fail_dib:
-  br i1 %b_ok, label %del_b, label %del_d
-del_b:
-  %db = call i32 @DeleteObject(ptr %bmp)
-  br label %del_d
-del_d:
-  %dd = call i32 @DeleteDC(ptr %dc)
+  call void @lml_dib_destroy(ptr %dib)
   ret i32 0
 bind:
   %old = call ptr @SelectObject(ptr %dc, ptr %bmp)
+  %selected = icmp ne ptr %old, null
+  br i1 %selected, label %ready, label %fail_dib
+ready:
   %bm = call i32 @SetBkMode(ptr %dc, i32 1) ; TRANSPARENT
-  %d0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
-  %d1 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 1
   %d2 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 2
   %d3 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 3
-  %d4 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 4
-  %d5 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 5
-  store ptr %dc, ptr %d0, align 8
-  store ptr %bmp, ptr %d1, align 8
   store ptr %old, ptr %d2, align 8
   store ptr %bits, ptr %d3, align 8
-  store i32 %nw, ptr %d4, align 4
-  store i32 %nh, ptr %d5, align 4
+  store i32 %nw, ptr %p4, align 4
+  store i32 %nh, ptr %p5, align 4
   ret i32 1
 ret1:
   ret i32 1
@@ -175,8 +199,34 @@ ret0:
   ret i32 0
 }
 
+define internal i1 @dib_fits(ptr captures(none) %dib, i32 %w, i32 %h) nounwind memory(read) {
+entry:
+  %wp = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 4
+  %hp = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 5
+  %width = load i32, ptr %wp, align 4
+  %height = load i32, ptr %hp, align 4
+  %pos_w = icmp sgt i32 %w, 0
+  %pos_h = icmp sgt i32 %h, 0
+  %fits_w = icmp sle i32 %w, %width
+  %fits_h = icmp sle i32 %h, %height
+  %positive = and i1 %pos_w, %pos_h
+  %fits = and i1 %fits_w, %fits_h
+  %valid = and i1 %positive, %fits
+  ret i1 %valid
+}
+
 define dso_local void @lml_dib_begin_canvas(ptr captures(none) %dib, ptr captures(none) %canvas, i32 %w, i32 %h) nounwind {
 entry:
+  %fits = call i1 @dib_fits(ptr %dib, i32 %w, i32 %h)
+  br i1 %fits, label %sync, label %empty
+sync:
+  %fl = call i32 @GdiFlush()
+  %ok = icmp ne i32 %fl, 0
+  br i1 %ok, label %begin, label %empty
+empty:
+  call void @lml_canvas_init(ptr %canvas, ptr null, i32 0, i32 0, i32 0)
+  ret void
+begin:
   %p3 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 3
   %p4 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 4
   %bits = load ptr, ptr %p3, align 8
@@ -189,10 +239,15 @@ define dso_local i32 @lml_dib_present(ptr captures(none) %dib, ptr %dst_dc, i32 
 entry:
   %p0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
   %src_dc = load ptr, ptr %p0, align 8
-  %ok = icmp ne ptr %src_dc, null
+  %has_dc = icmp ne ptr %src_dc, null
+  %fits = call i1 @dib_fits(ptr %dib, i32 %w, i32 %h)
+  %ok = and i1 %has_dc, %fits
   br i1 %ok, label %blit, label %ret0
 blit:
   %fl = call i32 @GdiFlush()
+  %synced = icmp ne i32 %fl, 0
+  br i1 %synced, label %copy, label %ret0
+copy:
   ; SRCCOPY = 0x00CC0020 (13369376)
   %r = call i32 @BitBlt(ptr %dst_dc, i32 0, i32 0, i32 %w, i32 %h, ptr %src_dc, i32 0, i32 0, i32 13369376)
   %res_b = icmp ne i32 %r, 0
@@ -273,11 +328,14 @@ entry:
   ret void
 }
 
-define internal void @lml_font_cache_destroy_slot(ptr captures(none) %fc, i32 %slot) nounwind {
+define internal i1 @lml_font_cache_destroy_slot(ptr captures(none) %fc, i32 %slot) nounwind {
 entry:
   %s64 = zext i32 %slot to i64
+  %dp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %s64, i32 0
+  store i32 0, ptr %dp, align 4
   br label %loop
 loop:
+  %ok = phi i1 [ true, %entry ], [ %clean, %next ]
   %i = phi i32 [ 0, %entry ], [ %i1, %next ]
   %i64 = zext i32 %i to i64
   %fp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %s64, i32 1, i64 %i64
@@ -286,16 +344,18 @@ loop:
   br i1 %has, label %del, label %next
 del:
   %r = call i32 @DeleteObject(ptr %f)
+  %deleted = icmp ne i32 %r, 0
+  br i1 %deleted, label %clear, label %next
+clear:
   store ptr null, ptr %fp, align 8
   br label %next
 next:
+  %clean = phi i1 [ %ok, %loop ], [ false, %del ], [ %ok, %clear ]
   %i1 = add i32 %i, 1
   %more = icmp slt i32 %i1, 8
   br i1 %more, label %loop, label %done
 done:
-  %dp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %s64, i32 0
-  store i32 0, ptr %dp, align 4
-  ret void
+  ret i1 %clean
 }
 
 define dso_local void @lml_font_cache_destroy(ptr captures(none) %fc) nounwind {
@@ -303,7 +363,7 @@ entry:
   br label %loop
 loop:
   %s = phi i32 [ 0, %entry ], [ %s1, %loop ]
-  call void @lml_font_cache_destroy_slot(ptr %fc, i32 %s)
+  %released = call i1 @lml_font_cache_destroy_slot(ptr %fc, i32 %s)
   %s1 = add i32 %s, 1
   %more = icmp slt i32 %s1, 4
   br i1 %more, label %loop, label %done
@@ -356,49 +416,31 @@ scan_next:
   %more = icmp slt i32 %si1, %cnt
   br i1 %more, label %scan, label %alloc_slot
 hit_promote:
+  %index = phi i32 [ %si, %scan ], [ %slot, %publish ]
+  %index64 = zext i32 %index to i64
   ; Move hit slot to index 0 (MRU) so index 3 is always true LRU.
-  %need_mv = icmp sgt i32 %si, 0
+  %need_mv = icmp sgt i32 %index, 0
   br i1 %need_mv, label %do_promote, label %ret_slot0
 do_promote:
   %slot0_p = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0
   %slot1_p = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 1
-  %sloti_p = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %si64
-  %mv_bytes = mul i64 %si64, 72
+  %sloti_p = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %index64
+  %mv_bytes = mul i64 %index64, 72
   %cp1 = call ptr @memcpy(ptr %tmp_set, ptr %sloti_p, i64 72)
   %mm1 = call ptr @memmove(ptr %slot1_p, ptr %slot0_p, i64 %mv_bytes)
   %cp2 = call ptr @memcpy(ptr %slot0_p, ptr %tmp_set, i64 72)
   br label %ret_slot0
 alloc_slot:
+  ; Build in the first unused slot (or evict the LRU). A failed cleanup
+  ; leaves the slot outside count, with any live handles available for retry.
   %has_room = icmp slt i32 %cnt, 4
-  br i1 %has_room, label %take_new, label %evict_lru
-take_new:
-  %need_sh = icmp sgt i32 %cnt, 0
-  br i1 %need_sh, label %shift_new, label %inc_cnt
-shift_new:
-  %c64 = zext i32 %cnt to i64
-  %sh_bytes = mul i64 %c64, 72
-  %s0_n = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0
-  %s1_n = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 1
-  %mm_n = call ptr @memmove(ptr %s1_n, ptr %s0_n, i64 %sh_bytes)
-  br label %inc_cnt
-inc_cnt:
-  %cnt1 = add i32 %cnt, 1
-  store i32 %cnt1, ptr %cntp, align 4
-  br label %build
-evict_lru:
-  ; Evict least-recently-used slot (index 3) and shift slots 0..2 -> 1..3.
-  call void @lml_font_cache_destroy_slot(ptr %fc, i32 3)
-  %s0_e = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0
-  %s1_e = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 1
-  %mm_e = call ptr @memmove(ptr %s1_e, ptr %s0_e, i64 216)
-  br label %build
+  %slot = select i1 %has_room, i32 %cnt, i32 3
+  %slot64 = zext i32 %slot to i64
+  store i32 %slot, ptr %cntp, align 4
+  %clean = call i1 @lml_font_cache_destroy_slot(ptr %fc, i32 %slot)
+  br i1 %clean, label %build, label %ret_null
 build:
-  %s0_b = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0
-  %z_b = call ptr @memset(ptr %s0_b, i32 0, i64 72)
-  %bdp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0, i32 0
-  store i32 %dpi, ptr %bdp, align 4
-  %scp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 1
-  store i32 %sc_ok, ptr %scp, align 4
+  %set = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 %slot64
   br label %build_loop
 build_loop:
   %fi = phi i32 [ 0, %build ], [ %fi1, %build_store ]
@@ -418,13 +460,23 @@ resolve_icon:
 mk_font:
   %use_fam = phi ptr [ %raw_fam, %build_loop ], [ %ic_fam, %resolve_icon ]
   %hf = call ptr @lml_font_create(ptr %use_fam, float %dip_sz, i32 %wt, i32 %dpi)
-  br label %build_store
+  %created = icmp ne ptr %hf, null
+  br i1 %created, label %build_store, label %discard
+discard:
+  %released = call i1 @lml_font_cache_destroy_slot(ptr %fc, i32 %slot)
+  ret ptr null
 build_store:
-  %dst_fp = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0, i32 1, i64 %fi64
+  %dst_fp = getelementptr %struct.LmlFontSet, ptr %set, i64 0, i32 1, i64 %fi64
   store ptr %hf, ptr %dst_fp, align 8
   %fi1 = add i32 %fi, 1
   %fmore = icmp slt i32 %fi1, %sc_ok
-  br i1 %fmore, label %build_loop, label %ret_slot0
+  br i1 %fmore, label %build_loop, label %publish
+publish:
+  store i32 %dpi, ptr %set, align 4
+  store i32 %sc_ok, ptr %scp0, align 4
+  %new_count = add i32 %slot, 1
+  store i32 %new_count, ptr %cntp, align 4
+  br label %hit_promote
 ret_slot0:
   %idx64 = zext i32 %slot_idx to i64
   %fp_out = getelementptr %struct.LmlFontCache, ptr %fc, i64 0, i32 2, i64 0, i32 1, i64 %idx64
@@ -465,18 +517,30 @@ have_dc:
   %r1 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 1
   %r2 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 2
   %r3 = getelementptr %struct.LmlRect, ptr %rc, i64 0, i32 3
+  %selected = icmp ne ptr %old, null
+  br i1 %selected, label %measure, label %cleanup
+measure:
   store i32 0, ptr %r0, align 4
   store i32 0, ptr %r1, align 4
   store i32 %max_w, ptr %r2, align 4
   store i32 0, ptr %r3, align 4
   ; DT_CALCRECT = 0x400 (1024), DT_NOPREFIX = 0x800 (2048)
-  %fl = or i32 %flags, 3072
+  %safe = and i32 %flags, -65537 ; strip DT_MODIFYSTRING
+  %fl = or i32 %safe, 3072
   %dh = call i32 @DrawTextW(ptr %use_dc, ptr %text_w, i32 -1, ptr %rc, i32 %fl)
   %restore = call ptr @SelectObject(ptr %use_dc, ptr %old)
-  br i1 %need_dc, label %del_dc, label %store_out
+  %restored = icmp ne ptr %restore, null
+  %measured = icmp ne i32 %dh, 0
+  %success = and i1 %restored, %measured
+  br label %cleanup
+cleanup:
+  %valid = phi i1 [ false, %have_dc ], [ %success, %measure ]
+  br i1 %need_dc, label %del_dc, label %result
 del_dc:
   %dd = call i32 @DeleteDC(ptr %use_dc)
-  br label %store_out
+  br label %result
+result:
+  br i1 %valid, label %store_out, label %zero_out
 store_out:
   %w = load i32, ptr %r2, align 4
   %h = load i32, ptr %r3, align 4
@@ -511,13 +575,50 @@ draw:
   store i32 %t, ptr %r1, align 4
   store i32 %r, ptr %r2, align 4
   store i32 %b, ptr %r3, align 4
+  %state = call i32 @SaveDC(ptr %dc)
+  %saved = icmp ne i32 %state, 0
+  br i1 %saved, label %select_font, label %done
+select_font:
   %old = call ptr @SelectObject(ptr %dc, ptr %hfont)
+  %selected = icmp ne ptr %old, null
+  br i1 %selected, label %configure, label %cancel
+cancel:
+  %pop = call i32 @RestoreDC(ptr %dc, i32 %state)
+  br label %done
+configure:
   %cref = call i32 @lml_color_to_colorref(i32 %rgb)
   %tc = call i32 @SetTextColor(ptr %dc, i32 %cref)
   %bm = call i32 @SetBkMode(ptr %dc, i32 1) ; TRANSPARENT
-  %fl = or i32 %flags, 2048 ; DT_NOPREFIX
+  %color_ok = icmp ne i32 %tc, -1
+  %mode_ok = icmp ne i32 %bm, 0
+  %configured = and i1 %color_ok, %mode_ok
+  br i1 %configured, label %render, label %restore
+render:
+  %safe = and i32 %flags, -65537 ; strip DT_MODIFYSTRING
+  %fl = or i32 %safe, 2048 ; DT_NOPREFIX
   %dr = call i32 @DrawTextW(ptr %dc, ptr %text_w, i32 -1, ptr %rc, i32 %fl)
-  %rest = call ptr @SelectObject(ptr %dc, ptr %old)
+  br label %restore
+restore:
+  %rest = call i32 @RestoreDC(ptr %dc, i32 %state)
+  %failed = icmp eq i32 %rest, 0
+  br i1 %failed, label %fallback, label %done
+fallback:
+  ; Restore each successful change if the saved state could not be popped.
+  br i1 %mode_ok, label %restore_mode, label %check_color
+restore_mode:
+  %mode = call i32 @SetBkMode(ptr %dc, i32 %bm)
+  br label %check_color
+check_color:
+  br i1 %color_ok, label %restore_color, label %restore_font
+restore_color:
+  %color = call i32 @SetTextColor(ptr %dc, i32 %tc)
+  br label %restore_font
+restore_font:
+  %previous = call ptr @SelectObject(ptr %dc, ptr %old)
+  %restored = icmp ne ptr %previous, null
+  br i1 %restored, label %done, label %retry
+retry:
+  %retry_restore = call i32 @RestoreDC(ptr %dc, i32 %state)
   br label %done
 done:
   ret void

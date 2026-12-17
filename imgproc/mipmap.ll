@@ -15,10 +15,7 @@
 ;       error; alpha stays linear for 4-channel RGBA).
 ;   Float32/Half16 inputs use Float32 Linear pyramid levels for full HDR range.
 ;
-; Single-level allocation for Point(0) and Bilinear(1):
-;   Point and Bilinear filter modes only sample level 0, so lml_mipmap_init
-;   allocates n_levels = 1 and skips building coarser pyramid levels (saving
-;   ~33% memory and all MIP downsampling CPU time).
+; All filter modes use the full power-of-two pyramid.
 
 %struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }
 ; 0: width, 1: height, 2: nchannels, 3: format (0=U8,1=Half,2=Float),
@@ -42,25 +39,85 @@
 ; 0: prev_pix, 1: cur_pix, 2: prev_w, 3: prev_h, 4: cur_w, 5: cur_h,
 ; 6: ch, 7: pyr_mode (0=Float32 Linear, 1=U8 Linear, 2=U8 sRGB)
 
+declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
+
+; Validate the complete interleaved buffer before any pixel access.
+define internal i1 @image_valid(ptr %img) nounwind memory(read) {
+entry:
+  %null = icmp eq ptr %img, null
+  br i1 %null, label %invalid, label %meta
+meta:
+  %wp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
+  %w = load i32, ptr %wp, align 4
+  %hp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
+  %h = load i32, ptr %hp, align 4
+  %chp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
+  %ch = load i32, ptr %chp, align 4
+  %fmtp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
+  %fmt = load i32, ptr %fmtp, align 4
+  %encp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 4
+  %enc = load i32, ptr %encp, align 4
+  %pixelsp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
+  %pixels = load ptr, ptr %pixelsp, align 8
+  %lenp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 7
+  %len = load i64, ptr %lenp, align 8
+  %has_pixels = icmp ne ptr %pixels, null
+  %w_ok = icmp sgt i32 %w, 0
+  %h_ok = icmp sgt i32 %h, 0
+  %ch_ok = icmp sgt i32 %ch, 0
+  %wh_ok = and i1 %w_ok, %h_ok
+  %data_ok = and i1 %ch_ok, %has_pixels
+  %dims_ok = and i1 %wh_ok, %data_ok
+  %fmt_ok = icmp ult i32 %fmt, 3
+  %u8 = icmp eq i32 %fmt, 0
+  %max_enc = zext i1 %u8 to i32
+  %enc_ok = icmp ule i32 %enc, %max_enc
+  %type_ok = and i1 %fmt_ok, %enc_ok
+  %ok = and i1 %dims_ok, %type_ok
+  br i1 %ok, label %size, label %invalid
+size:
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %ch64 = zext i32 %ch to i64
+  %shift = zext i32 %fmt to i64
+  %bps = shl i64 1, %shift
+  %area_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %w64, i64 %h64)
+  %area = extractvalue { i64, i1 } %area_pair, 0
+  %area_ov = extractvalue { i64, i1 } %area_pair, 1
+  %samples_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %area, i64 %ch64)
+  %samples = extractvalue { i64, i1 } %samples_pair, 0
+  %samples_ov = extractvalue { i64, i1 } %samples_pair, 1
+  %bytes_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %samples, i64 %bps)
+  %bytes = extractvalue { i64, i1 } %bytes_pair, 0
+  %bytes_ov = extractvalue { i64, i1 } %bytes_pair, 1
+  %ov = or i1 %area_ov, %samples_ov
+  %overflow = or i1 %ov, %bytes_ov
+  %positive = icmp sgt i64 %len, 0
+  %enough = icmp ule i64 %bytes, %len
+  %fits = and i1 %positive, %enough
+  %valid = select i1 %overflow, i1 false, i1 %fits
+  ret i1 %valid
+invalid:
+  ret i1 false
+}
+
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
-declare float @lml_fclamp(float, float, float)
+declare float @lml_fclamp(float, float, float) nounwind memory(none)
 
 declare i32 @lml_img_init(ptr, i32, i32, i32, i32, i32)
 declare void @lml_img_free(ptr)
-declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
+declare float @lml_img_get_channel(ptr, i32, i32, i32, i32) nounwind memory(read)
 
 declare void @lml_imgproc_parallel_for(i64, i64, i64, ptr, ptr)
 declare i32 @lml_imgproc_num_threads()
 
-declare float @lml_log2f(float)
-declare float @lml_lerpf(float, float, float)
-declare float @lml_half_to_f32(i16)
+declare float @lml_log2f(float) nounwind memory(none)
+declare float @lml_lerpf(float, float, float) nounwind memory(none)
+declare float @lml_half_to_f32(i16) nounwind memory(none)
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
-declare float @llvm.sqrt.f32(float)
-declare float @llvm.fabs.f32(float)
 declare float @llvm.fmuladd.f32(float, float, float)
 
 ; Exact 128-entry Gaussian EWA filter LUT: max(0, exp(-2 * i / 127) - exp(-2))
@@ -99,72 +156,72 @@ declare float @llvm.fmuladd.f32(float, float, float)
   float 0x3F7AD145C0000000, float 0x3F71BCB7A0000000, float 0x3F6198F6E0000000, float 0.0
 ], align 16
 
-; Exact 256-entry sRGB U8 -> linear float LUT matching @lml_srgb_to_linear(i / 255.0)
+; Keep bit-identical to the decode table in img/img.ll.
 @g_srgb_u8_lut = private unnamed_addr constant [256 x float] [
   float 0.0, float 0x3F33E45680000000, float 0x3F43E45680000000, float 0x3F4DD681C0000000,
   float 0x3F53E45680000000, float 0x3F58DD6C20000000, float 0x3F5DD681C0000000, float 0x3F6167CBA0000000,
-  float 0x3F63E45680000000, float 0x3F6660E160000000, float 0x3F68DD6C20000000, float 0x3F6B6A31A0000000,
-  float 0x3F6E1E31A0000000, float 0x3F707C38C0000000, float 0x3F71FCC2C0000000, float 0x3F7390FFA0000000,
-  float 0x3F753936E0000000, float 0x3F76F5ADE0000000, float 0x3F78C6A920000000, float 0x3F7AAC6C20000000,
-  float 0x3F7CA73820000000, float 0x3F7EB74E00000000, float 0x3F806E76A0000000, float 0x3F818C2A40000000,
-  float 0x3F82B4E060000000, float 0x3F83E8B7C0000000, float 0x3F8527CD60000000, float 0x3F86723EE0000000,
-  float 0x3F87C82920000000, float 0x3F8929A860000000, float 0x3F8A96D8E0000000, float 0x3F8C0FD620000000,
-  float 0x3F8D94BBE0000000, float 0x3F8F25A440000000, float 0x3F90615500000000, float 0x3F9135F3E0000000,
-  float 0x3F9210BB60000000, float 0x3F92F1B8A0000000, float 0x3F93D8F840000000, float 0x3F94C68660000000,
-  float 0x3F95BA6FA0000000, float 0x3F96B4C020000000, float 0x3F97B58400000000, float 0x3F98BCC720000000,
-  float 0x3F99CA9560000000, float 0x3F9ADEFAA0000000, float 0x3F9BFA0200000000, float 0x3F9D1BB720000000,
-  float 0x3F9E442580000000, float 0x3F9F735820000000, float 0x3FA054AD20000000, float 0x3FA0F31B80000000,
-  float 0x3FA194FCC0000000, float 0x3FA23A55E0000000, float 0x3FA2E32C60000000, float 0x3FA38F85C0000000,
-  float 0x3FA43F6780000000, float 0x3FA4F2D640000000, float 0x3FA5A9D760000000, float 0x3FA6647000000000,
+  float 0x3F63E45680000000, float 0x3F6660E160000000, float 0x3F68DD6C20000000, float 0x3F6B6A3140000000,
+  float 0x3F6E1E3140000000, float 0x3F707C3860000000, float 0x3F71FCC260000000, float 0x3F7390FF60000000,
+  float 0x3F753936A0000000, float 0x3F76F5ADA0000000, float 0x3F78C6A8E0000000, float 0x3F7AAC6BA0000000,
+  float 0x3F7CA737A0000000, float 0x3F7EB74D60000000, float 0x3F806E76A0000000, float 0x3F818C2A40000000,
+  float 0x3F82B4E060000000, float 0x3F83E8B780000000, float 0x3F8527CD00000000, float 0x3F86723E80000000,
+  float 0x3F87C828C0000000, float 0x3F8929A800000000, float 0x3F8A96D8E0000000, float 0x3F8C0FD620000000,
+  float 0x3F8D94BB80000000, float 0x3F8F25A3E0000000, float 0x3F906154E0000000, float 0x3F9135F3A0000000,
+  float 0x3F9210BB20000000, float 0x3F92F1B8A0000000, float 0x3F93D8F800000000, float 0x3F94C68620000000,
+  float 0x3F95BA6F60000000, float 0x3F96B4BFE0000000, float 0x3F97B583C0000000, float 0x3F98BCC6E0000000,
+  float 0x3F99CA9560000000, float 0x3F9ADEFA60000000, float 0x3F9BFA01C0000000, float 0x3F9D1BB6E0000000,
+  float 0x3F9E442520000000, float 0x3F9F7357E0000000, float 0x3FA054AD00000000, float 0x3FA0F31B60000000,
+  float 0x3FA194FC80000000, float 0x3FA23A55C0000000, float 0x3FA2E32C60000000, float 0x3FA38F85C0000000,
+  float 0x3FA43F6720000000, float 0x3FA4F2D5E0000000, float 0x3FA5A9D700000000, float 0x3FA6646FA0000000,
   float 0x3FA722A560000000, float 0x3FA7E47C60000000, float 0x3FA8A9FA20000000, float 0x3FA9732380000000,
-  float 0x3FAA3FFDE0000000, float 0x3FAB108D40000000, float 0x3FABE4D6E0000000, float 0x3FACBCDFC0000000,
-  float 0x3FAD98AC80000000, float 0x3FAE7841E0000000, float 0x3FAF5BA520000000, float 0x3FB0216CE0000000,
-  float 0x3FB096F2A0000000, float 0x3FB10E6600000000, float 0x3FB187C940000000, float 0x3FB2031EC0000000,
-  float 0x3FB28068A0000000, float 0x3FB2FFA940000000, float 0x3FB380E2C0000000, float 0x3FB4041760000000,
-  float 0x3FB4894960000000, float 0x3FB5107AE0000000, float 0x3FB599AE00000000, float 0x3FB624E500000000,
-  float 0x3FB6B22240000000, float 0x3FB7416760000000, float 0x3FB7D2B6A0000000, float 0x3FB8661240000000,
-  float 0x3FB8FB7C40000000, float 0x3FB992F6C0000000, float 0x3FBA2C83E0000000, float 0x3FBAC82580000000,
-  float 0x3FBB65DDE0000000, float 0x3FBC05AEE0000000, float 0x3FBCA79AA0000000, float 0x3FBD4BA320000000,
-  float 0x3FBDF1CA40000000, float 0x3FBE9A1220000000, float 0x3FBF447D00000000, float 0x3FBFF10C20000000,
-  float 0x3FC04FE0E0000000, float 0x3FC0A85000000000, float 0x3FC101D460000000, float 0x3FC15C6F00000000,
-  float 0x3FC1B820A0000000, float 0x3FC214EA80000000, float 0x3FC272CD60000000, float 0x3FC2D1CA40000000,
-  float 0x3FC331E200000000, float 0x3FC39315A0000000, float 0x3FC3F56600000000, float 0x3FC458D460000000,
-  float 0x3FC4BD6120000000, float 0x3FC5230D80000000, float 0x3FC589DA00000000, float 0x3FC5F1C820000000,
-  float 0x3FC65AD880000000, float 0x3FC6C50C20000000, float 0x3FC73063C0000000, float 0x3FC79CE060000000,
+  float 0x3FAA3FFD60000000, float 0x3FAB108CC0000000, float 0x3FABE4D680000000, float 0x3FACBCDF60000000,
+  float 0x3FAD98AC20000000, float 0x3FAE784180000000, float 0x3FAF5BA420000000, float 0x3FB0216C80000000,
+  float 0x3FB096F220000000, float 0x3FB10E65C0000000, float 0x3FB187C900000000, float 0x3FB2031E80000000,
+  float 0x3FB2806860000000, float 0x3FB2FFA900000000, float 0x3FB380E280000000, float 0x3FB4041720000000,
+  float 0x3FB4894920000000, float 0x3FB5107AA0000000, float 0x3FB599ADC0000000, float 0x3FB624E4C0000000,
+  float 0x3FB6B221A0000000, float 0x3FB74166C0000000, float 0x3FB7D2B600000000, float 0x3FB86611A0000000,
+  float 0x3FB8FB7C00000000, float 0x3FB992F680000000, float 0x3FBA2C8380000000, float 0x3FBAC82540000000,
+  float 0x3FBB65DDA0000000, float 0x3FBC05AEA0000000, float 0x3FBCA79A60000000, float 0x3FBD4BA2C0000000,
+  float 0x3FBDF1C9E0000000, float 0x3FBE9A11C0000000, float 0x3FBF447C40000000, float 0x3FBFF10B60000000,
+  float 0x3FC04FE080000000, float 0x3FC0A84FA0000000, float 0x3FC101D400000000, float 0x3FC15C6EA0000000,
+  float 0x3FC1B82080000000, float 0x3FC214EA40000000, float 0x3FC272CD20000000, float 0x3FC2D1CA00000000,
+  float 0x3FC331E1C0000000, float 0x3FC3931560000000, float 0x3FC3F565E0000000, float 0x3FC458D400000000,
+  float 0x3FC4BD60C0000000, float 0x3FC5230D00000000, float 0x3FC589D9C0000000, float 0x3FC5F1C800000000,
+  float 0x3FC65AD860000000, float 0x3FC6C50BE0000000, float 0x3FC7306380000000, float 0x3FC79CE020000000,
   float 0x3FC80A82C0000000, float 0x3FC8794BE0000000, float 0x3FC8E93C80000000, float 0x3FC95A55C0000000,
   float 0x3FC9CC9840000000, float 0x3FCA4004E0000000, float 0x3FCAB49CC0000000, float 0x3FCB2A6060000000,
   float 0x3FCBA15160000000, float 0x3FCC196F80000000, float 0x3FCC92BC00000000, float 0x3FCD0D37E0000000,
-  float 0x3FCD88E400000000, float 0x3FCE05C180000000, float 0x3FCE83D080000000, float 0x3FCF031200000000,
-  float 0x3FCF838700000000, float 0x3FD0029840000000, float 0x3FD0440780000000, float 0x3FD08611A0000000,
-  float 0x3FD0C8B740000000, float 0x3FD10BF8A0000000, float 0x3FD14FD640000000, float 0x3FD1945060000000,
-  float 0x3FD1D967A0000000, float 0x3FD21F1C20000000, float 0x3FD2656E80000000, float 0x3FD2AC5F00000000,
+  float 0x3FCD88E400000000, float 0x3FCE05C100000000, float 0x3FCE83CFE0000000, float 0x3FCF031180000000,
+  float 0x3FCF838680000000, float 0x3FD00297E0000000, float 0x3FD0440720000000, float 0x3FD0861160000000,
+  float 0x3FD0C8B700000000, float 0x3FD10BF860000000, float 0x3FD14FD600000000, float 0x3FD1945020000000,
+  float 0x3FD1D96740000000, float 0x3FD21F1C20000000, float 0x3FD2656E80000000, float 0x3FD2AC5F00000000,
   float 0x3FD2F3EE20000000, float 0x3FD33C1C40000000, float 0x3FD384E9C0000000, float 0x3FD3CE56E0000000,
   float 0x3FD4186440000000, float 0x3FD4631240000000, float 0x3FD4AE6100000000, float 0x3FD4FA5120000000,
   float 0x3FD546E300000000, float 0x3FD59416E0000000, float 0x3FD5E1ED20000000, float 0x3FD6306660000000,
-  float 0x3FD67F8300000000, float 0x3FD6CF4300000000, float 0x3FD71FA6E0000000, float 0x3FD770AF20000000,
-  float 0x3FD7C25C20000000, float 0x3FD814AE20000000, float 0x3FD867A5A0000000, float 0x3FD8BB42E0000000,
-  float 0x3FD90F8660000000, float 0x3FD9647060000000, float 0x3FD9BA0160000000, float 0x3FDA1039A0000000,
-  float 0x3FDA671980000000, float 0x3FDABEA160000000, float 0x3FDB16D1A0000000, float 0x3FDB6FAA80000000,
+  float 0x3FD67F82C0000000, float 0x3FD6CF42A0000000, float 0x3FD71FA680000000, float 0x3FD770AEC0000000,
+  float 0x3FD7C25BC0000000, float 0x3FD814ADC0000000, float 0x3FD867A540000000, float 0x3FD8BB4280000000,
+  float 0x3FD90F8600000000, float 0x3FD9647000000000, float 0x3FD9BA0100000000, float 0x3FDA103940000000,
+  float 0x3FDA671920000000, float 0x3FDABEA100000000, float 0x3FDB16D140000000, float 0x3FDB6FAA20000000,
   float 0x3FDBC92CA0000000, float 0x3FDC235820000000, float 0x3FDC7E2D60000000, float 0x3FDCD9ACE0000000,
   float 0x3FDD35D6C0000000, float 0x3FDD92ABA0000000, float 0x3FDDF02BA0000000, float 0x3FDE4E5740000000,
   float 0x3FDEAD2EC0000000, float 0x3FDF0CB280000000, float 0x3FDF6CE2E0000000, float 0x3FDFCDC040000000,
-  float 0x3FE017A5A0000000, float 0x3FE048C1C0000000, float 0x3FE07A34E0000000, float 0x3FE0ABFF20000000,
-  float 0x3FE0DE20C0000000, float 0x3FE11099E0000000, float 0x3FE1436AC0000000, float 0x3FE1769360000000,
-  float 0x3FE1AA1400000000, float 0x3FE1DDECE0000000, float 0x3FE2121E20000000, float 0x3FE246A7C0000000,
-  float 0x3FE27B8A20000000, float 0x3FE2B0C560000000, float 0x3FE2E659A0000000, float 0x3FE31C4720000000,
-  float 0x3FE3528DE0000000, float 0x3FE3892E20000000, float 0x3FE3C02820000000, float 0x3FE3F77BE0000000,
+  float 0x3FE017A560000000, float 0x3FE048C180000000, float 0x3FE07A34A0000000, float 0x3FE0ABFF00000000,
+  float 0x3FE0DE20A0000000, float 0x3FE11099C0000000, float 0x3FE1436A80000000, float 0x3FE1769320000000,
+  float 0x3FE1AA13E0000000, float 0x3FE1DDECA0000000, float 0x3FE2121DE0000000, float 0x3FE246A7A0000000,
+  float 0x3FE27B8A00000000, float 0x3FE2B0C540000000, float 0x3FE2E65980000000, float 0x3FE31C46E0000000,
+  float 0x3FE3528DA0000000, float 0x3FE3892E00000000, float 0x3FE3C027E0000000, float 0x3FE3F77BC0000000,
   float 0x3FE42F29C0000000, float 0x3FE46731C0000000, float 0x3FE49F9400000000, float 0x3FE4D850C0000000,
   float 0x3FE5116820000000, float 0x3FE54ADA60000000, float 0x3FE584A7A0000000, float 0x3FE5BED000000000,
-  float 0x3FE5F953C0000000, float 0x3FE63432E0000000, float 0x3FE66F6D80000000, float 0x3FE6AB0400000000,
-  float 0x3FE6E6F660000000, float 0x3FE72344C0000000, float 0x3FE75FEF80000000, float 0x3FE79CF6A0000000,
-  float 0x3FE7DA5A40000000, float 0x3FE8181A80000000, float 0x3FE85637C0000000, float 0x3FE894B200000000,
-  float 0x3FE8D38960000000, float 0x3FE912BE20000000, float 0x3FE9525040000000, float 0x3FE9924020000000,
-  float 0x3FE9D28DC0000000, float 0x3FEA133960000000, float 0x3FEA544300000000, float 0x3FEA95AAE0000000,
-  float 0x3FEAD77140000000, float 0x3FEB199600000000, float 0x3FEB5C19A0000000, float 0x3FEB9EFC00000000,
-  float 0x3FEBE23D80000000, float 0x3FEC25DDC0000000, float 0x3FEC69DDE0000000, float 0x3FECAE3D20000000,
-  float 0x3FECF2FC60000000, float 0x3FED381AC0000000, float 0x3FED7D99A0000000, float 0x3FEDC377E0000000,
-  float 0x3FEE09B700000000, float 0x3FEE5055E0000000, float 0x3FEE9755C0000000, float 0x3FEEDEB5C0000000,
-  float 0x3FEF267720000000, float 0x3FEF6E98C0000000, float 0x3FEFB71C00000000, float 1.0
+  float 0x3FE5F95380000000, float 0x3FE63432A0000000, float 0x3FE66F6D40000000, float 0x3FE6AB03C0000000,
+  float 0x3FE6E6F620000000, float 0x3FE7234480000000, float 0x3FE75FEF40000000, float 0x3FE79CF660000000,
+  float 0x3FE7DA5A00000000, float 0x3FE8181A40000000, float 0x3FE8563780000000, float 0x3FE894B1C0000000,
+  float 0x3FE8D38920000000, float 0x3FE912BDE0000000, float 0x3FE9525000000000, float 0x3FE9923FE0000000,
+  float 0x3FE9D28D80000000, float 0x3FEA133900000000, float 0x3FEA5442C0000000, float 0x3FEA95AAA0000000,
+  float 0x3FEAD770E0000000, float 0x3FEB1995C0000000, float 0x3FEB5C1960000000, float 0x3FEB9EFBC0000000,
+  float 0x3FEBE23D80000000, float 0x3FEC25DE00000000, float 0x3FEC69DDE0000000, float 0x3FECAE3D20000000,
+  float 0x3FECF2FC20000000, float 0x3FED381AC0000000, float 0x3FED7D9960000000, float 0x3FEDC377E0000000,
+  float 0x3FEE09B6C0000000, float 0x3FEE5055E0000000, float 0x3FEE975580000000, float 0x3FEEDEB5C0000000,
+  float 0x3FEF2676C0000000, float 0x3FEF6E98C0000000, float 0x3FEFB71BC0000000, float 1.0
 ], align 16
 
 ; Exact 4096-entry linear [0, 1] -> U8 sRGB LUT (0/256 roundtrip mismatches, L1-hot 4 KiB)
@@ -455,17 +512,6 @@ entry:
   ret { i32, float } %r1
 }
 
-; Exact 3-instruction zero-CRT ceil_i32 for finite x in [-2^30, 2^30].
-define internal i32 @fast_ceil_i32_inrange(float %x) nounwind memory(none) alwaysinline {
-entry:
-  %i0 = fptosi float %x to i32
-  %f0 = sitofp i32 %i0 to float
-  %lt = fcmp olt float %f0, %x
-  %ip1 = add i32 %i0, 1
-  %i = select i1 %lt, i32 %ip1, i32 %i0
-  ret i32 %i
-}
-
 ; Fast L1-cached linear float [0, 1] -> U8 sRGB via 4096-entry LUT (NaN/range safe)
 define internal i8 @encode_lin_to_srgb_u8(float %v) nounwind memory(read) alwaysinline {
 entry:
@@ -495,7 +541,7 @@ entry:
 }
 
 ; Load 3 U8 sRGB bytes at pix+off -> linear <3 x float> via 256-entry LUT
-define internal <3 x float> @load_u8_srgb_vec3(ptr %pix, i64 %off) nounwind memory(read) alwaysinline {
+define internal <3 x float> @load_u8_srgb_vec3(ptr captures(none) %pix, i64 %off) nounwind memory(read) alwaysinline {
 entry:
   %o1 = add i64 %off, 1
   %o2 = add i64 %off, 2
@@ -522,7 +568,7 @@ entry:
 
 ; Load 3 U8 linear bytes at pix+off -> raw <3 x float> in [0.0, 255.0]
 ; (caller scales final interpolated result once by 1.0/255.0 = 0x3F70101020000000)
-define internal <3 x float> @load_u8_raw_vec3(ptr %pix, i64 %off) nounwind memory(read) alwaysinline {
+define internal <3 x float> @load_u8_raw_vec3(ptr captures(none) %pix, i64 %off) nounwind memory(read) alwaysinline {
 entry:
   %o1 = add i64 %off, 1
   %o2 = add i64 %off, 2
@@ -543,14 +589,94 @@ entry:
 ; Core Image Sampling (Bilinear Channel & RGB, Point, Float32 + Compact U8)
 ; ============================================================================
 
-define dso_local float @lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind {
-entry:
-  %img_null = icmp eq ptr %img, null
-  %uv_uno = fcmp uno float %u, %v
-  %bad0 = or i1 %img_null, %uv_uno
-  br i1 %bad0, label %ret0, label %load_meta
+declare i1 @llvm.is.fpclass.f64(double, i32 immarg)
+declare double @llvm.sqrt.f64(double)
+declare double @llvm.fabs.f64(double)
 
-load_meta:
+; Normalize each axis before scaling. Non-finite UVs fail the ordered
+; range checks below. Binary32 coordinates beyond 2^23 are integral.
+define internal double @wrap_axis(double %x, i32 %wrap) nounwind memory(none) alwaysinline {
+entry:
+  %finite = call i1 @llvm.is.fpclass.f64(double %x, i32 504)
+  br i1 %finite, label %dispatch, label %other
+dispatch:
+  switch i32 %wrap, label %other [ i32 1, label %clamp
+                                     i32 2, label %repeat ]
+clamp:
+  %neg = fcmp olt double %x, 0.0
+  %lo = select i1 %neg, double 0.0, double %x
+  %high = fcmp ogt double %lo, 1.0
+  %v = select i1 %high, double 1.0, double %lo
+  ret double %v
+repeat:
+  %abs = call double @llvm.fabs.f64(double %x)
+  %small = fcmp olt double %abs, 8388608.0
+  %bounded = select i1 %small, double %x, double 0.0
+  %i = fptosi double %bounded to i32
+  %d = sitofp i32 %i to double
+  %rem = fsub double %bounded, %d
+  %below = fcmp olt double %rem, 0.0
+  %adj = fadd double %rem, 1.0
+  %frac = select i1 %below, double %adj, double %rem
+  ret double %frac
+other:
+  ret double %x
+}
+
+; In-range floor and fractional part, retaining the half-texel offset.
+define internal { i32, float } @split_texel(double %x) nounwind memory(none) alwaysinline {
+entry:
+  %i = fptosi double %x to i32
+  %d = sitofp i32 %i to double
+  %below = fcmp olt double %x, %d
+  %adj = sext i1 %below to i32
+  %idx = add i32 %i, %adj
+  %base = sitofp i32 %idx to double
+  %frac = fsub double %x, %base
+  %f = fptrunc double %frac to float
+  %a = insertvalue { i32, float } poison, i32 %idx, 0
+  %b = insertvalue { i32, float } %a, float %f, 1
+  ret { i32, float } %b
+}
+
+define internal float @bilerp_values(float %dx, float %dy, float %a, float %b, float %c, float %d) nounwind memory(none) alwaysinline {
+entry:
+  %x = fpext float %dx to double
+  %y = fpext float %dy to double
+  %ix = fsub double 1.0, %x
+  %iy = fsub double 1.0, %y
+  %ad = fpext float %a to double
+  %bd = fpext float %b to double
+  %cd = fpext float %c to double
+  %dd = fpext float %d to double
+  %a0 = fmul double %ix, %ad
+  %a1 = fmul double %x, %bd
+  %b0 = fmul double %ix, %cd
+  %b1 = fmul double %x, %dd
+  %top = fadd double %a0, %a1
+  %bottom = fadd double %b0, %b1
+  %t = fmul double %iy, %top
+  %u = fmul double %y, %bottom
+  %sum = fadd double %t, %u
+  %res = fptrunc double %sum to float
+  ret float %res
+}
+
+define dso_local float @lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind memory(read) {
+entry:
+  %valid = call i1 @image_valid(ptr %img)
+  br i1 %valid, label %sample, label %ret0
+sample:
+  %ud = fpext float %u to double
+  %vd = fpext float %v to double
+  %val = call float @bilerp_channel_impl(ptr %img, double %ud, double %vd, i32 %c, i32 %wrap)
+  ret float %val
+ret0:
+  ret float 0.0
+}
+
+define internal float @bilerp_channel_impl(ptr %img, double %ud, double %vd, i32 %c, i32 %wrap) nounwind memory(read) {
+entry:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
@@ -563,50 +689,29 @@ load_meta:
   %fmt = load i32, ptr %p3, align 4
   %enc = load i32, ptr %p4, align 4
   %pix = load ptr, ptr %p6, align 8
-  %w_pos = icmp sgt i32 %w, 0
-  %h_pos = icmp sgt i32 %h, 0
-  %has_p = icmp ne ptr %pix, null
-  %wh0 = and i1 %w_pos, %h_pos
-  %wh_ok = and i1 %wh0, %has_p
-  br i1 %wh_ok, label %calc_uv, label %ret0
-
-calc_uv:
-  %wf = sitofp i32 %w to float
-  %hf = sitofp i32 %h to float
-  %x0 = call float @llvm.fmuladd.f32(float %u, float %wf, float -0.5)
-  %y0 = call float @llvm.fmuladd.f32(float %v, float %hf, float -0.5)
-  %x_ge = fcmp oge float %x0, -1073741824.0
-  %x_le = fcmp ole float %x0, 1073741824.0
-  %y_ge = fcmp oge float %y0, -1073741824.0
-  %y_le = fcmp ole float %y0, 1073741824.0
+  %wf = sitofp i32 %w to double
+  %hf = sitofp i32 %h to double
+  %su = call double @wrap_axis(double %ud, i32 %wrap)
+  %sv = call double @wrap_axis(double %vd, i32 %wrap)
+  %xp = fmul double %su, %wf
+  %yp = fmul double %sv, %hf
+  %x0 = fsub double %xp, 0.5
+  %y0 = fsub double %yp, 0.5
+  %x_ge = fcmp oge double %x0, -2147483647.0
+  %x_le = fcmp ole double %x0, 2147483646.5
+  %y_ge = fcmp oge double %y0, -2147483647.0
+  %y_le = fcmp ole double %y0, 2147483646.5
   %x_ok = and i1 %x_ge, %x_le
   %y_ok = and i1 %y_ge, %y_le
   %xy_ok = and i1 %x_ok, %y_ok
-  br i1 %xy_ok, label %floor_ok, label %oob_fallback
-
-oob_fallback:
-  %is_clamp = icmp eq i32 %wrap, 1
-  br i1 %is_clamp, label %clamp_fb, label %ret0
-clamp_fb:
-  %x_lt = fcmp olt float %x0, 0.0
-  %wm1_c = sub i32 %w, 1
-  %cx = select i1 %x_lt, i32 0, i32 %wm1_c
-  %y_lt = fcmp olt float %y0, 0.0
-  %hm1_c = sub i32 %h, 1
-  %cy = select i1 %y_lt, i32 0, i32 %hm1_c
-  %vc = call float @lml_img_get_channel(ptr %img, i32 %cx, i32 %cy, i32 %c, i32 1)
-  ret float %vc
-
-floor_ok:
-  %fx = call { i32, float } @fast_floor_inrange(float %x0)
-  %fy = call { i32, float } @fast_floor_inrange(float %y0)
+  br i1 %xy_ok, label %coords, label %ret0
+coords:
+  %fx = call { i32, float } @split_texel(double %x0)
+  %fy = call { i32, float } @split_texel(double %y0)
   %xi = extractvalue { i32, float } %fx, 0
-  %xf = extractvalue { i32, float } %fx, 1
   %yi = extractvalue { i32, float } %fy, 0
-  %yf = extractvalue { i32, float } %fy, 1
-  %dx = fsub float %x0, %xf
-  %dy = fsub float %y0, %yf
-
+  %dx = extractvalue { i32, float } %fx, 1
+  %dy = extractvalue { i32, float } %fy, 1
   ; Check pow2 Repeat fast paths (Float32 Linear or Compact U8 Linear/sRGB)
   %wm1 = sub i32 %w, 1
   %hm1 = sub i32 %h, 1
@@ -666,14 +771,7 @@ fast_f32_do:
   %v10 = load float, ptr %q10, align 4
   %v01 = load float, ptr %q01, align 4
   %v11 = load float, ptr %q11, align 4
-  %omx = fsub float 1.0, %dx
-  %omy = fsub float 1.0, %dy
-  %b0a = fmul float %omx, %v00
-  %b0 = call float @llvm.fmuladd.f32(float %dx, float %v10, float %b0a)
-  %b1a = fmul float %omx, %v01
-  %b1 = call float @llvm.fmuladd.f32(float %dx, float %v11, float %b1a)
-  %ra = fmul float %omy, %b0
-  %res_f = call float @llvm.fmuladd.f32(float %dy, float %b1, float %ra)
+  %res_f = call float @bilerp_values(float %dx, float %dy, float %v00, float %v10, float %v01, float %v11)
   ret float %res_f
 
 fast_u8_do:
@@ -709,8 +807,6 @@ fast_u8_do:
   %ub10 = load i8, ptr %uq10, align 1
   %ub01 = load i8, ptr %uq01, align 1
   %ub11 = load i8, ptr %uq11, align 1
-  %uomx = fsub float 1.0, %dx
-  %uomy = fsub float 1.0, %dy
   %is_srgb0 = icmp eq i32 %enc, 1
   %is_ch4 = icmp eq i32 %ch, 4
   %is_c3 = icmp eq i32 %c, 3
@@ -724,12 +820,7 @@ fast_u8_lin:
   %af10 = uitofp i8 %ub10 to float
   %af01 = uitofp i8 %ub01 to float
   %af11 = uitofp i8 %ub11 to float
-  %ab0a = fmul float %uomx, %af00
-  %ab0 = call float @llvm.fmuladd.f32(float %dx, float %af10, float %ab0a)
-  %ab1a = fmul float %uomx, %af01
-  %ab1 = call float @llvm.fmuladd.f32(float %dx, float %af11, float %ab1a)
-  %ara = fmul float %uomy, %ab0
-  %araw = call float @llvm.fmuladd.f32(float %dy, float %ab1, float %ara)
+  %araw = call float @bilerp_values(float %dx, float %dy, float %af00, float %af10, float %af01, float %af11)
   %ares = fmul float %araw, 0x3F70101020000000 ; 1.0 / 255.0
   ret float %ares
 
@@ -746,12 +837,7 @@ fast_u8_srgb:
   %uv10 = load float, ptr %ul10, align 4
   %uv01 = load float, ptr %ul01, align 4
   %uv11 = load float, ptr %ul11, align 4
-  %ub0a = fmul float %uomx, %uv00
-  %ub0 = call float @llvm.fmuladd.f32(float %dx, float %uv10, float %ub0a)
-  %ub1a = fmul float %uomx, %uv01
-  %ub1 = call float @llvm.fmuladd.f32(float %dx, float %uv11, float %ub1a)
-  %ura = fmul float %uomy, %ub0
-  %ures = call float @llvm.fmuladd.f32(float %dy, float %ub1, float %ura)
+  %ures = call float @bilerp_values(float %dx, float %dy, float %uv00, float %uv10, float %uv01, float %uv11)
   ret float %ures
 
 slow_lerp:
@@ -761,22 +847,19 @@ slow_lerp:
   %sv10 = call float @lml_img_get_channel(ptr %img, i32 %sxi1, i32 %yi, i32 %c, i32 %wrap)
   %sv01 = call float @lml_img_get_channel(ptr %img, i32 %xi, i32 %syi1, i32 %c, i32 %wrap)
   %sv11 = call float @lml_img_get_channel(ptr %img, i32 %sxi1, i32 %syi1, i32 %c, i32 %wrap)
-  %sb0 = call float @lml_lerpf(float %dx, float %sv00, float %sv10)
-  %sb1 = call float @lml_lerpf(float %dx, float %sv01, float %sv11)
-  %sres = call float @lml_lerpf(float %dy, float %sb0, float %sb1)
+  %sres = call float @bilerp_values(float %dx, float %dy, float %sv00, float %sv10, float %sv01, float %sv11)
   ret float %sres
 
 ret0:
   ret float 0.0
 }
 
-define dso_local { float, float, float } @lml_img_bilerp_rgb(ptr %img, float %u, float %v, i32 %wrap) nounwind {
+define dso_local { float, float, float } @lml_img_bilerp_rgb(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
 entry:
-  %img_null = icmp eq ptr %img, null
-  %uv_uno = fcmp uno float %u, %v
-  %bad0 = or i1 %img_null, %uv_uno
-  br i1 %bad0, label %ret_z, label %chk_fast
-
+  %valid = call i1 @image_valid(ptr %img)
+  %ud = fpext float %u to double
+  %vd = fpext float %v to double
+  br i1 %valid, label %chk_fast, label %ret_z
 chk_fast:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
@@ -792,9 +875,6 @@ chk_fast:
   %pix = load ptr, ptr %p6, align 8
 
   %ge3 = icmp sge i32 %ch, 3
-  %has_p = icmp ne ptr %pix, null
-  %w_pos = icmp sgt i32 %w, 0
-  %h_pos = icmp sgt i32 %h, 0
   %wm1 = sub i32 %w, 1
   %hm1 = sub i32 %h, 1
   %wp2 = and i32 %w, %wm1
@@ -802,12 +882,9 @@ chk_fast:
   %is_wp2 = icmp eq i32 %wp2, 0
   %is_hp2 = icmp eq i32 %hp2, 0
   %is_rep = icmp eq i32 %wrap, 2
-  %g0 = and i1 %ge3, %has_p
-  %g1 = and i1 %w_pos, %h_pos
-  %g2 = and i1 %is_wp2, %is_hp2
-  %g01 = and i1 %g0, %g1
-  %g02 = and i1 %g01, %g2
-  %base_fast = and i1 %g02, %is_rep
+  %pow2 = and i1 %is_wp2, %is_hp2
+  %fast_rgb = and i1 %ge3, %pow2
+  %base_fast = and i1 %fast_rgb, %is_rep
   br i1 %base_fast, label %chk_fmt, label %slow_path
 
 chk_fmt:
@@ -819,28 +896,29 @@ chk_fmt:
   br i1 %any_fast, label %fast_uv, label %slow_path
 
 fast_uv:
-  %wf = sitofp i32 %w to float
-  %hf = sitofp i32 %h to float
-  %x0 = call float @llvm.fmuladd.f32(float %u, float %wf, float -0.5)
-  %y0 = call float @llvm.fmuladd.f32(float %v, float %hf, float -0.5)
-  %x_ge = fcmp oge float %x0, -1073741824.0
-  %x_le = fcmp ole float %x0, 1073741824.0
-  %y_ge = fcmp oge float %y0, -1073741824.0
-  %y_le = fcmp ole float %y0, 1073741824.0
+  %wf = sitofp i32 %w to double
+  %hf = sitofp i32 %h to double
+  %su = call double @wrap_axis(double %ud, i32 %wrap)
+  %sv = call double @wrap_axis(double %vd, i32 %wrap)
+  %xp = fmul double %su, %wf
+  %yp = fmul double %sv, %hf
+  %x0 = fsub double %xp, 0.5
+  %y0 = fsub double %yp, 0.5
+  %x_ge = fcmp oge double %x0, -2147483647.0
+  %x_le = fcmp ole double %x0, 2147483646.5
+  %y_ge = fcmp oge double %y0, -2147483647.0
+  %y_le = fcmp ole double %y0, 2147483646.5
   %x_ok = and i1 %x_ge, %x_le
   %y_ok = and i1 %y_ge, %y_le
   %xy_ok = and i1 %x_ok, %y_ok
-  br i1 %xy_ok, label %fast_coords, label %ret_z
-
-fast_coords:
-  %fx = call { i32, float } @fast_floor_inrange(float %x0)
-  %fy = call { i32, float } @fast_floor_inrange(float %y0)
+  br i1 %xy_ok, label %coords, label %ret_z
+coords:
+  %fx = call { i32, float } @split_texel(double %x0)
+  %fy = call { i32, float } @split_texel(double %y0)
   %xi = extractvalue { i32, float } %fx, 0
-  %xf = extractvalue { i32, float } %fx, 1
   %yi = extractvalue { i32, float } %fy, 0
-  %yf = extractvalue { i32, float } %fy, 1
-  %dx = fsub float %x0, %xf
-  %dy = fsub float %y0, %yf
+  %dx = extractvalue { i32, float } %fx, 1
+  %dy = extractvalue { i32, float } %fy, 1
   %ix0 = and i32 %xi, %wm1
   %xi1 = add i32 %xi, 1
   %ix1 = and i32 %xi1, %wm1
@@ -900,26 +978,33 @@ do_vec_lerp:
   %v01 = phi <3 x float> [ %f01, %load_f32 ], [ %u01, %load_u8_srgb ], [ %l01, %load_u8_lin ]
   %v11 = phi <3 x float> [ %f11, %load_f32 ], [ %u11, %load_u8_srgb ], [ %l11, %load_u8_lin ]
   %scale = phi float [ 1.0, %load_f32 ], [ 1.0, %load_u8_srgb ], [ 0x3F70101020000000, %load_u8_lin ]
-  %omx = fsub float 1.0, %dx
-  %omy = fsub float 1.0, %dy
-  %dxa = insertelement <3 x float> poison, float %dx, i32 0
-  %vdx = shufflevector <3 x float> %dxa, <3 x float> poison, <3 x i32> zeroinitializer
-  %omxa = insertelement <3 x float> poison, float %omx, i32 0
-  %vomx = shufflevector <3 x float> %omxa, <3 x float> poison, <3 x i32> zeroinitializer
-  %dya = insertelement <3 x float> poison, float %dy, i32 0
-  %vdy = shufflevector <3 x float> %dya, <3 x float> poison, <3 x i32> zeroinitializer
-  %omya = insertelement <3 x float> poison, float %omy, i32 0
-  %vomy = shufflevector <3 x float> %omya, <3 x float> poison, <3 x i32> zeroinitializer
+  %dxd = fpext float %dx to double
+  %dyd = fpext float %dy to double
+  %vd00 = fpext <3 x float> %v00 to <3 x double>
+  %vd01 = fpext <3 x float> %v01 to <3 x double>
+  %vd10 = fpext <3 x float> %v10 to <3 x double>
+  %vd11 = fpext <3 x float> %v11 to <3 x double>
+  %omx = fsub double 1.0, %dxd
+  %omy = fsub double 1.0, %dyd
+  %dxa = insertelement <3 x double> poison, double %dxd, i32 0
+  %vdx = shufflevector <3 x double> %dxa, <3 x double> poison, <3 x i32> zeroinitializer
+  %omxa = insertelement <3 x double> poison, double %omx, i32 0
+  %vomx = shufflevector <3 x double> %omxa, <3 x double> poison, <3 x i32> zeroinitializer
+  %dya = insertelement <3 x double> poison, double %dyd, i32 0
+  %vdy = shufflevector <3 x double> %dya, <3 x double> poison, <3 x i32> zeroinitializer
+  %omya = insertelement <3 x double> poison, double %omy, i32 0
+  %vomy = shufflevector <3 x double> %omya, <3 x double> poison, <3 x i32> zeroinitializer
 
-  %b0a = fmul <3 x float> %vomx, %v00
-  %b0b = fmul <3 x float> %vdx, %v10
-  %b0 = fadd <3 x float> %b0a, %b0b
-  %b1a = fmul <3 x float> %vomx, %v01
-  %b1b = fmul <3 x float> %vdx, %v11
-  %b1 = fadd <3 x float> %b1a, %b1b
-  %ra = fmul <3 x float> %vomy, %b0
-  %rb = fmul <3 x float> %vdy, %b1
-  %rv0 = fadd <3 x float> %ra, %rb
+  %b0a = fmul <3 x double> %vomx, %vd00
+  %b0b = fmul <3 x double> %vdx, %vd10
+  %b0 = fadd <3 x double> %b0a, %b0b
+  %b1a = fmul <3 x double> %vomx, %vd01
+  %b1b = fmul <3 x double> %vdx, %vd11
+  %b1 = fadd <3 x double> %b1a, %b1b
+  %ra = fmul <3 x double> %vomy, %b0
+  %rb = fmul <3 x double> %vdy, %b1
+  %rvd = fadd <3 x double> %ra, %rb
+  %rv0 = fptrunc <3 x double> %rvd to <3 x float>
   %sca = insertelement <3 x float> poison, float %scale, i32 0
   %vsc = shufflevector <3 x float> %sca, <3 x float> poison, <3 x i32> zeroinitializer
   %rv = fmul <3 x float> %rv0, %vsc
@@ -930,15 +1015,15 @@ do_vec_lerp:
   ret { float, float, float } %fres
 
 slow_path:
-  %r = call float @lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 0, i32 %wrap)
+  %r = call float @bilerp_channel_impl(ptr %img, double %ud, double %vd, i32 0, i32 %wrap)
   %is1 = icmp eq i32 %ch, 1
   br i1 %is1, label %gray, label %rgb
 gray:
   %gr = call { float, float, float } @make_rgb(float %r, float %r, float %r)
   ret { float, float, float } %gr
 rgb:
-  %g = call float @lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 1, i32 %wrap)
-  %b = call float @lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 2, i32 %wrap)
+  %g = call float @bilerp_channel_impl(ptr %img, double %ud, double %vd, i32 1, i32 %wrap)
+  %b = call float @bilerp_channel_impl(ptr %img, double %ud, double %vd, i32 2, i32 %wrap)
   %res = call { float, float, float } @make_rgb(float %r, float %g, float %b)
   ret { float, float, float } %res
 
@@ -947,12 +1032,12 @@ ret_z:
   ret { float, float, float } %z
 }
 
-define internal { float, float, float } @image_point_rgb(ptr %img, float %u, float %v, i32 %wrap) nounwind {
+define internal { float, float, float } @image_point_rgb(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
 entry:
-  %img_null = icmp eq ptr %img, null
-  %uv_uno = fcmp uno float %u, %v
-  %bad = or i1 %img_null, %uv_uno
-  br i1 %bad, label %ret_z, label %load_wh
+  %valid = call i1 @image_valid(ptr %img)
+  %ud = fpext float %u to double
+  %vd = fpext float %v to double
+  br i1 %valid, label %load_wh, label %ret_z
 load_wh:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
@@ -960,26 +1045,23 @@ load_wh:
   %w = load i32, ptr %p0, align 4
   %h = load i32, ptr %p1, align 4
   %ch = load i32, ptr %p2, align 4
-  %w_ok = icmp sgt i32 %w, 0
-  %h_ok = icmp sgt i32 %h, 0
-  %wh_ok = and i1 %w_ok, %h_ok
-  br i1 %wh_ok, label %calc, label %ret_z
-calc:
-  %wf = sitofp i32 %w to float
-  %hf = sitofp i32 %h to float
-  %x0 = fmul float %u, %wf
-  %y0 = fmul float %v, %hf
-  %x_ge = fcmp oge float %x0, -1073741824.0
-  %x_le = fcmp ole float %x0, 1073741824.0
-  %y_ge = fcmp oge float %y0, -1073741824.0
-  %y_le = fcmp ole float %y0, 1073741824.0
+  %wf = sitofp i32 %w to double
+  %hf = sitofp i32 %h to double
+  %su = call double @wrap_axis(double %ud, i32 %wrap)
+  %sv = call double @wrap_axis(double %vd, i32 %wrap)
+  %xp = fmul double %su, %wf
+  %yp = fmul double %sv, %hf
+  %x_ge = fcmp oge double %xp, -2147483647.0
+  %x_le = fcmp ole double %xp, 2147483647.0
+  %y_ge = fcmp oge double %yp, -2147483647.0
+  %y_le = fcmp ole double %yp, 2147483647.0
   %x_ok = and i1 %x_ge, %x_le
   %y_ok = and i1 %y_ge, %y_le
   %xy_ok = and i1 %x_ok, %y_ok
-  br i1 %xy_ok, label %do_pt, label %ret_z
-do_pt:
-  %fx = call { i32, float } @fast_floor_inrange(float %x0)
-  %fy = call { i32, float } @fast_floor_inrange(float %y0)
+  br i1 %xy_ok, label %coords, label %ret_z
+coords:
+  %fx = call { i32, float } @split_texel(double %xp)
+  %fy = call { i32, float } @split_texel(double %yp)
   %xi = extractvalue { i32, float } %fx, 0
   %yi = extractvalue { i32, float } %fy, 0
   %r = call float @lml_img_get_channel(ptr %img, i32 %xi, i32 %yi, i32 0, i32 %wrap)
@@ -998,37 +1080,34 @@ ret_z:
   ret { float, float, float } %z
 }
 
-define internal float @image_point_ch(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind {
+define internal float @image_point_ch(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind memory(read) {
 entry:
-  %img_null = icmp eq ptr %img, null
-  %uv_uno = fcmp uno float %u, %v
-  %bad = or i1 %img_null, %uv_uno
-  br i1 %bad, label %ret0, label %load_wh
+  %valid = call i1 @image_valid(ptr %img)
+  %ud = fpext float %u to double
+  %vd = fpext float %v to double
+  br i1 %valid, label %load_wh, label %ret0
 load_wh:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %w = load i32, ptr %p0, align 4
   %h = load i32, ptr %p1, align 4
-  %w_ok = icmp sgt i32 %w, 0
-  %h_ok = icmp sgt i32 %h, 0
-  %wh_ok = and i1 %w_ok, %h_ok
-  br i1 %wh_ok, label %calc, label %ret0
-calc:
-  %wf = sitofp i32 %w to float
-  %hf = sitofp i32 %h to float
-  %x0 = fmul float %u, %wf
-  %y0 = fmul float %v, %hf
-  %x_ge = fcmp oge float %x0, -1073741824.0
-  %x_le = fcmp ole float %x0, 1073741824.0
-  %y_ge = fcmp oge float %y0, -1073741824.0
-  %y_le = fcmp ole float %y0, 1073741824.0
+  %wf = sitofp i32 %w to double
+  %hf = sitofp i32 %h to double
+  %su = call double @wrap_axis(double %ud, i32 %wrap)
+  %sv = call double @wrap_axis(double %vd, i32 %wrap)
+  %xp = fmul double %su, %wf
+  %yp = fmul double %sv, %hf
+  %x_ge = fcmp oge double %xp, -2147483647.0
+  %x_le = fcmp ole double %xp, 2147483647.0
+  %y_ge = fcmp oge double %yp, -2147483647.0
+  %y_le = fcmp ole double %yp, 2147483647.0
   %x_ok = and i1 %x_ge, %x_le
   %y_ok = and i1 %y_ge, %y_le
   %xy_ok = and i1 %x_ok, %y_ok
-  br i1 %xy_ok, label %do_pt, label %ret0
-do_pt:
-  %fx = call { i32, float } @fast_floor_inrange(float %x0)
-  %fy = call { i32, float } @fast_floor_inrange(float %y0)
+  br i1 %xy_ok, label %coords, label %ret0
+coords:
+  %fx = call { i32, float } @split_texel(double %xp)
+  %fy = call { i32, float } @split_texel(double %yp)
   %xi = extractvalue { i32, float } %fx, 0
   %yi = extractvalue { i32, float } %fy, 0
   %val = call float @lml_img_get_channel(ptr %img, i32 %xi, i32 %yi, i32 %c, i32 %wrap)
@@ -1096,7 +1175,7 @@ entry:
 }
 
 ; Parallel/serial Level-0 worker supporting both Float32 Linear and Compact U8 sRGB targets
-define internal void @mipmap_l0_worker(i64 %y_start, i64 %y_end, i32 %tid, ptr %ctx) nounwind {
+define internal void @mipmap_l0_worker(i64 %y_start, i64 %y_end, i32 %tid, ptr captures(none) %ctx) nounwind {
 entry:
   %p0 = getelementptr %struct.MipL0Ctx, ptr %ctx, i64 0, i32 0
   %p1 = getelementptr %struct.MipL0Ctx, ptr %ctx, i64 0, i32 1
@@ -1187,10 +1266,10 @@ u8_strip_body:
   br label %u8_strip_loop
 
 u8_res_prep:
-  %upwf = sitofp i32 %pw to float
-  %uphf = sitofp i32 %ph to float
-  %uinv_pw = fdiv float 1.0, %upwf
-  %uinv_ph = fdiv float 1.0, %uphf
+  %upwf = sitofp i32 %pw to double
+  %uphf = sitofp i32 %ph to double
+  %uinv_pw = fdiv double 1.0, %upwf
+  %uinv_ph = fdiv double 1.0, %uphf
   %u_is_oct = icmp eq i32 %wrap, 3
   %u_src4 = icmp eq i32 %src_ch, 4
   %u_is_srgb = icmp eq i32 %enc, 1
@@ -1201,9 +1280,9 @@ u8_oct_y:
   %uoy_done = icmp sge i64 %uoy, %y_end
   br i1 %uoy_done, label %ret_done, label %u8_oct_yb
 u8_oct_yb:
-  %uoyf = sitofp i64 %uoy to float
-  %uoyf5 = fadd float %uoyf, 0.5
-  %uov = fmul float %uoyf5, %uinv_ph
+  %uoyf = sitofp i64 %uoy to double
+  %uoyf5 = fadd double %uoyf, 0.5
+  %uov = fmul double %uoyf5, %uinv_ph
   %uod_off = mul i64 %uoy, %dst_stride
   %uod_row = getelementptr i8, ptr %dst_pix, i64 %uod_off
   br label %u8_oct_x
@@ -1212,16 +1291,16 @@ u8_oct_x:
   %uox_done = icmp sge i64 %uox, %pw64
   br i1 %uox_done, label %u8_oct_yn, label %u8_oct_xb
 u8_oct_xb:
-  %uoxf = sitofp i64 %uox to float
-  %uoxf5 = fadd float %uoxf, 0.5
-  %uou = fmul float %uoxf5, %uinv_pw
+  %uoxf = sitofp i64 %uox to double
+  %uoxf5 = fadd double %uoxf, 0.5
+  %uou = fmul double %uoxf5, %uinv_pw
   %uod_xo = mul i64 %uox, %dch64
   %uodp = getelementptr i8, ptr %uod_row, i64 %uod_xo
   br label %u8_oct_c
 u8_oct_c:
   %uoc = phi i32 [ 0, %u8_oct_xb ], [ %uoc1, %u8_oct_c ]
   %uoc64 = zext i32 %uoc to i64
-  %uoval = call float @lml_img_bilerp_channel(ptr %src_img, float %uou, float %uov, i32 %uoc, i32 3)
+  %uoval = call float @bilerp_channel_impl(ptr %src_img, double %uou, double %uov, i32 %uoc, i32 3)
   %uoc_is3 = icmp eq i32 %uoc, 3
   %uoc_a = and i1 %u_src4, %uoc_is3
   %uoc_not_a = xor i1 %uoc_a, true
@@ -1242,8 +1321,8 @@ u8_oct_yn:
   br label %u8_oct_y
 
 u8_fast_init:
-  %uswf = sitofp i32 %sw to float
-  %ushf = sitofp i32 %sh to float
+  %uswf = sitofp i32 %sw to double
+  %ushf = sitofp i32 %sh to double
   %uswm1 = sub i32 %sw, 1
   %ushm1 = sub i32 %sh, 1
   br label %u8_ry_loop
@@ -1254,15 +1333,14 @@ u8_ry_loop:
   br i1 %ury_done, label %ret_done, label %u8_ry_body
 
 u8_ry_body:
-  %uryf = sitofp i64 %ury to float
-  %uryf5 = fadd float %uryf, 0.5
-  %urv = fmul float %uryf5, %uinv_ph
-  %usy0 = call float @llvm.fmuladd.f32(float %urv, float %ushf, float -0.5)
-  %ufy = call { i32, float } @fast_floor_inrange(float %usy0)
-  %uyi0 = extractvalue { i32, float } %ufy, 0
-  %usyf = extractvalue { i32, float } %ufy, 1
-  %uty = fsub float %usy0, %usyf
-  %uomy_r = fsub float 1.0, %uty
+  %uryf = sitofp i64 %ury to double
+  %uryf5 = fadd double %uryf, 0.5
+  %urv = fmul double %uryf5, %uinv_ph
+  %usy_center = fmul double %urv, %ushf
+  %usy0 = fsub double %usy_center, 0.5
+  %usplit_y = call { i32, float } @split_texel(double %usy0)
+  %uyi0 = extractvalue { i32, float } %usplit_y, 0
+  %uty = extractvalue { i32, float } %usplit_y, 1
   %uyi1 = add i32 %uyi0, 1
   %ury0_r = call { i32, i1 } @mipmap_remap_1d(i32 %uyi0, i32 %sh, i32 %ushm1, i32 %wrap)
   %ury1_r = call { i32, i1 } @mipmap_remap_1d(i32 %uyi1, i32 %sh, i32 %ushm1, i32 %wrap)
@@ -1284,15 +1362,14 @@ u8_rx_loop:
   br i1 %urx_done, label %u8_ry_next, label %u8_rx_body
 
 u8_rx_body:
-  %urxf = sitofp i64 %urx to float
-  %urxf5 = fadd float %urxf, 0.5
-  %uru = fmul float %urxf5, %uinv_pw
-  %usx0 = call float @llvm.fmuladd.f32(float %uru, float %uswf, float -0.5)
-  %ufx = call { i32, float } @fast_floor_inrange(float %usx0)
-  %uxi0 = extractvalue { i32, float } %ufx, 0
-  %usxf = extractvalue { i32, float } %ufx, 1
-  %utx = fsub float %usx0, %usxf
-  %uomx_r = fsub float 1.0, %utx
+  %urxf = sitofp i64 %urx to double
+  %urxf5 = fadd double %urxf, 0.5
+  %uru = fmul double %urxf5, %uinv_pw
+  %usx_center = fmul double %uru, %uswf
+  %usx0 = fsub double %usx_center, 0.5
+  %usplit_x = call { i32, float } @split_texel(double %usx0)
+  %uxi0 = extractvalue { i32, float } %usplit_x, 0
+  %utx = extractvalue { i32, float } %usplit_x, 1
   %uxi1 = add i32 %uxi0, 1
   %urx0_r = call { i32, i1 } @mipmap_remap_1d(i32 %uxi0, i32 %sw, i32 %uswm1, i32 %wrap)
   %urx1_r = call { i32, i1 } @mipmap_remap_1d(i32 %uxi1, i32 %sw, i32 %uswm1, i32 %wrap)
@@ -1305,14 +1382,6 @@ u8_rx_body:
   %uok10 = and i1 %ux1_ok, %uy0_ok
   %uok01 = and i1 %ux0_ok, %uy1_ok
   %uok11 = and i1 %ux1_ok, %uy1_ok
-  %uw00_0 = fmul float %uomx_r, %uomy_r
-  %uw10_0 = fmul float %utx, %uomy_r
-  %uw01_0 = fmul float %uomx_r, %uty
-  %uw11_0 = fmul float %utx, %uty
-  %uw00 = select i1 %uok00, float %uw00_0, float 0.0
-  %uw10 = select i1 %uok10, float %uw10_0, float 0.0
-  %uw01 = select i1 %uok01, float %uw01_0, float 0.0
-  %uw11 = select i1 %uok11, float %uw11_0, float 0.0
 
   %usx0_64 = zext i32 %usx0_i to i64
   %usx1_64 = zext i32 %usx1_i to i64
@@ -1360,10 +1429,11 @@ u8_rc_srgb:
   %ucv10 = load float, ptr %ucl10, align 4
   %ucv01 = load float, ptr %ucl01, align 4
   %ucv11 = load float, ptr %ucl11, align 4
-  %ucs0 = fmul float %uw00, %ucv00
-  %ucs1 = call float @llvm.fmuladd.f32(float %uw10, float %ucv10, float %ucs0)
-  %ucs2 = call float @llvm.fmuladd.f32(float %uw01, float %ucv01, float %ucs1)
-  %ucv_lin = call float @llvm.fmuladd.f32(float %uw11, float %ucv11, float %ucs2)
+  %ucv00_m = select i1 %uok00, float %ucv00, float 0.0
+  %ucv10_m = select i1 %uok10, float %ucv10, float 0.0
+  %ucv01_m = select i1 %uok01, float %ucv01, float 0.0
+  %ucv11_m = select i1 %uok11, float %ucv11, float 0.0
+  %ucv_lin = call float @bilerp_values(float %utx, float %uty, float %ucv00_m, float %ucv10_m, float %ucv01_m, float %ucv11_m)
   %uc_enc = call i8 @encode_lin_to_srgb_u8(float %ucv_lin)
   br label %u8_rc_store
 
@@ -1372,10 +1442,11 @@ u8_rc_lin:
   %uaf10 = uitofp i8 %ucb10 to float
   %uaf01 = uitofp i8 %ucb01 to float
   %uaf11 = uitofp i8 %ucb11 to float
-  %uas0 = fmul float %uw00, %uaf00
-  %uas1 = call float @llvm.fmuladd.f32(float %uw10, float %uaf10, float %uas0)
-  %uas2 = call float @llvm.fmuladd.f32(float %uw01, float %uaf01, float %uas1)
-  %uas3 = call float @llvm.fmuladd.f32(float %uw11, float %uaf11, float %uas2)
+  %uaf00_m = select i1 %uok00, float %uaf00, float 0.0
+  %uaf10_m = select i1 %uok10, float %uaf10, float 0.0
+  %uaf01_m = select i1 %uok01, float %uaf01, float 0.0
+  %uaf11_m = select i1 %uok11, float %uaf11, float 0.0
+  %uas3 = call float @bilerp_values(float %utx, float %uty, float %uaf00_m, float %uaf10_m, float %uaf01_m, float %uaf11_m)
   %uas_r = fadd float %uas3, 0.5
   %uas_i = fptosi float %uas_r to i32
   %uas_lt = icmp slt i32 %uas_i, 0
@@ -1544,10 +1615,10 @@ dir_u8l_strip_body:
   br label %dir_u8l_strip_loop
 
 res_prep:
-  %pwf = sitofp i32 %pw to float
-  %phf = sitofp i32 %ph to float
-  %inv_pw = fdiv float 1.0, %pwf
-  %inv_ph = fdiv float 1.0, %phf
+  %pwf = sitofp i32 %pw to double
+  %phf = sitofp i32 %ph to double
+  %inv_pw = fdiv double 1.0, %pwf
+  %inv_ph = fdiv double 1.0, %phf
   %is_oct = icmp eq i32 %wrap, 3
   br i1 %is_oct, label %oct_y_loop, label %res_fast_init
 
@@ -1556,9 +1627,9 @@ oct_y_loop:
   %oy_done = icmp sge i64 %oy, %y_end
   br i1 %oy_done, label %ret_done, label %oct_y_body
 oct_y_body:
-  %oyf = sitofp i64 %oy to float
-  %oyf5 = fadd float %oyf, 0.5
-  %ov = fmul float %oyf5, %inv_ph
+  %oyf = sitofp i64 %oy to double
+  %oyf5 = fadd double %oyf, 0.5
+  %ov = fmul double %oyf5, %inv_ph
   %od_row_off = mul i64 %oy, %dst_stride
   %od_row = getelementptr float, ptr %dst_pix, i64 %od_row_off
   br label %oct_x_loop
@@ -1567,16 +1638,16 @@ oct_x_loop:
   %ox_done = icmp sge i64 %ox, %pw64
   br i1 %ox_done, label %oct_y_next, label %oct_x_body
 oct_x_body:
-  %oxf = sitofp i64 %ox to float
-  %oxf5 = fadd float %oxf, 0.5
-  %ou = fmul float %oxf5, %inv_pw
+  %oxf = sitofp i64 %ox to double
+  %oxf5 = fadd double %oxf, 0.5
+  %ou = fmul double %oxf5, %inv_pw
   %od_x_off = mul i64 %ox, %dch64
   %odp = getelementptr float, ptr %od_row, i64 %od_x_off
   br label %oct_c_loop
 oct_c_loop:
   %oc = phi i32 [ 0, %oct_x_body ], [ %oc1, %oct_c_loop ]
   %oc64 = zext i32 %oc to i64
-  %oval = call float @lml_img_bilerp_channel(ptr %src_img, float %ou, float %ov, i32 %oc, i32 3)
+  %oval = call float @bilerp_channel_impl(ptr %src_img, double %ou, double %ov, i32 %oc, i32 3)
   %ocp = getelementptr float, ptr %odp, i64 %oc64
   store float %oval, ptr %ocp, align 4
   %oc1 = add i32 %oc, 1
@@ -1590,8 +1661,8 @@ oct_y_next:
   br label %oct_y_loop
 
 res_fast_init:
-  %swf = sitofp i32 %sw to float
-  %shf = sitofp i32 %sh to float
+  %swf = sitofp i32 %sw to double
+  %shf = sitofp i32 %sh to double
   %swm1 = sub i32 %sw, 1
   %shm1 = sub i32 %sh, 1
   %rf_is_f32 = icmp eq i32 %fmt, 2
@@ -1604,15 +1675,14 @@ res_y_loop:
   br i1 %ry_done, label %ret_done, label %res_y_body
 
 res_y_body:
-  %ryf = sitofp i64 %ry to float
-  %ryf5 = fadd float %ryf, 0.5
-  %rv = fmul float %ryf5, %inv_ph
-  %sy0 = call float @llvm.fmuladd.f32(float %rv, float %shf, float -0.5)
-  %ffy = call { i32, float } @fast_floor_inrange(float %sy0)
-  %yi0 = extractvalue { i32, float } %ffy, 0
-  %syf = extractvalue { i32, float } %ffy, 1
-  %ty = fsub float %sy0, %syf
-  %omy = fsub float 1.0, %ty
+  %ryf = sitofp i64 %ry to double
+  %ryf5 = fadd double %ryf, 0.5
+  %rv = fmul double %ryf5, %inv_ph
+  %sy_center = fmul double %rv, %shf
+  %sy0 = fsub double %sy_center, 0.5
+  %split_y = call { i32, float } @split_texel(double %sy0)
+  %yi0 = extractvalue { i32, float } %split_y, 0
+  %ty = extractvalue { i32, float } %split_y, 1
   %yi1 = add i32 %yi0, 1
   %ry0_r = call { i32, i1 } @mipmap_remap_1d(i32 %yi0, i32 %sh, i32 %shm1, i32 %wrap)
   %ry1_r = call { i32, i1 } @mipmap_remap_1d(i32 %yi1, i32 %sh, i32 %shm1, i32 %wrap)
@@ -1634,15 +1704,14 @@ res_x_loop:
   br i1 %rx_done, label %res_y_next, label %res_x_body
 
 res_x_body:
-  %rxf = sitofp i64 %rx to float
-  %rxf5 = fadd float %rxf, 0.5
-  %ru = fmul float %rxf5, %inv_pw
-  %sx0 = call float @llvm.fmuladd.f32(float %ru, float %swf, float -0.5)
-  %ffx = call { i32, float } @fast_floor_inrange(float %sx0)
-  %xi0 = extractvalue { i32, float } %ffx, 0
-  %sxf = extractvalue { i32, float } %ffx, 1
-  %tx = fsub float %sx0, %sxf
-  %omx = fsub float 1.0, %tx
+  %rxf = sitofp i64 %rx to double
+  %rxf5 = fadd double %rxf, 0.5
+  %ru = fmul double %rxf5, %inv_pw
+  %sx_center = fmul double %ru, %swf
+  %sx0 = fsub double %sx_center, 0.5
+  %split_x = call { i32, float } @split_texel(double %sx0)
+  %xi0 = extractvalue { i32, float } %split_x, 0
+  %tx = extractvalue { i32, float } %split_x, 1
   %xi1 = add i32 %xi0, 1
   %rx0_r = call { i32, i1 } @mipmap_remap_1d(i32 %xi0, i32 %sw, i32 %swm1, i32 %wrap)
   %rx1_r = call { i32, i1 } @mipmap_remap_1d(i32 %xi1, i32 %sw, i32 %swm1, i32 %wrap)
@@ -1655,10 +1724,6 @@ res_x_body:
   %ok10 = and i1 %x1_ok, %y0_ok
   %ok01 = and i1 %x0_ok, %y1_ok
   %ok11 = and i1 %x1_ok, %y1_ok
-  %w00 = fmul float %omx, %omy
-  %w10 = fmul float %tx, %omy
-  %w01 = fmul float %omx, %ty
-  %w11 = fmul float %tx, %ty
 
   %sx0_64 = zext i32 %sx0_i to i64
   %sx1_64 = zext i32 %sx1_i to i64
@@ -1674,17 +1739,10 @@ res_x_body:
   br i1 %rf_is_f32, label %res_f32_loop, label %res_chk_h
 
 res_chk_h:
-  br i1 %rf_is_h16, label %res_h16_loop, label %res_u8_prep
-
-res_u8_prep:
-  %mw00 = select i1 %ok00, float %w00, float 0.0
-  %mw10 = select i1 %ok10, float %w10, float 0.0
-  %mw01 = select i1 %ok01, float %w01, float 0.0
-  %mw11 = select i1 %ok11, float %w11, float 0.0
-  br label %res_u8_loop
+  br i1 %rf_is_h16, label %res_h16_loop, label %res_u8_loop
 
 res_u8_loop:
-  %uc = phi i32 [ 0, %res_u8_prep ], [ %uc1, %res_u8_loop ]
+  %uc = phi i32 [ 0, %res_chk_h ], [ %uc1, %res_u8_loop ]
   %uc64 = zext i32 %uc to i64
   %uo00 = add i64 %o00, %uc64
   %uo10 = add i64 %o10, %uc64
@@ -1702,10 +1760,11 @@ res_u8_loop:
   %lf10 = uitofp i8 %ub10 to float
   %lf01 = uitofp i8 %ub01 to float
   %lf11 = uitofp i8 %ub11 to float
-  %ls0 = fmul float %mw00, %lf00
-  %ls1 = call float @llvm.fmuladd.f32(float %mw10, float %lf10, float %ls0)
-  %ls2 = call float @llvm.fmuladd.f32(float %mw01, float %lf01, float %ls1)
-  %ls3 = call float @llvm.fmuladd.f32(float %mw11, float %lf11, float %ls2)
+  %lf00_m = select i1 %ok00, float %lf00, float 0.0
+  %lf10_m = select i1 %ok10, float %lf10, float 0.0
+  %lf01_m = select i1 %ok01, float %lf01, float 0.0
+  %lf11_m = select i1 %ok11, float %lf11, float 0.0
+  %ls3 = call float @bilerp_values(float %tx, float %ty, float %lf00_m, float %lf10_m, float %lf01_m, float %lf11_m)
   %uv_lin = fdiv float %ls3, 255.0
   %udp_c = getelementptr float, ptr %rdp, i64 %uc64
   store float %uv_lin, ptr %udp_c, align 4
@@ -1736,10 +1795,7 @@ res_h16_loop:
   %hv10 = select i1 %ok10, float %hv10_r, float 0.0
   %hv01 = select i1 %ok01, float %hv01_r, float 0.0
   %hv11 = select i1 %ok11, float %hv11_r, float 0.0
-  %hs0 = fmul float %w00, %hv00
-  %hs1 = call float @llvm.fmuladd.f32(float %w10, float %hv10, float %hs0)
-  %hs2 = call float @llvm.fmuladd.f32(float %w01, float %hv01, float %hs1)
-  %hval = call float @llvm.fmuladd.f32(float %w11, float %hv11, float %hs2)
+  %hval = call float @bilerp_values(float %tx, float %ty, float %hv00, float %hv10, float %hv01, float %hv11)
   %hdp_c = getelementptr float, ptr %rdp, i64 %hc64
   store float %hval, ptr %hdp_c, align 4
   %hc1 = add i32 %hc, 1
@@ -1765,10 +1821,7 @@ res_f32_loop:
   %fv10 = select i1 %ok10, float %fv10_r, float 0.0
   %fv01 = select i1 %ok01, float %fv01_r, float 0.0
   %fv11 = select i1 %ok11, float %fv11_r, float 0.0
-  %fs0 = fmul float %w00, %fv00
-  %fs1 = call float @llvm.fmuladd.f32(float %w10, float %fv10, float %fs0)
-  %fs2 = call float @llvm.fmuladd.f32(float %w01, float %fv01, float %fs1)
-  %fval = call float @llvm.fmuladd.f32(float %w11, float %fv11, float %fs2)
+  %fval = call float @bilerp_values(float %tx, float %ty, float %fv00, float %fv10, float %fv01, float %fv11)
   %fdp_c = getelementptr float, ptr %rdp, i64 %fc64
   store float %fval, ptr %fdp_c, align 4
   %fc1 = add i32 %fc, 1
@@ -1788,7 +1841,7 @@ ret_done:
 }
 
 ; Parallel/serial pyramid 2x2 box downsample worker (Float32 Linear & Compact U8 Linear/sRGB)
-define internal void @mipmap_pyr_worker(i64 %y_start, i64 %y_end, i32 %tid, ptr %ctx) nounwind {
+define internal void @mipmap_pyr_worker(i64 %y_start, i64 %y_end, i32 %tid, ptr captures(none) %ctx) nounwind {
 entry:
   %p0 = getelementptr %struct.MipPyrCtx, ptr %ctx, i64 0, i32 0
   %p1 = getelementptr %struct.MipPyrCtx, ptr %ctx, i64 0, i32 1
@@ -1950,10 +2003,15 @@ u8_c_srgb:
   %ua10 = load float, ptr %ul10, align 4
   %ua01 = load float, ptr %ul01, align 4
   %ua11 = load float, ptr %ul11, align 4
-  %us01 = fadd float %ua00, %ua10
-  %us23 = fadd float %ua01, %ua11
-  %usall = fadd float %us01, %us23
-  %uavg = fmul float %usall, 0.25
+  %uad00 = fpext float %ua00 to double
+  %uad01 = fpext float %ua01 to double
+  %uad10 = fpext float %ua10 to double
+  %uad11 = fpext float %ua11 to double
+  %us01 = fadd double %uad00, %uad10
+  %us23 = fadd double %uad01, %uad11
+  %usall = fadd double %us01, %us23
+  %uavg_d = fmul double %usall, 0.25
+  %uavg = fptrunc double %uavg_d to float
   %ub_srgb = call i8 @encode_lin_to_srgb_u8(float %uavg)
   br label %u8_c_store
 u8_c_store:
@@ -2010,10 +2068,15 @@ c_loop:
   %a10 = load float, ptr %q10, align 4
   %a01 = load float, ptr %q01, align 4
   %a11 = load float, ptr %q11, align 4
-  %s01 = fadd float %a00, %a10
-  %s23 = fadd float %a01, %a11
-  %sall = fadd float %s01, %s23
-  %avg = fmul float %sall, 0.25
+  %ad00 = fpext float %a00 to double
+  %ad01 = fpext float %a01 to double
+  %ad10 = fpext float %a10 to double
+  %ad11 = fpext float %a11 to double
+  %s01 = fadd double %ad00, %ad10
+  %s23 = fadd double %ad01, %ad11
+  %sall = fadd double %s01, %s23
+  %avg_d = fmul double %sall, 0.25
+  %avg = fptrunc double %avg_d to float
   store float %avg, ptr %qd, align 4
   %c1 = add i64 %c, 1
   %cm = icmp slt i64 %c1, %ch64
@@ -2038,12 +2101,13 @@ entry:
   %l0_ctx = alloca %struct.MipL0Ctx, align 8
   %pyr_ctx = alloca %struct.MipPyrCtx, align 8
   %mm_null = icmp eq ptr %mm, null
-  %src_null = icmp eq ptr %src, null
-  %bad_p = or i1 %mm_null, %src_null
-  br i1 %bad_p, label %fail, label %zero_mm
+  br i1 %mm_null, label %fail, label %zero_mm
 
 zero_mm:
   call void @llvm.memset.p0.i8.i64(ptr %mm, i8 0, i64 24, i1 false)
+  %valid = call i1 @image_valid(ptr %src)
+  br i1 %valid, label %load_src, label %fail
+load_src:
   %sp0 = getelementptr %struct.LmlImage, ptr %src, i64 0, i32 0
   %sp1 = getelementptr %struct.LmlImage, ptr %src, i64 0, i32 1
   %sp2 = getelementptr %struct.LmlImage, ptr %src, i64 0, i32 2
@@ -2058,19 +2122,11 @@ zero_mm:
   %senc = load i32, ptr %sp4, align 4
   %scs = load i32, ptr %sp5, align 4
   %spix = load ptr, ptr %sp6, align 8
-  %sw_ok0 = icmp sgt i32 %sw, 0
-  %sw_ok1 = icmp sle i32 %sw, 1073741824
-  %sh_ok0 = icmp sgt i32 %sh, 0
-  %sh_ok1 = icmp sle i32 %sh, 1073741824
-  %ch_ok0 = icmp sgt i32 %ch, 0
-  %ch_ok1 = icmp sle i32 %ch, 64
-  %px_ok = icmp ne ptr %spix, null
-  %v0 = and i1 %sw_ok0, %sw_ok1
-  %v1 = and i1 %sh_ok0, %sh_ok1
-  %v2 = and i1 %ch_ok0, %ch_ok1
-  %v01 = and i1 %v0, %v1
-  %v23 = and i1 %v2, %px_ok
-  %dims_ok = and i1 %v01, %v23
+  %sw_ok = icmp sle i32 %sw, 1073741824
+  %sh_ok = icmp sle i32 %sh, 1073741824
+  %ch_ok = icmp sle i32 %ch, 64
+  %size_ok = and i1 %sw_ok, %sh_ok
+  %dims_ok = and i1 %size_ok, %ch_ok
   br i1 %dims_ok, label %calc_p2, label %fail
 
 calc_p2:
@@ -2386,103 +2442,365 @@ done:
 ; EWA (Elliptically Weighted Average) Single-Level Filtering (RGB & Channel)
 ; ============================================================================
 
-define internal { float, float, float } @mipmap_ewa_level_rgb(ptr %img, float %s, float %t, float %dst0x, float %dst0y, float %dst1x, float %dst1y, i32 %wrap) nounwind {
+; Common Jacobian in level-zero texels, including rectangular pyramids.
+%Jacobian = type { double, double, double, double, double, double }
+; Symmetric covariance (ss, st, tt) in UV space and minor length in texels.
+%EwaFootprint = type { double, double, double, float }
+; Level, center, inverse quadratic coefficients and inclusive search bounds.
+%EwaBox = type { i32, double, double, float, float, float, i32, i32, i32, i32 }
+
+define internal %Jacobian @texel_jacobian(ptr captures(none) %lvls, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(read) alwaysinline {
 entry:
+  %hp = getelementptr %struct.LmlImage, ptr %lvls, i64 0, i32 1
+  %w = load i32, ptr %lvls, align 4
+  %h = load i32, ptr %hp, align 4
+  %wd = sitofp i32 %w to double
+  %hd = sitofp i32 %h to double
+  %sx = fpext float %dsdx to double
+  %tx = fpext float %dtdx to double
+  %sy = fpext float %dsdy to double
+  %ty = fpext float %dtdy to double
+  %a = fmul double %sx, %wd
+  %b = fmul double %tx, %hd
+  %c = fmul double %sy, %wd
+  %d = fmul double %ty, %hd
+  %j0 = insertvalue %Jacobian poison, double %a, 0
+  %j1 = insertvalue %Jacobian %j0, double %b, 1
+  %j2 = insertvalue %Jacobian %j1, double %c, 2
+  %j3 = insertvalue %Jacobian %j2, double %d, 3
+  %j4 = insertvalue %Jacobian %j3, double %wd, 4
+  %j5 = insertvalue %Jacobian %j4, double %hd, 5
+  ret %Jacobian %j5
+}
+
+; Preserve the 2x maximum-component policy. The level-zero threshold of
+; one texel now corresponds to 2^-(n_levels-1) along the longer axis.
+define internal float @mipmap_lod(ptr captures(none) %lvls, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(read) {
+entry:
+  %j = call %Jacobian @texel_jacobian(ptr %lvls, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %a = extractvalue %Jacobian %j, 0
+  %b = extractvalue %Jacobian %j, 1
+  %c = extractvalue %Jacobian %j, 2
+  %d = extractvalue %Jacobian %j, 3
+  %ax = call double @llvm.fabs.f64(double %a)
+  %ay = call double @llvm.fabs.f64(double %b)
+  %bx = call double @llvm.fabs.f64(double %c)
+  %by = call double @llvm.fabs.f64(double %d)
+  %gt1 = fcmp ogt double %ax, %ay
+  %m1 = select i1 %gt1, double %ax, double %ay
+  %gt2 = fcmp ogt double %bx, %by
+  %m2 = select i1 %gt2, double %bx, double %by
+  %gt3 = fcmp ogt double %m1, %m2
+  %max = select i1 %gt3, double %m1, double %m2
+  %tiny = fcmp ule double %max, 0.5
+  br i1 %tiny, label %zero, label %calc
+zero:
+  ret float 0.0
+calc:
+  %width = fmul double %max, 2.0
+  %wf = fptrunc double %width to float
+  %lod = call float @lml_log2f(float %wf)
+  ret float %lod
+}
+
+; Eigenvalues of J J^T are squared axis lengths. Clamp by adding the
+; missing variance along the minor eigenspace, even for rank-one J.
+define internal %EwaFootprint @ewa_footprint(ptr captures(none) %lvls, float %max_aniso, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(read) alwaysinline {
+entry:
+  %j = call %Jacobian @texel_jacobian(ptr %lvls, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %a = extractvalue %Jacobian %j, 0
+  %b = extractvalue %Jacobian %j, 1
+  %c = extractvalue %Jacobian %j, 2
+  %d = extractvalue %Jacobian %j, 3
+  %w = extractvalue %Jacobian %j, 4
+  %h = extractvalue %Jacobian %j, 5
+  %aa = fmul double %a, %a
+  %bb = fmul double %b, %b
+  %cc = fmul double %c, %c
+  %dd = fmul double %d, %d
+  %ab = fmul double %a, %b
+  %cd = fmul double %c, %d
+  %xx = fadd double %aa, %cc
+  %yy = fadd double %bb, %dd
+  %xy = fadd double %ab, %cd
+  %trace = fadd double %xx, %yy
+  %positive = call i1 @llvm.is.fpclass.f64(double %trace, i32 384)
+  br i1 %positive, label %axes, label %zero
+zero:
+  ret %EwaFootprint zeroinitializer
+axes:
+  %diff = fsub double %xx, %yy
+  %diff2 = fmul double %diff, %diff
+  %xy2 = fmul double %xy, %xy
+  %four = fmul double %xy2, 4.0
+  %disc = fadd double %diff2, %four
+  %gap = call double @llvm.sqrt.f64(double %disc)
+  %plus = fadd double %trace, %gap
+  %minus = fsub double %trace, %gap
+  %major2 = fmul double %plus, 0.5
+  %minor2 = fmul double %minus, 0.5
+  %ok = fcmp oge float %max_aniso, 1.0
+  %lo = select i1 %ok, float %max_aniso, float 1.0
+  %hi = fcmp ogt float %lo, 64.0
+  %an = select i1 %hi, float 64.0, float %lo
+  %an_d = fpext float %an to double
+  %an2 = fmul double %an_d, %an_d
+  %limit = fdiv double %major2, %an2
+  %clamp = fcmp olt double %minor2, %limit
+  br i1 %clamp, label %widen, label %normalize
+widen:
+  ; P_minor = (major^2 I - J J^T) / gap. A strict clamp implies gap > 0.
+  %delta = fsub double %limit, %minor2
+  %k = fdiv double %delta, %gap
+  %px = fsub double %major2, %xx
+  %py = fsub double %major2, %yy
+  %dx = fmul double %k, %px
+  %dy = fmul double %k, %py
+  %mix = fsub double 1.0, %k
+  %xx1 = fadd double %xx, %dx
+  %yy1 = fadd double %yy, %dy
+  %xy1 = fmul double %xy, %mix
+  br label %normalize
+normalize:
+  %vx = phi double [ %xx, %axes ], [ %xx1, %widen ]
+  %vy = phi double [ %yy, %axes ], [ %yy1, %widen ]
+  %cov = phi double [ %xy, %axes ], [ %xy1, %widen ]
+  %min2 = phi double [ %minor2, %axes ], [ %limit, %widen ]
+  %minor = call double @llvm.sqrt.f64(double %min2)
+  %len = fptrunc double %minor to float
+  %ww = fmul double %w, %w
+  %hh = fmul double %h, %h
+  %wh = fmul double %w, %h
+  %ss = fdiv double %vx, %ww
+  %st = fdiv double %cov, %wh
+  %tt = fdiv double %vy, %hh
+  %r0 = insertvalue %EwaFootprint poison, double %ss, 0
+  %r1 = insertvalue %EwaFootprint %r0, double %st, 1
+  %r2 = insertvalue %EwaFootprint %r1, double %tt, 2
+  %r3 = insertvalue %EwaFootprint %r2, float %len, 3
+  ret %EwaFootprint %r3
+}
+
+; Reproject the clamped covariance at each candidate level. The diagonal
+; of the covariance plus the unit reconstruction filter gives squared radii.
+define internal %EwaBox @ewa_box(ptr captures(none) %lvls, i32 %nl, i32 %start, float %s, float %t, %EwaFootprint %fp, i32 %wrap) nounwind memory(read) {
+entry:
+  %ss = extractvalue %EwaFootprint %fp, 0
+  %st = extractvalue %EwaFootprint %fp, 1
+  %tt = extractvalue %EwaFootprint %fp, 2
+  %sd = fpext float %s to double
+  %td = fpext float %t to double
+  %u = call double @wrap_axis(double %sd, i32 %wrap)
+  %v = call double @wrap_axis(double %td, i32 %wrap)
+  br label %attempt
+attempt:
+  %level = phi i32 [ %start, %entry ], [ %next, %coarser ]
+  %li = zext i32 %level to i64
+  %img = getelementptr %struct.LmlImage, ptr %lvls, i64 %li
+  %hp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
+  %wi = load i32, ptr %img, align 4
+  %hi = load i32, ptr %hp, align 4
+  %w = sitofp i32 %wi to double
+  %h = sitofp i32 %hi to double
+  %x = fmul double %u, %w
+  %y = fmul double %v, %h
+  %sx = fsub double %x, 0.5
+  %ty = fsub double %y, 0.5
+  %ww = fmul double %w, %w
+  %hh = fmul double %h, %h
+  %wh = fmul double %w, %h
+  %vx = fmul double %ss, %ww
+  %vy = fmul double %tt, %hh
+  %cov = fmul double %st, %wh
+  %xx = fadd double %vx, 1.0
+  %yy = fadd double %vy, 1.0
+  %du = call double @llvm.sqrt.f64(double %xx)
+  %dv = call double @llvm.sqrt.f64(double %yy)
+  %sf0 = fsub double %sx, %du
+  %sf1 = fadd double %sx, %du
+  %tf0 = fsub double %ty, %dv
+  %tf1 = fadd double %ty, %dv
+  %a = fcmp oge double %sf0, -1073741824.0
+  %b = fcmp ole double %sf1, 1073741824.0
+  %c = fcmp oge double %tf0, -1073741824.0
+  %d = fcmp ole double %tf1, 1073741824.0
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %safe = and i1 %ab, %cd
+  br i1 %safe, label %bounds, label %coarser
+bounds:
+  %sneg = fneg double %sf0
+  %slo = call { i32, float } @split_texel(double %sneg)
+  %shi = call { i32, float } @split_texel(double %sf1)
+  %sinv = extractvalue { i32, float } %slo, 0
+  %s0 = sub i32 0, %sinv
+  %s1 = extractvalue { i32, float } %shi, 0
+  %s0_64 = sext i32 %s0 to i64
+  %s1_64 = sext i32 %s1 to i64
+  %span_s = sub i64 %s1_64, %s0_64
+  ; Unsigned comparison rejects negative spans too.
+  %ok_s = icmp ule i64 %span_s, 64
+  %tneg = fneg double %tf0
+  %tlo = call { i32, float } @split_texel(double %tneg)
+  %thi = call { i32, float } @split_texel(double %tf1)
+  %tinv = extractvalue { i32, float } %tlo, 0
+  %t0 = sub i32 0, %tinv
+  %t1 = extractvalue { i32, float } %thi, 0
+  %t0_64 = sext i32 %t0 to i64
+  %t1_64 = sext i32 %t1 to i64
+  %span_t = sub i64 %t1_64, %t0_64
+  ; Unsigned comparison rejects negative spans too.
+  %ok_t = icmp ule i64 %span_t, 64
+  %fits = and i1 %ok_s, %ok_t
+  br i1 %fits, label %inverse, label %coarser
+coarser:
+  %next = add i32 %level, 1
+  %more = icmp slt i32 %next, %nl
+  br i1 %more, label %attempt, label %exhausted
+exhausted:
+  ; No finite search box fits even at 1x1. Signal the terminal case.
+  ret %EwaBox { i32 -1, double 0.0, double 0.0, float 0.0, float 0.0, float 0.0, i32 0, i32 0, i32 0, i32 0 }
+inverse:
+  %prod = fmul double %xx, %yy
+  %sq = fmul double %cov, %cov
+  %det = fsub double %prod, %sq
+  %cross = fmul double %cov, -2.0
+  %ad = fdiv double %yy, %det
+  %bd = fdiv double %cross, %det
+  %cd2 = fdiv double %xx, %det
+  %A = fptrunc double %ad to float
+  %B = fptrunc double %bd to float
+  %C = fptrunc double %cd2 to float
+  %b0 = insertvalue %EwaBox poison, i32 %level, 0
+  %b1 = insertvalue %EwaBox %b0, double %sx, 1
+  %b2 = insertvalue %EwaBox %b1, double %ty, 2
+  %b3 = insertvalue %EwaBox %b2, float %A, 3
+  %b4 = insertvalue %EwaBox %b3, float %B, 4
+  %b5 = insertvalue %EwaBox %b4, float %C, 5
+  %b6 = insertvalue %EwaBox %b5, i32 %s0, 6
+  %b7 = insertvalue %EwaBox %b6, i32 %s1, 7
+  %b8 = insertvalue %EwaBox %b7, i32 %t0, 8
+  %b9 = insertvalue %EwaBox %b8, i32 %t1, 9
+  ret %EwaBox %b9
+}
+
+; If even the 1x1 level exceeds the search budget, all remapped
+; taps have the same value except under Black wrap. There only (0,0)
+; contributes. Approximate the denominator by integrating the LUT
+; over the ellipse: pi * mean(lut[0..126]) * sqrt(det).
+define internal double @ewa_terminal_weight(float %s, float %t, i32 %wrap, %EwaFootprint %fp) nounwind memory(read) {
+entry:
+  %sd = fpext float %s to double
+  %td = fpext float %t to double
+  %sf = call i1 @llvm.is.fpclass.f64(double %sd, i32 504)
+  %tf = call i1 @llvm.is.fpclass.f64(double %td, i32 504)
+  %finite = and i1 %sf, %tf
+  br i1 %finite, label %check, label %zero
+check:
+  %black = icmp eq i32 %wrap, 0
+  br i1 %black, label %ellipse, label %full
+full:
+  ret double 1.0
+ellipse:
+  %x = fsub double %sd, 0.5
+  %y = fsub double %td, 0.5
+  %ss = extractvalue %EwaFootprint %fp, 0
+  %st = extractvalue %EwaFootprint %fp, 1
+  %tt = extractvalue %EwaFootprint %fp, 2
+  %xx = fadd double %ss, 1.0
+  %yy = fadd double %tt, 1.0
+  %prod = fmul double %xx, %yy
+  %sq = fmul double %st, %st
+  %det = fsub double %prod, %sq
+  %x2 = fmul double %x, %x
+  %y2 = fmul double %y, %y
+  %xy = fmul double %x, %y
+  %a = fmul double %x2, %yy
+  %c = fmul double %y2, %xx
+  %b = fmul double %xy, %st
+  %cross = fmul double %b, 2.0
+  %sum = fadd double %a, %c
+  %num = fsub double %sum, %cross
+  %r2 = fdiv double %num, %det
+  %inside = fcmp olt double %r2, 1.0
+  br i1 %inside, label %weight, label %zero
+weight:
+  %positive = fcmp ogt double %r2, 0.0
+  %r = select i1 %positive, double %r2, double 0.0
+  %scaled = fmul double %r, 127.0
+  %i = fptoui double %scaled to i64
+  %p = getelementptr [128 x float], ptr @g_ewa_lut, i64 0, i64 %i
+  %w = load float, ptr %p, align 4
+  %wd = fpext float %w to double
+  %area = call double @llvm.sqrt.f64(double %det)
+  %den = fmul double %area, 0.9437664771768348
+  %result = fdiv double %wd, %den
+  ret double %result
+zero:
+  ret double 0.0
+}
+
+define internal double @ewa_add(double %acc, double %weight, float %sample) nounwind memory(none) alwaysinline {
+entry:
+  %d = fpext float %sample to double
+  %term = fmul double %weight, %d
+  %sum = fadd double %acc, %term
+  ret double %sum
+}
+
+define internal { float, float, float } @mipmap_ewa_level_rgb(ptr %lvls, i32 %nl, i32 %start, float %s, float %t, %EwaFootprint %fp_ewa, i32 %wrap) nounwind memory(read) {
+entry:
+  %box = call %EwaBox @ewa_box(ptr %lvls, i32 %nl, i32 %start, float %s, float %t, %EwaFootprint %fp_ewa, i32 %wrap)
+  %level = extractvalue %EwaBox %box, 0
+  %sx = extractvalue %EwaBox %box, 1
+  %ty = extractvalue %EwaBox %box, 2
+  %A = extractvalue %EwaBox %box, 3
+  %B = extractvalue %EwaBox %box, 4
+  %C = extractvalue %EwaBox %box, 5
+  %s0 = extractvalue %EwaBox %box, 6
+  %s1 = extractvalue %EwaBox %box, 7
+  %t0 = extractvalue %EwaBox %box, 8
+  %t1 = extractvalue %EwaBox %box, 9
+  %exhausted = icmp slt i32 %level, 0
+  %last = sub i32 %nl, 1
+  %selected = select i1 %exhausted, i32 %last, i32 %level
+  %idx = zext i32 %selected to i64
+  %img = getelementptr %struct.LmlImage, ptr %lvls, i64 %idx
+  %valid = call i1 @image_valid(ptr %img)
+  br i1 %valid, label %check_budget, label %invalid
+check_budget:
+  br i1 %exhausted, label %terminal, label %ewa_init
+terminal:
+  %factor = call double @ewa_terminal_weight(float %s, float %t, i32 %wrap, %EwaFootprint %fp_ewa)
+  %channels_p = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
+  %channels = load i32, ptr %channels_p, align 4
+  %gray = icmp eq i32 %channels, 1
+  %cg = select i1 %gray, i32 0, i32 1
+  %cb = select i1 %gray, i32 0, i32 2
+  %only_r = call float @lml_img_get_channel(ptr %img, i32 0, i32 0, i32 0, i32 %wrap)
+  %only_rd = fpext float %only_r to double
+  %weighted_r = fmul double %only_rd, %factor
+  %result_r = fptrunc double %weighted_r to float
+  %only_g = call float @lml_img_get_channel(ptr %img, i32 0, i32 0, i32 %cg, i32 %wrap)
+  %only_gd = fpext float %only_g to double
+  %weighted_g = fmul double %only_gd, %factor
+  %result_g = fptrunc double %weighted_g to float
+  %only_b = call float @lml_img_get_channel(ptr %img, i32 0, i32 0, i32 %cb, i32 %wrap)
+  %only_bd = fpext float %only_b to double
+  %weighted_b = fmul double %only_bd, %factor
+  %result_b = fptrunc double %weighted_b to float
+  %result = call { float, float, float } @make_rgb(float %result_r, float %result_g, float %result_b)
+  ret { float, float, float } %result
+invalid:
+  ret { float, float, float } zeroinitializer
+
+ewa_init:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
   %w = load i32, ptr %p0, align 4
   %h = load i32, ptr %p1, align 4
   %ch = load i32, ptr %p2, align 4
-  %wf = sitofp i32 %w to float
-  %hf = sitofp i32 %h to float
-  %s_px = call float @llvm.fmuladd.f32(float %s, float %wf, float -0.5)
-  %t_px = call float @llvm.fmuladd.f32(float %t, float %hf, float -0.5)
-  %d0x = fmul float %dst0x, %wf
-  %d0y = fmul float %dst0y, %hf
-  %d1x = fmul float %dst1x, %wf
-  %d1y = fmul float %dst1y, %hf
-
-  ; Ellipse coefficients A*s^2 + B*s*t + C*t^2 < 1
-  %d0y2 = fmul float %d0y, %d0y
-  %A0 = call float @llvm.fmuladd.f32(float %d1y, float %d1y, float %d0y2)
-  %A1 = fadd float %A0, 1.0
-  %xy0 = fmul float %d0x, %d0y
-  %xy1 = call float @llvm.fmuladd.f32(float %d1x, float %d1y, float %xy0)
-  %B1 = fmul float %xy1, -2.0
-  %d0x2 = fmul float %d0x, %d0x
-  %C0 = call float @llvm.fmuladd.f32(float %d1x, float %d1x, float %d0x2)
-  %C1 = fadd float %C0, 1.0
-  %AC = fmul float %A1, %C1
-  %B2 = fmul float %B1, %B1
-  %B2_q = fmul float %B2, 0.25
-  %F = fsub float %AC, %B2_q
-  %F_bad = fcmp ule float %F, 0.0
-  br i1 %F_bad, label %fallback, label %norm_ell
-
-norm_ell:
-  %invF = fdiv float 1.0, %F
-  %A = fmul float %A1, %invF
-  %B = fmul float %B1, %invF
-  %C = fmul float %C1, %invF
-  %nB2 = fmul float %B, %B
-  %n4AC = fmul float %A, %C
-  %n4AC4 = fmul float %n4AC, 4.0
-  %det = fsub float %n4AC4, %nB2
-  %det_bad = fcmp ule float %det, 0.0
-  br i1 %det_bad, label %fallback, label %bbox
-
-bbox:
-  %invDet = fdiv float 1.0, %det
-  %dC = fmul float %det, %C
-  %dA = fmul float %det, %A
-  %dC_p = fcmp ogt float %dC, 0.0
-  %dA_p = fcmp ogt float %dA, 0.0
-  %dC_c = select i1 %dC_p, float %dC, float 0.0
-  %dA_c = select i1 %dA_p, float %dA, float 0.0
-  %uSqrt = call float @llvm.sqrt.f32(float %dC_c)
-  %vSqrt = call float @llvm.sqrt.f32(float %dA_c)
-  %du0 = fmul float %invDet, %uSqrt
-  %du = fmul float %du0, 2.0
-  %dv0 = fmul float %invDet, %vSqrt
-  %dv = fmul float %dv0, 2.0
-  %sf0 = fsub float %s_px, %du
-  %sf1 = fadd float %s_px, %du
-  %tf0 = fsub float %t_px, %dv
-  %tf1 = fadd float %t_px, %dv
-  ; Guard finite i32 range BEFORE inline zero-CRT ceil/floor
-  %ok_s0a = fcmp oge float %sf0, -1073741824.0
-  %ok_s0b = fcmp ole float %sf0, 1073741824.0
-  %ok_s1a = fcmp oge float %sf1, -1073741824.0
-  %ok_s1b = fcmp ole float %sf1, 1073741824.0
-  %ok_t0a = fcmp oge float %tf0, -1073741824.0
-  %ok_t0b = fcmp ole float %tf0, 1073741824.0
-  %ok_t1a = fcmp oge float %tf1, -1073741824.0
-  %ok_t1b = fcmp ole float %tf1, 1073741824.0
-  %ok_s = and i1 %ok_s0a, %ok_s0b
-  %ok_s1 = and i1 %ok_s1a, %ok_s1b
-  %ok_t = and i1 %ok_t0a, %ok_t0b
-  %ok_t1 = and i1 %ok_t1a, %ok_t1b
-  %ok_st0 = and i1 %ok_s, %ok_s1
-  %ok_st1 = and i1 %ok_t, %ok_t1
-  %ok_all = and i1 %ok_st0, %ok_st1
-  br i1 %ok_all, label %chk_span, label %fallback
-
-chk_span:
-  %s0 = call i32 @fast_ceil_i32_inrange(float %sf0)
-  %s1_r = call { i32, float } @fast_floor_inrange(float %sf1)
-  %s1 = extractvalue { i32, float } %s1_r, 0
-  %t0 = call i32 @fast_ceil_i32_inrange(float %tf0)
-  %t1_r = call { i32, float } @fast_floor_inrange(float %tf1)
-  %t1 = extractvalue { i32, float } %t1_r, 0
-  %span_s = sub i32 %s1, %s0
-  %span_t = sub i32 %t1, %t0
-  %ok_sp_s = icmp sle i32 %span_s, 64
-  %ok_sp_t = icmp sle i32 %span_t, 64
-  %ok_sp = and i1 %ok_sp_s, %ok_sp_t
-  br i1 %ok_sp, label %ewa_init, label %fallback
-
-ewa_init:
   %is_gray = icmp eq i32 %ch, 1
   %ef3 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
   %ef4 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 4
@@ -2528,16 +2846,17 @@ fast_ewa_prep:
 
 ft_loop:
   %fit = phi i32 [ %t0, %fast_ewa_prep ], [ %fit1, %ft_next ]
-  %fsr_t = phi float [ 0.0, %fast_ewa_prep ], [ %fsr_s, %ft_next ]
-  %fsg_t = phi float [ 0.0, %fast_ewa_prep ], [ %fsg_s, %ft_next ]
-  %fsb_t = phi float [ 0.0, %fast_ewa_prep ], [ %fsb_s, %ft_next ]
-  %fsw_t = phi float [ 0.0, %fast_ewa_prep ], [ %fsw_s, %ft_next ]
+  %fsr_t = phi double [ 0.0, %fast_ewa_prep ], [ %fsr_s, %ft_next ]
+  %fsg_t = phi double [ 0.0, %fast_ewa_prep ], [ %fsg_s, %ft_next ]
+  %fsb_t = phi double [ 0.0, %fast_ewa_prep ], [ %fsb_s, %ft_next ]
+  %fsw_t = phi double [ 0.0, %fast_ewa_prep ], [ %fsw_s, %ft_next ]
   %ftdone = icmp sgt i32 %fit, %t1
   br i1 %ftdone, label %ewa_done, label %ft_body
 
 ft_body:
-  %fitf = sitofp i32 %fit to float
-  %ftt = fsub float %fitf, %t_px
+  %fitf = sitofp i32 %fit to double
+  %ftt_d = fsub double %fitf, %ty
+  %ftt = fptrunc double %ftt_d to float
   %fCtt2 = fmul float %C, %ftt
   %fCtt2_v = fmul float %fCtt2, %ftt
   %fBtt = fmul float %B, %ftt
@@ -2549,16 +2868,17 @@ ft_body:
 
 fs_loop:
   %fis = phi i32 [ %s0, %ft_body ], [ %fis1, %fs_next ]
-  %fsr_s = phi float [ %fsr_t, %ft_body ], [ %fsr_n, %fs_next ]
-  %fsg_s = phi float [ %fsg_t, %ft_body ], [ %fsg_n, %fs_next ]
-  %fsb_s = phi float [ %fsb_t, %ft_body ], [ %fsb_n, %fs_next ]
-  %fsw_s = phi float [ %fsw_t, %ft_body ], [ %fsw_n, %fs_next ]
+  %fsr_s = phi double [ %fsr_t, %ft_body ], [ %fsr_n, %fs_next ]
+  %fsg_s = phi double [ %fsg_t, %ft_body ], [ %fsg_n, %fs_next ]
+  %fsb_s = phi double [ %fsb_t, %ft_body ], [ %fsb_n, %fs_next ]
+  %fsw_s = phi double [ %fsw_t, %ft_body ], [ %fsw_n, %fs_next ]
   %fsdone = icmp sgt i32 %fis, %s1
   br i1 %fsdone, label %ft_next, label %fs_body
 
 fs_body:
-  %fisf = sitofp i32 %fis to float
-  %fss = fsub float %fisf, %s_px
+  %fisf = sitofp i32 %fis to double
+  %fss_d = fsub double %fisf, %sx
+  %fss = fptrunc double %fss_d to float
   %fAss = fmul float %A, %fss
   %fr2_0 = call float @llvm.fmuladd.f32(float %fAss, float %fss, float %fCtt2_v)
   %fr2 = call float @llvm.fmuladd.f32(float %fBtt, float %fss, float %fr2_0)
@@ -2574,7 +2894,8 @@ fs_acc:
   %flut_i = select i1 %flut_gt, i32 127, i32 %flut_i0
   %flut64 = zext i32 %flut_i to i64
   %flut_p = getelementptr [128 x float], ptr @g_ewa_lut, i64 0, i64 %flut64
-  %fwt = load float, ptr %flut_p, align 4
+  %fwt_f = load float, ptr %flut_p, align 4
+  %fwt = fpext float %fwt_f to double
   %fix = and i32 %fis, %ewm1
   %fix64 = zext i32 %fix to i64
   %fpoff = mul i64 %fix64, %ech64
@@ -2584,17 +2905,17 @@ fs_acc:
   %fp2 = getelementptr float, ptr %fp, i64 2
   %fvg = load float, ptr %fp1, align 4
   %fvb = load float, ptr %fp2, align 4
-  %fsr_c = call float @llvm.fmuladd.f32(float %fwt, float %fvr, float %fsr_s)
-  %fsg_c = call float @llvm.fmuladd.f32(float %fwt, float %fvg, float %fsg_s)
-  %fsb_c = call float @llvm.fmuladd.f32(float %fwt, float %fvb, float %fsb_s)
-  %fsw_c = fadd float %fsw_s, %fwt
+  %fsr_c = call double @ewa_add(double %fsr_s, double %fwt, float %fvr)
+  %fsg_c = call double @ewa_add(double %fsg_s, double %fwt, float %fvg)
+  %fsb_c = call double @ewa_add(double %fsb_s, double %fwt, float %fvb)
+  %fsw_c = fadd double %fsw_s, %fwt
   br label %fs_next
 
 fs_next:
-  %fsr_n = phi float [ %fsr_s, %fs_body ], [ %fsr_c, %fs_acc ]
-  %fsg_n = phi float [ %fsg_s, %fs_body ], [ %fsg_c, %fs_acc ]
-  %fsb_n = phi float [ %fsb_s, %fs_body ], [ %fsb_c, %fs_acc ]
-  %fsw_n = phi float [ %fsw_s, %fs_body ], [ %fsw_c, %fs_acc ]
+  %fsr_n = phi double [ %fsr_s, %fs_body ], [ %fsr_c, %fs_acc ]
+  %fsg_n = phi double [ %fsg_s, %fs_body ], [ %fsg_c, %fs_acc ]
+  %fsb_n = phi double [ %fsb_s, %fs_body ], [ %fsb_c, %fs_acc ]
+  %fsw_n = phi double [ %fsw_s, %fs_body ], [ %fsw_c, %fs_acc ]
   %fis1 = add i32 %fis, 1
   br label %fs_loop
 
@@ -2611,16 +2932,17 @@ u8_ewa_prep:
 
 ut_loop:
   %uit = phi i32 [ %t0, %u8_ewa_prep ], [ %uit1, %ut_next ]
-  %usr_t = phi float [ 0.0, %u8_ewa_prep ], [ %usr_s, %ut_next ]
-  %usg_t = phi float [ 0.0, %u8_ewa_prep ], [ %usg_s, %ut_next ]
-  %usb_t = phi float [ 0.0, %u8_ewa_prep ], [ %usb_s, %ut_next ]
-  %usw_t = phi float [ 0.0, %u8_ewa_prep ], [ %usw_s, %ut_next ]
+  %usr_t = phi double [ 0.0, %u8_ewa_prep ], [ %usr_s, %ut_next ]
+  %usg_t = phi double [ 0.0, %u8_ewa_prep ], [ %usg_s, %ut_next ]
+  %usb_t = phi double [ 0.0, %u8_ewa_prep ], [ %usb_s, %ut_next ]
+  %usw_t = phi double [ 0.0, %u8_ewa_prep ], [ %usw_s, %ut_next ]
   %utdone = icmp sgt i32 %uit, %t1
   br i1 %utdone, label %ewa_done, label %ut_body
 
 ut_body:
-  %uitf = sitofp i32 %uit to float
-  %utt = fsub float %uitf, %t_px
+  %uitf = sitofp i32 %uit to double
+  %utt_d = fsub double %uitf, %ty
+  %utt = fptrunc double %utt_d to float
   %uCtt2 = fmul float %C, %utt
   %uCtt2_v = fmul float %uCtt2, %utt
   %uBtt = fmul float %B, %utt
@@ -2632,16 +2954,17 @@ ut_body:
 
 us_loop:
   %uis = phi i32 [ %s0, %ut_body ], [ %uis1, %us_next ]
-  %usr_s = phi float [ %usr_t, %ut_body ], [ %usr_n, %us_next ]
-  %usg_s = phi float [ %usg_t, %ut_body ], [ %usg_n, %us_next ]
-  %usb_s = phi float [ %usb_t, %ut_body ], [ %usb_n, %us_next ]
-  %usw_s = phi float [ %usw_t, %ut_body ], [ %usw_n, %us_next ]
+  %usr_s = phi double [ %usr_t, %ut_body ], [ %usr_n, %us_next ]
+  %usg_s = phi double [ %usg_t, %ut_body ], [ %usg_n, %us_next ]
+  %usb_s = phi double [ %usb_t, %ut_body ], [ %usb_n, %us_next ]
+  %usw_s = phi double [ %usw_t, %ut_body ], [ %usw_n, %us_next ]
   %usdone = icmp sgt i32 %uis, %s1
   br i1 %usdone, label %ut_next, label %us_body
 
 us_body:
-  %uisf = sitofp i32 %uis to float
-  %uss = fsub float %uisf, %s_px
+  %uisf = sitofp i32 %uis to double
+  %uss_d = fsub double %uisf, %sx
+  %uss = fptrunc double %uss_d to float
   %uAss = fmul float %A, %uss
   %ur2_0 = call float @llvm.fmuladd.f32(float %uAss, float %uss, float %uCtt2_v)
   %ur2 = call float @llvm.fmuladd.f32(float %uBtt, float %uss, float %ur2_0)
@@ -2657,7 +2980,8 @@ us_acc:
   %ulut_i = select i1 %ulut_gt, i32 127, i32 %ulut_i0
   %ulut64 = zext i32 %ulut_i to i64
   %ulut_p = getelementptr [128 x float], ptr @g_ewa_lut, i64 0, i64 %ulut64
-  %uwt = load float, ptr %ulut_p, align 4
+  %uwt_f = load float, ptr %ulut_p, align 4
+  %uwt = fpext float %uwt_f to double
   %uix = and i32 %uis, %ewm1
   %uix64 = zext i32 %uix to i64
   %upoff = mul i64 %uix64, %uech64
@@ -2676,17 +3000,17 @@ us_acc:
   %uvr = load float, ptr %ulr, align 4
   %uvg = load float, ptr %ulg, align 4
   %uvb = load float, ptr %ulb, align 4
-  %usr_c = call float @llvm.fmuladd.f32(float %uwt, float %uvr, float %usr_s)
-  %usg_c = call float @llvm.fmuladd.f32(float %uwt, float %uvg, float %usg_s)
-  %usb_c = call float @llvm.fmuladd.f32(float %uwt, float %uvb, float %usb_s)
-  %usw_c = fadd float %usw_s, %uwt
+  %usr_c = call double @ewa_add(double %usr_s, double %uwt, float %uvr)
+  %usg_c = call double @ewa_add(double %usg_s, double %uwt, float %uvg)
+  %usb_c = call double @ewa_add(double %usb_s, double %uwt, float %uvb)
+  %usw_c = fadd double %usw_s, %uwt
   br label %us_next
 
 us_next:
-  %usr_n = phi float [ %usr_s, %us_body ], [ %usr_c, %us_acc ]
-  %usg_n = phi float [ %usg_s, %us_body ], [ %usg_c, %us_acc ]
-  %usb_n = phi float [ %usb_s, %us_body ], [ %usb_c, %us_acc ]
-  %usw_n = phi float [ %usw_s, %us_body ], [ %usw_c, %us_acc ]
+  %usr_n = phi double [ %usr_s, %us_body ], [ %usr_c, %us_acc ]
+  %usg_n = phi double [ %usg_s, %us_body ], [ %usg_c, %us_acc ]
+  %usb_n = phi double [ %usb_s, %us_body ], [ %usb_c, %us_acc ]
+  %usw_n = phi double [ %usw_s, %us_body ], [ %usw_c, %us_acc ]
   %uis1 = add i32 %uis, 1
   br label %us_loop
 
@@ -2703,16 +3027,17 @@ u8l_ewa_prep:
 
 ult_loop:
   %ulit = phi i32 [ %t0, %u8l_ewa_prep ], [ %ulit1, %ult_next ]
-  %ulsr_t = phi float [ 0.0, %u8l_ewa_prep ], [ %ulsr_s, %ult_next ]
-  %ulsg_t = phi float [ 0.0, %u8l_ewa_prep ], [ %ulsg_s, %ult_next ]
-  %ulsb_t = phi float [ 0.0, %u8l_ewa_prep ], [ %ulsb_s, %ult_next ]
-  %ulsw_t = phi float [ 0.0, %u8l_ewa_prep ], [ %ulsw_s, %ult_next ]
+  %ulsr_t = phi double [ 0.0, %u8l_ewa_prep ], [ %ulsr_s, %ult_next ]
+  %ulsg_t = phi double [ 0.0, %u8l_ewa_prep ], [ %ulsg_s, %ult_next ]
+  %ulsb_t = phi double [ 0.0, %u8l_ewa_prep ], [ %ulsb_s, %ult_next ]
+  %ulsw_t = phi double [ 0.0, %u8l_ewa_prep ], [ %ulsw_s, %ult_next ]
   %ultdone = icmp sgt i32 %ulit, %t1
   br i1 %ultdone, label %u8l_ewa_done, label %ult_body
 
 ult_body:
-  %ulitf = sitofp i32 %ulit to float
-  %ultt = fsub float %ulitf, %t_px
+  %ulitf = sitofp i32 %ulit to double
+  %ultt_d = fsub double %ulitf, %ty
+  %ultt = fptrunc double %ultt_d to float
   %ulCtt2 = fmul float %C, %ultt
   %ulCtt2_v = fmul float %ulCtt2, %ultt
   %ulBtt = fmul float %B, %ultt
@@ -2724,16 +3049,17 @@ ult_body:
 
 uls_loop:
   %ulis = phi i32 [ %s0, %ult_body ], [ %ulis1, %uls_next ]
-  %ulsr_s = phi float [ %ulsr_t, %ult_body ], [ %ulsr_n, %uls_next ]
-  %ulsg_s = phi float [ %ulsg_t, %ult_body ], [ %ulsg_n, %uls_next ]
-  %ulsb_s = phi float [ %ulsb_t, %ult_body ], [ %ulsb_n, %uls_next ]
-  %ulsw_s = phi float [ %ulsw_t, %ult_body ], [ %ulsw_n, %uls_next ]
+  %ulsr_s = phi double [ %ulsr_t, %ult_body ], [ %ulsr_n, %uls_next ]
+  %ulsg_s = phi double [ %ulsg_t, %ult_body ], [ %ulsg_n, %uls_next ]
+  %ulsb_s = phi double [ %ulsb_t, %ult_body ], [ %ulsb_n, %uls_next ]
+  %ulsw_s = phi double [ %ulsw_t, %ult_body ], [ %ulsw_n, %uls_next ]
   %ulsdone = icmp sgt i32 %ulis, %s1
   br i1 %ulsdone, label %ult_next, label %uls_body
 
 uls_body:
-  %ulisf = sitofp i32 %ulis to float
-  %ulss = fsub float %ulisf, %s_px
+  %ulisf = sitofp i32 %ulis to double
+  %ulss_d = fsub double %ulisf, %sx
+  %ulss = fptrunc double %ulss_d to float
   %ulAss = fmul float %A, %ulss
   %ulr2_0 = call float @llvm.fmuladd.f32(float %ulAss, float %ulss, float %ulCtt2_v)
   %ulr2 = call float @llvm.fmuladd.f32(float %ulBtt, float %ulss, float %ulr2_0)
@@ -2749,7 +3075,8 @@ uls_acc:
   %ullut_i = select i1 %ullut_gt, i32 127, i32 %ullut_i0
   %ullut64 = zext i32 %ullut_i to i64
   %ullut_p = getelementptr [128 x float], ptr @g_ewa_lut, i64 0, i64 %ullut64
-  %ulwt = load float, ptr %ullut_p, align 4
+  %ulwt_f = load float, ptr %ullut_p, align 4
+  %ulwt = fpext float %ulwt_f to double
   %ulix = and i32 %ulis, %ewm1
   %ulix64 = zext i32 %ulix to i64
   %ulpoff = mul i64 %ulix64, %ulech64
@@ -2762,17 +3089,17 @@ uls_acc:
   %ulvr = uitofp i8 %ulbr to float
   %ulvg = uitofp i8 %ulbg to float
   %ulvb = uitofp i8 %ulbb to float
-  %ulsr_c = call float @llvm.fmuladd.f32(float %ulwt, float %ulvr, float %ulsr_s)
-  %ulsg_c = call float @llvm.fmuladd.f32(float %ulwt, float %ulvg, float %ulsg_s)
-  %ulsb_c = call float @llvm.fmuladd.f32(float %ulwt, float %ulvb, float %ulsb_s)
-  %ulsw_c = fadd float %ulsw_s, %ulwt
+  %ulsr_c = call double @ewa_add(double %ulsr_s, double %ulwt, float %ulvr)
+  %ulsg_c = call double @ewa_add(double %ulsg_s, double %ulwt, float %ulvg)
+  %ulsb_c = call double @ewa_add(double %ulsb_s, double %ulwt, float %ulvb)
+  %ulsw_c = fadd double %ulsw_s, %ulwt
   br label %uls_next
 
 uls_next:
-  %ulsr_n = phi float [ %ulsr_s, %uls_body ], [ %ulsr_c, %uls_acc ]
-  %ulsg_n = phi float [ %ulsg_s, %uls_body ], [ %ulsg_c, %uls_acc ]
-  %ulsb_n = phi float [ %ulsb_s, %uls_body ], [ %ulsb_c, %uls_acc ]
-  %ulsw_n = phi float [ %ulsw_s, %uls_body ], [ %ulsw_c, %uls_acc ]
+  %ulsr_n = phi double [ %ulsr_s, %uls_body ], [ %ulsr_c, %uls_acc ]
+  %ulsg_n = phi double [ %ulsg_s, %uls_body ], [ %ulsg_c, %uls_acc ]
+  %ulsb_n = phi double [ %ulsb_s, %uls_body ], [ %ulsb_c, %uls_acc ]
+  %ulsw_n = phi double [ %ulsw_s, %uls_body ], [ %ulsw_c, %uls_acc ]
   %ulis1 = add i32 %ulis, 1
   br label %uls_loop
 
@@ -2781,22 +3108,23 @@ ult_next:
   br label %ult_loop
 
 u8l_ewa_done:
-  %ulsw_fin = fmul float %ulsw_t, 255.0
+  %ulsw_fin = fmul double %ulsw_t, 255.0
   br label %ewa_done
 
 ; ---- General EWA Path (Clamp/Black/Octahedral/Gray/Half16) ----
 t_loop:
   %it = phi i32 [ %t0, %ewa_init ], [ %t0, %chk_ewa_u8 ], [ %it1, %t_next ]
-  %sr_t = phi float [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sr_s, %t_next ]
-  %sg_t = phi float [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sg_s, %t_next ]
-  %sb_t = phi float [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sb_s, %t_next ]
-  %sw_t = phi float [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sw_s, %t_next ]
+  %sr_t = phi double [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sr_s, %t_next ]
+  %sg_t = phi double [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sg_s, %t_next ]
+  %sb_t = phi double [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sb_s, %t_next ]
+  %sw_t = phi double [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sw_s, %t_next ]
   %tdone = icmp sgt i32 %it, %t1
   br i1 %tdone, label %ewa_done, label %t_body
 
 t_body:
-  %itf = sitofp i32 %it to float
-  %tt = fsub float %itf, %t_px
+  %itf = sitofp i32 %it to double
+  %tt_d = fsub double %itf, %ty
+  %tt = fptrunc double %tt_d to float
   %Ctt2 = fmul float %C, %tt
   %Ctt2_v = fmul float %Ctt2, %tt
   %Btt = fmul float %B, %tt
@@ -2804,16 +3132,17 @@ t_body:
 
 s_loop:
   %is = phi i32 [ %s0, %t_body ], [ %is1, %s_next ]
-  %sr_s = phi float [ %sr_t, %t_body ], [ %sr_n, %s_next ]
-  %sg_s = phi float [ %sg_t, %t_body ], [ %sg_n, %s_next ]
-  %sb_s = phi float [ %sb_t, %t_body ], [ %sb_n, %s_next ]
-  %sw_s = phi float [ %sw_t, %t_body ], [ %sw_n, %s_next ]
+  %sr_s = phi double [ %sr_t, %t_body ], [ %sr_n, %s_next ]
+  %sg_s = phi double [ %sg_t, %t_body ], [ %sg_n, %s_next ]
+  %sb_s = phi double [ %sb_t, %t_body ], [ %sb_n, %s_next ]
+  %sw_s = phi double [ %sw_t, %t_body ], [ %sw_n, %s_next ]
   %sdone = icmp sgt i32 %is, %s1
   br i1 %sdone, label %t_next, label %s_body
 
 s_body:
-  %isf = sitofp i32 %is to float
-  %ss = fsub float %isf, %s_px
+  %isf = sitofp i32 %is to double
+  %ss_d = fsub double %isf, %sx
+  %ss = fptrunc double %ss_d to float
   %Ass = fmul float %A, %ss
   %r2_0 = call float @llvm.fmuladd.f32(float %Ass, float %ss, float %Ctt2_v)
   %r2 = call float @llvm.fmuladd.f32(float %Btt, float %ss, float %r2_0)
@@ -2829,29 +3158,30 @@ s_acc:
   %lut_i = select i1 %lut_gt, i32 127, i32 %lut_i0
   %lut64 = zext i32 %lut_i to i64
   %lut_p = getelementptr [128 x float], ptr @g_ewa_lut, i64 0, i64 %lut64
-  %wt = load float, ptr %lut_p, align 4
+  %wt_f = load float, ptr %lut_p, align 4
+  %wt = fpext float %wt_f to double
   %vr = call float @lml_img_get_channel(ptr %img, i32 %is, i32 %it, i32 0, i32 %wrap)
   br i1 %is_gray, label %acc_gray, label %acc_rgb
 acc_gray:
-  %sr_g = call float @llvm.fmuladd.f32(float %wt, float %vr, float %sr_s)
-  %sw_g = fadd float %sw_s, %wt
+  %sr_g = call double @ewa_add(double %sr_s, double %wt, float %vr)
+  %sw_g = fadd double %sw_s, %wt
   br label %s_next
 acc_rgb:
   %vg = call float @lml_img_get_channel(ptr %img, i32 %is, i32 %it, i32 1, i32 %wrap)
   %vb = call float @lml_img_get_channel(ptr %img, i32 %is, i32 %it, i32 2, i32 %wrap)
-  %sr_c = call float @llvm.fmuladd.f32(float %wt, float %vr, float %sr_s)
-  %sg_c = call float @llvm.fmuladd.f32(float %wt, float %vg, float %sg_s)
-  %sb_c = call float @llvm.fmuladd.f32(float %wt, float %vb, float %sb_s)
-  %sw_c = fadd float %sw_s, %wt
+  %sr_c = call double @ewa_add(double %sr_s, double %wt, float %vr)
+  %sg_c = call double @ewa_add(double %sg_s, double %wt, float %vg)
+  %sb_c = call double @ewa_add(double %sb_s, double %wt, float %vb)
+  %sw_c = fadd double %sw_s, %wt
   br label %s_next
 s_skip:
   br label %s_next
 
 s_next:
-  %sr_n = phi float [ %sr_s, %s_skip ], [ %sr_g, %acc_gray ], [ %sr_c, %acc_rgb ]
-  %sg_n = phi float [ %sg_s, %s_skip ], [ %sr_g, %acc_gray ], [ %sg_c, %acc_rgb ]
-  %sb_n = phi float [ %sb_s, %s_skip ], [ %sr_g, %acc_gray ], [ %sb_c, %acc_rgb ]
-  %sw_n = phi float [ %sw_s, %s_skip ], [ %sw_g, %acc_gray ], [ %sw_c, %acc_rgb ]
+  %sr_n = phi double [ %sr_s, %s_skip ], [ %sr_g, %acc_gray ], [ %sr_c, %acc_rgb ]
+  %sg_n = phi double [ %sg_s, %s_skip ], [ %sr_g, %acc_gray ], [ %sg_c, %acc_rgb ]
+  %sb_n = phi double [ %sb_s, %s_skip ], [ %sr_g, %acc_gray ], [ %sb_c, %acc_rgb ]
+  %sw_n = phi double [ %sw_s, %s_skip ], [ %sw_g, %acc_gray ], [ %sw_c, %acc_rgb ]
   %is1 = add i32 %is, 1
   br label %s_loop
 
@@ -2860,17 +3190,19 @@ t_next:
   br label %t_loop
 
 ewa_done:
-  %sr_fin = phi float [ %fsr_t, %ft_loop ], [ %usr_t, %ut_loop ], [ %ulsr_t, %u8l_ewa_done ], [ %sr_t, %t_loop ]
-  %sg_fin = phi float [ %fsg_t, %ft_loop ], [ %usg_t, %ut_loop ], [ %ulsg_t, %u8l_ewa_done ], [ %sg_t, %t_loop ]
-  %sb_fin = phi float [ %fsb_t, %ft_loop ], [ %usb_t, %ut_loop ], [ %ulsb_t, %u8l_ewa_done ], [ %sb_t, %t_loop ]
-  %sw_fin = phi float [ %fsw_t, %ft_loop ], [ %usw_t, %ut_loop ], [ %ulsw_fin, %u8l_ewa_done ], [ %sw_t, %t_loop ]
-  %has_w = fcmp ogt float %sw_fin, 0.0
+  %sr_fin = phi double [ %fsr_t, %ft_loop ], [ %usr_t, %ut_loop ], [ %ulsr_t, %u8l_ewa_done ], [ %sr_t, %t_loop ]
+  %sg_fin = phi double [ %fsg_t, %ft_loop ], [ %usg_t, %ut_loop ], [ %ulsg_t, %u8l_ewa_done ], [ %sg_t, %t_loop ]
+  %sb_fin = phi double [ %fsb_t, %ft_loop ], [ %usb_t, %ut_loop ], [ %ulsb_t, %u8l_ewa_done ], [ %sb_t, %t_loop ]
+  %sw_fin = phi double [ %fsw_t, %ft_loop ], [ %usw_t, %ut_loop ], [ %ulsw_fin, %u8l_ewa_done ], [ %sw_t, %t_loop ]
+  %has_w = fcmp ogt double %sw_fin, 0.0
   br i1 %has_w, label %norm_out, label %fallback
 norm_out:
-  %inv_w = fdiv float 1.0, %sw_fin
-  %or = fmul float %sr_fin, %inv_w
-  %og = fmul float %sg_fin, %inv_w
-  %ob = fmul float %sb_fin, %inv_w
+  %ord = fdiv double %sr_fin, %sw_fin
+  %or = fptrunc double %ord to float
+  %ogd = fdiv double %sg_fin, %sw_fin
+  %og = fptrunc double %ogd to float
+  %obd = fdiv double %sb_fin, %sw_fin
+  %ob = fptrunc double %obd to float
   %out = call { float, float, float } @make_rgb(float %or, float %og, float %ob)
   ret { float, float, float } %out
 
@@ -2879,101 +3211,45 @@ fallback:
   ret { float, float, float } %fb
 }
 
-define internal float @mipmap_ewa_level_ch(ptr %img, float %s, float %t, float %dst0x, float %dst0y, float %dst1x, float %dst1y, i32 %c, i32 %wrap) nounwind {
+define internal float @mipmap_ewa_level_ch(ptr %lvls, i32 %nl, i32 %start, float %s, float %t, %EwaFootprint %fp_ewa, i32 %c, i32 %wrap) nounwind memory(read) {
 entry:
+  %box = call %EwaBox @ewa_box(ptr %lvls, i32 %nl, i32 %start, float %s, float %t, %EwaFootprint %fp_ewa, i32 %wrap)
+  %level = extractvalue %EwaBox %box, 0
+  %sx = extractvalue %EwaBox %box, 1
+  %ty = extractvalue %EwaBox %box, 2
+  %A = extractvalue %EwaBox %box, 3
+  %B = extractvalue %EwaBox %box, 4
+  %C = extractvalue %EwaBox %box, 5
+  %s0 = extractvalue %EwaBox %box, 6
+  %s1 = extractvalue %EwaBox %box, 7
+  %t0 = extractvalue %EwaBox %box, 8
+  %t1 = extractvalue %EwaBox %box, 9
+  %exhausted = icmp slt i32 %level, 0
+  %last = sub i32 %nl, 1
+  %selected = select i1 %exhausted, i32 %last, i32 %level
+  %idx = zext i32 %selected to i64
+  %img = getelementptr %struct.LmlImage, ptr %lvls, i64 %idx
+  %valid = call i1 @image_valid(ptr %img)
+  br i1 %valid, label %check_budget, label %invalid
+check_budget:
+  br i1 %exhausted, label %terminal, label %ewa_init
+terminal:
+  %factor = call double @ewa_terminal_weight(float %s, float %t, i32 %wrap, %EwaFootprint %fp_ewa)
+  %only = call float @lml_img_get_channel(ptr %img, i32 0, i32 0, i32 %c, i32 %wrap)
+  %only_d = fpext float %only to double
+  %weighted = fmul double %only_d, %factor
+  %result = fptrunc double %weighted to float
+  ret float %result
+invalid:
+  ret float 0.0
+
+ewa_init:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
   %w = load i32, ptr %p0, align 4
   %h = load i32, ptr %p1, align 4
   %ch = load i32, ptr %p2, align 4
-  %wf = sitofp i32 %w to float
-  %hf = sitofp i32 %h to float
-  %s_px = call float @llvm.fmuladd.f32(float %s, float %wf, float -0.5)
-  %t_px = call float @llvm.fmuladd.f32(float %t, float %hf, float -0.5)
-  %d0x = fmul float %dst0x, %wf
-  %d0y = fmul float %dst0y, %hf
-  %d1x = fmul float %dst1x, %wf
-  %d1y = fmul float %dst1y, %hf
-
-  %d0y2 = fmul float %d0y, %d0y
-  %A0 = call float @llvm.fmuladd.f32(float %d1y, float %d1y, float %d0y2)
-  %A1 = fadd float %A0, 1.0
-  %xy0 = fmul float %d0x, %d0y
-  %xy1 = call float @llvm.fmuladd.f32(float %d1x, float %d1y, float %xy0)
-  %B1 = fmul float %xy1, -2.0
-  %d0x2 = fmul float %d0x, %d0x
-  %C0 = call float @llvm.fmuladd.f32(float %d1x, float %d1x, float %d0x2)
-  %C1 = fadd float %C0, 1.0
-  %AC = fmul float %A1, %C1
-  %B2 = fmul float %B1, %B1
-  %B2_q = fmul float %B2, 0.25
-  %F = fsub float %AC, %B2_q
-  %F_bad = fcmp ule float %F, 0.0
-  br i1 %F_bad, label %fallback, label %norm_ell
-
-norm_ell:
-  %invF = fdiv float 1.0, %F
-  %A = fmul float %A1, %invF
-  %B = fmul float %B1, %invF
-  %C = fmul float %C1, %invF
-  %nB2 = fmul float %B, %B
-  %n4AC = fmul float %A, %C
-  %n4AC4 = fmul float %n4AC, 4.0
-  %det = fsub float %n4AC4, %nB2
-  %det_bad = fcmp ule float %det, 0.0
-  br i1 %det_bad, label %fallback, label %bbox
-
-bbox:
-  %invDet = fdiv float 1.0, %det
-  %dC = fmul float %det, %C
-  %dA = fmul float %det, %A
-  %dC_p = fcmp ogt float %dC, 0.0
-  %dA_p = fcmp ogt float %dA, 0.0
-  %dC_c = select i1 %dC_p, float %dC, float 0.0
-  %dA_c = select i1 %dA_p, float %dA, float 0.0
-  %uSqrt = call float @llvm.sqrt.f32(float %dC_c)
-  %vSqrt = call float @llvm.sqrt.f32(float %dA_c)
-  %du0 = fmul float %invDet, %uSqrt
-  %du = fmul float %du0, 2.0
-  %dv0 = fmul float %invDet, %vSqrt
-  %dv = fmul float %dv0, 2.0
-  %sf0 = fsub float %s_px, %du
-  %sf1 = fadd float %s_px, %du
-  %tf0 = fsub float %t_px, %dv
-  %tf1 = fadd float %t_px, %dv
-  %ok_s0a = fcmp oge float %sf0, -1073741824.0
-  %ok_s0b = fcmp ole float %sf0, 1073741824.0
-  %ok_s1a = fcmp oge float %sf1, -1073741824.0
-  %ok_s1b = fcmp ole float %sf1, 1073741824.0
-  %ok_t0a = fcmp oge float %tf0, -1073741824.0
-  %ok_t0b = fcmp ole float %tf0, 1073741824.0
-  %ok_t1a = fcmp oge float %tf1, -1073741824.0
-  %ok_t1b = fcmp ole float %tf1, 1073741824.0
-  %ok_s = and i1 %ok_s0a, %ok_s0b
-  %ok_s1 = and i1 %ok_s1a, %ok_s1b
-  %ok_t = and i1 %ok_t0a, %ok_t0b
-  %ok_t1 = and i1 %ok_t1a, %ok_t1b
-  %ok_st0 = and i1 %ok_s, %ok_s1
-  %ok_st1 = and i1 %ok_t, %ok_t1
-  %ok_all = and i1 %ok_st0, %ok_st1
-  br i1 %ok_all, label %chk_span, label %fallback
-
-chk_span:
-  %s0 = call i32 @fast_ceil_i32_inrange(float %sf0)
-  %s1_r = call { i32, float } @fast_floor_inrange(float %sf1)
-  %s1 = extractvalue { i32, float } %s1_r, 0
-  %t0 = call i32 @fast_ceil_i32_inrange(float %tf0)
-  %t1_r = call { i32, float } @fast_floor_inrange(float %tf1)
-  %t1 = extractvalue { i32, float } %t1_r, 0
-  %span_s = sub i32 %s1, %s0
-  %span_t = sub i32 %t1, %t0
-  %ok_sp_s = icmp sle i32 %span_s, 64
-  %ok_sp_t = icmp sle i32 %span_t, 64
-  %ok_sp = and i1 %ok_sp_s, %ok_sp_t
-  br i1 %ok_sp, label %ewa_init, label %fallback
-
-ewa_init:
   %ef3 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
   %ef4 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 4
   %ef6 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
@@ -3016,14 +3292,15 @@ fast_ewa_prep:
 
 ft_loop:
   %fit = phi i32 [ %t0, %fast_ewa_prep ], [ %fit1, %ft_next ]
-  %fsv_t = phi float [ 0.0, %fast_ewa_prep ], [ %fsv_s, %ft_next ]
-  %fsw_t = phi float [ 0.0, %fast_ewa_prep ], [ %fsw_s, %ft_next ]
+  %fsv_t = phi double [ 0.0, %fast_ewa_prep ], [ %fsv_s, %ft_next ]
+  %fsw_t = phi double [ 0.0, %fast_ewa_prep ], [ %fsw_s, %ft_next ]
   %ftdone = icmp sgt i32 %fit, %t1
   br i1 %ftdone, label %ewa_done, label %ft_body
 
 ft_body:
-  %fitf = sitofp i32 %fit to float
-  %ftt = fsub float %fitf, %t_px
+  %fitf = sitofp i32 %fit to double
+  %ftt_d = fsub double %fitf, %ty
+  %ftt = fptrunc double %ftt_d to float
   %fCtt2 = fmul float %C, %ftt
   %fCtt2_v = fmul float %fCtt2, %ftt
   %fBtt = fmul float %B, %ftt
@@ -3035,14 +3312,15 @@ ft_body:
 
 fs_loop:
   %fis = phi i32 [ %s0, %ft_body ], [ %fis1, %fs_next ]
-  %fsv_s = phi float [ %fsv_t, %ft_body ], [ %fsv_n, %fs_next ]
-  %fsw_s = phi float [ %fsw_t, %ft_body ], [ %fsw_n, %fs_next ]
+  %fsv_s = phi double [ %fsv_t, %ft_body ], [ %fsv_n, %fs_next ]
+  %fsw_s = phi double [ %fsw_t, %ft_body ], [ %fsw_n, %fs_next ]
   %fsdone = icmp sgt i32 %fis, %s1
   br i1 %fsdone, label %ft_next, label %fs_body
 
 fs_body:
-  %fisf = sitofp i32 %fis to float
-  %fss = fsub float %fisf, %s_px
+  %fisf = sitofp i32 %fis to double
+  %fss_d = fsub double %fisf, %sx
+  %fss = fptrunc double %fss_d to float
   %fAss = fmul float %A, %fss
   %fr2_0 = call float @llvm.fmuladd.f32(float %fAss, float %fss, float %fCtt2_v)
   %fr2 = call float @llvm.fmuladd.f32(float %fBtt, float %fss, float %fr2_0)
@@ -3058,20 +3336,21 @@ fs_acc:
   %flut_i = select i1 %flut_gt, i32 127, i32 %flut_i0
   %flut64 = zext i32 %flut_i to i64
   %flut_p = getelementptr [128 x float], ptr @g_ewa_lut, i64 0, i64 %flut64
-  %fwt = load float, ptr %flut_p, align 4
+  %fwt_f = load float, ptr %flut_p, align 4
+  %fwt = fpext float %fwt_f to double
   %fix = and i32 %fis, %ewm1
   %fix64 = zext i32 %fix to i64
   %fpoff0 = mul i64 %fix64, %ech64
   %fpoff = add i64 %fpoff0, %ec64
   %fp = getelementptr float, ptr %frow_ptr, i64 %fpoff
   %fv = load float, ptr %fp, align 4
-  %fsv_c = call float @llvm.fmuladd.f32(float %fwt, float %fv, float %fsv_s)
-  %fsw_c = fadd float %fsw_s, %fwt
+  %fsv_c = call double @ewa_add(double %fsv_s, double %fwt, float %fv)
+  %fsw_c = fadd double %fsw_s, %fwt
   br label %fs_next
 
 fs_next:
-  %fsv_n = phi float [ %fsv_s, %fs_body ], [ %fsv_c, %fs_acc ]
-  %fsw_n = phi float [ %fsw_s, %fs_body ], [ %fsw_c, %fs_acc ]
+  %fsv_n = phi double [ %fsv_s, %fs_body ], [ %fsv_c, %fs_acc ]
+  %fsw_n = phi double [ %fsw_s, %fs_body ], [ %fsw_c, %fs_acc ]
   %fis1 = add i32 %fis, 1
   br label %fs_loop
 
@@ -3094,14 +3373,15 @@ u8_ewa_prep:
 
 ut_loop:
   %uit = phi i32 [ %t0, %u8_ewa_prep ], [ %uit1, %ut_next ]
-  %usv_t = phi float [ 0.0, %u8_ewa_prep ], [ %usv_s, %ut_next ]
-  %usw_t = phi float [ 0.0, %u8_ewa_prep ], [ %usw_s, %ut_next ]
+  %usv_t = phi double [ 0.0, %u8_ewa_prep ], [ %usv_s, %ut_next ]
+  %usw_t = phi double [ 0.0, %u8_ewa_prep ], [ %usw_s, %ut_next ]
   %utdone = icmp sgt i32 %uit, %t1
   br i1 %utdone, label %u8_ewa_done, label %ut_body
 
 ut_body:
-  %uitf = sitofp i32 %uit to float
-  %utt = fsub float %uitf, %t_px
+  %uitf = sitofp i32 %uit to double
+  %utt_d = fsub double %uitf, %ty
+  %utt = fptrunc double %utt_d to float
   %uCtt2 = fmul float %C, %utt
   %uCtt2_v = fmul float %uCtt2, %utt
   %uBtt = fmul float %B, %utt
@@ -3113,14 +3393,15 @@ ut_body:
 
 us_loop:
   %uis = phi i32 [ %s0, %ut_body ], [ %uis1, %us_next ]
-  %usv_s = phi float [ %usv_t, %ut_body ], [ %usv_n, %us_next ]
-  %usw_s = phi float [ %usw_t, %ut_body ], [ %usw_n, %us_next ]
+  %usv_s = phi double [ %usv_t, %ut_body ], [ %usv_n, %us_next ]
+  %usw_s = phi double [ %usw_t, %ut_body ], [ %usw_n, %us_next ]
   %usdone = icmp sgt i32 %uis, %s1
   br i1 %usdone, label %ut_next, label %us_body
 
 us_body:
-  %uisf = sitofp i32 %uis to float
-  %uss = fsub float %uisf, %s_px
+  %uisf = sitofp i32 %uis to double
+  %uss_d = fsub double %uisf, %sx
+  %uss = fptrunc double %uss_d to float
   %uAss = fmul float %A, %uss
   %ur2_0 = call float @llvm.fmuladd.f32(float %uAss, float %uss, float %uCtt2_v)
   %ur2 = call float @llvm.fmuladd.f32(float %uBtt, float %uss, float %ur2_0)
@@ -3136,7 +3417,8 @@ us_acc:
   %ulut_i = select i1 %ulut_gt, i32 127, i32 %ulut_i0
   %ulut64 = zext i32 %ulut_i to i64
   %ulut_p = getelementptr [128 x float], ptr @g_ewa_lut, i64 0, i64 %ulut64
-  %uwt = load float, ptr %ulut_p, align 4
+  %uwt_f = load float, ptr %ulut_p, align 4
+  %uwt = fpext float %uwt_f to double
   %uix = and i32 %uis, %ewm1
   %uix64 = zext i32 %uix to i64
   %upoff0 = mul i64 %uix64, %uech64
@@ -3154,13 +3436,13 @@ us_srgb:
   br label %us_merge
 us_merge:
   %uv = phi float [ %uv_l, %us_lin ], [ %uv_s, %us_srgb ]
-  %usv_c = call float @llvm.fmuladd.f32(float %uwt, float %uv, float %usv_s)
-  %usw_c = fadd float %usw_s, %uwt
+  %usv_c = call double @ewa_add(double %usv_s, double %uwt, float %uv)
+  %usw_c = fadd double %usw_s, %uwt
   br label %us_next
 
 us_next:
-  %usv_n = phi float [ %usv_s, %us_body ], [ %usv_c, %us_merge ]
-  %usw_n = phi float [ %usw_s, %us_body ], [ %usw_c, %us_merge ]
+  %usv_n = phi double [ %usv_s, %us_body ], [ %usv_c, %us_merge ]
+  %usw_n = phi double [ %usw_s, %us_body ], [ %usw_c, %us_merge ]
   %uis1 = add i32 %uis, 1
   br label %us_loop
 
@@ -3169,20 +3451,21 @@ ut_next:
   br label %ut_loop
 
 u8_ewa_done:
-  %usw_sc = select i1 %u_use_srgb, float 1.0, float 255.0
-  %usw_fin = fmul float %usw_t, %usw_sc
+  %usw_sc = select i1 %u_use_srgb, double 1.0, double 255.0
+  %usw_fin = fmul double %usw_t, %usw_sc
   br label %ewa_done
 
 t_loop:
   %it = phi i32 [ %t0, %ewa_init ], [ %t0, %chk_ewa_u8 ], [ %it1, %t_next ]
-  %sv_t = phi float [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sv_s, %t_next ]
-  %sw_t = phi float [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sw_s, %t_next ]
+  %sv_t = phi double [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sv_s, %t_next ]
+  %sw_t = phi double [ 0.0, %ewa_init ], [ 0.0, %chk_ewa_u8 ], [ %sw_s, %t_next ]
   %tdone = icmp sgt i32 %it, %t1
   br i1 %tdone, label %ewa_done, label %t_body
 
 t_body:
-  %itf = sitofp i32 %it to float
-  %tt = fsub float %itf, %t_px
+  %itf = sitofp i32 %it to double
+  %tt_d = fsub double %itf, %ty
+  %tt = fptrunc double %tt_d to float
   %Ctt2 = fmul float %C, %tt
   %Ctt2_v = fmul float %Ctt2, %tt
   %Btt = fmul float %B, %tt
@@ -3190,14 +3473,15 @@ t_body:
 
 s_loop:
   %is = phi i32 [ %s0, %t_body ], [ %is1, %s_next ]
-  %sv_s = phi float [ %sv_t, %t_body ], [ %sv_n, %s_next ]
-  %sw_s = phi float [ %sw_t, %t_body ], [ %sw_n, %s_next ]
+  %sv_s = phi double [ %sv_t, %t_body ], [ %sv_n, %s_next ]
+  %sw_s = phi double [ %sw_t, %t_body ], [ %sw_n, %s_next ]
   %sdone = icmp sgt i32 %is, %s1
   br i1 %sdone, label %t_next, label %s_body
 
 s_body:
-  %isf = sitofp i32 %is to float
-  %ss = fsub float %isf, %s_px
+  %isf = sitofp i32 %is to double
+  %ss_d = fsub double %isf, %sx
+  %ss = fptrunc double %ss_d to float
   %Ass = fmul float %A, %ss
   %r2_0 = call float @llvm.fmuladd.f32(float %Ass, float %ss, float %Ctt2_v)
   %r2 = call float @llvm.fmuladd.f32(float %Btt, float %ss, float %r2_0)
@@ -3213,15 +3497,16 @@ s_acc:
   %lut_i = select i1 %lut_gt, i32 127, i32 %lut_i0
   %lut64 = zext i32 %lut_i to i64
   %lut_p = getelementptr [128 x float], ptr @g_ewa_lut, i64 0, i64 %lut64
-  %wt = load float, ptr %lut_p, align 4
+  %wt_f = load float, ptr %lut_p, align 4
+  %wt = fpext float %wt_f to double
   %val = call float @lml_img_get_channel(ptr %img, i32 %is, i32 %it, i32 %c, i32 %wrap)
-  %sv_c = call float @llvm.fmuladd.f32(float %wt, float %val, float %sv_s)
-  %sw_c = fadd float %sw_s, %wt
+  %sv_c = call double @ewa_add(double %sv_s, double %wt, float %val)
+  %sw_c = fadd double %sw_s, %wt
   br label %s_next
 
 s_next:
-  %sv_n = phi float [ %sv_s, %s_body ], [ %sv_c, %s_acc ]
-  %sw_n = phi float [ %sw_s, %s_body ], [ %sw_c, %s_acc ]
+  %sv_n = phi double [ %sv_s, %s_body ], [ %sv_c, %s_acc ]
+  %sw_n = phi double [ %sw_s, %s_body ], [ %sw_c, %s_acc ]
   %is1 = add i32 %is, 1
   br label %s_loop
 
@@ -3230,12 +3515,13 @@ t_next:
   br label %t_loop
 
 ewa_done:
-  %sv_fin = phi float [ %fsv_t, %ft_loop ], [ %usv_t, %u8_ewa_done ], [ %sv_t, %t_loop ]
-  %sw_fin = phi float [ %fsw_t, %ft_loop ], [ %usw_fin, %u8_ewa_done ], [ %sw_t, %t_loop ]
-  %has_w = fcmp ogt float %sw_fin, 0.0
+  %sv_fin = phi double [ %fsv_t, %ft_loop ], [ %usv_t, %u8_ewa_done ], [ %sv_t, %t_loop ]
+  %sw_fin = phi double [ %fsw_t, %ft_loop ], [ %usw_fin, %u8_ewa_done ], [ %sw_t, %t_loop ]
+  %has_w = fcmp ogt double %sw_fin, 0.0
   br i1 %has_w, label %norm_out, label %fallback
 norm_out:
-  %out = fdiv float %sv_fin, %sw_fin
+  %out_d = fdiv double %sv_fin, %sw_fin
+  %out = fptrunc double %out_d to float
   ret float %out
 
 fallback:
@@ -3247,7 +3533,7 @@ fallback:
 ; Public MIPMap Lookups (EWA, RGB, Float)
 ; ============================================================================
 
-define internal { float, float, float } @mipmap_trilin_rgb_impl(ptr %lvls, i32 %nl, i32 %wrap, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind {
+define internal { float, float, float } @mipmap_trilin_rgb_impl(ptr %lvls, i32 %nl, i32 %wrap, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(read) {
 entry:
   %only1 = icmp sle i32 %nl, 1
   br i1 %only1, label %lvl0, label %tri_calc
@@ -3257,22 +3543,7 @@ lvl0:
 tri_calc:
   %nl_m1 = sub i32 %nl, 1
   %nl_m1f = sitofp i32 %nl_m1 to float
-  %ax = call float @llvm.fabs.f32(float %dsdx)
-  %ay = call float @llvm.fabs.f32(float %dtdx)
-  %bx = call float @llvm.fabs.f32(float %dsdy)
-  %by = call float @llvm.fabs.f32(float %dtdy)
-  %gt1 = fcmp ogt float %ax, %ay
-  %m1v = select i1 %gt1, float %ax, float %ay
-  %gt2 = fcmp ogt float %bx, %by
-  %m2v = select i1 %gt2, float %bx, float %by
-  %gt3 = fcmp ogt float %m1v, %m2v
-  %width0 = select i1 %gt3, float %m1v, float %m2v
-  %width = fmul float %width0, 2.0
-  %w_z = fcmp ule float %width, 0.0
-  br i1 %w_z, label %lvl0, label %trilin
-trilin:
-  %lw = call float @lml_log2f(float %width)
-  %lvf0 = fadd float %nl_m1f, %lw
+  %lvf0 = call float @mipmap_lod(ptr %lvls, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
   %le0 = fcmp ule float %lvf0, 0.0
   br i1 %le0, label %lvl0, label %chk_top
 chk_top:
@@ -3315,7 +3586,7 @@ blend:
 }
 
 ; Direct anisotropic EWA lookup (always uses EWA regardless of mm->filter_mode)
-define dso_local { float, float, float } @lml_mipmap_lookup_ewa(ptr %mm, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind {
+define dso_local { float, float, float } @lml_mipmap_lookup_ewa(ptr %mm, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(read) {
 entry:
   %mm_null = icmp eq ptr %mm, null
   br i1 %mm_null, label %ret_z, label %load_mm
@@ -3344,68 +3615,25 @@ lvl0_bi:
   ret { float, float, float } %rb0
 
 mode_ewa:
-  %l0_sq0 = fmul float %dsdx, %dsdx
-  %l0_sq = call float @llvm.fmuladd.f32(float %dtdx, float %dtdx, float %l0_sq0)
-  %l1_sq0 = fmul float %dsdy, %dsdy
-  %l1_sq = call float @llvm.fmuladd.f32(float %dtdy, float %dtdy, float %l1_sq0)
-  %swap = fcmp olt float %l0_sq, %l1_sq
-  %e0x = select i1 %swap, float %dsdy, float %dsdx
-  %e0y = select i1 %swap, float %dtdy, float %dtdx
-  %e1x_0 = select i1 %swap, float %dsdx, float %dsdy
-  %e1y_0 = select i1 %swap, float %dtdx, float %dtdy
-  %maj_sq = select i1 %swap, float %l1_sq, float %l0_sq
-  %min_sq = select i1 %swap, float %l0_sq, float %l1_sq
-  %maj_len = call float @llvm.sqrt.f32(float %maj_sq)
-  %min_len0 = call float @llvm.sqrt.f32(float %min_sq)
-  %deg0 = fcmp ule float %maj_len, 0.0
-  %deg1 = fcmp ule float %min_len0, 0.0
-  %deg = or i1 %deg0, %deg1
-  br i1 %deg, label %deg_trilin, label %ewa_aniso
-
-deg_trilin:
-  %rtri = call { float, float, float } @mipmap_trilin_rgb_impl(ptr %lvls, i32 %nl, i32 %wrap, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
-  ret { float, float, float } %rtri
-
-ewa_aniso:
-  %an_ok = fcmp oge float %max_aniso_raw, 1.0
-  %an0 = select i1 %an_ok, float %max_aniso_raw, float 1.0
-  %an_hi = fcmp ogt float %an0, 64.0
-  %max_an = select i1 %an_hi, float 64.0, float %an0
-  %prod = fmul float %min_len0, %max_an
-  %clamp_ecc = fcmp olt float %prod, %maj_len
-  br i1 %clamp_ecc, label %ewa_scale, label %ewa_lod
-ewa_scale:
-  %sc = fdiv float %maj_len, %prod
-  %e1x_s = fmul float %e1x_0, %sc
-  %e1y_s = fmul float %e1y_0, %sc
-  %min_len_s = fmul float %min_len0, %sc
-  br label %ewa_lod
-
-ewa_lod:
-  %e1x = phi float [ %e1x_0, %ewa_aniso ], [ %e1x_s, %ewa_scale ]
-  %e1y = phi float [ %e1y_0, %ewa_aniso ], [ %e1y_s, %ewa_scale ]
-  %min_len = phi float [ %min_len0, %ewa_aniso ], [ %min_len_s, %ewa_scale ]
-  %ewa_only1 = icmp sle i32 %nl, 1
-  br i1 %ewa_only1, label %ewa_lvl0, label %ewa_calc_lod
-ewa_lvl0:
-  %re0 = call { float, float, float } @mipmap_ewa_level_rgb(ptr %lvls, float %s, float %t, float %e0x, float %e0y, float %e1x, float %e1y, i32 %wrap)
-  ret { float, float, float } %re0
-
-ewa_calc_lod:
   %nl_m1 = sub i32 %nl, 1
   %nl_m1f = sitofp i32 %nl_m1 to float
-  %elw = call float @lml_log2f(float %min_len)
-  %elvf = fadd float %nl_m1f, %elw
-  %ele0 = fcmp ule float %elvf, 0.0
-  br i1 %ele0, label %ewa_lvl0, label %ewa_chk_top
-ewa_chk_top:
+  %fp = call %EwaFootprint @ewa_footprint(ptr %lvls, float %max_aniso_raw, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %minor = extractvalue %EwaFootprint %fp, 3
+  %zero = fcmp ule float %minor, 0.0
+  br i1 %zero, label %lvl0_bi, label %ewa_lod
+ewa_lod:
+  %small = fcmp ole float %minor, 1.0
+  br i1 %small, label %ewa_lvl0, label %ewa_calc_lod
+ewa_lvl0:
+  %re0 = call { float, float, float } @mipmap_ewa_level_rgb(ptr %lvls, i32 %nl, i32 0, float %s, float %t, %EwaFootprint %fp, i32 %wrap)
+  ret { float, float, float } %re0
+ewa_calc_lod:
+  %elvf = call float @lml_log2f(float %minor)
   %ege_top = fcmp uge float %elvf, %nl_m1f
-  br i1 %ege_top, label %top_lvl, label %ewa_blend
-top_lvl:
-  %top64 = sext i32 %nl_m1 to i64
-  %top_img = getelementptr %struct.LmlImage, ptr %lvls, i64 %top64
-  %rt = call { float, float, float } @lml_img_bilerp_rgb(ptr %top_img, float %s, float %t, i32 %wrap)
-  ret { float, float, float } %rt
+  br i1 %ege_top, label %ewa_top, label %ewa_blend
+ewa_top:
+  %etop = call { float, float, float } @mipmap_ewa_level_rgb(ptr %lvls, i32 %nl, i32 %nl_m1, float %s, float %t, %EwaFootprint %fp, i32 %wrap)
+  ret { float, float, float } %etop
 ewa_blend:
   %efl_r = call { i32, float } @fast_floor_inrange(float %elvf)
   %eli_raw = extractvalue { i32, float } %efl_r, 0
@@ -3418,12 +3646,8 @@ ewa_blend:
   %eli1 = add i32 %eli, 1
   %edt0 = fsub float %elvf, %efl
   %edt = call float @lml_fclamp(float %edt0, float 0.0, float 1.0)
-  %eli64 = sext i32 %eli to i64
-  %eli1_64 = sext i32 %eli1 to i64
-  %eim0 = getelementptr %struct.LmlImage, ptr %lvls, i64 %eli64
-  %eim1 = getelementptr %struct.LmlImage, ptr %lvls, i64 %eli1_64
-  %ec0 = call { float, float, float } @mipmap_ewa_level_rgb(ptr %eim0, float %s, float %t, float %e0x, float %e0y, float %e1x, float %e1y, i32 %wrap)
-  %ec1 = call { float, float, float } @mipmap_ewa_level_rgb(ptr %eim1, float %s, float %t, float %e0x, float %e0y, float %e1x, float %e1y, i32 %wrap)
+  %ec0 = call { float, float, float } @mipmap_ewa_level_rgb(ptr %lvls, i32 %nl, i32 %eli, float %s, float %t, %EwaFootprint %fp, i32 %wrap)
+  %ec1 = call { float, float, float } @mipmap_ewa_level_rgb(ptr %lvls, i32 %nl, i32 %eli1, float %s, float %t, %EwaFootprint %fp, i32 %wrap)
   %er_a = extractvalue { float, float, float } %ec0, 0
   %eg_a = extractvalue { float, float, float } %ec0, 1
   %eb_a = extractvalue { float, float, float } %ec0, 2
@@ -3442,7 +3666,7 @@ ret_z:
 }
 
 ; Select discrete MIP level for Point / Bilinear filtering matching pbrt-v4 MIPMap::Filter
-define internal i32 @mipmap_select_level(i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(none) alwaysinline {
+define internal i32 @mipmap_select_level(ptr captures(none) %lvls, i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(read) alwaysinline {
 entry:
   %only1 = icmp sle i32 %nl, 1
   br i1 %only1, label %ret0, label %chk_nan
@@ -3452,25 +3676,9 @@ chk_nan:
   %any_nan = or i1 %nan0, %nan1
   br i1 %any_nan, label %ret0, label %calc_w
 calc_w:
-  %ax = call float @llvm.fabs.f32(float %dsdx)
-  %ay = call float @llvm.fabs.f32(float %dtdx)
-  %bx = call float @llvm.fabs.f32(float %dsdy)
-  %by = call float @llvm.fabs.f32(float %dtdy)
-  %gt1 = fcmp ogt float %ax, %ay
-  %m1 = select i1 %gt1, float %ax, float %ay
-  %gt2 = fcmp ogt float %bx, %by
-  %m2 = select i1 %gt2, float %bx, float %by
-  %gt3 = fcmp ogt float %m1, %m2
-  %w0 = select i1 %gt3, float %m1, float %m2
-  %width = fmul float %w0, 2.0
-  ; Fast path: width <= 2^-27 (~7.45e-9) always maps to level 0
-  %w_tiny = fcmp ule float %width, 0x3E40000000000000
-  br i1 %w_tiny, label %ret0, label %calc_lv
-calc_lv:
   %nl_m1 = sub i32 %nl, 1
   %nl_m1f = sitofp i32 %nl_m1 to float
-  %lw = call float @lml_log2f(float %width)
-  %lvf = fadd float %nl_m1f, %lw
+  %lvf = call float @mipmap_lod(ptr %lvls, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
   %le0 = fcmp ule float %lvf, 0.0
   br i1 %le0, label %ret0, label %chk_top
 chk_top:
@@ -3490,7 +3698,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind {
+define dso_local { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(read) {
 entry:
   %mm_null = icmp eq ptr %mm, null
   br i1 %mm_null, label %ret_z, label %load_mm
@@ -3513,28 +3721,20 @@ disp_mode:
   %is_pt = icmp eq i32 %fmode, 0
   br i1 %is_pt, label %mode_point, label %chk_bilerp
 mode_point:
-  %plv = call i32 @mipmap_select_level(i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %plv = call i32 @mipmap_select_level(ptr %lvls, i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
   %plv64 = sext i32 %plv to i64
   %p_img = getelementptr %struct.LmlImage, ptr %lvls, i64 %plv64
-  %p_nlm1 = sub i32 %nl, 1
-  %p_top = icmp eq i32 %plv, %p_nlm1
-  %ps = select i1 %p_top, float 0.5, float %s
-  %pt = select i1 %p_top, float 0.5, float %t
-  %rp = call { float, float, float } @image_point_rgb(ptr %p_img, float %ps, float %pt, i32 %wrap)
+  %rp = call { float, float, float } @image_point_rgb(ptr %p_img, float %s, float %t, i32 %wrap)
   ret { float, float, float } %rp
 
 chk_bilerp:
   %is_bi = icmp eq i32 %fmode, 1
   br i1 %is_bi, label %mode_bilerp, label %chk_ewa
 mode_bilerp:
-  %blv = call i32 @mipmap_select_level(i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %blv = call i32 @mipmap_select_level(ptr %lvls, i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
   %blv64 = sext i32 %blv to i64
   %b_img = getelementptr %struct.LmlImage, ptr %lvls, i64 %blv64
-  %b_nlm1 = sub i32 %nl, 1
-  %b_top = icmp eq i32 %blv, %b_nlm1
-  %bs = select i1 %b_top, float 0.5, float %s
-  %bt = select i1 %b_top, float 0.5, float %t
-  %rb = call { float, float, float } @lml_img_bilerp_rgb(ptr %b_img, float %bs, float %bt, i32 %wrap)
+  %rb = call { float, float, float } @lml_img_bilerp_rgb(ptr %b_img, float %s, float %t, i32 %wrap)
   ret { float, float, float } %rb
 
 chk_ewa:
@@ -3568,7 +3768,7 @@ ret_z:
 ; Single-Channel & Float MIPMap Lookup
 ; ============================================================================
 
-define internal float @mipmap_lookup_channel(ptr %mm, i32 %c, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind {
+define internal float @mipmap_lookup_channel(ptr captures(none) %mm, i32 %c, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(read) {
 entry:
   %m0 = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 0
   %m1 = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 1
@@ -3584,28 +3784,20 @@ entry:
   %is_pt = icmp eq i32 %fmode, 0
   br i1 %is_pt, label %mode_point, label %chk_bilerp
 mode_point:
-  %plv = call i32 @mipmap_select_level(i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %plv = call i32 @mipmap_select_level(ptr %lvls, i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
   %plv64 = sext i32 %plv to i64
   %p_img = getelementptr %struct.LmlImage, ptr %lvls, i64 %plv64
-  %p_nlm1 = sub i32 %nl, 1
-  %p_top = icmp eq i32 %plv, %p_nlm1
-  %ps = select i1 %p_top, float 0.5, float %s
-  %pt = select i1 %p_top, float 0.5, float %t
-  %rp = call float @image_point_ch(ptr %p_img, float %ps, float %pt, i32 %c, i32 %wrap)
+  %rp = call float @image_point_ch(ptr %p_img, float %s, float %t, i32 %c, i32 %wrap)
   ret float %rp
 
 chk_bilerp:
   %is_bi = icmp eq i32 %fmode, 1
   br i1 %is_bi, label %mode_bilerp, label %chk_diffs
 mode_bilerp:
-  %blv = call i32 @mipmap_select_level(i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %blv = call i32 @mipmap_select_level(ptr %lvls, i32 %nl, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
   %blv64 = sext i32 %blv to i64
   %b_img = getelementptr %struct.LmlImage, ptr %lvls, i64 %blv64
-  %b_nlm1 = sub i32 %nl, 1
-  %b_top = icmp eq i32 %blv, %b_nlm1
-  %bs = select i1 %b_top, float 0.5, float %s
-  %bt = select i1 %b_top, float 0.5, float %t
-  %rb = call float @lml_img_bilerp_channel(ptr %b_img, float %bs, float %bt, i32 %c, i32 %wrap)
+  %rb = call float @lml_img_bilerp_channel(ptr %b_img, float %s, float %t, i32 %c, i32 %wrap)
   ret float %rb
 
 chk_diffs:
@@ -3628,23 +3820,7 @@ mode_trilin:
   %only1 = icmp sle i32 %nl, 1
   br i1 %only1, label %lvl0, label %tri_calc
 tri_calc:
-  %ax = call float @llvm.fabs.f32(float %dsdx)
-  %ay = call float @llvm.fabs.f32(float %dtdx)
-  %bx = call float @llvm.fabs.f32(float %dsdy)
-  %by = call float @llvm.fabs.f32(float %dtdy)
-  %gt1 = fcmp ogt float %ax, %ay
-  %m1v = select i1 %gt1, float %ax, float %ay
-  %gt2 = fcmp ogt float %bx, %by
-  %m2v = select i1 %gt2, float %bx, float %by
-  %gt3 = fcmp ogt float %m1v, %m2v
-  %width0 = select i1 %gt3, float %m1v, float %m2v
-  %width = fmul float %width0, 2.0
-  %w_z = fcmp ule float %width, 0.0
-  br i1 %w_z, label %lvl0, label %trilin
-
-trilin:
-  %lw = call float @lml_log2f(float %width)
-  %lvf0 = fadd float %nl_m1f, %lw
+  %lvf0 = call float @mipmap_lod(ptr %lvls, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
   %le0 = fcmp ule float %lvf0, 0.0
   br i1 %le0, label %lvl0, label %chk_top
 chk_top:
@@ -3677,57 +3853,23 @@ blend:
   ret float %res
 
 mode_ewa:
-  %l0_sq0 = fmul float %dsdx, %dsdx
-  %l0_sq = call float @llvm.fmuladd.f32(float %dtdx, float %dtdx, float %l0_sq0)
-  %l1_sq0 = fmul float %dsdy, %dsdy
-  %l1_sq = call float @llvm.fmuladd.f32(float %dtdy, float %dtdy, float %l1_sq0)
-  %swap = fcmp olt float %l0_sq, %l1_sq
-  %e0x = select i1 %swap, float %dsdy, float %dsdx
-  %e0y = select i1 %swap, float %dtdy, float %dtdx
-  %e1x_0 = select i1 %swap, float %dsdx, float %dsdy
-  %e1y_0 = select i1 %swap, float %dtdx, float %dtdy
-  %maj_sq = select i1 %swap, float %l1_sq, float %l0_sq
-  %min_sq = select i1 %swap, float %l0_sq, float %l1_sq
-  %maj_len = call float @llvm.sqrt.f32(float %maj_sq)
-  %min_len0 = call float @llvm.sqrt.f32(float %min_sq)
-  %deg0 = fcmp ule float %maj_len, 0.0
-  %deg1 = fcmp ule float %min_len0, 0.0
-  %deg = or i1 %deg0, %deg1
-  br i1 %deg, label %mode_trilin, label %ewa_aniso
-
-ewa_aniso:
-  %an_ok = fcmp oge float %max_aniso_raw, 1.0
-  %an0 = select i1 %an_ok, float %max_aniso_raw, float 1.0
-  %an_hi = fcmp ogt float %an0, 64.0
-  %max_an = select i1 %an_hi, float 64.0, float %an0
-  %prod = fmul float %min_len0, %max_an
-  %clamp_ecc = fcmp olt float %prod, %maj_len
-  br i1 %clamp_ecc, label %ewa_scale, label %ewa_lod
-ewa_scale:
-  %sc = fdiv float %maj_len, %prod
-  %e1x_s = fmul float %e1x_0, %sc
-  %e1y_s = fmul float %e1y_0, %sc
-  %min_len_s = fmul float %min_len0, %sc
-  br label %ewa_lod
-
+  %fp = call %EwaFootprint @ewa_footprint(ptr %lvls, float %max_aniso_raw, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %minor = extractvalue %EwaFootprint %fp, 3
+  %zero = fcmp ule float %minor, 0.0
+  br i1 %zero, label %lvl0, label %ewa_lod
 ewa_lod:
-  %e1x = phi float [ %e1x_0, %ewa_aniso ], [ %e1x_s, %ewa_scale ]
-  %e1y = phi float [ %e1y_0, %ewa_aniso ], [ %e1y_s, %ewa_scale ]
-  %min_len = phi float [ %min_len0, %ewa_aniso ], [ %min_len_s, %ewa_scale ]
-  %ewa_only1 = icmp sle i32 %nl, 1
-  br i1 %ewa_only1, label %ewa_lvl0, label %ewa_calc_lod
+  %small = fcmp ole float %minor, 1.0
+  br i1 %small, label %ewa_lvl0, label %ewa_calc_lod
 ewa_lvl0:
-  %re0 = call float @mipmap_ewa_level_ch(ptr %lvls, float %s, float %t, float %e0x, float %e0y, float %e1x, float %e1y, i32 %c, i32 %wrap)
+  %re0 = call float @mipmap_ewa_level_ch(ptr %lvls, i32 %nl, i32 0, float %s, float %t, %EwaFootprint %fp, i32 %c, i32 %wrap)
   ret float %re0
-
 ewa_calc_lod:
-  %elw = call float @lml_log2f(float %min_len)
-  %elvf = fadd float %nl_m1f, %elw
-  %ele0 = fcmp ule float %elvf, 0.0
-  br i1 %ele0, label %ewa_lvl0, label %ewa_chk_top
-ewa_chk_top:
+  %elvf = call float @lml_log2f(float %minor)
   %ege_top = fcmp uge float %elvf, %nl_m1f
-  br i1 %ege_top, label %top_lvl, label %ewa_blend
+  br i1 %ege_top, label %ewa_top, label %ewa_blend
+ewa_top:
+  %etop = call float @mipmap_ewa_level_ch(ptr %lvls, i32 %nl, i32 %nl_m1, float %s, float %t, %EwaFootprint %fp, i32 %c, i32 %wrap)
+  ret float %etop
 ewa_blend:
   %efl_r = call { i32, float } @fast_floor_inrange(float %elvf)
   %eli_raw = extractvalue { i32, float } %efl_r, 0
@@ -3740,17 +3882,13 @@ ewa_blend:
   %eli1 = add i32 %eli, 1
   %edt0 = fsub float %elvf, %efl
   %edt = call float @lml_fclamp(float %edt0, float 0.0, float 1.0)
-  %eli64 = sext i32 %eli to i64
-  %eli1_64 = sext i32 %eli1 to i64
-  %eim0 = getelementptr %struct.LmlImage, ptr %lvls, i64 %eli64
-  %eim1 = getelementptr %struct.LmlImage, ptr %lvls, i64 %eli1_64
-  %ec0 = call float @mipmap_ewa_level_ch(ptr %eim0, float %s, float %t, float %e0x, float %e0y, float %e1x, float %e1y, i32 %c, i32 %wrap)
-  %ec1 = call float @mipmap_ewa_level_ch(ptr %eim1, float %s, float %t, float %e0x, float %e0y, float %e1x, float %e1y, i32 %c, i32 %wrap)
+  %ec0 = call float @mipmap_ewa_level_ch(ptr %lvls, i32 %nl, i32 %eli, float %s, float %t, %EwaFootprint %fp, i32 %c, i32 %wrap)
+  %ec1 = call float @mipmap_ewa_level_ch(ptr %lvls, i32 %nl, i32 %eli1, float %s, float %t, %EwaFootprint %fp, i32 %c, i32 %wrap)
   %eres = call float @lml_lerpf(float %edt, float %ec0, float %ec1)
   ret float %eres
 }
 
-define dso_local float @lml_mipmap_lookup_float(ptr %mm, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1) nounwind {
+define dso_local float @lml_mipmap_lookup_float(ptr %mm, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1) nounwind memory(read) {
 entry:
   %mm_null = icmp eq ptr %mm, null
   %uv_uno = fcmp uno float %u, %v
@@ -3788,17 +3926,24 @@ chk2:
 ch2:
   %c0 = call float @mipmap_lookup_channel(ptr %mm, i32 0, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1)
   %c1 = call float @mipmap_lookup_channel(ptr %mm, i32 1, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1)
-  %s2 = fadd float %c0, %c1
-  %avg2 = fmul float %s2, 0.5
+  %c0d = fpext float %c0 to double
+  %c1d = fpext float %c1 to double
+  %s2 = fadd double %c0d, %c1d
+  %avg2d = fmul double %s2, 0.5
+  %avg2 = fptrunc double %avg2d to float
   ret float %avg2
 ch_rgb:
   %rgb = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1)
   %r = extractvalue { float, float, float } %rgb, 0
   %g = extractvalue { float, float, float } %rgb, 1
   %b = extractvalue { float, float, float } %rgb, 2
-  %rg = fadd float %r, %g
-  %sum3 = fadd float %rg, %b
-  %avg3 = fdiv float %sum3, 3.0
+  %rd = fpext float %r to double
+  %gd = fpext float %g to double
+  %bd = fpext float %b to double
+  %rg = fadd double %rd, %gd
+  %sum3 = fadd double %rg, %bd
+  %avg3d = fdiv double %sum3, 3.0
+  %avg3 = fptrunc double %avg3d to float
   ret float %avg3
 ret0:
   ret float 0.0

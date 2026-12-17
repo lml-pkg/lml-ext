@@ -5,7 +5,8 @@
 ; 0: left, 1: top, 2: right, 3: bottom, 4: scale (float), 5: valid (i32)
 %struct.LmlWorkArea = type { i32, i32, i32, i32, float, i32 }
 
-declare i32 @lml_iclamp(i32, i32, i32)
+declare i64 @llvm.smin.i64(i64, i64)
+declare i64 @llvm.smax.i64(i64, i64)
 
 define dso_local i32 @lml_point_in_rect(i32 %x, i32 %y, ptr captures(none) %rect) nounwind memory(read) {
 entry:
@@ -28,7 +29,36 @@ entry:
   ret i32 %res
 }
 
+; Limit the symmetric margin to half the spare space on each axis.
+; Anchor oversized popups at the beginning of the work area.
+define internal i32 @place_axis(i64 %pos, i64 %start, i64 %end, i64 %size, i64 %margin) nounwind memory(none) {
+entry:
+  %extent = call i64 @llvm.smax.i64(i64 %size, i64 0)
+  %last = sub i64 %end, %extent
+  %space = sub i64 %last, %start
+  %half = sdiv i64 %space, 2
+  %limited = call i64 @llvm.smin.i64(i64 %margin, i64 %half)
+  %pad = call i64 @llvm.smax.i64(i64 %limited, i64 0)
+  %lo = add i64 %start, %pad
+  %hi = sub i64 %last, %pad
+  %bounded = call i64 @llvm.smin.i64(i64 %pos, i64 %hi)
+  %result = call i64 @llvm.smax.i64(i64 %bounded, i64 %lo)
+  %value = trunc i64 %result to i32
+  ret i32 %value
+}
+
 define dso_local void @lml_place_shift_into(ptr captures(none) %wa, i32 %x, i32 %y, i32 %w, i32 %h, i32 %margin, ptr captures(none) %out_x, ptr captures(none) %out_y) nounwind {
+entry:
+  %x64 = sext i32 %x to i64
+  %y64 = sext i32 %y to i64
+  %w64 = sext i32 %w to i64
+  %h64 = sext i32 %h to i64
+  %margin64 = sext i32 %margin to i64
+  call void @shift_into(ptr %wa, i64 %x64, i64 %y64, i64 %w64, i64 %h64, i64 %margin64, ptr %out_x, ptr %out_y)
+  ret void
+}
+
+define internal void @shift_into(ptr captures(none) %wa, i64 %x, i64 %y, i64 %w, i64 %h, i64 %margin, ptr captures(none) %out_x, ptr captures(none) %out_y) nounwind {
 entry:
   %pl = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 0
   %pt = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 1
@@ -39,20 +69,13 @@ entry:
   %wr = load i32, ptr %pr, align 4
   %wb = load i32, ptr %pb, align 4
 
-  %min_x = add i32 %wl, %margin
-  %rm = sub i32 %wr, %margin
-  %max_x = sub i32 %rm, %w
-  %x_fit = icmp sge i32 %max_x, %min_x
-  %cx = call i32 @lml_iclamp(i32 %x, i32 %min_x, i32 %max_x)
-  %rx = select i1 %x_fit, i32 %cx, i32 %min_x
+  %wl64 = sext i32 %wl to i64
+  %wr64 = sext i32 %wr to i64
+  %wt64 = sext i32 %wt to i64
+  %wb64 = sext i32 %wb to i64
 
-  %min_y = add i32 %wt, %margin
-  %bm = sub i32 %wb, %margin
-  %max_y = sub i32 %bm, %h
-  %y_fit = icmp sge i32 %max_y, %min_y
-  %cy = call i32 @lml_iclamp(i32 %y, i32 %min_y, i32 %max_y)
-  %ry = select i1 %y_fit, i32 %cy, i32 %min_y
-
+  %rx = call i32 @place_axis(i64 %x, i64 %wl64, i64 %wr64, i64 %w, i64 %margin)
+  %ry = call i32 @place_axis(i64 %y, i64 %wt64, i64 %wb64, i64 %h, i64 %margin)
   store i32 %rx, ptr %out_x, align 4
   store i32 %ry, ptr %out_y, align 4
   ret void
@@ -69,15 +92,21 @@ entry:
   %wr = load i32, ptr %pr, align 4
   %wb = load i32, ptr %pb, align 4
 
-  %aw = sub i32 %wr, %wl
-  %ah = sub i32 %wb, %wt
-  %dx0 = sub i32 %aw, %w
-  %dy0 = sub i32 %ah, %h
-  %dx = sdiv i32 %dx0, 2
-  %dy = sdiv i32 %dy0, 2
-  %x = add i32 %wl, %dx
-  %y = add i32 %wt, %dy
-  call void @lml_place_shift_into(ptr %wa, i32 %x, i32 %y, i32 %w, i32 %h, i32 0, ptr %out_x, ptr %out_y)
+  %wl64 = sext i32 %wl to i64
+  %wr64 = sext i32 %wr to i64
+  %wt64 = sext i32 %wt to i64
+  %wb64 = sext i32 %wb to i64
+  %w64 = sext i32 %w to i64
+  %h64 = sext i32 %h to i64
+  %aw = sub i64 %wr64, %wl64
+  %ah = sub i64 %wb64, %wt64
+  %dx0 = sub i64 %aw, %w64
+  %dy0 = sub i64 %ah, %h64
+  %dx = sdiv i64 %dx0, 2
+  %dy = sdiv i64 %dy0, 2
+  %x = add i64 %wl64, %dx
+  %y = add i64 %wt64, %dy
+  call void @shift_into(ptr %wa, i64 %x, i64 %y, i64 %w64, i64 %h64, i64 0, ptr %out_x, ptr %out_y)
   ret void
 }
 
@@ -88,31 +117,31 @@ entry:
   %wt = load i32, ptr %pt, align 4
   %wb = load i32, ptr %pb, align 4
 
-  %hw = sdiv i32 %w, 2
-  %x = sub i32 %ax, %hw
+  %wt64 = sext i32 %wt to i64
+  %wb64 = sext i32 %wb to i64
+  %ax64 = sext i32 %ax to i64
+  %ay64 = sext i32 %ay to i64
+  %w64 = sext i32 %w to i64
+  %h64 = sext i32 %h to i64
+  %gap64 = sext i32 %gap to i64
+  %margin64 = sext i32 %margin to i64
+  %hw = sdiv i64 %w64, 2
+  %x = sub i64 %ax64, %hw
 
-  %y_below = add i32 %ay, %gap
-  %bot_below = add i32 %y_below, %h
-  %lim_b = sub i32 %wb, %margin
-  %fits_below = icmp sle i32 %bot_below, %lim_b
-  br i1 %fits_below, label %use_below, label %try_above
-use_below:
-  call void @lml_place_shift_into(ptr %wa, i32 %x, i32 %y_below, i32 %w, i32 %h, i32 %margin, ptr %out_x, ptr %out_y)
-  ret void
-try_above:
-  %y_a0 = sub i32 %ay, %gap
-  %y_above = sub i32 %y_a0, %h
-  %lim_t = add i32 %wt, %margin
-  %fits_above = icmp sge i32 %y_above, %lim_t
-  br i1 %fits_above, label %use_above, label %pick_more
-use_above:
-  call void @lml_place_shift_into(ptr %wa, i32 %x, i32 %y_above, i32 %w, i32 %h, i32 %margin, ptr %out_x, ptr %out_y)
-  ret void
-pick_more:
-  %room_above = sub i32 %ay, %wt
-  %room_below = sub i32 %wb, %ay
-  %prefer_above = icmp sgt i32 %room_above, %room_below
-  %y_pick = select i1 %prefer_above, i32 %y_above, i32 %y_below
-  call void @lml_place_shift_into(ptr %wa, i32 %x, i32 %y_pick, i32 %w, i32 %h, i32 %margin, ptr %out_x, ptr %out_y)
+  %y_below = add i64 %ay64, %gap64
+  %bot_below = add i64 %y_below, %h64
+  %lim_b = sub i64 %wb64, %margin64
+  %fits_below = icmp sle i64 %bot_below, %lim_b
+  %y_a0 = sub i64 %ay64, %gap64
+  %y_above = sub i64 %y_a0, %h64
+  %lim_t = add i64 %wt64, %margin64
+  %fits_above = icmp sge i64 %y_above, %lim_t
+  %room_above = sub i64 %ay64, %wt64
+  %room_below = sub i64 %wb64, %ay64
+  %prefer_above = icmp sgt i64 %room_above, %room_below
+  %use_above = or i1 %fits_above, %prefer_above
+  %fallback = select i1 %use_above, i64 %y_above, i64 %y_below
+  %y_pick = select i1 %fits_below, i64 %y_below, i64 %fallback
+  call void @shift_into(ptr %wa, i64 %x, i64 %y_pick, i64 %w64, i64 %h64, i64 %margin64, ptr %out_x, ptr %out_y)
   ret void
 }

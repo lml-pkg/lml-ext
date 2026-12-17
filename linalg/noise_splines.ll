@@ -3,6 +3,7 @@
 
 %struct.LmlVec3f = type { float, float, float }
 
+declare %struct.LmlVec3f @lml_vec3_make(float, float, float)
 declare float @llvm.fabs.f32(float)
 declare float @lml_floorf(float)
 declare float @lml_lerpf(float, float, float)
@@ -147,6 +148,32 @@ eval:
   ret float %res
 }
 
+; Evaluate the quadratic derivative on differences before rounding positions.
+define internal float @bezier_derivative(float %a, float %b, float %c, float %d, float %u) nounwind memory(none) {
+entry:
+  %p0 = fpext float %a to double
+  %p1 = fpext float %b to double
+  %p2 = fpext float %c to double
+  %p3 = fpext float %d to double
+  %t = fpext float %u to double
+  %s = fsub double 1.0, %t
+  %d0 = fsub double %p1, %p0
+  %d1 = fsub double %p2, %p1
+  %d2 = fsub double %p3, %p2
+  %ss = fmul double %s, %s
+  %st = fmul double %s, %t
+  %tt = fmul double %t, %t
+  %mid = fmul double %st, 2.0
+  %x = fmul double %ss, %d0
+  %y = fmul double %mid, %d1
+  %z = fmul double %tt, %d2
+  %xy = fadd double %x, %y
+  %sum = fadd double %xy, %z
+  %der = fmul double %sum, 3.0
+  %r = fptrunc double %der to float
+  ret float %r
+}
+
 ; Cubic Bezier evaluation at u in [0, 1] (also writes optional derivative if out_deriv != null)
 define dso_local %struct.LmlVec3f @lml_eval_cubic_bezier(ptr captures(none) %cp4, float %u, ptr captures(address_is_null) %out_deriv) nounwind memory(argmem: readwrite) {
 entry:
@@ -178,9 +205,22 @@ entry:
   %has_d = icmp ne ptr %out_deriv, null
   br i1 %has_d, label %emit_d, label %final_pt
 emit_d:
-  %nr0 = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %r0, float -1.0)
-  %diff = call %struct.LmlVec3f @lml_vec3_add(%struct.LmlVec3f %r1, %struct.LmlVec3f %nr0)
-  %der = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %diff, float 3.0)
+  %p0x = extractvalue %struct.LmlVec3f %p0, 0
+  %p1x = extractvalue %struct.LmlVec3f %p1, 0
+  %p2x = extractvalue %struct.LmlVec3f %p2, 0
+  %p3x = extractvalue %struct.LmlVec3f %p3, 0
+  %dx = call float @bezier_derivative(float %p0x, float %p1x, float %p2x, float %p3x, float %u)
+  %p0y = extractvalue %struct.LmlVec3f %p0, 1
+  %p1y = extractvalue %struct.LmlVec3f %p1, 1
+  %p2y = extractvalue %struct.LmlVec3f %p2, 1
+  %p3y = extractvalue %struct.LmlVec3f %p3, 1
+  %dy = call float @bezier_derivative(float %p0y, float %p1y, float %p2y, float %p3y, float %u)
+  %p0z = extractvalue %struct.LmlVec3f %p0, 2
+  %p1z = extractvalue %struct.LmlVec3f %p1, 2
+  %p2z = extractvalue %struct.LmlVec3f %p2, 2
+  %p3z = extractvalue %struct.LmlVec3f %p3, 2
+  %dz = call float @bezier_derivative(float %p0z, float %p1z, float %p2z, float %p3z, float %u)
+  %der = call %struct.LmlVec3f @lml_vec3_make(float %dx, float %dy, float %dz)
   store %struct.LmlVec3f %der, ptr %out_deriv, align 4
   br label %final_pt
 final_pt:

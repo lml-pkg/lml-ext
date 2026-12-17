@@ -17,16 +17,25 @@ All heavy loops (`@lml_flip_compute`, `@lml_mipmap_init`, `@lml_img_gaussian_fil
 - `@lml_imgproc_num_threads() -> i32`
 - `@lml_imgproc_parallel_for(i64 %start, i64 %end, i64 %chunk, ptr %fn, ptr %ctx)`
 
+## Image storage and ownership
+
+Input images must have positive dimensions and channel count, a non-null interleaved pixel buffer, and a positive `byte_len` covering every sample. U8 supports Linear and sRGB. Half and Float require Linear. Invalid images produce a failure status, zero for sampling and averaging, or no change for `@lml_img_flipy`.
+
+Pass empty, distinct output structs to clone, convert, crop, select channels, Gaussian filter, and the optional diff error image. These functions return `0` if an output image is the same struct as either input, leaving the input intact. Only `@lml_img_flipy` operates in place. Free each owned output with `@lml_img_free` before reusing its struct. Diff metrics fail on NaN or infinite errors and release any newly allocated error image.
+
+Use a separate, empty MIPMap for `@lml_mipmap_init`. The pyramid owns its levels independently of the source. Call `@lml_mipmap_free` before reinitializing it. A failed initialization leaves a non-null output struct zeroed and safe to free.
+
 ## Key Types & APIs
 
 - **NVIDIA FLIP** (`flip.ll`, portable `<8 x float>` SIMD):
   - `@lml_flip_compute(ptr %ref_rgb, ptr %tst_rgb, i32 %w, i32 %h, float %ppd, ptr %out_map, ptr %out_mean) -> i32`
-    - Computes the perceptual FLIP difference map (`w * h` floats in `[0, 1]`) and mean error from interleaved sRGB `[0, 1]` RGB float buffers (`ref_rgb`, `tst_rgb`). `out_map` and/or `out_mean` may be `null`. Returns `1` on success, `0` on invalid input or allocation failure.
+    - Computes the perceptual FLIP difference map (`w * h` floats in `[0, 1]`) and mean error from interleaved sRGB `[0, 1]` RGB float buffers (`ref_rgb`, `tst_rgb`). Either output may be `null`. With both outputs null the call skips computation. Non-finite samples or worker allocation failures during computation return `0` and clear the requested mean. Use the map only on success (`1`).
 
 - **MIPMap & Anisotropic Filtering** (`mipmap.ll`):
   - `%struct.LmlMIPMap = type { i32, i32, i32, float, ptr }` — `n_levels`, `wrap_mode` (`0`=Black, `1`=Clamp, `2`=Repeat, `3`=Octahedral), `filter_mode` (`0`=Point, `1`=Bilinear, `2`=Trilinear, `3`=EWA), `max_aniso`, `levels` (`ptr` to `[n_levels x %struct.LmlImage]`).
   - **Compact U8 pyramid (Linear & sRGB)**: When `src` is 8-bit (`format == 0`), all pyramid levels are stored compactly as U8 preserving `encoding` (`0`=Linear or `1`=sRGB — 4x lower memory footprint and higher cache hit rate than Float32). U8 Linear levels (e.g. normal/roughness maps) downsample via exact `(a + b + c + d + 2) >> 2` box averaging and sample directly in float scaled by `1/255`. U8 sRGB levels average in linear light via a 256-entry sRGB-to-linear LUT and re-encode via a 4096-entry linear-to-sRGB LUT (exact 0/256 roundtrip; alpha stays linear). HDR/Float32/Half16 inputs use Float32 linear levels.
-  - **Full MIP pyramid & LOD selection**: All filter modes (`0`=Point, `1`=Bilinear, `2`=Trilinear, `3`=EWA) build the full power-of-two MIP pyramid and select the appropriate LOD from texture coordinate differentials (`dsdx`, `dtdx`, `dsdy`, `dtdy`), with a zero-overhead level-0 fast path when differentials are zero.
+  - **Level selection** uses UV derivatives scaled by the width and height of level zero. Point, Bilinear, and Trilinear use twice the largest absolute component. EWA uses the minor axis of the texel-space ellipse after limiting anisotropy to the requested ratio in `[1, 64]`. Zero derivatives sample level zero.
+  - **Wrap and search limits** apply at every level, including 1×1. Non-finite UVs return black. EWA retries at coarser levels until each search span is at most 64 texels. If even the 1×1 level exceeds this budget, Black wrap uses the sole texel's weight and estimates the total weight by integrating the filter over the ellipse. Other wrap modes return the sole texel.
   - `@lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 %c, i32 %wrap) -> float`
   - `@lml_img_bilerp_rgb(ptr %img, float %u, float %v, i32 %wrap) -> { float, float, float }`
   - `@lml_mipmap_init(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso) -> i32`

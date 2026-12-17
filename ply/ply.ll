@@ -16,7 +16,7 @@
 ; 0: n_verts, 1: v_cap, 2: p (3*nv float*), 3: n (3*nv float* or null), 4: uv (2*nv float* or null),
 ; 5: n_tri_idx, 6: tri_cap, 7: tri_indices (i32*, 3*n_tris),
 ; 8: n_quad_idx, 9: quad_cap, 10: quad_indices (i32*, 4*n_quads in bilinear order 0,1,3,2),
-; 11: n_face_idx, 12: fi_cap, 13: face_indices (i32* or null)
+; 11: n_face_idx, 12: fi_cap, 13: face_indices (i32* or null, triangles then quads)
 %struct.LmlPlyTriQuadMesh = type {
   i32, i32,
   ptr, ptr, ptr,
@@ -45,7 +45,10 @@ declare i64 @lml_fs_write(i64, ptr, i64)
 declare i32 @lml_fs_close(i64)
 declare ptr @lml_fs_read_file_alloc(ptr captures(address_is_null), ptr captures(address_is_null))
 declare i32 @lml_gzip_decompress(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null))
-declare float @lml_diff_of_products(float, float, float, float)
+declare double @llvm.sqrt.f64(double)
+declare double @llvm.fabs.f64(double)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
+@s_version = private constant [4 x i8] c"1.0\00"
 declare float @lml_safe_sqrtf(float)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
@@ -173,154 +176,334 @@ ret_void:
 }
 
 ; ============================================================================
-; Dynamic Index Push Helpers (for TriQuadMesh & Unified Parser)
+; Face records and projected ear clipping
 ; ============================================================================
 
-define internal i32 @tq_push_tri(ptr captures(none) %m, i32 %v0, i32 %v1, i32 %v2) nounwind {
+; Packed i32 records [arity, id, indices...], used words, capacity, and
+; exact output index counts. The counts bound the staging size as well.
+%struct.PlyFaces = type { ptr, i64, i64, i64, i64 }
+
+define internal ptr @ply_add_face(ptr captures(none) %faces, i64 %n, i1 %tq) nounwind {
 entry:
-  %np = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 5
-  %cp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 6
-  %dp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 7
-  %n = load i32, ptr %np, align 4
-  %cap = load i32, ptr %cp, align 4
-  %n64 = sext i32 %n to i64
-  %cap64 = sext i32 %cap to i64
-  %need64 = add i64 %n64, 3
-  %too_big = icmp sgt i64 %need64, 2147483647
-  br i1 %too_big, label %ret0, label %chk_grow
-chk_grow:
-  %grow = icmp sgt i64 %need64, %cap64
-  br i1 %grow, label %do_grow, label %store_it
-do_grow:
-  %c2 = shl i64 %cap64, 1
-  %nc0 = icmp sgt i64 %c2, %need64
-  %nc1 = select i1 %nc0, i64 %c2, i64 %need64
-  %minc = icmp slt i64 %nc1, 192
-  %nc2 = select i1 %minc, i64 192, i64 %nc1
-  %hi_c = icmp sgt i64 %nc2, 2147483647
-  %ncap64 = select i1 %hi_c, i64 2147483647, i64 %nc2
-  %cur = load ptr, ptr %dp, align 8
-  %nbytes = shl i64 %ncap64, 2
-  %newp = call ptr @lml_realloc(ptr %cur, i64 %nbytes)
-  %is_null = icmp eq ptr %newp, null
-  br i1 %is_null, label %ret0, label %upd_cap
-upd_cap:
-  %ncap = trunc i64 %ncap64 to i32
-  store ptr %newp, ptr %dp, align 8
-  store i32 %ncap, ptr %cp, align 4
-  br label %store_it
-store_it:
-  %arr = load ptr, ptr %dp, align 8
-  %i1 = add i64 %n64, 1
-  %i2 = add i64 %n64, 2
-  %e0 = getelementptr i32, ptr %arr, i64 %n64
-  %e1 = getelementptr i32, ptr %arr, i64 %i1
-  %e2 = getelementptr i32, ptr %arr, i64 %i2
-  store i32 %v0, ptr %e0, align 4
-  store i32 %v1, ptr %e1, align 4
-  store i32 %v2, ptr %e2, align 4
-  %need32 = trunc i64 %need64 to i32
-  store i32 %need32, ptr %np, align 4
-  ret i32 1
-ret0:
-  ret i32 0
+  %usedp = getelementptr %struct.PlyFaces, ptr %faces, i64 0, i32 1
+  %capp = getelementptr %struct.PlyFaces, ptr %faces, i64 0, i32 2
+  %tp = getelementptr %struct.PlyFaces, ptr %faces, i64 0, i32 3
+  %qp = getelementptr %struct.PlyFaces, ptr %faces, i64 0, i32 4
+  %t = load i64, ptr %tp, align 8
+  %q = load i64, ptr %qp, align 8
+  %four = icmp eq i64 %n, 4
+  %quad = and i1 %tq, %four
+  %tris = sub i64 %n, 2
+  %indices = mul i64 %tris, 3
+  %dt = select i1 %quad, i64 0, i64 %indices
+  %dq = select i1 %quad, i64 4, i64 0
+  %nt = add i64 %t, %dt
+  %nq = add i64 %q, %dq
+  %t_ok = icmp ule i64 %nt, 2147483647
+  %q_ok = icmp ule i64 %nq, 2147483647
+  %ok = and i1 %t_ok, %q_ok
+  br i1 %ok, label %reserve, label %fail
+reserve:
+  %used = load i64, ptr %usedp, align 8
+  %cap = load i64, ptr %capp, align 8
+  %size = add i64 %n, 2
+  %need = add i64 %used, %size
+  %grow = icmp ugt i64 %need, %cap
+  br i1 %grow, label %resize, label %append
+resize:
+  %twice = shl i64 %cap, 1
+  %target = add i64 %twice, 128
+  %large = icmp ugt i64 %need, %target
+  %newcap = select i1 %large, i64 %need, i64 %target
+  %bytes = shl i64 %newcap, 2
+  %old = load ptr, ptr %faces, align 8
+  %new = call ptr @lml_realloc(ptr %old, i64 %bytes)
+  %oom = icmp eq ptr %new, null
+  br i1 %oom, label %fail, label %save
+save:
+  store ptr %new, ptr %faces, align 8
+  store i64 %newcap, ptr %capp, align 8
+  br label %append
+append:
+  %base = load ptr, ptr %faces, align 8
+  %rec = getelementptr i32, ptr %base, i64 %used
+  %arity = trunc i64 %n to i32
+  store i32 %arity, ptr %rec, align 4
+  store i64 %need, ptr %usedp, align 8
+  store i64 %nt, ptr %tp, align 8
+  store i64 %nq, ptr %qp, align 8
+  ret ptr %rec
+fail:
+  ret ptr null
 }
 
-define internal i32 @tq_push_quad(ptr captures(none) %m, i32 %v0, i32 %v1, i32 %v2, i32 %v3) nounwind {
+; This permutation is its own inverse (bilinear <-> boundary order).
+define internal <4 x i32> @ply_quad_ring(ptr captures(none) %q) nounwind memory(argmem: read) {
 entry:
-  %np = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 8
-  %cp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 9
-  %dp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 10
-  %n = load i32, ptr %np, align 4
-  %cap = load i32, ptr %cp, align 4
-  %n64 = sext i32 %n to i64
-  %cap64 = sext i32 %cap to i64
-  %need64 = add i64 %n64, 4
-  %too_big = icmp sgt i64 %need64, 2147483647
-  br i1 %too_big, label %ret0, label %chk_grow
-chk_grow:
-  %grow = icmp sgt i64 %need64, %cap64
-  br i1 %grow, label %do_grow, label %store_it
-do_grow:
-  %c2 = shl i64 %cap64, 1
-  %nc0 = icmp sgt i64 %c2, %need64
-  %nc1 = select i1 %nc0, i64 %c2, i64 %need64
-  %minc = icmp slt i64 %nc1, 128
-  %nc2 = select i1 %minc, i64 128, i64 %nc1
-  %hi_c = icmp sgt i64 %nc2, 2147483647
-  %ncap64 = select i1 %hi_c, i64 2147483647, i64 %nc2
-  %cur = load ptr, ptr %dp, align 8
-  %nbytes = shl i64 %ncap64, 2
-  %newp = call ptr @lml_realloc(ptr %cur, i64 %nbytes)
-  %is_null = icmp eq ptr %newp, null
-  br i1 %is_null, label %ret0, label %upd_cap
-upd_cap:
-  %ncap = trunc i64 %ncap64 to i32
-  store ptr %newp, ptr %dp, align 8
-  store i32 %ncap, ptr %cp, align 4
-  br label %store_it
-store_it:
-  %arr = load ptr, ptr %dp, align 8
-  %i1 = add i64 %n64, 1
-  %i2 = add i64 %n64, 2
-  %i3 = add i64 %n64, 3
-  %e0 = getelementptr i32, ptr %arr, i64 %n64
-  %e1 = getelementptr i32, ptr %arr, i64 %i1
-  %e2 = getelementptr i32, ptr %arr, i64 %i2
-  %e3 = getelementptr i32, ptr %arr, i64 %i3
-  store i32 %v0, ptr %e0, align 4
-  store i32 %v1, ptr %e1, align 4
-  store i32 %v2, ptr %e2, align 4
-  store i32 %v3, ptr %e3, align 4
-  %need32 = trunc i64 %need64 to i32
-  store i32 %need32, ptr %np, align 4
-  ret i32 1
-ret0:
-  ret i32 0
+  %v = load <4 x i32>, ptr %q, align 4
+  %r = shufflevector <4 x i32> %v, <4 x i32> poison, <4 x i32> <i32 0, i32 1, i32 3, i32 2>
+  ret <4 x i32> %r
 }
 
-define internal i32 @tq_push_face_idx(ptr captures(none) %m, i32 %fi) nounwind {
+define internal <3 x double> @ply_point(ptr captures(none) %p, i32 %i) nounwind memory(argmem: read) {
 entry:
-  %np = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 11
-  %cp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 12
-  %dp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 13
-  %n = load i32, ptr %np, align 4
-  %cap = load i32, ptr %cp, align 4
-  %n64 = sext i32 %n to i64
-  %cap64 = sext i32 %cap to i64
-  %need64 = add i64 %n64, 1
-  %too_big = icmp sgt i64 %need64, 2147483647
-  br i1 %too_big, label %ret0, label %chk_grow
-chk_grow:
-  %grow = icmp sgt i64 %need64, %cap64
-  br i1 %grow, label %do_grow, label %store_it
-do_grow:
-  %c2 = shl i64 %cap64, 1
-  %nc0 = icmp sgt i64 %c2, %need64
-  %nc1 = select i1 %nc0, i64 %c2, i64 %need64
-  %minc = icmp slt i64 %nc1, 64
-  %nc2 = select i1 %minc, i64 64, i64 %nc1
-  %hi_c = icmp sgt i64 %nc2, 2147483647
-  %ncap64 = select i1 %hi_c, i64 2147483647, i64 %nc2
-  %cur = load ptr, ptr %dp, align 8
-  %nbytes = shl i64 %ncap64, 2
-  %newp = call ptr @lml_realloc(ptr %cur, i64 %nbytes)
-  %is_null = icmp eq ptr %newp, null
-  br i1 %is_null, label %ret0, label %upd_cap
-upd_cap:
-  %ncap = trunc i64 %ncap64 to i32
-  store ptr %newp, ptr %dp, align 8
-  store i32 %ncap, ptr %cp, align 4
-  br label %store_it
-store_it:
-  %arr = load ptr, ptr %dp, align 8
-  %e0 = getelementptr i32, ptr %arr, i64 %n64
-  store i32 %fi, ptr %e0, align 4
-  %need32 = trunc i64 %need64 to i32
-  store i32 %need32, ptr %np, align 4
-  ret i32 1
-ret0:
-  ret i32 0
+  %idx = zext i32 %i to i64
+  %addr = getelementptr [3 x float], ptr %p, i64 %idx
+  %v = load <3 x float>, ptr %addr, align 4
+  %d = fpext <3 x float> %v to <3 x double>
+  ret <3 x double> %d
+}
+
+; Each component gives twice the signed area in one coordinate plane.
+define internal <3 x double> @ply_cross(<3 x double> %a, <3 x double> %b, <3 x double> %c) nounwind memory(none) {
+entry:
+  %u = fsub <3 x double> %b, %a
+  %v = fsub <3 x double> %c, %a
+  %uy = shufflevector <3 x double> %u, <3 x double> poison, <3 x i32> <i32 1, i32 2, i32 0>
+  %uz = shufflevector <3 x double> %u, <3 x double> poison, <3 x i32> <i32 2, i32 0, i32 1>
+  %vy = shufflevector <3 x double> %v, <3 x double> poison, <3 x i32> <i32 1, i32 2, i32 0>
+  %vz = shufflevector <3 x double> %v, <3 x double> poison, <3 x i32> <i32 2, i32 0, i32 1>
+  %l = fmul <3 x double> %uy, %vz
+  %r = fmul <3 x double> %uz, %vy
+  %normal = fsub <3 x double> %l, %r
+  ret <3 x double> %normal
+}
+
+; Input is a disposable copy of a simple polygon in boundary order.
+; Write exactly n-2 triangles or fail if no nondegenerate ear exists.
+define internal i1 @ply_clip(ptr captures(none) %p, ptr captures(none) %ring, i64 %n, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  %triangle = icmp eq i64 %n, 3
+  br i1 %triangle, label %copy, label %prepare
+copy:
+  call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %ring, i64 12, i1 false)
+  ret i1 true
+prepare:
+  %first = load i32, ptr %ring, align 4
+  %origin = call <3 x double> @ply_point(ptr %p, i32 %first)
+  %secondp = getelementptr i32, ptr %ring, i64 1
+  %second = load i32, ptr %secondp, align 4
+  %start = call <3 x double> @ply_point(ptr %p, i32 %second)
+  br label %area
+area:
+  %k = phi i64 [ 2, %prepare ], [ %k1, %area ]
+  %prev = phi <3 x double> [ %start, %prepare ], [ %cur, %area ]
+  %sum = phi <3 x double> [ zeroinitializer, %prepare ], [ %total, %area ]
+  %kp = getelementptr i32, ptr %ring, i64 %k
+  %idx = load i32, ptr %kp, align 4
+  %cur = call <3 x double> @ply_point(ptr %p, i32 %idx)
+  %term = call <3 x double> @ply_cross(<3 x double> %origin, <3 x double> %prev, <3 x double> %cur)
+  %total = fadd <3 x double> %sum, %term
+  %k1 = add i64 %k, 1
+  %more = icmp ult i64 %k1, %n
+  br i1 %more, label %area, label %project
+project:
+  %x = extractelement <3 x double> %total, i32 0
+  %y = extractelement <3 x double> %total, i32 1
+  %z = extractelement <3 x double> %total, i32 2
+  %ax = call double @llvm.fabs.f64(double %x)
+  %ay = call double @llvm.fabs.f64(double %y)
+  %az = call double @llvm.fabs.f64(double %z)
+  %use_y = fcmp ogt double %ay, %ax
+  %xy = select i1 %use_y, double %ay, double %ax
+  %xy_axis = zext i1 %use_y to i32
+  %use_z = fcmp ogt double %az, %xy
+  %axis = select i1 %use_z, i32 2, i32 %xy_axis
+  %signed = extractelement <3 x double> %total, i32 %axis
+  %ccw = fcmp ogt double %signed, 0.0
+  %sign = select i1 %ccw, double 1.0, double -1.0
+  %nonzero = fcmp one double %signed, 0.0
+  br i1 %nonzero, label %search, label %fail
+search:
+  %size = phi i64 [ %n, %project ], [ %reduced, %remove ]
+  %dst = phi ptr [ %out, %project ], [ %next_dst, %remove ]
+  br label %candidate
+candidate:
+  %i = phi i64 [ 0, %search ], [ %i1, %reject ]
+  %i1 = add i64 %i, 1
+  %ib = urem i64 %i1, %size
+  %i2 = add i64 %i, 2
+  %ic = urem i64 %i2, %size
+  %ap = getelementptr i32, ptr %ring, i64 %i
+  %bp = getelementptr i32, ptr %ring, i64 %ib
+  %cp = getelementptr i32, ptr %ring, i64 %ic
+  %a = load i32, ptr %ap, align 4
+  %b = load i32, ptr %bp, align 4
+  %c = load i32, ptr %cp, align 4
+  %pa = call <3 x double> @ply_point(ptr %p, i32 %a)
+  %pb = call <3 x double> @ply_point(ptr %p, i32 %b)
+  %pc = call <3 x double> @ply_point(ptr %p, i32 %c)
+  %cross = call <3 x double> @ply_cross(<3 x double> %pa, <3 x double> %pb, <3 x double> %pc)
+  %turn = extractelement <3 x double> %cross, i32 %axis
+  %oriented = fmul double %turn, %sign
+  %convex = fcmp ogt double %oriented, 0.0
+  br i1 %convex, label %scan, label %reject
+scan:
+  %j = phi i64 [ 3, %candidate ], [ %j1, %test ]
+  %finished = icmp eq i64 %j, %size
+  br i1 %finished, label %emit, label %test
+test:
+  ; Points on the boundary also block a diagonal.
+  %offset = add i64 %i, %j
+  %pos = urem i64 %offset, %size
+  %dp = getelementptr i32, ptr %ring, i64 %pos
+  %d = load i32, ptr %dp, align 4
+  %pd = call <3 x double> @ply_point(ptr %p, i32 %d)
+  %ab = call <3 x double> @ply_cross(<3 x double> %pa, <3 x double> %pb, <3 x double> %pd)
+  %bc = call <3 x double> @ply_cross(<3 x double> %pb, <3 x double> %pc, <3 x double> %pd)
+  %ca = call <3 x double> @ply_cross(<3 x double> %pc, <3 x double> %pa, <3 x double> %pd)
+  %u = extractelement <3 x double> %ab, i32 %axis
+  %v = extractelement <3 x double> %bc, i32 %axis
+  %w = extractelement <3 x double> %ca, i32 %axis
+  %su = fmul double %u, %sign
+  %sv = fmul double %v, %sign
+  %sw = fmul double %w, %sign
+  %in_u = fcmp oge double %su, 0.0
+  %in_v = fcmp oge double %sv, 0.0
+  %in_w = fcmp oge double %sw, 0.0
+  %in_uv = and i1 %in_u, %in_v
+  %inside = and i1 %in_uv, %in_w
+  %j1 = add i64 %j, 1
+  br i1 %inside, label %reject, label %scan
+reject:
+  %retry = icmp ult i64 %i1, %size
+  br i1 %retry, label %candidate, label %fail
+fail:
+  ret i1 false
+emit:
+  %dst1 = getelementptr i32, ptr %dst, i64 1
+  %dst2 = getelementptr i32, ptr %dst, i64 2
+  store i32 %a, ptr %dst, align 4
+  store i32 %b, ptr %dst1, align 4
+  store i32 %c, ptr %dst2, align 4
+  %last = icmp eq i64 %size, 3
+  br i1 %last, label %done, label %remove
+remove:
+  %reduced = sub i64 %size, 1
+  %tail = sub i64 %reduced, %ib
+  %bytes = shl i64 %tail, 2
+  %src = getelementptr i32, ptr %bp, i64 1
+  call void @llvm.memmove.p0.p0.i64(ptr %bp, ptr %src, i64 %bytes, i1 false)
+  %next_dst = getelementptr i32, ptr %dst, i64 3
+  br label %search
+done:
+  ret i1 true
+}
+
+define internal i1 @ply_split_quad(ptr captures(none) %p, ptr captures(none) %q, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  %ring = alloca [4 x i32], align 4
+  %v = call <4 x i32> @ply_quad_ring(ptr %q)
+  store <4 x i32> %v, ptr %ring, align 4
+  %ok = call i1 @ply_clip(ptr %p, ptr %ring, i64 4, ptr %out)
+  ret i1 %ok
+}
+
+; Reserve a packed {count, capacity, pointer} index array in a fresh mesh.
+define internal i1 @ply_alloc_indices(ptr captures(none) %fields, i64 %count) nounwind {
+entry:
+  %empty = icmp eq i64 %count, 0
+  br i1 %empty, label %done, label %alloc
+alloc:
+  %bytes = shl i64 %count, 2
+  %arr = call ptr @lml_alloc_zero(i64 %bytes)
+  %oom = icmp eq ptr %arr, null
+  br i1 %oom, label %fail, label %save
+save:
+  %cap = getelementptr i32, ptr %fields, i64 1
+  %data = getelementptr i32, ptr %fields, i64 2
+  %n = trunc i64 %count to i32
+  store i32 %n, ptr %fields, align 4
+  store i32 %n, ptr %cap, align 4
+  store ptr %arr, ptr %data, align 8
+  br label %done
+done:
+  ret i1 true
+fail:
+  ret i1 false
+}
+
+define internal i1 @ply_build_faces(ptr captures(none) %faces, ptr captures(none) %mesh, i1 %tq, i1 %ids) nounwind {
+entry:
+  %records = load %struct.PlyFaces, ptr %faces, align 8
+  %base = extractvalue %struct.PlyFaces %records, 0
+  %used = extractvalue %struct.PlyFaces %records, 1
+  %nti = extractvalue %struct.PlyFaces %records, 3
+  %nqi = extractvalue %struct.PlyFaces %records, 4
+  %nt = udiv i64 %nti, 3
+  %nq = udiv i64 %nqi, 4
+  %nf = add i64 %nt, %nq
+  %nfi = select i1 %ids, i64 %nf, i64 0
+  %tp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %mesh, i64 0, i32 5
+  %qp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %mesh, i64 0, i32 8
+  %fp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %mesh, i64 0, i32 11
+  %t_ok = call i1 @ply_alloc_indices(ptr %tp, i64 %nti)
+  br i1 %t_ok, label %alloc_q, label %fail
+alloc_q:
+  %q_ok = call i1 @ply_alloc_indices(ptr %qp, i64 %nqi)
+  br i1 %q_ok, label %alloc_f, label %fail
+alloc_f:
+  %f_ok = call i1 @ply_alloc_indices(ptr %fp, i64 %nfi)
+  br i1 %f_ok, label %prepare, label %fail
+prepare:
+  %m = load %struct.LmlPlyTriQuadMesh, ptr %mesh, align 8
+  %p = extractvalue %struct.LmlPlyTriQuadMesh %m, 2
+  %tris = extractvalue %struct.LmlPlyTriQuadMesh %m, 7
+  %quads = extractvalue %struct.LmlPlyTriQuadMesh %m, 10
+  %fi = extractvalue %struct.LmlPlyTriQuadMesh %m, 13
+  br label %loop
+loop:
+  %off = phi i64 [ 0, %prepare ], [ %next, %advance ]
+  %t = phi i64 [ 0, %prepare ], [ %tn, %advance ]
+  %q = phi i64 [ 0, %prepare ], [ %qn, %advance ]
+  %end = icmp eq i64 %off, %used
+  br i1 %end, label %done, label %face
+face:
+  %rec = getelementptr i32, ptr %base, i64 %off
+  %arity = load i32, ptr %rec, align 4
+  %n = zext i32 %arity to i64
+  %idp = getelementptr i32, ptr %rec, i64 1
+  %id = load i32, ptr %idp, align 4
+  %ring = getelementptr i32, ptr %rec, i64 2
+  %four = icmp eq i32 %arity, 4
+  %quad = and i1 %four, %tq
+  br i1 %quad, label %keep, label %clip
+keep:
+  %qd = getelementptr [4 x i32], ptr %quads, i64 %q
+  %v = call <4 x i32> @ply_quad_ring(ptr %ring)
+  store <4 x i32> %v, ptr %qd, align 4
+  %q1 = add i64 %q, 1
+  %qid = add i64 %nt, %q
+  br label %assign
+clip:
+  %td = getelementptr [3 x i32], ptr %tris, i64 %t
+  %ok = call i1 @ply_clip(ptr %p, ptr %ring, i64 %n, ptr %td)
+  %count = sub i64 %n, 2
+  %t1 = add i64 %t, %count
+  br i1 %ok, label %assign, label %fail
+assign:
+  ; Separate ranges in the final ID array avoid a second merge allocation.
+  %tn = phi i64 [ %t, %keep ], [ %t1, %clip ]
+  %qn = phi i64 [ %q1, %keep ], [ %q, %clip ]
+  %start = phi i64 [ %qid, %keep ], [ %t, %clip ]
+  %copies = phi i64 [ 1, %keep ], [ %count, %clip ]
+  br i1 %ids, label %write_id, label %advance
+write_id:
+  %j = phi i64 [ 0, %assign ], [ %j1, %write_id ]
+  %idx = add i64 %start, %j
+  %dst = getelementptr i32, ptr %fi, i64 %idx
+  store i32 %id, ptr %dst, align 4
+  %j1 = add i64 %j, 1
+  %more = icmp ult i64 %j1, %copies
+  br i1 %more, label %write_id, label %advance
+advance:
+  %size = add i64 %n, 2
+  %next = add i64 %off, %size
+  br label %loop
+done:
+  ret i1 true
+fail:
+  ret i1 false
 }
 
 ; ============================================================================
@@ -488,7 +671,7 @@ r0:
   ret i32 0
 }
 
-; Extract next whitespace-delimited token on current line into dst[64]; returns len (0 if EOL/EOF)
+; Return token length, 0 at EOL/EOF, or -1 on overflow or embedded NUL.
 define internal i32 @ply_next_tok(ptr captures(none) %buf, i64 %len, ptr captures(none) %pos_p, ptr captures(none) %dst) nounwind memory(argmem: readwrite) {
 entry:
   %p0 = load i64, ptr %pos_p, align 8
@@ -503,12 +686,12 @@ chk_sp:
   %is_sp = icmp eq i8 %b, 32
   %is_tb = icmp eq i8 %b, 9
   %is_cr = icmp eq i8 %b, 13
-  %w0 = or i1 %is_sp, %is_tb
-  %w = or i1 %w0, %is_cr
+  %w = or i1 %is_sp, %is_tb
   %p1 = add i64 %p, 1
   br i1 %w, label %skip_sp, label %chk_nl
 chk_nl:
-  %is_nl = icmp eq i8 %b, 10
+  %is_lf = icmp eq i8 %b, 10
+  %is_nl = or i1 %is_lf, %is_cr
   br i1 %is_nl, label %ret0, label %copy
 copy:
   br label %cloop
@@ -530,17 +713,17 @@ cload:
   br i1 %end_t, label %cdone, label %cstep
 cstep:
   %fit = icmp slt i32 %oi, 63
-  br i1 %fit, label %cst, label %cskip
-cst:
+  %nonzero = icmp ne i8 %cb, 0
+  %valid = and i1 %fit, %nonzero
+  br i1 %valid, label %cnext, label %invalid
+invalid:
+  store i8 0, ptr %dst, align 1
+  ret i32 -1
+cnext:
   %o64 = sext i32 %oi to i64
   %dp = getelementptr i8, ptr %dst, i64 %o64
   store i8 %cb, ptr %dp, align 1
-  %oi1 = add i32 %oi, 1
-  br label %cnext
-cskip:
-  br label %cnext
-cnext:
-  %oi_n = phi i32 [ %oi1, %cst ], [ %oi, %cskip ]
+  %oi_n = add i32 %oi, 1
   %cp1 = add i64 %cp, 1
   br label %cloop
 cdone:
@@ -555,26 +738,43 @@ ret0:
   ret i32 0
 }
 
-define internal void @ply_skip_line(ptr captures(none) %buf, i64 %len, ptr captures(none) %pos_p) nounwind memory(argmem: readwrite) {
+; Consume a line terminator, validating even ignored comment tokens.
+define internal i1 @ply_end_line(ptr captures(none) %buf, i64 %len, ptr captures(none) %pos_p, i1 %allow_text) nounwind memory(argmem: readwrite) {
 entry:
-  %p0 = load i64, ptr %pos_p, align 8
-  br label %loop
-loop:
-  %p = phi i64 [ %p0, %entry ], [ %p1, %chk ]
-  %eof = icmp sge i64 %p, %len
-  br i1 %eof, label %done, label %chk
-chk:
+  %token = alloca [64 x i8], align 1
+  br label %scan
+scan:
+  %size = call i32 @ply_next_tok(ptr %buf, i64 %len, ptr %pos_p, ptr %token)
+  %text = icmp sgt i32 %size, 0
+  %again = and i1 %allow_text, %text
+  br i1 %again, label %scan, label %end
+end:
+  %p = load i64, ptr %pos_p, align 8
+  %in = icmp ult i64 %p, %len
+  %eol = icmp eq i32 %size, 0
+  %valid = and i1 %in, %eol
+  br i1 %valid, label %consume, label %fail
+consume:
   %bp = getelementptr i8, ptr %buf, i64 %p
   %b = load i8, ptr %bp, align 1
+  %cr = icmp eq i8 %b, 13
   %p1 = add i64 %p, 1
-  %nl = icmp eq i8 %b, 10
-  br i1 %nl, label %done_nl, label %loop
-done_nl:
-  store i64 %p1, ptr %pos_p, align 8
-  ret void
+  %more = icmp ult i64 %p1, %len
+  %check = and i1 %cr, %more
+  br i1 %check, label %peek, label %done
+peek:
+  %np = getelementptr i8, ptr %buf, i64 %p1
+  %next = load i8, ptr %np, align 1
+  %lf = icmp eq i8 %next, 10
+  %p2 = add i64 %p, 2
+  %after = select i1 %lf, i64 %p2, i64 %p1
+  br label %done
 done:
-  store i64 %p, ptr %pos_p, align 8
-  ret void
+  %new = phi i64 [ %p1, %consume ], [ %after, %peek ]
+  store i64 %new, ptr %pos_p, align 8
+  ret i1 true
+fail:
+  ret i1 false
 }
 
 define internal i64 @ply_skip_ws_any(ptr captures(none) %buf, i64 %len, i64 %p0) nounwind memory(argmem: read) {
@@ -604,7 +804,20 @@ done:
 ; Strictly bounds-checked and safe on non-NUL buffers; returns 1 on success, 0 on error.
 define internal i32 @ply_read_scalar_f64(ptr %buf, i64 %len, ptr captures(none) %pos_p, i32 %fmt, i32 %tid, ptr captures(none) %out_val) nounwind memory(argmem: readwrite) {
 entry:
+  %int_value = alloca i64, align 8
   %end_p = alloca ptr, align 8
+  %integer = icmp ult i32 %tid, 6
+  br i1 %integer, label %read_int, label %read_fp
+read_int:
+  %success = call i32 @ply_read_scalar_i64(ptr %buf, i64 %len, ptr %pos_p, i32 %fmt, i32 %tid, ptr %int_value)
+  %valid = icmp ne i32 %success, 0
+  br i1 %valid, label %convert, label %fail
+convert:
+  %iv = load i64, ptr %int_value, align 8
+  %value = sitofp i64 %iv to double
+  store double %value, ptr %out_val, align 8
+  ret i32 1
+read_fp:
   %pos = load i64, ptr %pos_p, align 8
   %is_asc = icmp eq i32 %fmt, 0
   br i1 %is_asc, label %do_ascii, label %do_bin
@@ -643,6 +856,18 @@ ld_delim_a:
   %is_ws = or i1 %da, %dc
   br i1 %is_ws, label %commit_a, label %fail
 commit_a:
+  ; Round ASCII float properties just as a binary f32 load would.
+  %single = icmp eq i32 %tid, 6
+  br i1 %single, label %round_f32, label %save_pos
+round_f32:
+  %parsed = load double, ptr %out_val, align 8
+  %rounded = fptrunc double %parsed to float
+  %extended = fpext float %rounded to double
+  %magnitude = call double @llvm.fabs.f64(double %extended)
+  %finite = fcmp olt double %magnitude, 0x7FF0000000000000
+  store double %extended, ptr %out_val, align 8
+  br i1 %finite, label %save_pos, label %fail
+save_pos:
   store i64 %npos, ptr %pos_p, align 8
   ret i32 1
 
@@ -656,83 +881,9 @@ disp:
   %p = getelementptr i8, ptr %buf, i64 %pos
   %be = icmp eq i32 %fmt, 2
   switch i32 %tid, label %fail [
-    i32 0, label %t_i8
-    i32 1, label %t_u8
-    i32 2, label %t_i16
-    i32 3, label %t_u16
-    i32 4, label %t_i32
-    i32 5, label %t_u32
     i32 6, label %t_f32
     i32 7, label %t_f64
   ]
-t_i8:
-  %ok0 = icmp sge i64 %rem, 1
-  br i1 %ok0, label %r_i8, label %fail
-r_i8:
-  %v0 = load i8, ptr %p, align 1
-  %n0 = add i64 %pos, 1
-  store i64 %n0, ptr %pos_p, align 8
-  %d0v = sitofp i8 %v0 to double
-  store double %d0v, ptr %out_val, align 8
-  ret i32 1
-t_u8:
-  %ok1 = icmp sge i64 %rem, 1
-  br i1 %ok1, label %r_u8, label %fail
-r_u8:
-  %v1 = load i8, ptr %p, align 1
-  %n1 = add i64 %pos, 1
-  store i64 %n1, ptr %pos_p, align 8
-  %d1v = uitofp i8 %v1 to double
-  store double %d1v, ptr %out_val, align 8
-  ret i32 1
-t_i16:
-  %ok2 = icmp sge i64 %rem, 2
-  br i1 %ok2, label %r_i16, label %fail
-r_i16:
-  %r2 = load i16, ptr %p, align 1
-  %s2 = call i16 @llvm.bswap.i16(i16 %r2)
-  %v2 = select i1 %be, i16 %s2, i16 %r2
-  %n2 = add i64 %pos, 2
-  store i64 %n2, ptr %pos_p, align 8
-  %d2v = sitofp i16 %v2 to double
-  store double %d2v, ptr %out_val, align 8
-  ret i32 1
-t_u16:
-  %ok3 = icmp sge i64 %rem, 2
-  br i1 %ok3, label %r_u16, label %fail
-r_u16:
-  %r3 = load i16, ptr %p, align 1
-  %s3 = call i16 @llvm.bswap.i16(i16 %r3)
-  %v3 = select i1 %be, i16 %s3, i16 %r3
-  %n3 = add i64 %pos, 2
-  store i64 %n3, ptr %pos_p, align 8
-  %d3v = uitofp i16 %v3 to double
-  store double %d3v, ptr %out_val, align 8
-  ret i32 1
-t_i32:
-  %ok4 = icmp sge i64 %rem, 4
-  br i1 %ok4, label %r_i32, label %fail
-r_i32:
-  %r4 = load i32, ptr %p, align 1
-  %s4 = call i32 @llvm.bswap.i32(i32 %r4)
-  %v4 = select i1 %be, i32 %s4, i32 %r4
-  %n4 = add i64 %pos, 4
-  store i64 %n4, ptr %pos_p, align 8
-  %d4v = sitofp i32 %v4 to double
-  store double %d4v, ptr %out_val, align 8
-  ret i32 1
-t_u32:
-  %ok5 = icmp sge i64 %rem, 4
-  br i1 %ok5, label %r_u32, label %fail
-r_u32:
-  %r5 = load i32, ptr %p, align 1
-  %s5 = call i32 @llvm.bswap.i32(i32 %r5)
-  %v5 = select i1 %be, i32 %s5, i32 %r5
-  %n5 = add i64 %pos, 4
-  store i64 %n5, ptr %pos_p, align 8
-  %d5v = uitofp i32 %v5 to double
-  store double %d5v, ptr %out_val, align 8
-  ret i32 1
 t_f32:
   %ok6 = icmp sge i64 %rem, 4
   br i1 %ok6, label %r_f32, label %fail
@@ -762,11 +913,17 @@ fail:
   ret i32 0
 }
 
-; Unified scalar read -> i64 (exact integer preservation; safe fptosi range check on floats).
+@ply_min = private constant [6 x i64] [i64 -128, i64 0, i64 -32768, i64 0, i64 -2147483648, i64 0]
+@ply_max = private constant [6 x i64] [i64 127, i64 255, i64 32767, i64 65535, i64 2147483647, i64 4294967295]
+
+; Integer properties, list counts and indices use only type IDs 0..5.
 ; Returns 1 on success, 0 on error.
 define internal i32 @ply_read_scalar_i64(ptr %buf, i64 %len, ptr captures(none) %pos_p, i32 %fmt, i32 %tid, ptr captures(none) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %end_p = alloca ptr, align 8
+  %integer = icmp ult i32 %tid, 6
+  br i1 %integer, label %read, label %fail
+read:
   %pos = load i64, ptr %pos_p, align 8
   %is_asc = icmp eq i32 %fmt, 0
   br i1 %is_asc, label %do_ascii, label %do_bin
@@ -805,6 +962,17 @@ ld_delim_a:
   %is_ws = or i1 %da, %dc
   br i1 %is_ws, label %commit_a, label %fail
 commit_a:
+  %tid64 = zext i32 %tid to i64
+  %minp = getelementptr i64, ptr @ply_min, i64 %tid64
+  %maxp = getelementptr i64, ptr @ply_max, i64 %tid64
+  %min = load i64, ptr %minp, align 8
+  %max = load i64, ptr %maxp, align 8
+  %val = load i64, ptr %out_val, align 8
+  %lo = icmp sge i64 %val, %min
+  %hi = icmp sle i64 %val, %max
+  %fits = and i1 %lo, %hi
+  br i1 %fits, label %accepted, label %fail
+accepted:
   store i64 %npos, ptr %pos_p, align 8
   ret i32 1
 
@@ -824,8 +992,6 @@ disp:
     i32 3, label %t_u16
     i32 4, label %t_i32
     i32 5, label %t_u32
-    i32 6, label %t_f32
-    i32 7, label %t_f64
   ]
 t_i8:
   %ok0 = icmp sge i64 %rem, 1
@@ -895,39 +1061,6 @@ r_u32:
   %i5 = zext i32 %v5 to i64
   store i64 %i5, ptr %out_val, align 8
   ret i32 1
-t_f32:
-  %ok6 = icmp sge i64 %rem, 4
-  br i1 %ok6, label %r_f32, label %fail
-r_f32:
-  %r6 = load i32, ptr %p, align 1
-  %s6 = call i32 @llvm.bswap.i32(i32 %r6)
-  %v6 = select i1 %be, i32 %s6, i32 %r6
-  %n6 = add i64 %pos, 4
-  store i64 %n6, ptr %pos_p, align 8
-  %f6 = bitcast i32 %v6 to float
-  %d6 = fpext float %f6 to double
-  br label %chk_fp
-t_f64:
-  %ok7 = icmp sge i64 %rem, 8
-  br i1 %ok7, label %r_f64, label %fail
-r_f64:
-  %r7 = load i64, ptr %p, align 1
-  %s7 = call i64 @llvm.bswap.i64(i64 %r7)
-  %v7 = select i1 %be, i64 %s7, i64 %r7
-  %n7 = add i64 %pos, 8
-  store i64 %n7, ptr %pos_p, align 8
-  %d7 = bitcast i64 %v7 to double
-  br label %chk_fp
-chk_fp:
-  %df = phi double [ %d6, %r_f32 ], [ %d7, %r_f64 ]
-  %ge_lo = fcmp oge double %df, -2147483648.0
-  %le_hi = fcmp ole double %df, 2147483647.0
-  %in_rng = and i1 %ge_lo, %le_hi
-  br i1 %in_rng, label %fp_ok, label %fail
-fp_ok:
-  %fi = fptosi double %df to i64
-  store i64 %fi, ptr %out_val, align 8
-  ret i32 1
 fail:
   ret i32 0
 }
@@ -952,16 +1085,18 @@ entry:
   %tmp_i64 = alloca i64, align 8
   %tmp_f64 = alloca double, align 8
   %end_p = alloca ptr, align 8
-  %fverts = alloca [4 x i32], align 4
+  %faces = alloca %struct.PlyFaces, align 8
+  %face_id = alloca i32, align 4
+  %record = alloca ptr, align 8
+  store %struct.PlyFaces zeroinitializer, ptr %faces, align 8
+  store i32 0, ptr %face_id, align 4
   %tmp_mesh = alloca %struct.LmlPlyTriQuadMesh, align 8
 
   %null_out = icmp eq ptr %out_mesh, null
-  br i1 %null_out, label %ret0, label %zero_out
+  br i1 %null_out, label %ret0, label %check_input
 
-zero_out:
+check_input:
   %is_tq = icmp ne i32 %mode, 0
-  %out_sz = select i1 %is_tq, i64 80, i64 40
-  call void @llvm.memset.p0.i8.i64(ptr %out_mesh, i8 0, i64 %out_sz, i1 false)
   call void @llvm.memset.p0.i8.i64(ptr %tmp_mesh, i8 0, i64 80, i1 false)
   store ptr null, ptr %elems_ptr, align 8
   store i32 0, ptr %elems_cap, align 4
@@ -1027,8 +1162,12 @@ chk_magic:
   %t3p = getelementptr [64 x i8], ptr %tok3, i64 0, i64 0
   %l0 = call i32 @ply_next_tok(ptr %buf, i64 %len, ptr %pos, ptr %t0p)
   %is_ply = call i32 @lml_str_eq(ptr %t0p, ptr @s_ply)
-  call void @ply_skip_line(ptr %buf, i64 %len, ptr %pos)
-  %ok_ply = icmp ne i32 %is_ply, 0
+  %magic_end = call i1 @ply_end_line(ptr %buf, i64 %len, ptr %pos, i1 false)
+  %match = icmp ne i32 %is_ply, 0
+  %start_pos = load i8, ptr %buf, align 1
+  %starts_p = icmp eq i8 %start_pos, 112
+  %magic = and i1 %match, %starts_p
+  %ok_ply = and i1 %magic, %magic_end
   br i1 %ok_ply, label %hdr_loop, label %fail_all
 
 hdr_loop:
@@ -1053,8 +1192,8 @@ chk_end:
   %b_end = icmp ne i32 %is_end, 0
   br i1 %b_end, label %end_hdr, label %chk_fmt
 end_hdr:
-  call void @ply_skip_line(ptr %buf, i64 %len, ptr %pos)
-  br label %validate_hdr
+  %header_end = call i1 @ply_end_line(ptr %buf, i64 %len, ptr %pos, i1 false)
+  br i1 %header_end, label %validate_hdr, label %fail_all
 
 chk_fmt:
   %is_fmt = call i32 @lml_str_eq(ptr %t0p, ptr @s_format)
@@ -1062,7 +1201,11 @@ chk_fmt:
   br i1 %b_fmt, label %do_fmt, label %chk_el
 do_fmt:
   %lf1 = call i32 @ply_next_tok(ptr %buf, i64 %len, ptr %pos, ptr %t1p)
-  %has_f1 = icmp sgt i32 %lf1, 0
+  %lf2 = call i32 @ply_next_tok(ptr %buf, i64 %len, ptr %pos, ptr %t2p)
+  %ver = call i32 @lml_str_eq(ptr %t2p, ptr @s_version)
+  %valid_version = icmp ne i32 %ver, 0
+  %first_format = icmp eq i32 %fmt, -1
+  %has_f1 = and i1 %valid_version, %first_format
   br i1 %has_f1, label %chk_fmt_val, label %fail_all
 chk_fmt_val:
   %e_asc = call i32 @lml_str_eq(ptr %t1p, ptr @s_ascii)
@@ -1077,8 +1220,8 @@ chk_fmt_val:
 set_fmt:
   %f0 = select i1 %b_bbe, i32 2, i32 0
   %fv = select i1 %b_ble, i32 1, i32 %f0
-  call void @ply_skip_line(ptr %buf, i64 %len, ptr %pos)
-  br label %hdr_next
+  %fmt_end = call i1 @ply_end_line(ptr %buf, i64 %len, ptr %pos, i1 false)
+  br i1 %fmt_end, label %hdr_next, label %fail_all
 
 chk_el:
   %is_el = call i32 @lml_str_eq(ptr %t0p, ptr @s_element)
@@ -1089,7 +1232,9 @@ do_el:
   %le2 = call i32 @ply_next_tok(ptr %buf, i64 %len, ptr %pos, ptr %t2p)
   %ok_et0 = icmp sgt i32 %le1, 0
   %ok_et1 = icmp sgt i32 %le2, 0
-  %ok_et = and i1 %ok_et0, %ok_et1
+  %formatted = icmp sge i32 %fmt, 0
+  %et_tokens = and i1 %ok_et0, %ok_et1
+  %ok_et = and i1 %formatted, %et_tokens
   br i1 %ok_et, label %do_el_cap, label %fail_all
 do_el_cap:
   %ecap = load i32, ptr %elems_cap, align 4
@@ -1158,8 +1303,8 @@ do_el_store:
   %v_cnt_e = select i1 %bv, i64 %cnt64, i64 %v_cnt
   %f_cnt_e = select i1 %bf, i64 %cnt64, i64 %f_cnt
   %nelems_e = add i32 %nelems, 1
-  call void @ply_skip_line(ptr %buf, i64 %len, ptr %pos)
-  br label %hdr_next
+  %element_end = call i1 @ply_end_line(ptr %buf, i64 %len, ptr %pos, i1 false)
+  br i1 %element_end, label %hdr_next, label %fail_all
 
 chk_prop:
   %is_pr = call i32 @lml_str_eq(ptr %t0p, ptr @s_property)
@@ -1223,7 +1368,7 @@ prop_list:
 prop_list_t:
   %ct = call i32 @ply_type_id(ptr %t1p)
   %vt_l = call i32 @ply_type_id(ptr %t2p)
-  %bad_ct = icmp slt i32 %ct, 0
+  %bad_ct = icmp uge i32 %ct, 6
   %bad_vt = icmp slt i32 %vt_l, 0
   %bad_l = or i1 %bad_ct, %bad_vt
   br i1 %bad_l, label %fail_all, label %chk_frole
@@ -1235,7 +1380,9 @@ chk_frole:
   %is_vi = icmp ne i32 %vio, 0
   %use_vi = and i1 %is_face_el, %is_vi
   %lrole = select i1 %use_vi, i32 20, i32 0
-  br label %store_prop
+  %fp_vi = icmp uge i32 %vt_l, 6
+  %bad_vi = and i1 %use_vi, %fp_vi
+  br i1 %bad_vi, label %fail_all, label %store_prop
 
 prop_scalar:
   %ls2 = call i32 @ply_next_tok(ptr %buf, i64 %len, ptr %pos, ptr %t2p) ; name
@@ -1257,7 +1404,9 @@ f_srole:
   %is_fi = icmp ne i32 %eq_fi, 0
   %use_fi = and i1 %is_f_el2, %is_fi
   %fr = select i1 %use_fi, i32 21, i32 0
-  br label %store_prop
+  %fp_fi = icmp uge i32 %vt_s, 6
+  %bad_fi = and i1 %use_fi, %fp_fi
+  br i1 %bad_fi, label %fail_all, label %store_prop
 
 store_prop:
   %p_isl = phi i32 [ 1, %chk_frole ], [ 0, %v_role ], [ 0, %f_srole ]
@@ -1280,12 +1429,12 @@ store_prop:
   %cnp1 = add i32 %cnp, 1
   store i32 %cnp1, ptr %cnp_p, align 4
   %nprops_inc = add i32 %nprops, 1
-  call void @ply_skip_line(ptr %buf, i64 %len, ptr %pos)
-  br label %hdr_next
+  %property_end = call i1 @ply_end_line(ptr %buf, i64 %len, ptr %pos, i1 false)
+  br i1 %property_end, label %hdr_next, label %fail_all
 
 skip_hdr_line:
-  call void @ply_skip_line(ptr %buf, i64 %len, ptr %pos)
-  br label %hdr_next
+  %comment_end = call i1 @ply_end_line(ptr %buf, i64 %len, ptr %pos, i1 true)
+  br i1 %comment_end, label %hdr_next, label %fail_all
 
 hdr_next:
   %fmt_n = phi i32 [ %fv, %set_fmt ], [ %fmt, %do_el_store ], [ %fmt, %store_prop ], [ %fmt, %skip_hdr_line ]
@@ -1325,7 +1474,7 @@ chk_face_req:
   br i1 %mode_f_ok, label %chk_fprops_needed, label %fail_all
 
 chk_fprops_needed:
-  br i1 %has_fcnt, label %scan_fprops, label %scan_vprops
+  br i1 %has_fel_v, label %scan_fprops, label %scan_vprops
 
 scan_fprops:
   %fei64 = sext i32 %f_el to i64
@@ -1337,6 +1486,7 @@ scan_fprops:
   br label %fp_loop
 fp_loop:
   %fpi = phi i32 [ 0, %scan_fprops ], [ %fpi1, %fp_step ]
+  %has_id = phi i1 [ false, %scan_fprops ], [ %has_id1, %fp_step ]
   %has_vi = phi i1 [ false, %scan_fprops ], [ %has_vi1, %fp_step ]
   %fpm = icmp slt i32 %fpi, %f_np
   br i1 %fpm, label %fp_step, label %fp_done
@@ -1348,11 +1498,19 @@ fp_step:
   %is_vi_r = icmp eq i32 %frl, 20
   %has_vi1 = or i1 %has_vi, %is_vi_r
   %fpi1 = add i32 %fpi, 1
-  br label %fp_loop
+  %is_id = icmp eq i32 %frl, 21
+  %has_id1 = or i1 %has_id, %is_id
+  %dup_list = and i1 %has_vi, %is_vi_r
+  %dup_id = and i1 %has_id, %is_id
+  %duplicate = or i1 %dup_list, %dup_id
+  br i1 %duplicate, label %fail_all, label %fp_loop
 fp_done:
-  br i1 %has_vi, label %scan_vprops, label %fail_all
+  %complete = select i1 %has_fcnt, i1 %has_vi, i1 true
+  br i1 %complete, label %scan_vprops, label %fail_all
 
 scan_vprops:
+  %ids = phi i1 [ false, %chk_fprops_needed ], [ %has_id, %fp_done ]
+  %keep_ids = and i1 %is_tq, %ids
   %vei64 = sext i32 %v_el to i64
   %vep = getelementptr %struct.PlyElem, ptr %elems_arr, i64 %vei64
   %v_np_p = getelementptr %struct.PlyElem, ptr %vep, i64 0, i32 2
@@ -1373,7 +1531,9 @@ vp_step:
   %bit = shl i32 1, %rl
   %rmask1 = or i32 %rmask, %bit
   %vpi1 = add i32 %vpi, 1
-  br label %vp_loop
+  %already = and i32 %rmask, %bit
+  %dup_role = icmp ugt i32 %already, 1
+  br i1 %dup_role, label %fail_all, label %vp_loop
 
 vp_resolve:
   ; Require x(1), y(2), z(3) -> bits 2|4|8 = 14
@@ -1487,7 +1647,9 @@ el_body:
   %ec_d = load i64, ptr %ec_p, align 8
   %enp_d = load i32, ptr %enp_p, align 4
   %eps_d = load i32, ptr %eps_p, align 4
-  br label %inst_loop
+  %no_props = icmp eq i32 %enp_d, 0
+  %face_element = icmp eq i32 %ei, %f_el
+  br i1 %no_props, label %el_next, label %inst_loop
 
 inst_loop:
   %ii = phi i64 [ 0, %el_body ], [ %ii1, %inst_next ]
@@ -1497,7 +1659,7 @@ inst_loop:
 prop_loop:
   %pi = phi i32 [ 0, %inst_loop ], [ %pi1, %prop_next ]
   %pmore = icmp slt i32 %pi, %enp_d
-  br i1 %pmore, label %prop_body, label %inst_next
+  br i1 %pmore, label %prop_body, label %record_end
 
 prop_body:
   %gpi = add i32 %eps_d, %pi
@@ -1531,98 +1693,37 @@ rd_list_disp:
   br i1 %want_vi, label %face_list_mode, label %skip_list_loop
 
 face_list_mode:
-  br i1 %is_tq, label %tq_fv_loop, label %tri_fv_loop
-
-; Mode 0 (Triangle Mesh): arbitrary N-gon on-the-fly fan triangulation
-tri_fv_loop:
-  %tk = phi i64 [ 0, %face_list_mode ], [ %tk1, %tri_fv_next ]
-  %tv0 = phi i32 [ 0, %face_list_mode ], [ %tv0_n, %tri_fv_next ]
-  %tvp = phi i32 [ 0, %face_list_mode ], [ %tvp_n, %tri_fv_next ]
-  %tk_done = icmp sge i64 %tk, %lc64
-  br i1 %tk_done, label %prop_next, label %tri_fv_rd
-tri_fv_rd:
-  %tok_i = call i32 @ply_read_scalar_i64(ptr %buf, i64 %len, ptr %pos, i32 %fmt, i32 %pr_vt, ptr %tmp_i64)
-  %tok_b = icmp ne i32 %tok_i, 0
-  br i1 %tok_b, label %tri_fv_chk, label %fail_all
-tri_fv_chk:
-  %tvid64 = load i64, ptr %tmp_i64, align 8
-  %tv_ge0 = icmp sge i64 %tvid64, 0
-  %tv_lt = icmp slt i64 %tvid64, %v_cnt
-  %tv_ok = and i1 %tv_ge0, %tv_lt
-  br i1 %tv_ok, label %tri_fv_use, label %fail_all
-tri_fv_use:
-  %tvid = trunc i64 %tvid64 to i32
-  %is_tk0 = icmp eq i64 %tk, 0
-  br i1 %is_tk0, label %tri_fv_next, label %tri_fv_chk1
-tri_fv_chk1:
-  %is_tk1 = icmp eq i64 %tk, 1
-  br i1 %is_tk1, label %tri_fv_next, label %tri_fv_emit
-tri_fv_emit:
-  %ep_ok = call i32 @tq_push_tri(ptr %tmp_mesh, i32 %tv0, i32 %tvp, i32 %tvid)
-  %ep_bad = icmp eq i32 %ep_ok, 0
-  br i1 %ep_bad, label %fail_all, label %tri_fv_next
-tri_fv_next:
-  %tv0_n = phi i32 [ %tvid, %tri_fv_use ], [ %tv0, %tri_fv_chk1 ], [ %tv0, %tri_fv_emit ]
-  %tvp_n = phi i32 [ %tvid, %tri_fv_use ], [ %tvid, %tri_fv_chk1 ], [ %tvid, %tri_fv_emit ]
-  %tk1 = add i64 %tk, 1
-  br label %tri_fv_loop
-
-; Mode 1 (TriQuad Mesh): preserve 3-vertex triangles and 4-vertex quads (bilinear order 0,1,3,2)
-tq_fv_loop:
-  %qk = phi i64 [ 0, %face_list_mode ], [ %qk1, %tq_fv_next ]
-  %qk_done = icmp sge i64 %qk, %lc64
-  br i1 %qk_done, label %tq_emit_face, label %tq_fv_rd
-tq_fv_rd:
-  %qok_i = call i32 @ply_read_scalar_i64(ptr %buf, i64 %len, ptr %pos, i32 %fmt, i32 %pr_vt, ptr %tmp_i64)
-  %qok_b = icmp ne i32 %qok_i, 0
-  br i1 %qok_b, label %tq_fv_st_chk, label %fail_all
-tq_fv_st_chk:
-  %qlt4 = icmp slt i64 %qk, 4
-  br i1 %qlt4, label %tq_fv_st, label %tq_fv_next
-tq_fv_st:
-  %qvid64 = load i64, ptr %tmp_i64, align 8
-  %qv_ge0 = icmp sge i64 %qvid64, 0
-  %qv_lt = icmp slt i64 %qvid64, %v_cnt
-  %qv_ok = and i1 %qv_ge0, %qv_lt
-  br i1 %qv_ok, label %tq_fv_store, label %fail_all
-tq_fv_store:
-  %qvid = trunc i64 %qvid64 to i32
-  %fvp = getelementptr [4 x i32], ptr %fverts, i64 0, i64 %qk
-  store i32 %qvid, ptr %fvp, align 4
-  br label %tq_fv_next
-tq_fv_next:
-  %qk1 = add i64 %qk, 1
-  br label %tq_fv_loop
-
-tq_emit_face:
-  %is_tri = icmp eq i64 %lc64, 3
-  br i1 %is_tri, label %tq_do_tri, label %tq_chk_quad
-tq_do_tri:
-  %fv0p = getelementptr [4 x i32], ptr %fverts, i64 0, i64 0
-  %fv1p = getelementptr [4 x i32], ptr %fverts, i64 0, i64 1
-  %fv2p = getelementptr [4 x i32], ptr %fverts, i64 0, i64 2
-  %fv0 = load i32, ptr %fv0p, align 4
-  %fv1 = load i32, ptr %fv1p, align 4
-  %fv2 = load i32, ptr %fv2p, align 4
-  %pt_ok = call i32 @tq_push_tri(ptr %tmp_mesh, i32 %fv0, i32 %fv1, i32 %fv2)
-  %pt_bad = icmp eq i32 %pt_ok, 0
-  br i1 %pt_bad, label %fail_all, label %prop_next
-tq_chk_quad:
-  %is_quad = icmp eq i64 %lc64, 4
-  br i1 %is_quad, label %tq_do_quad, label %prop_next
-tq_do_quad:
-  %qv0p = getelementptr [4 x i32], ptr %fverts, i64 0, i64 0
-  %qv1p = getelementptr [4 x i32], ptr %fverts, i64 0, i64 1
-  %qv2p = getelementptr [4 x i32], ptr %fverts, i64 0, i64 2
-  %qv3p = getelementptr [4 x i32], ptr %fverts, i64 0, i64 3
-  %qv0 = load i32, ptr %qv0p, align 4
-  %qv1 = load i32, ptr %qv1p, align 4
-  %qv2 = load i32, ptr %qv2p, align 4
-  %qv3 = load i32, ptr %qv3p, align 4
-  ; Reorder 0, 1, 3, 2 for bilinear patch convention
-  %pq_ok = call i32 @tq_push_quad(ptr %tmp_mesh, i32 %qv0, i32 %qv1, i32 %qv3, i32 %qv2)
-  %pq_bad = icmp eq i32 %pq_ok, 0
-  br i1 %pq_bad, label %fail_all, label %prop_next
+  ; Stage complete rings in PLY order. Vertices may follow faces.
+  %enough = icmp uge i64 %lc64, 3
+  %cursor = load i64, ptr %pos, align 8
+  %remaining = sub i64 %len, %cursor
+  %possible = icmp ule i64 %lc64, %remaining
+  %arity_ok = and i1 %enough, %possible
+  br i1 %arity_ok, label %new_face, label %fail_all
+new_face:
+  %rec = call ptr @ply_add_face(ptr %faces, i64 %lc64, i1 %is_tq)
+  %oom = icmp eq ptr %rec, null
+  br i1 %oom, label %fail_all, label %read_ring
+read_ring:
+  store ptr %rec, ptr %record, align 8
+  %ring = getelementptr i32, ptr %rec, i64 2
+  br label %read_index
+read_index:
+  %k = phi i64 [ 0, %read_ring ], [ %k1, %save_index ]
+  %read_ok = call i32 @ply_read_scalar_i64(ptr %buf, i64 %len, ptr %pos, i32 %fmt, i32 %pr_vt, ptr %tmp_i64)
+  %got = icmp ne i32 %read_ok, 0
+  br i1 %got, label %check_index, label %fail_all
+check_index:
+  %idx = load i64, ptr %tmp_i64, align 8
+  %valid_idx = icmp ult i64 %idx, %v_cnt
+  br i1 %valid_idx, label %save_index, label %fail_all
+save_index:
+  %vid = trunc i64 %idx to i32
+  %slot = getelementptr i32, ptr %ring, i64 %k
+  store i32 %vid, ptr %slot, align 4
+  %k1 = add i64 %k, 1
+  %more = icmp ult i64 %k1, %lc64
+  br i1 %more, label %read_index, label %prop_next
 
 ; Skip unknown list property elements accurately
 skip_list_loop:
@@ -1657,9 +1758,8 @@ chk_fi_rng:
   br i1 %fi_ok, label %push_fi, label %fail_all
 push_fi:
   %fi32 = trunc i64 %fi64 to i32
-  %pfi_ok = call i32 @tq_push_face_idx(ptr %tmp_mesh, i32 %fi32)
-  %pfi_bad = icmp eq i32 %pfi_ok, 0
-  br i1 %pfi_bad, label %fail_all, label %prop_next
+  store i32 %fi32, ptr %face_id, align 4
+  br label %prop_next
 
 rd_scalar_f64:
   %ok_sv = call i32 @ply_read_scalar_f64(ptr %buf, i64 %len, ptr %pos, i32 %fmt, i32 %pr_vt, ptr %tmp_f64)
@@ -1709,6 +1809,14 @@ prop_next:
   %pi1 = add i32 %pi, 1
   br label %prop_loop
 
+record_end:
+  br i1 %face_element, label %save_id, label %inst_next
+save_id:
+  %face = load ptr, ptr %record, align 8
+  %idp = getelementptr i32, ptr %face, i64 1
+  %id = load i32, ptr %face_id, align 4
+  store i32 %id, ptr %idp, align 4
+  br label %inst_next
 inst_next:
   %ii1 = add i64 %ii, 1
   br label %inst_loop
@@ -1719,6 +1827,11 @@ el_next:
 
 ; ---------------- Finalize Output Struct ----------------
 finish:
+  %built = call i1 @ply_build_faces(ptr %faces, ptr %tmp_mesh, i1 %is_tq, i1 %keep_ids)
+  br i1 %built, label %release, label %fail_all
+release:
+  %records = load ptr, ptr %faces, align 8
+  call void @lml_free(ptr %records)
   %ep_f0 = load ptr, ptr %elems_ptr, align 8
   %pp_f0 = load ptr, ptr %props_ptr, align 8
   call void @lml_free(ptr %ep_f0)
@@ -1756,6 +1869,8 @@ out_tri:
   ret i32 1
 
 fail_all:
+  %discard = load ptr, ptr %faces, align 8
+  call void @lml_free(ptr %discard)
   call void @lml_ply_triquad_free(ptr %tmp_mesh)
   %ep_fa = load ptr, ptr %elems_ptr, align 8
   %pp_fa = load ptr, ptr %props_ptr, align 8
@@ -1771,6 +1886,9 @@ ret0:
 
 ; ============================================================================
 ; Public Reader APIs (Buffer & File, Triangle & TriQuad)
+; Pass uninitialized or empty output storage. Failure leaves it untouched.
+; To replace a live mesh, read into a separate object, then free the old mesh
+; and transfer the new one on success. Readers never free caller-owned data.
 ; ============================================================================
 
 define dso_local i32 @lml_ply_read_buf(ptr %data, i64 %len, ptr captures(address_is_null) %out_mesh) nounwind {
@@ -1783,9 +1901,8 @@ define dso_local i32 @lml_ply_read_file(ptr %path, ptr captures(address_is_null)
 entry:
   %flen = alloca i64, align 8
   %null_out = icmp eq ptr %out_mesh, null
-  br i1 %null_out, label %ret0, label %zero_out
-zero_out:
-  call void @llvm.memset.p0.i8.i64(ptr %out_mesh, i8 0, i64 40, i1 false)
+  br i1 %null_out, label %ret0, label %check_input
+check_input:
   %null_path = icmp eq ptr %path, null
   br i1 %null_path, label %ret0, label %read_f
 read_f:
@@ -1812,9 +1929,8 @@ define dso_local i32 @lml_ply_triquad_read_file(ptr %path, ptr captures(address_
 entry:
   %flen = alloca i64, align 8
   %null_out = icmp eq ptr %out_mesh, null
-  br i1 %null_out, label %ret0, label %zero_out
-zero_out:
-  call void @llvm.memset.p0.i8.i64(ptr %out_mesh, i8 0, i64 80, i1 false)
+  br i1 %null_out, label %ret0, label %check_input
+check_input:
   %null_path = icmp eq ptr %path, null
   br i1 %null_path, label %ret0, label %read_f
 read_f:
@@ -1940,6 +2056,108 @@ ret0:
   ret i32 0
 }
 
+; Shared structural and index checks precede file creation, allocation and mutation.
+define internal i1 @ply_array_ok(i32 %n, i32 %cap, ptr captures(address_is_null) %data) nounwind memory(none) {
+entry:
+  %positive = icmp sge i32 %n, 0
+  %fits = icmp sge i32 %cap, %n
+  %empty = icmp eq i32 %cap, 0
+  %present = icmp ne ptr %data, null
+  %storage = or i1 %empty, %present
+  %counts = and i1 %positive, %fits
+  %ok = and i1 %counts, %storage
+  ret i1 %ok
+}
+
+define internal i1 @ply_indices_ok(ptr captures(none) %arr, i32 %n, i32 %nv) nounwind memory(argmem: read) {
+entry:
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %next, %check ]
+  %end = icmp eq i32 %i, %n
+  br i1 %end, label %done, label %check
+check:
+  %p = getelementptr i32, ptr %arr, i32 %i
+  %v = load i32, ptr %p, align 4
+  %valid = icmp ult i32 %v, %nv
+  %next = add i32 %i, 1
+  br i1 %valid, label %loop, label %fail
+done:
+  ret i1 true
+fail:
+  ret i1 false
+}
+
+define internal i1 @ply_validate(ptr captures(address_is_null) %mesh, i1 %tq) nounwind memory(argmem: read) {
+entry:
+  %null = icmp eq ptr %mesh, null
+  br i1 %null, label %fail, label %kind
+kind:
+  br i1 %tq, label %mixed, label %simple
+simple:
+  %m = load %struct.LmlPlyMesh, ptr %mesh, align 8
+  %nv0 = extractvalue %struct.LmlPlyMesh %m, 0
+  %nt0 = extractvalue %struct.LmlPlyMesh %m, 1
+  %p0 = extractvalue %struct.LmlPlyMesh %m, 2
+  %a0 = extractvalue %struct.LmlPlyMesh %m, 5
+  %fits = icmp ule i32 %nt0, 715827882
+  %nt64 = zext i32 %nt0 to i64
+  %nti64 = mul i64 %nt64, 3
+  %nti0 = trunc i64 %nti64 to i32
+  br i1 %fits, label %common, label %fail
+mixed:
+  %mq = load %struct.LmlPlyTriQuadMesh, ptr %mesh, align 8
+  %nv1 = extractvalue %struct.LmlPlyTriQuadMesh %mq, 0
+  %vc = extractvalue %struct.LmlPlyTriQuadMesh %mq, 1
+  %p1 = extractvalue %struct.LmlPlyTriQuadMesh %mq, 2
+  %nti1 = extractvalue %struct.LmlPlyTriQuadMesh %mq, 5
+  %tc = extractvalue %struct.LmlPlyTriQuadMesh %mq, 6
+  %a1 = extractvalue %struct.LmlPlyTriQuadMesh %mq, 7
+  %nqi = extractvalue %struct.LmlPlyTriQuadMesh %mq, 8
+  %qc = extractvalue %struct.LmlPlyTriQuadMesh %mq, 9
+  %quads = extractvalue %struct.LmlPlyTriQuadMesh %mq, 10
+  %nfi = extractvalue %struct.LmlPlyTriQuadMesh %mq, 11
+  %fc = extractvalue %struct.LmlPlyTriQuadMesh %mq, 12
+  %fi = extractvalue %struct.LmlPlyTriQuadMesh %mq, 13
+  %qok = call i1 @ply_array_ok(i32 %nqi, i32 %qc, ptr %quads)
+  %fok = call i1 @ply_array_ok(i32 %nfi, i32 %fc, ptr %fi)
+  %arrays = and i1 %qok, %fok
+  %tr = urem i32 %nti1, 3
+  %qr = urem i32 %nqi, 4
+  %rem = or i32 %tr, %qr
+  %complete = icmp eq i32 %rem, 0
+  %nt = udiv i32 %nti1, 3
+  %nq = udiv i32 %nqi, 4
+  %nf = add i32 %nt, %nq
+  %none = icmp eq i32 %nfi, 0
+  %all = icmp eq i32 %nfi, %nf
+  %ids = or i1 %none, %all
+  %shape = and i1 %complete, %ids
+  %ok = and i1 %arrays, %shape
+  br i1 %ok, label %common, label %fail
+common:
+  %nv = phi i32 [ %nv0, %simple ], [ %nv1, %mixed ]
+  %v_cap = phi i32 [ %nv0, %simple ], [ %vc, %mixed ]
+  %p = phi ptr [ %p0, %simple ], [ %p1, %mixed ]
+  %nti = phi i32 [ %nti0, %simple ], [ %nti1, %mixed ]
+  %t_cap = phi i32 [ %nti0, %simple ], [ %tc, %mixed ]
+  %tri = phi ptr [ %a0, %simple ], [ %a1, %mixed ]
+  %qi = phi ptr [ null, %simple ], [ %quads, %mixed ]
+  %qn = phi i32 [ 0, %simple ], [ %nqi, %mixed ]
+  %vok = call i1 @ply_array_ok(i32 %nv, i32 %v_cap, ptr %p)
+  %tok = call i1 @ply_array_ok(i32 %nti, i32 %t_cap, ptr %tri)
+  %valid = and i1 %vok, %tok
+  br i1 %valid, label %check_t, label %fail
+check_t:
+  %tv = call i1 @ply_indices_ok(ptr %tri, i32 %nti, i32 %nv)
+  br i1 %tv, label %check_q, label %fail
+check_q:
+  %qv = call i1 @ply_indices_ok(ptr %qi, i32 %qn, i32 %nv)
+  ret i1 %qv
+fail:
+  ret i1 false
+}
+
 define internal i32 @ply_write_file_core(ptr %path, i32 %nv, ptr %p_arr, ptr %n_arr, ptr %uv_arr, i32 %ntris, ptr %ti_arr, i32 %nquads, ptr %qi_arr, i32 %nfi, ptr %fi_arr) nounwind {
 entry:
   %hdr = alloca %struct.LmlByteBuf, align 8
@@ -1948,38 +2166,15 @@ entry:
   %quad_rec = alloca [17 x i8], align 1
 
   %null_path = icmp eq ptr %path, null
-  %neg_nv = icmp slt i32 %nv, 0
-  %neg_nt = icmp slt i32 %ntris, 0
-  %neg_nq = icmp slt i32 %nquads, 0
-  %need_p = icmp sgt i32 %nv, 0
-  %null_p = icmp eq ptr %p_arr, null
-  %bad_p = and i1 %need_p, %null_p
-  %need_t = icmp sgt i32 %ntris, 0
-  %null_t = icmp eq ptr %ti_arr, null
-  %bad_t = and i1 %need_t, %null_t
-  %need_q = icmp sgt i32 %nquads, 0
-  %null_q = icmp eq ptr %qi_arr, null
-  %bad_q = and i1 %need_q, %null_q
-  %b0 = or i1 %null_path, %neg_nv
-  %b1 = or i1 %neg_nt, %neg_nq
-  %b2 = or i1 %bad_p, %bad_t
-  %b3 = or i1 %b0, %b1
-  %b4 = or i1 %b2, %bad_q
-  %bad_arg = or i1 %b3, %b4
-  br i1 %bad_arg, label %ret0, label %prep
+  br i1 %null_path, label %ret0, label %prep
 
 prep:
   %ntris64 = sext i32 %ntris to i64
   %nquads64 = sext i32 %nquads to i64
   %nfaces64 = add i64 %ntris64, %nquads64
-  %nfi64 = sext i32 %nfi to i64
   %has_n = icmp ne ptr %n_arr, null
   %has_uv = icmp ne ptr %uv_arr, null
-  %fi_pos = icmp sgt i32 %nfi, 0
-  %fi_nn = icmp ne ptr %fi_arr, null
-  %fi_ge = icmp sge i64 %nfi64, %nfaces64
-  %fi_a = and i1 %fi_pos, %fi_nn
-  %has_fi = and i1 %fi_a, %fi_ge
+  %has_fi = icmp ne i32 %nfi, 0
 
   ; Format ASCII header into LmlByteBuf
   call void @lml_buf_init(ptr %hdr)
@@ -2118,7 +2313,8 @@ quad_body:
   %qp_src = getelementptr i32, ptr %qi_arr, i64 %qb4
   store i8 4, ptr %quad_rec, align 1
   %qr1 = getelementptr i8, ptr %quad_rec, i64 1
-  call void @llvm.memcpy.p0.p0.i64(ptr %qr1, ptr %qp_src, i64 16, i1 false)
+  %winding = call <4 x i32> @ply_quad_ring(ptr %qp_src)
+  store <4 x i32> %winding, ptr %qr1, align 1
   %eq = call i32 @ply_stream_write(ptr %st, ptr %quad_rec, i64 17)
   %eq_bad = icmp eq i32 %eq, 0
   br i1 %eq_bad, label %fail_wr, label %quad_chk_fi
@@ -2164,8 +2360,8 @@ ret0:
 
 define dso_local i32 @lml_ply_write_file(ptr %path, ptr captures(address_is_null) %mesh) nounwind {
 entry:
-  %null_m = icmp eq ptr %mesh, null
-  br i1 %null_m, label %ret0, label %do_wr
+  %valid = call i1 @ply_validate(ptr %mesh, i1 false)
+  br i1 %valid, label %do_wr, label %ret0
 do_wr:
   %m0 = getelementptr %struct.LmlPlyMesh, ptr %mesh, i64 0, i32 0
   %m1 = getelementptr %struct.LmlPlyMesh, ptr %mesh, i64 0, i32 1
@@ -2187,8 +2383,8 @@ ret0:
 
 define dso_local i32 @lml_ply_triquad_write_file(ptr %path, ptr captures(address_is_null) %mesh) nounwind {
 entry:
-  %null_m = icmp eq ptr %mesh, null
-  br i1 %null_m, label %ret0, label %do_wr
+  %valid = call i1 @ply_validate(ptr %mesh, i1 true)
+  br i1 %valid, label %do_wr, label %ret0
 do_wr:
   %nv_p = getelementptr %struct.LmlPlyTriQuadMesh, ptr %mesh, i64 0, i32 0
   %p_p = getelementptr %struct.LmlPlyTriQuadMesh, ptr %mesh, i64 0, i32 2
@@ -2224,62 +2420,107 @@ ret0:
 
 define dso_local i32 @lml_ply_triquad_to_triangles(ptr captures(address_is_null) %mesh) nounwind {
 entry:
-  %null_m = icmp eq ptr %mesh, null
-  br i1 %null_m, label %fail, label %chk_q
-chk_q:
-  %nqi_p = getelementptr %struct.LmlPlyTriQuadMesh, ptr %mesh, i64 0, i32 8
-  %qi_p = getelementptr %struct.LmlPlyTriQuadMesh, ptr %mesh, i64 0, i32 10
-  %nqi = load i32, ptr %nqi_p, align 4
-  %nquads = sdiv i32 %nqi, 4
-  %lim = shl i32 %nquads, 2
-  %has_q = icmp sgt i32 %lim, 0
-  br i1 %has_q, label %loop_init, label %done
-loop_init:
-  %qi_arr = load ptr, ptr %qi_p, align 8
-  %qi_null = icmp eq ptr %qi_arr, null
-  br i1 %qi_null, label %fail, label %loop
+  %tmp = alloca %struct.LmlPlyTriQuadMesh, align 8
+  store %struct.LmlPlyTriQuadMesh zeroinitializer, ptr %tmp, align 8
+  %null = icmp eq ptr %mesh, null
+  br i1 %null, label %fail, label %sizes
+sizes:
+  ; Check expansion before walking potentially very large input arrays.
+  %old = load %struct.LmlPlyTriQuadMesh, ptr %mesh, align 8
+  %p = extractvalue %struct.LmlPlyTriQuadMesh %old, 2
+  %nti = extractvalue %struct.LmlPlyTriQuadMesh %old, 5
+  %tri = extractvalue %struct.LmlPlyTriQuadMesh %old, 7
+  %nqi = extractvalue %struct.LmlPlyTriQuadMesh %old, 8
+  %quad = extractvalue %struct.LmlPlyTriQuadMesh %old, 10
+  %nfi = extractvalue %struct.LmlPlyTriQuadMesh %old, 11
+  %ids = extractvalue %struct.LmlPlyTriQuadMesh %old, 13
+  %ti64 = zext i32 %nti to i64
+  %qi64 = zext i32 %nqi to i64
+  %fi64 = zext i32 %nfi to i64
+  %nt = udiv i64 %ti64, 3
+  %nq = udiv i64 %qi64, 4
+  %extra = mul i64 %nq, 6
+  %new_t = add i64 %ti64, %extra
+  %has_ids = icmp ne i32 %nfi, 0
+  %expanded = add i64 %fi64, %nq
+  %new_f = select i1 %has_ids, i64 %expanded, i64 0
+  %t_fits = icmp ule i64 %new_t, 2147483647
+  %f_fits = icmp ule i64 %new_f, 2147483647
+  %fits = and i1 %t_fits, %f_fits
+  br i1 %fits, label %validate, label %fail
+validate:
+  %valid = call i1 @ply_validate(ptr %mesh, i1 true)
+  br i1 %valid, label %check, label %fail
+check:
+  %empty = icmp eq i64 %nq, 0
+  br i1 %empty, label %done, label %allocate
+allocate:
+  %tp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %tmp, i64 0, i32 5
+  %fp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %tmp, i64 0, i32 11
+  %ok_t = call i1 @ply_alloc_indices(ptr %tp, i64 %new_t)
+  br i1 %ok_t, label %alloc_ids, label %fail
+alloc_ids:
+  %ok_f = call i1 @ply_alloc_indices(ptr %fp, i64 %new_f)
+  br i1 %ok_f, label %prepare, label %discard
+prepare:
+  %fresh = load %struct.LmlPlyTriQuadMesh, ptr %tmp, align 8
+  %dst = extractvalue %struct.LmlPlyTriQuadMesh %fresh, 7
+  %fi = extractvalue %struct.LmlPlyTriQuadMesh %fresh, 13
+  %tbytes = shl i64 %ti64, 2
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %tri, i64 %tbytes, i1 false)
+  %tail = getelementptr i32, ptr %dst, i64 %ti64
+  br i1 %has_ids, label %copy_ids, label %loop
+copy_ids:
+  %fbytes = shl i64 %nt, 2
+  call void @llvm.memcpy.p0.p0.i64(ptr %fi, ptr %ids, i64 %fbytes, i1 false)
+  br label %loop
 loop:
-  %i = phi i32 [ 0, %loop_init ], [ %i4, %loop_next ]
-  %i64 = sext i32 %i to i64
-  %i1 = add i64 %i64, 1
-  %i2 = add i64 %i64, 2
-  %i3 = add i64 %i64, 3
-  %p0 = getelementptr i32, ptr %qi_arr, i64 %i64
-  %p1 = getelementptr i32, ptr %qi_arr, i64 %i1
-  %p2 = getelementptr i32, ptr %qi_arr, i64 %i2
-  %p3 = getelementptr i32, ptr %qi_arr, i64 %i3
-  %q0 = load i32, ptr %p0, align 4
-  %q1 = load i32, ptr %p1, align 4
-  %q2 = load i32, ptr %p2, align 4
-  %q3 = load i32, ptr %p3, align 4
-  ; Triangles (q0, q1, q3) and (q0, q3, q2) matching bilinear patch vertex order
-  %r0 = call i32 @tq_push_tri(ptr %mesh, i32 %q0, i32 %q1, i32 %q3)
-  %r1 = call i32 @tq_push_tri(ptr %mesh, i32 %q0, i32 %q3, i32 %q2)
-  %rok = and i32 %r0, %r1
-  %rbad = icmp eq i32 %rok, 0
-  br i1 %rbad, label %fail, label %loop_next
-loop_next:
-  %i4 = add i32 %i, 4
-  %more = icmp slt i32 %i4, %lim
-  br i1 %more, label %loop, label %clear_q
-clear_q:
-  store i32 0, ptr %nqi_p, align 4
+  %i = phi i64 [ 0, %prepare ], [ 0, %copy_ids ], [ %next, %advance ]
+  %src = getelementptr [4 x i32], ptr %quad, i64 %i
+  %out = getelementptr [6 x i32], ptr %tail, i64 %i
+  %ok = call i1 @ply_split_quad(ptr %p, ptr %src, ptr %out)
+  br i1 %ok, label %check_id, label %discard
+check_id:
+  br i1 %has_ids, label %duplicate, label %advance
+duplicate:
+  %j = add i64 %nt, %i
+  %k = add i64 %j, %i
+  %idp = getelementptr i32, ptr %ids, i64 %j
+  %id = load i32, ptr %idp, align 4
+  %d0 = getelementptr i32, ptr %fi, i64 %k
+  %d1 = getelementptr i32, ptr %d0, i64 1
+  store i32 %id, ptr %d0, align 4
+  store i32 %id, ptr %d1, align 4
+  br label %advance
+advance:
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, %nq
+  br i1 %more, label %loop, label %commit
+commit:
+  %tn = trunc i64 %new_t to i32
+  %fn = trunc i64 %new_f to i32
+  %m0 = insertvalue %struct.LmlPlyTriQuadMesh %old, i32 %tn, 5
+  %m1 = insertvalue %struct.LmlPlyTriQuadMesh %m0, i32 %tn, 6
+  %m2 = insertvalue %struct.LmlPlyTriQuadMesh %m1, ptr %dst, 7
+  %m3 = insertvalue %struct.LmlPlyTriQuadMesh %m2, i32 0, 8
+  %m4 = insertvalue %struct.LmlPlyTriQuadMesh %m3, i32 %fn, 11
+  %m5 = insertvalue %struct.LmlPlyTriQuadMesh %m4, i32 %fn, 12
+  %m6 = insertvalue %struct.LmlPlyTriQuadMesh %m5, ptr %fi, 13
+  store %struct.LmlPlyTriQuadMesh %m6, ptr %mesh, align 8
+  call void @lml_free(ptr %tri)
+  call void @lml_free(ptr %ids)
   br label %done
+discard:
+  call void @lml_ply_triquad_free(ptr %tmp)
+  br label %fail
 done:
   ret i32 1
 fail:
   ret i32 0
 }
 
-define internal void @ply_accum_tri_normal(ptr captures(none) %p_arr, ptr captures(none) %n_arr, i32 %nv, i32 %v0, i32 %v1, i32 %v2) nounwind memory(argmem: readwrite) {
+define internal void @ply_accum_tri_normal(ptr captures(none) %p_arr, ptr captures(none) %n_arr, i32 %v0, i32 %v1, i32 %v2) nounwind memory(argmem: readwrite) {
 entry:
-  %ok0 = icmp ult i32 %v0, %nv
-  %ok1 = icmp ult i32 %v1, %nv
-  %ok2 = icmp ult i32 %v2, %nv
-  %ok01 = and i1 %ok0, %ok1
-  %ok = and i1 %ok01, %ok2
-  br i1 %ok, label %calc, label %done
-calc:
   %v0_64 = zext i32 %v0 to i64
   %v1_64 = zext i32 %v1 to i64
   %v2_64 = zext i32 %v2 to i64
@@ -2293,52 +2534,28 @@ calc:
   %o2_1 = add i64 %o2, 1
   %o2_2 = add i64 %o2, 2
 
-  %p0xp = getelementptr float, ptr %p_arr, i64 %o0
-  %p0yp = getelementptr float, ptr %p_arr, i64 %o0_1
-  %p0zp = getelementptr float, ptr %p_arr, i64 %o0_2
-  %p1xp = getelementptr float, ptr %p_arr, i64 %o1
-  %p1yp = getelementptr float, ptr %p_arr, i64 %o1_1
-  %p1zp = getelementptr float, ptr %p_arr, i64 %o1_2
-  %p2xp = getelementptr float, ptr %p_arr, i64 %o2
-  %p2yp = getelementptr float, ptr %p_arr, i64 %o2_1
-  %p2zp = getelementptr float, ptr %p_arr, i64 %o2_2
-
-  %p0x = load float, ptr %p0xp, align 4
-  %p0y = load float, ptr %p0yp, align 4
-  %p0z = load float, ptr %p0zp, align 4
-  %p1x = load float, ptr %p1xp, align 4
-  %p1y = load float, ptr %p1yp, align 4
-  %p1z = load float, ptr %p1zp, align 4
-  %p2x = load float, ptr %p2xp, align 4
-  %p2y = load float, ptr %p2yp, align 4
-  %p2z = load float, ptr %p2zp, align 4
-
-  ; v10 = p1 - p0, v21 = p2 - p1
-  %ax = fsub float %p1x, %p0x
-  %ay = fsub float %p1y, %p0y
-  %az = fsub float %p1z, %p0z
-  %bx = fsub float %p2x, %p1x
-  %by = fsub float %p2y, %p1y
-  %bz = fsub float %p2z, %p1z
-
-  ; Accurate cross product via f64 DifferenceOfProducts
-  %cx = call float @lml_diff_of_products(float %ay, float %bz, float %az, float %by)
-  %cy = call float @lml_diff_of_products(float %az, float %bx, float %ax, float %bz)
-  %cz = call float @lml_diff_of_products(float %ax, float %by, float %ay, float %bx)
-
-  %lx = fmul float %cx, %cx
-  %ly = fmul float %cy, %cy
-  %lz = fmul float %cz, %cz
-  %ls0 = fadd float %lx, %ly
-  %lsq = fadd float %ls0, %lz
-  %pos = fcmp ogt float %lsq, 0.0
+  %a = call <3 x double> @ply_point(ptr %p_arr, i32 %v0)
+  %b = call <3 x double> @ply_point(ptr %p_arr, i32 %v1)
+  %c = call <3 x double> @ply_point(ptr %p_arr, i32 %v2)
+  %cross = call <3 x double> @ply_cross(<3 x double> %a, <3 x double> %b, <3 x double> %c)
+  %cx = extractelement <3 x double> %cross, i32 0
+  %cy = extractelement <3 x double> %cross, i32 1
+  %cz = extractelement <3 x double> %cross, i32 2
+  %lx = fmul double %cx, %cx
+  %ly = fmul double %cy, %cy
+  %lz = fmul double %cz, %cz
+  %ls0 = fadd double %lx, %ly
+  %lsq = fadd double %ls0, %lz
+  %pos = fcmp ogt double %lsq, 0.0
   br i1 %pos, label %add_nrm, label %done
-
 add_nrm:
-  %len = call float @lml_safe_sqrtf(float %lsq)
-  %nx = fdiv float %cx, %len
-  %ny = fdiv float %cy, %len
-  %nz = fdiv float %cz, %len
+  %len = call double @llvm.sqrt.f64(double %lsq)
+  %dx = fdiv double %cx, %len
+  %dy = fdiv double %cy, %len
+  %dz = fdiv double %cz, %len
+  %nx = fptrunc double %dx to float
+  %ny = fptrunc double %dy to float
+  %nz = fptrunc double %dz to float
 
   %n0xp = getelementptr float, ptr %n_arr, i64 %o0
   %n0yp = getelementptr float, ptr %n_arr, i64 %o0_1
@@ -2384,13 +2601,10 @@ done:
   ret void
 }
 
-define internal void @ply_compute_smooth_normals_raw(i32 %nv, ptr captures(none) %p_arr, i32 %nti, ptr captures(address_is_null) %ti_arr, i32 %nqi, ptr captures(address_is_null) %qi_arr, ptr captures(none) %n_arr) nounwind memory(argmem: readwrite) {
+define internal i1 @ply_compute_smooth_normals_raw(i32 %nv, ptr captures(none) %p_arr, i32 %nti, ptr captures(address_is_null) %ti_arr, i32 %nqi, ptr captures(address_is_null) %qi_arr, ptr captures(none) %n_arr) nounwind memory(argmem: readwrite) {
 entry:
-  %nt = sdiv i32 %nti, 3
-  %tlim = mul i32 %nt, 3
-  %has_t0 = icmp sgt i32 %tlim, 0
-  %ti_nn = icmp ne ptr %ti_arr, null
-  %do_t = and i1 %has_t0, %ti_nn
+  %split = alloca [6 x i32], align 4
+  %do_t = icmp sgt i32 %nti, 0
   br i1 %do_t, label %tri_loop, label %chk_quads
 
 tri_loop:
@@ -2404,41 +2618,42 @@ tri_loop:
   %v0 = load i32, ptr %tp0, align 4
   %v1 = load i32, ptr %tp1, align 4
   %v2 = load i32, ptr %tp2, align 4
-  call void @ply_accum_tri_normal(ptr %p_arr, ptr %n_arr, i32 %nv, i32 %v0, i32 %v1, i32 %v2)
+  call void @ply_accum_tri_normal(ptr %p_arr, ptr %n_arr, i32 %v0, i32 %v1, i32 %v2)
   %i3 = add i32 %i, 3
-  %tm = icmp slt i32 %i3, %tlim
+  %tm = icmp slt i32 %i3, %nti
   br i1 %tm, label %tri_loop, label %chk_quads
 
 chk_quads:
-  %nq = sdiv i32 %nqi, 4
-  %qlim = shl i32 %nq, 2
-  %has_q0 = icmp sgt i32 %qlim, 0
-  %qi_nn = icmp ne ptr %qi_arr, null
-  %do_q = and i1 %has_q0, %qi_nn
+  %do_q = icmp sgt i32 %nqi, 0
   br i1 %do_q, label %quad_loop, label %norm_loop
-
 quad_loop:
-  %q = phi i32 [ 0, %chk_quads ], [ %q4, %quad_loop ]
-  %q64 = sext i32 %q to i64
-  %q1 = add i64 %q64, 1
-  %q2 = add i64 %q64, 2
-  %q3 = add i64 %q64, 3
-  %qp0 = getelementptr i32, ptr %qi_arr, i64 %q64
-  %qp1 = getelementptr i32, ptr %qi_arr, i64 %q1
-  %qp2 = getelementptr i32, ptr %qi_arr, i64 %q2
-  %qp3 = getelementptr i32, ptr %qi_arr, i64 %q3
+  %q = phi i32 [ 0, %chk_quads ], [ %q4, %accumulate ]
+  %src = getelementptr i32, ptr %qi_arr, i32 %q
+  %ok = call i1 @ply_split_quad(ptr %p_arr, ptr %src, ptr %split)
+  br i1 %ok, label %accumulate, label %fail
+fail:
+  ret i1 false
+accumulate:
+  %qp0 = getelementptr i32, ptr %split, i64 0
   %qv0 = load i32, ptr %qp0, align 4
+  %qp1 = getelementptr i32, ptr %split, i64 1
   %qv1 = load i32, ptr %qp1, align 4
+  %qp2 = getelementptr i32, ptr %split, i64 2
   %qv2 = load i32, ptr %qp2, align 4
+  %qp3 = getelementptr i32, ptr %split, i64 3
   %qv3 = load i32, ptr %qp3, align 4
-  call void @ply_accum_tri_normal(ptr %p_arr, ptr %n_arr, i32 %nv, i32 %qv0, i32 %qv1, i32 %qv3)
-  call void @ply_accum_tri_normal(ptr %p_arr, ptr %n_arr, i32 %nv, i32 %qv0, i32 %qv3, i32 %qv2)
+  %qp4 = getelementptr i32, ptr %split, i64 4
+  %qv4 = load i32, ptr %qp4, align 4
+  %qp5 = getelementptr i32, ptr %split, i64 5
+  %qv5 = load i32, ptr %qp5, align 4
+  call void @ply_accum_tri_normal(ptr %p_arr, ptr %n_arr, i32 %qv0, i32 %qv1, i32 %qv2)
+  call void @ply_accum_tri_normal(ptr %p_arr, ptr %n_arr, i32 %qv3, i32 %qv4, i32 %qv5)
   %q4 = add i32 %q, 4
-  %qm = icmp slt i32 %q4, %qlim
+  %qm = icmp slt i32 %q4, %nqi
   br i1 %qm, label %quad_loop, label %norm_loop
 
 norm_loop:
-  %ni = phi i32 [ 0, %chk_quads ], [ 0, %quad_loop ], [ %ni1, %norm_next ]
+  %ni = phi i32 [ 0, %chk_quads ], [ 0, %accumulate ], [ %ni1, %norm_next ]
   %nm = icmp slt i32 %ni, %nv
   br i1 %nm, label %norm_body, label %done
 norm_body:
@@ -2472,14 +2687,14 @@ norm_next:
   %ni1 = add i32 %ni, 1
   br label %norm_loop
 done:
-  ret void
+  ret i1 true
 }
 
 ; Recompute smooth vertex normals on %struct.LmlPlyTriQuadMesh (direct replacement for tq_compute_normals)
 define dso_local i32 @lml_ply_compute_smooth_normals(ptr captures(address_is_null) %mesh) nounwind {
 entry:
-  %null_m = icmp eq ptr %mesh, null
-  br i1 %null_m, label %fail, label %load_m
+  %valid = call i1 @ply_validate(ptr %mesh, i1 true)
+  br i1 %valid, label %load_m, label %fail
 load_m:
   %nv_p = getelementptr %struct.LmlPlyTriQuadMesh, ptr %mesh, i64 0, i32 0
   %vc_p = getelementptr %struct.LmlPlyTriQuadMesh, ptr %mesh, i64 0, i32 1
@@ -2497,16 +2712,7 @@ load_m:
   %ti_arr = load ptr, ptr %ti_p, align 8
   %nqi = load i32, ptr %nqi_p, align 4
   %qi_arr = load ptr, ptr %qi_p, align 8
-  %neg_nv = icmp slt i32 %nv, 0
-  %need_p = icmp sgt i32 %nv, 0
-  %null_p = icmp eq ptr %p_arr, null
-  %bad_p = and i1 %need_p, %null_p
-  %bad = or i1 %neg_nv, %bad_p
-  br i1 %bad, label %fail, label %alloc_n
-alloc_n:
-  %use_vc = icmp sgt i32 %vc, %nv
-  %cnt = select i1 %use_vc, i32 %vc, i32 %nv
-  %cnt64 = sext i32 %cnt to i64
+  %cnt64 = zext i32 %vc to i64
   %nbytes0 = mul i64 %cnt64, 12
   %nz = icmp sle i64 %nbytes0, 0
   %nbytes = select i1 %nz, i64 12, i64 %nbytes0
@@ -2514,13 +2720,14 @@ alloc_n:
   %n_null = icmp eq ptr %n_arr, null
   br i1 %n_null, label %fail, label %run_norm
 run_norm:
+  %ok = call i1 @ply_compute_smooth_normals_raw(i32 %nv, ptr %p_arr, i32 %nti, ptr %ti_arr, i32 %nqi, ptr %qi_arr, ptr %n_arr)
+  br i1 %ok, label %commit, label %discard
+discard:
+  call void @lml_free(ptr %n_arr)
+  br label %fail
+commit:
   call void @lml_free(ptr %old_n)
   store ptr %n_arr, ptr %n_p, align 8
-  br i1 %need_p, label %do_raw, label %ret1
-do_raw:
-  call void @ply_compute_smooth_normals_raw(i32 %nv, ptr %p_arr, i32 %nti, ptr %ti_arr, i32 %nqi, ptr %qi_arr, ptr %n_arr)
-  br label %ret1
-ret1:
   ret i32 1
 fail:
   ret i32 0
@@ -2529,8 +2736,8 @@ fail:
 ; Recompute smooth vertex normals on %struct.LmlPlyMesh (triangle mesh)
 define dso_local i32 @lml_ply_mesh_compute_smooth_normals(ptr captures(address_is_null) %mesh) nounwind {
 entry:
-  %null_m = icmp eq ptr %mesh, null
-  br i1 %null_m, label %fail, label %load_m
+  %valid = call i1 @ply_validate(ptr %mesh, i1 false)
+  br i1 %valid, label %load_m, label %fail
 load_m:
   %m0 = getelementptr %struct.LmlPlyMesh, ptr %mesh, i64 0, i32 0
   %m1 = getelementptr %struct.LmlPlyMesh, ptr %mesh, i64 0, i32 1
@@ -2542,16 +2749,10 @@ load_m:
   %p_arr = load ptr, ptr %m2, align 8
   %old_n = load ptr, ptr %m3, align 8
   %ti_arr = load ptr, ptr %m5, align 8
-  %neg_nv = icmp slt i32 %nv, 0
-  %neg_nt = icmp slt i32 %nt, 0
-  %need_p = icmp sgt i32 %nv, 0
-  %null_p = icmp eq ptr %p_arr, null
-  %bad_p = and i1 %need_p, %null_p
-  %b0 = or i1 %neg_nv, %neg_nt
-  %bad = or i1 %b0, %bad_p
-  br i1 %bad, label %fail, label %alloc_n
-alloc_n:
-  %nv64 = sext i32 %nv to i64
+  %nt64 = zext i32 %nt to i64
+  %nti64 = mul i64 %nt64, 3
+  %nti = trunc i64 %nti64 to i32
+  %nv64 = zext i32 %nv to i64
   %nbytes0 = mul i64 %nv64, 12
   %nz = icmp sle i64 %nbytes0, 0
   %nbytes = select i1 %nz, i64 12, i64 %nbytes0
@@ -2559,14 +2760,14 @@ alloc_n:
   %n_null = icmp eq ptr %n_arr, null
   br i1 %n_null, label %fail, label %run_norm
 run_norm:
+  %ok = call i1 @ply_compute_smooth_normals_raw(i32 %nv, ptr %p_arr, i32 %nti, ptr %ti_arr, i32 0, ptr null, ptr %n_arr)
+  br i1 %ok, label %commit, label %discard
+discard:
+  call void @lml_free(ptr %n_arr)
+  br label %fail
+commit:
   call void @lml_free(ptr %old_n)
   store ptr %n_arr, ptr %m3, align 8
-  br i1 %need_p, label %do_raw, label %ret1
-do_raw:
-  %nti = mul i32 %nt, 3
-  call void @ply_compute_smooth_normals_raw(i32 %nv, ptr %p_arr, i32 %nti, ptr %ti_arr, i32 0, ptr null, ptr %n_arr)
-  br label %ret1
-ret1:
   ret i32 1
 fail:
   ret i32 0

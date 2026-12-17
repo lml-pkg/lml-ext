@@ -11,6 +11,7 @@ Cross-platform zero-CRT / zero-libc image buffer and memory-based codecs for **P
 - **Image buffer** (`%struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }` — `width`, `height`, `nchannels`, `format` [0=U8, 1=Half, 2=Float], `encoding` [0=Linear, 1=sRGB], `colorspace`, `pixels`, `byte_len`):
   - `@lml_img_format_bytes(i32 %fmt) -> i64`
   - `@lml_img_init(ptr %img, i32 %w, i32 %h, i32 %ch, i32 %fmt, i32 %enc) -> i32`
+  - `@lml_img_validate(ptr %img) -> i32`
   - `@lml_img_free(ptr %img)`
   - `@lml_img_remap_coords(i32 %x, i32 %y, i32 %w, i32 %h, i32 %wrap, ptr %out_x, ptr %out_y) -> i32`
   - `@lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 %c, i32 %wrap) -> float`
@@ -22,3 +23,19 @@ Cross-platform zero-CRT / zero-libc image buffer and memory-based codecs for **P
   - **PNG output channels**: Gray (`ct=0`) -> 1ch, RGB/Indexed (`ct=2`/`3`) -> 3ch, Gray+Alpha (`ct=4`, 8-bit/16-bit) -> 4ch RGBA `(Y, Y, Y, A)` with linear alpha, RGBA (`ct=6`) and `tRNS`-active images -> 4ch RGBA with linear alpha.
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
+
+## Image storage and ownership
+
+`@lml_img_validate` returns 1 for a non-null 40-byte image descriptor with a non-null pixel pointer, positive dimensions and channel count, a supported format and encoding, and enough declared storage. It checks `width × height × nchannels × bytes_per_sample` for overflow against `byte_len`. Callers supplying their own storage must ensure the pointer and length describe a live, tightly packed buffer.
+
+U8 supports Linear and sRGB. **Half and Float require Linear** (`encoding = 0`). Channel 3 is linear alpha whenever there are at least four channels. PNG and QOI encoders reject images with more than four channels. Coordinate wrapping accepts 0 (Black), 1 (Clamp), 2 (Repeat), and 3 (OctahedralSphere).
+
+Pass an empty output descriptor to initialization and decoding. Free any previous owned image with `@lml_img_free` before reusing the descriptor. On failure, decoders clear all 40 bytes of a non-null output. On success, the caller owns the image and releases it with `@lml_img_free`.
+
+## Codec behavior
+
+- **PNG** decodes plain and seven-pass Adam7 images. The decoder limits combined IDAT data, filtered scanlines, and expanded pixels to 256 MiB each. The encoder applies the same limits to filtered scanlines and compressed data. The decoder verifies chunk CRCs and the zlib checksum and tolerates unused bytes after the stream.
+- **PNG color** uses sRGB when an `sRGB` chunk is present. Otherwise `gAMA=100000` selects Linear. Other gamma values and untagged images default to sRGB. The decoder ignores `iCCP` and `cICP`. It stores 16-bit samples as linear Half and lower depths as U8. The encoder writes non-interlaced 8-bit PNGs with `gAMA=100000` for Linear U8 and `sRGB` for other inputs. Alpha stays linear.
+- **QOI** preserves U8 samples and marks Linear U8 with `colorspace=1`. Half and Float inputs are converted to sRGB U8 with linear alpha.
+- **PFM** uses the scale sign to select byte order and applies the scale magnitude in double precision. A CR followed by LF consumes both bytes only when a full raster remains.
+- **Radiance HDR** accepts all eight axis orders and sign combinations and returns top-down, left-to-right RGB Float. An omitted `FORMAT=` defaults to RGBE. If present, it must occur once and specify `32-bit_rle_rgbe`. The decoder applies cumulative exposure in double precision.

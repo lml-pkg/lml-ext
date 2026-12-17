@@ -7,6 +7,8 @@
 %struct.LmlMat4 = type { [4 x <4 x float>] }
 %struct.LmlTransform = type { %struct.LmlMat4, %struct.LmlMat4 }
 
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+declare double @llvm.maxnum.f64(double, double)
 declare double @llvm.fabs.f64(double)
 declare float @llvm.fmuladd.f32(float, float, float)
 declare <4 x float> @llvm.fmuladd.v4f32(<4 x float>, <4 x float>, <4 x float>)
@@ -109,110 +111,237 @@ entry:
   ret %struct.LmlVec3f %r
 }
 
-define dso_local i32 @lml_mat3_invert(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+; Shared scaled Gauss-Jordan elimination, n = 3 or 4. Keep the right
+; half at offset 4 in both cases so row operations have fixed width.
+define internal i32 @mat_invert(ptr captures(none) %m, ptr captures(none) %out, i64 %n) nounwind memory(argmem: readwrite) {
 entry:
-  ; Double-precision adjugate / determinant for high accuracy
-  %f0 = load float, ptr %m, align 4
-  %p1 = getelementptr float, ptr %m, i64 1
-  %f1 = load float, ptr %p1, align 4
-  %p2 = getelementptr float, ptr %m, i64 2
-  %f2 = load float, ptr %p2, align 4
-  %p3 = getelementptr float, ptr %m, i64 3
-  %f3 = load float, ptr %p3, align 4
-  %p4 = getelementptr float, ptr %m, i64 4
-  %f4 = load float, ptr %p4, align 4
-  %p5 = getelementptr float, ptr %m, i64 5
-  %f5 = load float, ptr %p5, align 4
-  %p6 = getelementptr float, ptr %m, i64 6
-  %f6 = load float, ptr %p6, align 4
-  %p7 = getelementptr float, ptr %m, i64 7
-  %f7 = load float, ptr %p7, align 4
-  %p8 = getelementptr float, ptr %m, i64 8
-  %f8 = load float, ptr %p8, align 4
-  %a00 = fpext float %f0 to double
-  %a01 = fpext float %f1 to double
-  %a02 = fpext float %f2 to double
-  %a10 = fpext float %f3 to double
-  %a11 = fpext float %f4 to double
-  %a12 = fpext float %f5 to double
-  %a20 = fpext float %f6 to double
-  %a21 = fpext float %f7 to double
-  %a22 = fpext float %f8 to double
-  %t0 = fmul double %a11, %a22
-  %t1 = fmul double %a12, %a21
-  %c00 = fsub double %t0, %t1
-  %t2 = fmul double %a12, %a20
-  %t3 = fmul double %a10, %a22
-  %c01 = fsub double %t2, %t3
-  %t4 = fmul double %a10, %a21
-  %t5 = fmul double %a11, %a20
-  %c02 = fsub double %t4, %t5
-  %d0 = fmul double %a00, %c00
-  %d1 = fmul double %a01, %c01
-  %d2 = fmul double %a02, %c02
-  %d01 = fadd double %d0, %d1
-  %det = fadd double %d01, %d2
-  %is_z = fcmp ueq double %det, 0.0
-  br i1 %is_z, label %fail, label %ok
+  %aug = alloca [32 x double], align 16 ; 4 rows x 8 cols [A | I]
+  %scales = alloca [4 x double], align 8
+  %candidate = alloca [16 x float], align 16
+  store [32 x double] zeroinitializer, ptr %aug, align 16
+  br label %init_r
+init_r:
+  %ir = phi i64 [ 0, %entry ], [ %ir1, %advance ]
+  br label %init_c
+init_c:
+  %ic = phi i64 [ 0, %init_r ], [ %ic1, %init_store ]
+  %scale = phi double [ 0.0, %init_r ], [ %scale1, %init_store ]
+  %src_idx = mul i64 %ir, %n
+  %src_i = add i64 %src_idx, %ic
+  %sp = getelementptr float, ptr %m, i64 %src_i
+  %fv = load float, ptr %sp, align 4
+  %dv = fpext float %fv to double
+  %abs = call double @llvm.fabs.f64(double %dv)
+  %scale1 = call double @llvm.maxnum.f64(double %scale, double %abs)
+  %finite = fcmp olt double %abs, 0x7FF0000000000000
+  br i1 %finite, label %init_store, label %fail
+init_store:
+  %row_off = mul i64 %ir, 8
+  %dst_l = add i64 %row_off, %ic
+  %dlp = getelementptr [32 x double], ptr %aug, i64 0, i64 %dst_l
+  store double %dv, ptr %dlp, align 8
+  %eq_rc = icmp eq i64 %ir, %ic
+  %id_v = select i1 %eq_rc, double 1.0, double 0.0
+  %dst_r = add i64 %dst_l, 4
+  %drp = getelementptr [32 x double], ptr %aug, i64 0, i64 %dst_r
+  store double %id_v, ptr %drp, align 8
+  %ic1 = add i64 %ic, 1
+  %icm = icmp ult i64 %ic1, %n
+  br i1 %icm, label %init_c, label %init_r_next
+init_r_next:
+  %scale_p = getelementptr double, ptr %scales, i64 %ir
+  store double %scale1, ptr %scale_p, align 8
+  %nonzero = fcmp ogt double %scale1, 0.0
+  br i1 %nonzero, label %advance, label %fail
+advance:
+  %ir1 = add i64 %ir, 1
+  %irm = icmp ult i64 %ir1, %n
+  br i1 %irm, label %init_r, label %gj_col
+
+gj_col:
+  %col = phi i64 [ 0, %advance ], [ %col1, %gj_col_next ]
+  ; Rank pivots relative to the original row infinity norm.
+  br label %piv_loop
+piv_loop:
+  %pr = phi i64 [ %col, %gj_col ], [ %pr1, %piv_loop ]
+  %best_r = phi i64 [ %col, %gj_col ], [ %best_r1, %piv_loop ]
+  %best_v = phi double [ -1.0, %gj_col ], [ %best_v1, %piv_loop ]
+  %pr8 = mul i64 %pr, 8
+  %pi = add i64 %pr8, %col
+  %pp = getelementptr [32 x double], ptr %aug, i64 0, i64 %pi
+  %pv = load double, ptr %pp, align 8
+  %apv = call double @llvm.fabs.f64(double %pv)
+  %norm_p = getelementptr double, ptr %scales, i64 %pr
+  %norm = load double, ptr %norm_p, align 8
+  %ratio = fdiv double %apv, %norm
+  %better = fcmp oge double %ratio, %best_v
+  %best_r1 = select i1 %better, i64 %pr, i64 %best_r
+  %best_v1 = select i1 %better, double %ratio, double %best_v
+  %pr1 = add i64 %pr, 1
+  %pmore = icmp ult i64 %pr1, %n
+  br i1 %pmore, label %piv_loop, label %chk_piv
+chk_piv:
+  ; Reject pivots within 64 double epsilons of zero after scaling.
+  %sing = fcmp ule double %best_v1, 0x3D10000000000000
+  br i1 %sing, label %fail, label %chk_swap
 fail:
   ret i32 0
-ok:
-  %inv = fdiv double 1.0, %det
-  %u0 = fmul double %a02, %a21
-  %u1 = fmul double %a01, %a22
-  %c10 = fsub double %u0, %u1
-  %u2 = fmul double %a00, %a22
-  %u3 = fmul double %a02, %a20
-  %c11 = fsub double %u2, %u3
-  %u4 = fmul double %a01, %a20
-  %u5 = fmul double %a00, %a21
-  %c12 = fsub double %u4, %u5
-  %w0 = fmul double %a01, %a12
-  %w1 = fmul double %a02, %a11
-  %c20 = fsub double %w0, %w1
-  %w2 = fmul double %a02, %a10
-  %w3 = fmul double %a00, %a12
-  %c21 = fsub double %w2, %w3
-  %w4 = fmul double %a00, %a11
-  %w5 = fmul double %a01, %a10
-  %c22 = fsub double %w4, %w5
-  ; Transpose cofactors and scale by 1/det
-  %r00d = fmul double %c00, %inv
-  %r01d = fmul double %c10, %inv
-  %r02d = fmul double %c20, %inv
-  %r10d = fmul double %c01, %inv
-  %r11d = fmul double %c11, %inv
-  %r12d = fmul double %c21, %inv
-  %r20d = fmul double %c02, %inv
-  %r21d = fmul double %c12, %inv
-  %r22d = fmul double %c22, %inv
-  %r00 = fptrunc double %r00d to float
-  %r01 = fptrunc double %r01d to float
-  %r02 = fptrunc double %r02d to float
-  %r10 = fptrunc double %r10d to float
-  %r11 = fptrunc double %r11d to float
-  %r12 = fptrunc double %r12d to float
-  %r20 = fptrunc double %r20d to float
-  %r21 = fptrunc double %r21d to float
-  %r22 = fptrunc double %r22d to float
-  store float %r00, ptr %out, align 4
-  %o1 = getelementptr float, ptr %out, i64 1
-  store float %r01, ptr %o1, align 4
-  %o2 = getelementptr float, ptr %out, i64 2
-  store float %r02, ptr %o2, align 4
-  %o3 = getelementptr float, ptr %out, i64 3
-  store float %r10, ptr %o3, align 4
-  %o4 = getelementptr float, ptr %out, i64 4
-  store float %r11, ptr %o4, align 4
-  %o5 = getelementptr float, ptr %out, i64 5
-  store float %r12, ptr %o5, align 4
-  %o6 = getelementptr float, ptr %out, i64 6
-  store float %r20, ptr %o6, align 4
-  %o7 = getelementptr float, ptr %out, i64 7
-  store float %r21, ptr %o7, align 4
-  %o8 = getelementptr float, ptr %out, i64 8
-  store float %r22, ptr %o8, align 4
+chk_swap:
+  ; The pivot row leaves the search, only the displaced scale is needed.
+  %old_sp = getelementptr double, ptr %scales, i64 %col
+  %new_sp = getelementptr double, ptr %scales, i64 %best_r1
+  %old_scale = load double, ptr %old_sp, align 8
+  store double %old_scale, ptr %new_sp, align 8
+  %need_sw = icmp ne i64 %best_r1, %col
+  br i1 %need_sw, label %swap_loop, label %scale_row
+swap_loop:
+  %sc = phi i64 [ 0, %chk_swap ], [ %sc1, %swap_loop ]
+  %c8 = mul i64 %col, 8
+  %b8 = mul i64 %best_r1, 8
+  %si0 = add i64 %c8, %sc
+  %si1 = add i64 %b8, %sc
+  %sp0 = getelementptr [32 x double], ptr %aug, i64 0, i64 %si0
+  %sp1 = getelementptr [32 x double], ptr %aug, i64 0, i64 %si1
+  %sv0 = load double, ptr %sp0, align 8
+  %sv1 = load double, ptr %sp1, align 8
+  store double %sv1, ptr %sp0, align 8
+  store double %sv0, ptr %sp1, align 8
+  %sc1 = add i64 %sc, 1
+  %smore = icmp ult i64 %sc1, 8
+  br i1 %smore, label %swap_loop, label %scale_row
+scale_row:
+  %col8 = mul i64 %col, 8
+  %diag_i = add i64 %col8, %col
+  %diag_p = getelementptr [32 x double], ptr %aug, i64 0, i64 %diag_i
+  %diag = load double, ptr %diag_p, align 8
+  %inv_d = fdiv double 1.0, %diag
+  br label %sc_loop
+sc_loop:
+  %k = phi i64 [ 0, %scale_row ], [ %k1, %sc_loop ]
+  %ki = add i64 %col8, %k
+  %kp = getelementptr [32 x double], ptr %aug, i64 0, i64 %ki
+  %kv = load double, ptr %kp, align 8
+  %kn = fmul double %kv, %inv_d
+  store double %kn, ptr %kp, align 8
+  %k1 = add i64 %k, 1
+  %kmore = icmp ult i64 %k1, 8
+  br i1 %kmore, label %sc_loop, label %elim_row
+elim_row:
+  %er = phi i64 [ 0, %sc_loop ], [ %er1, %elim_next ]
+  %is_self = icmp eq i64 %er, %col
+  br i1 %is_self, label %elim_next, label %elim_do
+elim_do:
+  %er8 = mul i64 %er, 8
+  %fac_i = add i64 %er8, %col
+  %fac_p = getelementptr [32 x double], ptr %aug, i64 0, i64 %fac_i
+  %fac = load double, ptr %fac_p, align 8
+  br label %ec_loop
+ec_loop:
+  %ec = phi i64 [ 0, %elim_do ], [ %ec1, %ec_loop ]
+  %ei = add i64 %er8, %ec
+  %pi2 = add i64 %col8, %ec
+  %ep = getelementptr [32 x double], ptr %aug, i64 0, i64 %ei
+  %pp2 = getelementptr [32 x double], ptr %aug, i64 0, i64 %pi2
+  %ev = load double, ptr %ep, align 8
+  %pv2 = load double, ptr %pp2, align 8
+  %prod = fmul double %fac, %pv2
+  %en = fsub double %ev, %prod
+  store double %en, ptr %ep, align 8
+  %ec1 = add i64 %ec, 1
+  %ecmore = icmp ult i64 %ec1, 8
+  br i1 %ecmore, label %ec_loop, label %elim_next
+elim_next:
+  %er1 = add i64 %er, 1
+  %ermore = icmp ult i64 %er1, %n
+  br i1 %ermore, label %elim_row, label %gj_col_next
+gj_col_next:
+  %col1 = add i64 %col, 1
+  %cmore2 = icmp ult i64 %col1, %n
+  br i1 %cmore2, label %gj_col, label %store_res
+
+store_res:
+  br label %sr_loop
+sr_loop:
+  %sr = phi i64 [ 0, %store_res ], [ %sr1, %sr_next ]
+  br label %sc2_loop
+sc2_loop:
+  %sc2 = phi i64 [ 0, %sr_loop ], [ %sc2_1, %stage ]
+  %sr8 = mul i64 %sr, 8
+  %ai = add i64 %sr8, %sc2
+  %ai_r = add i64 %ai, 4
+  %ap = getelementptr [32 x double], ptr %aug, i64 0, i64 %ai_r
+  %av = load double, ptr %ap, align 8
+  %af = fptrunc double %av to float
+  %sr4 = mul i64 %sr, %n
+  %oi = add i64 %sr4, %sc2
+  %magnitude = call double @llvm.fabs.f64(double %av)
+  %fits = fcmp ole double %magnitude, 0x47EFFFFFE0000000
+  br i1 %fits, label %stage, label %fail
+stage:
+  %op = getelementptr float, ptr %candidate, i64 %oi
+  store float %af, ptr %op, align 4
+  %sc2_1 = add i64 %sc2, 1
+  %sc2m = icmp ult i64 %sc2_1, %n
+  br i1 %sc2m, label %sc2_loop, label %sr_next
+sr_next:
+  %sr1 = add i64 %sr, 1
+  %srm = icmp ult i64 %sr1, %n
+  br i1 %srm, label %sr_loop, label %check_row
+
+; Check the actual rounded inverse. Bound every absolute row sum of
+; I - A*X by 2^-10, rejecting even finite but unusable float results.
+check_row:
+  %r = phi i64 [ 0, %sr_next ], [ %rn, %row_done ]
+  %base = mul i64 %r, %n
+  br label %check_col
+check_col:
+  %c = phi i64 [ 0, %check_row ], [ %cn, %col_done ]
+  %sum = phi double [ 0.0, %check_row ], [ %sum1, %col_done ]
+  br label %dot
+dot:
+  %j = phi i64 [ 0, %check_col ], [ %jn, %dot ]
+  %acc = phi double [ 0.0, %check_col ], [ %acc1, %dot ]
+  %aidx = add i64 %base, %j
+  %jbase = mul i64 %j, %n
+  %xidx = add i64 %jbase, %c
+  %pa = getelementptr float, ptr %m, i64 %aidx
+  %px = getelementptr float, ptr %candidate, i64 %xidx
+  %a = load float, ptr %pa, align 4
+  %x = load float, ptr %px, align 4
+  %ad = fpext float %a to double
+  %xd = fpext float %x to double
+  %ax = fmul double %ad, %xd
+  %acc1 = fadd double %acc, %ax
+  %jn = add i64 %j, 1
+  %more_j = icmp ult i64 %jn, %n
+  br i1 %more_j, label %dot, label %col_done
+col_done:
+  %diagonal = icmp eq i64 %r, %c
+  %expected = select i1 %diagonal, double 1.0, double 0.0
+  %delta = fsub double %expected, %acc1
+  %err = call double @llvm.fabs.f64(double %delta)
+  %sum1 = fadd double %sum, %err
+  %cn = add i64 %c, 1
+  %more_c = icmp ult i64 %cn, %n
+  br i1 %more_c, label %check_col, label %row_check
+row_check:
+  %valid = fcmp ole double %sum1, 0.0009765625
+  br i1 %valid, label %row_done, label %fail
+row_done:
+  %rn = add i64 %r, 1
+  %more_r = icmp ult i64 %rn, %n
+  br i1 %more_r, label %check_row, label %commit
+commit:
+  %count = mul i64 %n, %n
+  %bytes = shl i64 %count, 2
+  call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %candidate, i64 %bytes, i1 false)
   ret i32 1
+}
+
+define dso_local i32 @lml_mat3_invert(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  %ok = call i32 @mat_invert(ptr %m, ptr %out, i64 3)
+  ret i32 %ok
 }
 
 ; ============================================================================
@@ -326,163 +455,10 @@ entry:
   ret void
 }
 
-; Double-precision Gauss-Jordan 4x4 matrix inversion with partial pivoting
 define dso_local i32 @lml_mat4_invert(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
-  %aug = alloca [32 x double], align 16 ; 4 rows x 8 cols [A | I]
-  br label %init_r
-init_r:
-  %ir = phi i64 [ 0, %entry ], [ %ir1, %init_r_next ]
-  %nan_r = phi i1 [ false, %entry ], [ %nan_c1, %init_r_next ]
-  br label %init_c
-init_c:
-  %ic = phi i64 [ 0, %init_r ], [ %ic1, %init_c ]
-  %nan_c = phi i1 [ %nan_r, %init_r ], [ %nan_c1, %init_c ]
-  %src_idx = mul i64 %ir, 4
-  %src_i = add i64 %src_idx, %ic
-  %sp = getelementptr float, ptr %m, i64 %src_i
-  %fv = load float, ptr %sp, align 4
-  %dv = fpext float %fv to double
-  %is_nan_v = fcmp uno double %dv, %dv
-  %nan_c1 = or i1 %nan_c, %is_nan_v
-  %row_off = mul i64 %ir, 8
-  %dst_l = add i64 %row_off, %ic
-  %dlp = getelementptr [32 x double], ptr %aug, i64 0, i64 %dst_l
-  store double %dv, ptr %dlp, align 8
-  %eq_rc = icmp eq i64 %ir, %ic
-  %id_v = select i1 %eq_rc, double 1.0, double 0.0
-  %dst_r = add i64 %dst_l, 4
-  %drp = getelementptr [32 x double], ptr %aug, i64 0, i64 %dst_r
-  store double %id_v, ptr %drp, align 8
-  %ic1 = add i64 %ic, 1
-  %icm = icmp ult i64 %ic1, 4
-  br i1 %icm, label %init_c, label %init_r_next
-init_r_next:
-  %ir1 = add i64 %ir, 1
-  %irm = icmp ult i64 %ir1, 4
-  br i1 %irm, label %init_r, label %chk_init_nan
-
-chk_init_nan:
-  br i1 %nan_c1, label %fail, label %gj_col
-
-gj_col:
-  %col = phi i64 [ 0, %chk_init_nan ], [ %col1, %gj_col_next ]
-  ; Find pivot row in [col, 4)
-  br label %piv_loop
-piv_loop:
-  %pr = phi i64 [ %col, %gj_col ], [ %pr1, %piv_loop ]
-  %best_r = phi i64 [ %col, %gj_col ], [ %best_r1, %piv_loop ]
-  %best_v = phi double [ -1.0, %gj_col ], [ %best_v1, %piv_loop ]
-  %pr8 = mul i64 %pr, 8
-  %pi = add i64 %pr8, %col
-  %pp = getelementptr [32 x double], ptr %aug, i64 0, i64 %pi
-  %pv = load double, ptr %pp, align 8
-  %apv = call double @llvm.fabs.f64(double %pv)
-  %better = fcmp ogt double %apv, %best_v
-  %best_r1 = select i1 %better, i64 %pr, i64 %best_r
-  %best_v1 = select i1 %better, double %apv, double %best_v
-  %pr1 = add i64 %pr, 1
-  %pmore = icmp ult i64 %pr1, 4
-  br i1 %pmore, label %piv_loop, label %chk_piv
-chk_piv:
-  %sing = fcmp ule double %best_v1, 0.0
-  br i1 %sing, label %fail, label %chk_swap
-fail:
-  ret i32 0
-chk_swap:
-  %need_sw = icmp ne i64 %best_r1, %col
-  br i1 %need_sw, label %swap_loop, label %scale_row
-swap_loop:
-  %sc = phi i64 [ 0, %chk_swap ], [ %sc1, %swap_loop ]
-  %c8 = mul i64 %col, 8
-  %b8 = mul i64 %best_r1, 8
-  %si0 = add i64 %c8, %sc
-  %si1 = add i64 %b8, %sc
-  %sp0 = getelementptr [32 x double], ptr %aug, i64 0, i64 %si0
-  %sp1 = getelementptr [32 x double], ptr %aug, i64 0, i64 %si1
-  %sv0 = load double, ptr %sp0, align 8
-  %sv1 = load double, ptr %sp1, align 8
-  store double %sv1, ptr %sp0, align 8
-  store double %sv0, ptr %sp1, align 8
-  %sc1 = add i64 %sc, 1
-  %smore = icmp ult i64 %sc1, 8
-  br i1 %smore, label %swap_loop, label %scale_row
-scale_row:
-  %col8 = mul i64 %col, 8
-  %diag_i = add i64 %col8, %col
-  %diag_p = getelementptr [32 x double], ptr %aug, i64 0, i64 %diag_i
-  %diag = load double, ptr %diag_p, align 8
-  %inv_d = fdiv double 1.0, %diag
-  br label %sc_loop
-sc_loop:
-  %k = phi i64 [ 0, %scale_row ], [ %k1, %sc_loop ]
-  %ki = add i64 %col8, %k
-  %kp = getelementptr [32 x double], ptr %aug, i64 0, i64 %ki
-  %kv = load double, ptr %kp, align 8
-  %kn = fmul double %kv, %inv_d
-  store double %kn, ptr %kp, align 8
-  %k1 = add i64 %k, 1
-  %kmore = icmp ult i64 %k1, 8
-  br i1 %kmore, label %sc_loop, label %elim_row
-elim_row:
-  %er = phi i64 [ 0, %sc_loop ], [ %er1, %elim_next ]
-  %is_self = icmp eq i64 %er, %col
-  br i1 %is_self, label %elim_next, label %elim_do
-elim_do:
-  %er8 = mul i64 %er, 8
-  %fac_i = add i64 %er8, %col
-  %fac_p = getelementptr [32 x double], ptr %aug, i64 0, i64 %fac_i
-  %fac = load double, ptr %fac_p, align 8
-  br label %ec_loop
-ec_loop:
-  %ec = phi i64 [ 0, %elim_do ], [ %ec1, %ec_loop ]
-  %ei = add i64 %er8, %ec
-  %pi2 = add i64 %col8, %ec
-  %ep = getelementptr [32 x double], ptr %aug, i64 0, i64 %ei
-  %pp2 = getelementptr [32 x double], ptr %aug, i64 0, i64 %pi2
-  %ev = load double, ptr %ep, align 8
-  %pv2 = load double, ptr %pp2, align 8
-  %prod = fmul double %fac, %pv2
-  %en = fsub double %ev, %prod
-  store double %en, ptr %ep, align 8
-  %ec1 = add i64 %ec, 1
-  %ecmore = icmp ult i64 %ec1, 8
-  br i1 %ecmore, label %ec_loop, label %elim_next
-elim_next:
-  %er1 = add i64 %er, 1
-  %ermore = icmp ult i64 %er1, 4
-  br i1 %ermore, label %elim_row, label %gj_col_next
-gj_col_next:
-  %col1 = add i64 %col, 1
-  %cmore2 = icmp ult i64 %col1, 4
-  br i1 %cmore2, label %gj_col, label %store_res
-
-store_res:
-  br label %sr_loop
-sr_loop:
-  %sr = phi i64 [ 0, %store_res ], [ %sr1, %sr_next ]
-  br label %sc2_loop
-sc2_loop:
-  %sc2 = phi i64 [ 0, %sr_loop ], [ %sc2_1, %sc2_loop ]
-  %sr8 = mul i64 %sr, 8
-  %ai = add i64 %sr8, %sc2
-  %ai_r = add i64 %ai, 4
-  %ap = getelementptr [32 x double], ptr %aug, i64 0, i64 %ai_r
-  %av = load double, ptr %ap, align 8
-  %af = fptrunc double %av to float
-  %sr4 = mul i64 %sr, 4
-  %oi = add i64 %sr4, %sc2
-  %op = getelementptr float, ptr %out, i64 %oi
-  store float %af, ptr %op, align 4
-  %sc2_1 = add i64 %sc2, 1
-  %sc2m = icmp ult i64 %sc2_1, 4
-  br i1 %sc2m, label %sc2_loop, label %sr_next
-sr_next:
-  %sr1 = add i64 %sr, 1
-  %srm = icmp ult i64 %sr1, 4
-  br i1 %srm, label %sr_loop, label %ret_ok
-ret_ok:
-  ret i32 1
+  %ok = call i32 @mat_invert(ptr %m, ptr %out, i64 4)
+  ret i32 %ok
 }
 
 define dso_local %struct.LmlVec3f @lml_mat4_apply_point(ptr captures(none) %m, %struct.LmlVec3f %p) nounwind memory(argmem: read) {
@@ -597,33 +573,36 @@ entry:
   %r0p = getelementptr %struct.LmlMat4, ptr %m, i64 0, i32 0, i64 0
   %r1p = getelementptr %struct.LmlMat4, ptr %m, i64 0, i32 0, i64 1
   %r2p = getelementptr %struct.LmlMat4, ptr %m, i64 0, i32 0, i64 2
-  %r0 = load <4 x float>, ptr %r0p, align 16
-  %r1 = load <4 x float>, ptr %r1p, align 16
-  %r2 = load <4 x float>, ptr %r2p, align 16
-  %m00 = extractelement <4 x float> %r0, i32 0
-  %m01 = extractelement <4 x float> %r0, i32 1
-  %m02 = extractelement <4 x float> %r0, i32 2
-  %m10 = extractelement <4 x float> %r1, i32 0
-  %m11 = extractelement <4 x float> %r1, i32 1
-  %m12 = extractelement <4 x float> %r1, i32 2
-  %m20 = extractelement <4 x float> %r2, i32 0
-  %m21 = extractelement <4 x float> %r2, i32 1
-  %m22 = extractelement <4 x float> %r2, i32 2
-  %c0a = fmul float %m11, %m22
-  %c0b = fmul float %m12, %m21
-  %c0 = fsub float %c0a, %c0b
-  %c1a = fmul float %m10, %m22
-  %c1b = fmul float %m12, %m20
-  %c1 = fsub float %c1a, %c1b
-  %c2a = fmul float %m10, %m21
-  %c2b = fmul float %m11, %m20
-  %c2 = fsub float %c2a, %c2b
-  %d0 = fmul float %m00, %c0
-  %d1 = fmul float %m01, %c1
-  %d2 = fmul float %m02, %c2
-  %d01 = fsub float %d0, %d1
-  %det = fadd float %d01, %d2
-  %neg = fcmp olt float %det, 0.0
+  %row0 = load <4 x float>, ptr %r0p, align 16
+  %r0 = fpext <4 x float> %row0 to <4 x double>
+  %row1 = load <4 x float>, ptr %r1p, align 16
+  %r1 = fpext <4 x float> %row1 to <4 x double>
+  %row2 = load <4 x float>, ptr %r2p, align 16
+  %r2 = fpext <4 x float> %row2 to <4 x double>
+  %m00 = extractelement <4 x double> %r0, i32 0
+  %m01 = extractelement <4 x double> %r0, i32 1
+  %m02 = extractelement <4 x double> %r0, i32 2
+  %m10 = extractelement <4 x double> %r1, i32 0
+  %m11 = extractelement <4 x double> %r1, i32 1
+  %m12 = extractelement <4 x double> %r1, i32 2
+  %m20 = extractelement <4 x double> %r2, i32 0
+  %m21 = extractelement <4 x double> %r2, i32 1
+  %m22 = extractelement <4 x double> %r2, i32 2
+  %c0a = fmul double %m11, %m22
+  %c0b = fmul double %m12, %m21
+  %c0 = fsub double %c0a, %c0b
+  %c1a = fmul double %m10, %m22
+  %c1b = fmul double %m12, %m20
+  %c1 = fsub double %c1a, %c1b
+  %c2a = fmul double %m10, %m21
+  %c2b = fmul double %m11, %m20
+  %c2 = fsub double %c2a, %c2b
+  %d0 = fmul double %m00, %c0
+  %d1 = fmul double %m01, %c1
+  %d2 = fmul double %m02, %c2
+  %d01 = fsub double %d0, %d1
+  %det = fadd double %d01, %d2
+  %neg = fcmp olt double %det, 0.0
   %res = zext i1 %neg to i32
   ret i32 %res
 }
@@ -667,26 +646,56 @@ entry:
   ret void
 }
 
+define internal i1 @finite_float(float %x) nounwind memory(none) {
+entry:
+  %bits = bitcast float %x to i32
+  %abs = and i32 %bits, 2147483647
+  %ok = icmp ult i32 %abs, 2139095040
+  ret i1 %ok
+}
+
+; The reciprocal of a finite f32 overflows at |x| <= 2^-128.
+define internal i1 @valid_scale(float %x) nounwind memory(none) {
+entry:
+  %d = fpext float %x to double
+  %abs = call double @llvm.fabs.f64(double %d)
+  %large = fcmp ogt double %abs, 0x37F0000000000000
+  %finite = call i1 @finite_float(float %x)
+  %ok = and i1 %large, %finite
+  ret i1 %ok
+}
+
+; Constructors fall back to identity for singular scales, invalid rotation
+; axes or invalid perspective parameters.
 define dso_local void @lml_xform_scale(float %sx, float %sy, float %sz, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
   call void @lml_xform_identity(ptr %out)
+  %x_ok = call i1 @valid_scale(float %sx)
+  %y_ok = call i1 @valid_scale(float %sy)
+  %z_ok = call i1 @valid_scale(float %sz)
+  %xy_ok = and i1 %x_ok, %y_ok
+  %valid = and i1 %xy_ok, %z_ok
+  br i1 %valid, label %write, label %done
+write:
   %m = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 0
   %mi = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 1
   %m00 = getelementptr float, ptr %m, i64 0
   %m11 = getelementptr float, ptr %m, i64 5
   %m22 = getelementptr float, ptr %m, i64 10
-  store float %sx, ptr %m00, align 4
-  store float %sy, ptr %m11, align 4
-  store float %sz, ptr %m22, align 4
   %ix = fdiv float 1.0, %sx
   %iy = fdiv float 1.0, %sy
   %iz = fdiv float 1.0, %sz
+  store float %sx, ptr %m00, align 4
+  store float %sy, ptr %m11, align 4
+  store float %sz, ptr %m22, align 4
   %mi00 = getelementptr float, ptr %mi, i64 0
   %mi11 = getelementptr float, ptr %mi, i64 5
   %mi22 = getelementptr float, ptr %mi, i64 10
   store float %ix, ptr %mi00, align 4
   store float %iy, ptr %mi11, align 4
   store float %iz, ptr %mi22, align 4
+  br label %done
+done:
   ret void
 }
 
@@ -698,6 +707,18 @@ entry:
   %ax = extractvalue %struct.LmlVec3f %a, 0
   %ay = extractvalue %struct.LmlVec3f %a, 1
   %az = extractvalue %struct.LmlVec3f %a, 2
+  %zx = fcmp oeq float %ax, 0.0
+  %zy = fcmp oeq float %ay, 0.0
+  %zzero = fcmp oeq float %az, 0.0
+  %zxy = and i1 %zx, %zy
+  %zero = and i1 %zxy, %zzero
+  %angle_ok = call i1 @finite_float(float %theta_deg)
+  %bad = select i1 %angle_ok, i1 %zero, i1 true
+  br i1 %bad, label %fallback, label %rotate
+fallback:
+  call void @lml_xform_identity(ptr %out)
+  ret void
+rotate:
   %rad = fmul float %theta_deg, 0x3F91DF46A0000000 ; pi/180
   call void @lml_sincosf(float %rad, ptr %s_p, ptr %c_p)
   %s = load float, ptr %s_p, align 4
@@ -806,31 +827,68 @@ entry:
   %y1 = extractvalue %struct.LmlVec3f %p1, 1
   %z1 = extractvalue %struct.LmlVec3f %p1, 2
   %b0 = call %struct.LmlBounds3f @lml_bounds3_empty()
-  %c0 = call %struct.LmlVec3f @lml_vec3_make(float %x0, float %y0, float %z0)
-  %c1 = call %struct.LmlVec3f @lml_vec3_make(float %x1, float %y0, float %z0)
-  %c2 = call %struct.LmlVec3f @lml_vec3_make(float %x0, float %y1, float %z0)
-  %c3 = call %struct.LmlVec3f @lml_vec3_make(float %x1, float %y1, float %z0)
-  %c4 = call %struct.LmlVec3f @lml_vec3_make(float %x0, float %y0, float %z1)
-  %c5 = call %struct.LmlVec3f @lml_vec3_make(float %x1, float %y0, float %z1)
-  %c6 = call %struct.LmlVec3f @lml_vec3_make(float %x0, float %y1, float %z1)
-  %c7 = call %struct.LmlVec3f @lml_vec3_make(float %x1, float %y1, float %z1)
-  %w0 = call %struct.LmlVec3f @lml_mat4_apply_point(ptr %m, %struct.LmlVec3f %c0)
-  %w1 = call %struct.LmlVec3f @lml_mat4_apply_point(ptr %m, %struct.LmlVec3f %c1)
-  %w2 = call %struct.LmlVec3f @lml_mat4_apply_point(ptr %m, %struct.LmlVec3f %c2)
-  %w3 = call %struct.LmlVec3f @lml_mat4_apply_point(ptr %m, %struct.LmlVec3f %c3)
-  %w4 = call %struct.LmlVec3f @lml_mat4_apply_point(ptr %m, %struct.LmlVec3f %c4)
-  %w5 = call %struct.LmlVec3f @lml_mat4_apply_point(ptr %m, %struct.LmlVec3f %c5)
-  %w6 = call %struct.LmlVec3f @lml_mat4_apply_point(ptr %m, %struct.LmlVec3f %c6)
-  %w7 = call %struct.LmlVec3f @lml_mat4_apply_point(ptr %m, %struct.LmlVec3f %c7)
-  %u0 = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %b0, %struct.LmlVec3f %w0)
-  %u1 = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %u0, %struct.LmlVec3f %w1)
-  %u2 = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %u1, %struct.LmlVec3f %w2)
-  %u3 = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %u2, %struct.LmlVec3f %w3)
-  %u4 = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %u3, %struct.LmlVec3f %w4)
-  %u5 = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %u4, %struct.LmlVec3f %w5)
-  %u6 = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %u5, %struct.LmlVec3f %w6)
-  %u7 = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %u6, %struct.LmlVec3f %w7)
-  ret %struct.LmlBounds3f %u7
+  %ex = fcmp olt float %x1, %x0
+  %ey = fcmp olt float %y1, %y0
+  %ez = fcmp olt float %z1, %z0
+  %exy = or i1 %ex, %ey
+  %empty = or i1 %exy, %ez
+  br i1 %empty, label %ret_empty, label %prepare
+ret_empty:
+  ret %struct.LmlBounds3f %b0
+prepare:
+  %last = getelementptr float, ptr %m, i64 12
+  %row = load <4 x float>, ptr %last, align 4
+  %coeff = fpext <4 x float> %row to <4 x double>
+  %wx = extractelement <4 x double> %coeff, i32 0
+  %wy = extractelement <4 x double> %coeff, i32 1
+  %wz = extractelement <4 x double> %coeff, i32 2
+  %wt = extractelement <4 x double> %coeff, i32 3
+  br label %corner
+corner:
+  %i = phi i32 [ 0, %prepare ], [ %next, %project ]
+  %bounds = phi %struct.LmlBounds3f [ %b0, %prepare ], [ %updated, %project ]
+  %nonpos = phi i1 [ false, %prepare ], [ %has_lo, %project ]
+  %nonneg = phi i1 [ false, %prepare ], [ %has_hi, %project ]
+  %bitx = and i32 %i, 1
+  %highx = icmp ne i32 %bitx, 0
+  %x = select i1 %highx, float %x1, float %x0
+  %xd = fpext float %x to double
+  %termx = fmul double %wx, %xd
+  %bity = and i32 %i, 2
+  %highy = icmp ne i32 %bity, 0
+  %y = select i1 %highy, float %y1, float %y0
+  %yd = fpext float %y to double
+  %termy = fmul double %wy, %yd
+  %bitz = and i32 %i, 4
+  %highz = icmp ne i32 %bitz, 0
+  %z = select i1 %highz, float %z1, float %z0
+  %zd = fpext float %z to double
+  %termz = fmul double %wz, %zd
+  %xy = fadd double %termx, %termy
+  %xyz = fadd double %xy, %termz
+  %w = fadd double %xyz, %wt
+  ; Linear w takes its extrema at corners. Include zero and unordered w.
+  %lo = fcmp ule double %w, 0.0
+  %hi = fcmp uge double %w, 0.0
+  %has_lo = or i1 %nonpos, %lo
+  %has_hi = or i1 %nonneg, %hi
+  %crosses = and i1 %has_lo, %has_hi
+  br i1 %crosses, label %unbounded, label %project
+unbounded:
+  %inf = extractvalue %struct.LmlBounds3f %b0, 0
+  %neg_inf = extractvalue %struct.LmlBounds3f %b0, 1
+  %lower = insertvalue %struct.LmlBounds3f poison, %struct.LmlVec3f %neg_inf, 0
+  %full = insertvalue %struct.LmlBounds3f %lower, %struct.LmlVec3f %inf, 1
+  ret %struct.LmlBounds3f %full
+project:
+  %p = call %struct.LmlVec3f @lml_vec3_make(float %x, float %y, float %z)
+  %q = call %struct.LmlVec3f @lml_mat4_apply_point(ptr %m, %struct.LmlVec3f %p)
+  %updated = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %bounds, %struct.LmlVec3f %q)
+  %next = add i32 %i, 1
+  %more = icmp ult i32 %next, 8
+  br i1 %more, label %corner, label %done
+done:
+  ret %struct.LmlBounds3f %updated
 }
 
 define dso_local void @lml_xform_look_at(%struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr captures(none) %out) nounwind memory(argmem: write) {
@@ -892,11 +950,25 @@ define dso_local void @lml_xform_perspective(float %fov_deg, float %n, float %f,
 entry:
   %persp = alloca %struct.LmlMat4, align 16
   call void @lml_mat4_identity(ptr %persp)
-  %fmn = fsub float %f, %n
-  %m22 = fdiv float %f, %fmn
-  %nf = fmul float %f, %n
-  %nnf = fneg float %nf
-  %m23 = fdiv float %nnf, %fmn
+  %near_ok = fcmp ogt float %n, 0.0
+  %far_ok = fcmp ogt float %f, %n
+  %finite = call i1 @finite_float(float %f)
+  %lo = fcmp ogt float %fov_deg, 0.0
+  %hi = fcmp olt float %fov_deg, 180.0
+  %fov_ok = and i1 %lo, %hi
+  %range = and i1 %near_ok, %far_ok
+  %valid = and i1 %range, %finite
+  %ok_args = and i1 %valid, %fov_ok
+  br i1 %ok_args, label %build, label %persp_fail
+build:
+  %nd = fpext float %n to double
+  %fd = fpext float %f to double
+  %fmn = fsub double %fd, %nd
+  %ratio = fdiv double %fd, %fmn
+  %minus_n = fneg double %nd
+  %offset = fmul double %minus_n, %ratio
+  %m22 = fptrunc double %ratio to float
+  %m23 = fptrunc double %offset to float
   %half_rad = fmul float %fov_deg, 0x3F81DF46A0000000 ; pi/360
   %t = call float @lml_tanf(float %half_rad)
   %inv_t = fdiv float 1.0, %t
@@ -914,12 +986,33 @@ entry:
   store float 0.0, ptr %p15, align 4
   %m = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 0
   %mi = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 1
+  %positive = fcmp ogt float %inv_t, 0.0
+  %scale_ok = call i1 @finite_float(float %inv_t)
+  %depth_ok = call i1 @finite_float(float %m23)
+  %inv_depth = fdiv float 1.0, %m23
+  %inv_bias = fdiv float %m22, %m23
+  %bias = fneg float %inv_bias
+  %id_ok = call i1 @finite_float(float %inv_depth)
+  %ib_ok = call i1 @finite_float(float %bias)
+  %a = and i1 %positive, %scale_ok
+  %b = and i1 %depth_ok, %id_ok
+  %ab = and i1 %a, %b
+  %ok = and i1 %ab, %ib_ok
+  br i1 %ok, label %persp_ok, label %persp_fail
+persp_ok:
   %pv = load %struct.LmlMat4, ptr %persp, align 16
   store %struct.LmlMat4 %pv, ptr %m, align 16
-  %ok = call i32 @lml_mat4_invert(ptr %m, ptr %mi)
-  %ok_b = icmp ne i32 %ok, 0
-  br i1 %ok_b, label %persp_ok, label %persp_fail
-persp_ok:
+  ; Inverse of the depth block [a b; 1 0] is [0 1; 1/b -a/b].
+  store %struct.LmlMat4 zeroinitializer, ptr %mi, align 16
+  %i5 = getelementptr float, ptr %mi, i64 5
+  %i11 = getelementptr float, ptr %mi, i64 11
+  %i14 = getelementptr float, ptr %mi, i64 14
+  %i15 = getelementptr float, ptr %mi, i64 15
+  store float %t, ptr %mi, align 4
+  store float %t, ptr %i5, align 4
+  store float 1.0, ptr %i11, align 4
+  store float %inv_depth, ptr %i14, align 4
+  store float %bias, ptr %i15, align 4
   ret void
 persp_fail:
   call void @lml_xform_identity(ptr %out)

@@ -8,6 +8,7 @@
 |---|---|---|---|
 | `lml-ext/gfx` | Zero-CRT (`gdi32.lib`, `user32.lib`) | Static zero-libc | `-nostdlib -lSystem` |
 | `lml-ext/img` | Zero-CRT | Static zero-libc | `-nostdlib -lSystem` |
+| `lml-ext/exr`, `lml-ext/imgproc`, `lml-ext/linalg`, `lml-ext/ply` | Zero-CRT | Static zero-libc | `-nostdlib -lSystem` |
 | `lml-ext/win` | Zero-CRT (`kernel32`, `user32`, `advapi32`, `shcore`, `dwmapi`) | — | — |
 | `lml-ext/tray` | Zero-CRT (`user32.lib`, `shell32.lib`) | Dynamic (`"allowCrt": true`, `-lgio-2.0 -lgobject-2.0 -lglib-2.0`) | — |
 | `lml-ext/linux` | — | Dynamic (`"allowCrt": true`, `-lc`, POSIX libc only, no GLib/GTK) | — |
@@ -28,10 +29,47 @@
 | `lml-ext/gfx` | `%struct.LmlFontSet` | `{ i32, [8 x ptr] }` (`dpi`, `fonts[8]`) | 72 B |
 | `lml-ext/gfx` | `%struct.LmlFontCache` | `{ i32, i32, [4 x %struct.LmlFontSet] }` (`count`, `spec_count`, `slots[4]` in MRU-to-LRU order) | 296 B |
 | `lml-ext/img` | `%struct.LmlImage` | `{ i32, i32, i32, i32, i32, i32, ptr, i64 }` (`width`, `height`, `nchannels`, `format`: `0`=U8/`1`=Half/`2`=Float, `encoding`: `0`=Linear/`1`=sRGB, `colorspace`, `pixels`, `byte_len`) | 40 B |
+| `lml-ext/exr` | `%struct.LmlExrChannelDesc` | `{ ptr, i32, i32 }` (`name`, `pixel_type` [0 UINT, 1 HALF, 2 FLOAT], `p_linear` [0 or 1]) | 16 B |
+| `lml-ext/imgproc` | `%struct.LmlMIPMap` | `{ i32, i32, i32, float, ptr }` (`n_levels`, `wrap_mode`, `filter_mode`, `max_aniso`, `levels`) | 24 B |
+| `lml-ext/linalg` | `%struct.LmlVec3f` | `{ float, float, float }` (`x`, `y`, `z`) | 12 B |
+| `lml-ext/linalg` | `%struct.LmlBounds3f` | `{ %struct.LmlVec3f, %struct.LmlVec3f }` (minimum, maximum) | 24 B |
+| `lml-ext/linalg` | `%struct.LmlMat3` | `{ [9 x float] }` (row-major) | 36 B |
+| `lml-ext/linalg` | `%struct.LmlMat4` | `{ [4 x <4 x float>] }` (four SIMD rows, 16-byte alignment) | 64 B |
+| `lml-ext/linalg` | `%struct.LmlTransform` | `{ %struct.LmlMat4, %struct.LmlMat4 }` (forward matrix, inverse matrix, 16-byte alignment) | 128 B |
+| `lml-ext/ply` | `%struct.LmlPlyMesh` | `{ i32, i32, ptr, ptr, ptr, ptr }` (`n_verts`, `n_tris`, `p`, `n`, `uv`, `indices`) | 40 B |
+| `lml-ext/ply` | `%struct.LmlPlyTriQuadMesh` | `{ i32, i32, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr }` (`n_verts`, `v_cap`, `p`, `n`, `uv`, `n_tri_idx`, `tri_cap`, `tri_indices`, `n_quad_idx`, `quad_cap`, `quad_indices`, `n_face_idx`, `fi_cap`, `face_indices`) | 80 B |
 | `lml-ext/cairo` | `%struct.LmlCairoSurface` | `{ ptr, ptr, i32, i32, i32 }` (`surf`, `cr`, `w`, `h`, `dpi`: `96..384` for `scale = dpi / 96.0`; `1..4` accepted as legacy integer scale) | 32 B |
 | `lml-ext/win` | `%struct.LmlPoint` | `{ i32, i32 }` (`x`, `y`) | 8 B |
 | `lml-ext/tray` | `%struct.LmlTray` | `{ ptr, i32, i32, i32, i32, ptr, [128 x i16] }` (Windows `NOTIFYICONDATAW` state) | 288 B |
 | `lml-ext/tray` | `%struct.LmlTrayMenuItem` | `{ i32, i32, ptr }` (`id`, `is_sep`, `label_u8` — Linux DBusMenu) | 16 B |
+
+## Image storage and validation
+
+The image codecs, EXR and image processing packages share the 40-byte `%struct.LmlImage` layout. The additive API `i32 @lml_img_validate(ptr %img)` reads the descriptor and returns 1 on success or 0 on failure. It checks all of the following conditions.
+
+- The descriptor and `pixels` are non-null. Width, height, channel count and `byte_len` are positive.
+- U8 accepts Linear or sRGB. Half and Float require Linear. Unsupported format and encoding values fail validation.
+- `byte_len` at offset 32 covers at least `width × height × nchannels × bytes_per_sample` bytes. U8, Half and Float use 1, 2 and 4 bytes per sample respectively. The validator rejects multiplication overflow.
+
+Callers supplying storage must keep the buffer live and accurately report its capacity. Pixels are tightly packed and interleaved. Validation cannot verify the allocation behind a pointer. Release owned images with `@lml_img_free`.
+
+### MIPMap ownership
+
+`levels` at offset 16 points to an array of `n_levels` image descriptors. Wrap modes are 0 Black, 1 Clamp, 2 Repeat and 3 Octahedral. Filter modes are 0 Point, 1 Bilinear, 2 Trilinear and 3 EWA. Pass a separate empty descriptor to `@lml_mipmap_init`. The pyramid owns its levels independently of the source. Call `@lml_mipmap_free` before reusing the descriptor.
+
+### OpenEXR DWA channel ordering
+
+The additive API `void @lml_exr_dwa_set_csc_sort_mode(i32 %mode)` selects how the DWAA and DWAB decoder assigns color transform groups to AC and DC streams. Mode 0 (default) follows OpenEXRCore, visiting layer prefixes in order of first appearance in the alphabetically sorted channel list. Mode 1 follows legacy OpenEXR C++ writers, sorting prefixes lexicographically with the empty prefix first.
+
+The stream version does not identify the ordering. A mismatch can silently swap layers. Set this process-wide option before decoding, keep it unchanged while any decode is active, and pass 0 to restore the default.
+
+## PLY buffers and ownership
+
+Both mesh types use 8-byte alignment. Positions (`p`) and optional normals (`n`) contain three floats per vertex. Optional texture coordinates (`uv`) contain two. Triangle meshes store three `i32` vertex indices per triangle.
+
+In a mixed mesh, `n_tri_idx` and `n_quad_idx` count individual indices. Divide by 3 and 4 respectively to obtain face counts. The index pointers are at offsets 40 and 56. A file quad in perimeter order `0,1,2,3` uses bilinear order `0,1,3,2` in memory. Optional `face_indices` at offset 72 stores one `i32` ID per face, triangles first and quads second. Conversion to triangles duplicates each quad ID for its two triangles.
+
+Read into fresh or empty storage. Failed reads leave the destination unchanged. Release successful reads with `@lml_ply_free` or `@lml_ply_triquad_free` as appropriate.
 
 ## Dynamic Linux Startup Contract (`@lml_linux_save_startup`)
 

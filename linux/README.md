@@ -18,3 +18,11 @@ Linux desktop application helpers (companion to `lml-ext/win`): non-blocking sin
 - **XDG Autostart `.desktop`**:
   - `@lml_linux_startup_is_enabled(app_id) -> i32`
   - `@lml_linux_startup_set_enabled(app_id, app_name, enable) -> i32` (recursive `mkdir_p` + Desktop Entry Spec `Exec="..."` escaping + atomic write)
+
+## IPC and autostart behavior
+
+IPC uses an absolute `XDG_RUNTIME_DIR` or a private `/tmp/lml-ipc-<euid>` directory. A persistent sibling `.lock` file serializes listener setup and removal. A competing listener fails immediately if the lock is busy. Pass the full returned path and original descriptor to `lml_linux_ipc_close`. Linux assigns the descriptor and the filesystem node separate inode numbers, so close checks each against its bind-time identity.
+
+The path output must have room for the terminating NUL. Sending and probing have a 250 ms deadline. Each accepted connection carries one command, terminated by LF or clean EOF. The returned length excludes LF. A timeout, read error or full buffer before termination returns zero and clears the output.
+
+Autostart uses an absolute `XDG_CONFIG_HOME` or `$HOME/.config`. Paths of 1024 bytes or more are rejected. A desktop entry with `Hidden=true` is disabled. Names escape backslashes and tabs and reject embedded line breaks.

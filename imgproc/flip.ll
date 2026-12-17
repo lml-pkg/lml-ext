@@ -27,7 +27,7 @@
   i32, i32,
   float, float,
   float, float, float, float,
-  ptr, ptr, i64, i32
+  ptr, ptr, i64, i32, i32
 }
 ; Field map:
 ;  0: test_rgb, 1: ref_rgb, 2: out_map (nullable)
@@ -41,6 +41,7 @@
 ; 21: alpha1, 22: alpha2
 ; 23: cmax, 24: pccmax, 25: scaleLow, 26: scaleHigh
 ; 27: row_sums (double[h], nullable), 28: p1_scratch, 29: p1_slot_elems, 30: p1_n_slots
+; 31: atomic failure flag shared by both passes
 
 %struct.Vec8x3 = type { <8 x float>, <8 x float>, <8 x float> }
 %struct.Vec8x2 = type { <8 x float>, <8 x float> }
@@ -50,6 +51,7 @@ declare void @lml_free(ptr)
 declare void @lml_imgproc_parallel_for(i64, i64, i64, ptr, ptr)
 declare i32 @lml_imgproc_num_threads()
 
+declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
 declare float @llvm.sqrt.f32(float)
 declare float @llvm.fabs.f32(float)
 declare float @llvm.fmuladd.f32(float, float, float)
@@ -415,7 +417,7 @@ entry:
 ; ============================================================================
 
 ; Symmetric (even) 1D horizontal convolution on padded row (2x8 unrolled)
-define internal void @conv_h_even8(ptr %src_c, ptr %dst_row, i32 %w, ptr %kern, i32 %rad) nounwind inlinehint {
+define internal void @conv_h_even8(ptr captures(none) %src_c, ptr captures(none) %dst_row, i32 %w, ptr captures(none) %kern, i32 %rad) nounwind inlinehint {
 entry:
   %k0 = load float, ptr %kern, align 4
   %vk0 = call <8 x float> @splat8(float %k0)
@@ -521,7 +523,7 @@ ret:
 }
 
 ; Fused 3-output horizontal feature convolution (edgeX odd, pointX even, g0 even)
-define internal void @conv_h_feat3_8(ptr %src_c, ptr %dst_e, ptr %dst_p, ptr %dst_g, i32 %w, ptr %kE, ptr %kP, ptr %kG, i32 %rad) nounwind inlinehint {
+define internal void @conv_h_feat3_8(ptr captures(none) %src_c, ptr captures(none) %dst_e, ptr captures(none) %dst_p, ptr captures(none) %dst_g, i32 %w, ptr captures(none) %kE, ptr captures(none) %kP, ptr captures(none) %kG, i32 %rad) nounwind inlinehint {
 entry:
   %kp0 = load float, ptr %kP, align 4
   %kg0 = load float, ptr %kG, align 4
@@ -594,7 +596,7 @@ ret:
 }
 
 ; Convert one RGB row -> padded Y/Cx/Cz/Gray scratch, then emit all 7 horizontal planes
-define internal void @flip_row_pass1(ptr %rgb_row, i32 %w, i32 %max_r, ptr %pY, ptr %pCx, ptr %pCz, ptr %pGr, ptr %ctx, i64 %row_off, ptr %base_plane, i64 %plane_elems) nounwind {
+define internal void @flip_row_pass1(ptr captures(none) %rgb_row, i32 %w, i32 %max_r, ptr captures(none) %pY, ptr captures(none) %pCx, ptr captures(none) %pCz, ptr captures(none) %pGr, ptr captures(none) %ctx, i64 %row_off, ptr captures(none) %base_plane, i64 %plane_elems) nounwind {
 entry:
   %w64 = sext i32 %w to i64
   %R64 = sext i32 %max_r to i64
@@ -605,7 +607,7 @@ entry:
   br label %cvt_loop
 
 cvt_loop:
-  %x = phi i64 [ 0, %entry ], [ %xn, %cvt_loop ]
+  %x = phi i64 [ 0, %entry ], [ %xn, %convert ]
   %x3 = mul i64 %x, 3
   %x3_1 = add i64 %x3, 1
   %x3_2 = add i64 %x3, 2
@@ -616,6 +618,18 @@ cvt_loop:
   %sg = load float, ptr %pg, align 4
   %sb = load float, ptr %pb, align 4
 
+  ; Mask 504 includes both signs of finite values, including zeros.
+  %rf = call i1 @llvm.is.fpclass.f32(float %sr, i32 504)
+  %gf = call i1 @llvm.is.fpclass.f32(float %sg, i32 504)
+  %bf = call i1 @llvm.is.fpclass.f32(float %sb, i32 504)
+  %rgf = and i1 %rf, %gf
+  %finite = and i1 %rgf, %bf
+  br i1 %finite, label %convert, label %invalid_rgb
+invalid_rgb:
+  %failed = getelementptr %struct.FlipCtx, ptr %ctx, i64 0, i32 31
+  store atomic i32 1, ptr %failed release, align 4
+  ret void
+convert:
   %r = call float @flip_fast_srgb_to_lin(float %sr)
   %g = call float @flip_fast_srgb_to_lin(float %sg)
   %b = call float @flip_fast_srgb_to_lin(float %sb)
@@ -761,7 +775,7 @@ do_convs:
   ret void
 }
 
-define internal void @flip_pass1_worker(i64 %y0, i64 %y1, i32 %tid, ptr %vctx) nounwind {
+define internal void @flip_pass1_worker(i64 %y0, i64 %y1, i32 %tid, ptr captures(none) %vctx) nounwind {
 entry:
   %p_trgb = getelementptr %struct.FlipCtx, ptr %vctx, i64 0, i32 0
   %p_rrgb = getelementptr %struct.FlipCtx, ptr %vctx, i64 0, i32 1
@@ -804,7 +818,11 @@ alloc_heap:
   %h_bytes = shl i64 %slot_elems, 2
   %heap_buf = call ptr @lml_alloc_zero(i64 %h_bytes)
   %h_null = icmp eq ptr %heap_buf, null
-  br i1 %h_null, label %done, label %prep_loop
+  br i1 %h_null, label %alloc_failed, label %prep_loop
+alloc_failed:
+  %failed = getelementptr %struct.FlipCtx, ptr %vctx, i64 0, i32 31
+  store atomic i32 1, ptr %failed release, align 4
+  ret void
 
 prep_loop:
   %scratch = phi ptr [ %pool_slot, %from_pool ], [ %heap_buf, %alloc_heap ]
@@ -849,7 +867,7 @@ done:
 ; Pass 2: Fused Vertical SIMD Convolutions + HuntLab + FeatureMag + Combine
 ; ============================================================================
 
-define internal <8 x float> @conv_v_even8(ptr %plane, i64 %y0_off, ptr %yLo, ptr %yHi, i64 %x, ptr %kern, i32 %rad) nounwind memory(read) inlinehint {
+define internal <8 x float> @conv_v_even8(ptr captures(none) %plane, i64 %y0_off, ptr captures(none) %yLo, ptr captures(none) %yHi, i64 %x, ptr captures(none) %kern, i32 %rad) nounwind memory(read) inlinehint {
 entry:
   %k0 = load float, ptr %kern, align 4
   %vk0 = call <8 x float> @splat8(float %k0)
@@ -894,7 +912,7 @@ ret_f:
 ;   eX = V_even(heX, kG), pX = V_even(hpX, kG)
 ;   eY = V_odd(hg0, kE),  pY = V_even(hg0, kP)
 ;   returns { sqrt(eX^2 + eY^2), sqrt(pX^2 + pY^2) }
-define internal %struct.Vec8x2 @conv_v_feat_mag8(ptr %p_eX, ptr %p_pX, ptr %p_g0, i64 %y0_off, ptr %yLo, ptr %yHi, i64 %x, ptr %kG, ptr %kE, ptr %kP, i32 %rad) nounwind memory(read) inlinehint {
+define internal %struct.Vec8x2 @conv_v_feat_mag8(ptr captures(none) %p_eX, ptr captures(none) %p_pX, ptr captures(none) %p_g0, i64 %y0_off, ptr captures(none) %yLo, ptr captures(none) %yHi, i64 %x, ptr captures(none) %kG, ptr captures(none) %kE, ptr captures(none) %kP, i32 %rad) nounwind memory(read) inlinehint {
 entry:
   %kg0 = load float, ptr %kG, align 4
   %kp0 = load float, ptr %kP, align 4
@@ -1013,7 +1031,7 @@ entry:
   ret double %stot
 }
 
-define internal void @flip_pass2_worker(i64 %y0, i64 %y1, i32 %tid, ptr %vctx) nounwind {
+define internal void @flip_pass2_worker(i64 %y0, i64 %y1, i32 %tid, ptr captures(none) %vctx) nounwind {
 entry:
   ; Keep stack frame < 2.5 KiB total (well below 4 KiB Windows __chkstk threshold)
   %stk_lo = alloca [128 x i64], align 32
@@ -1126,7 +1144,11 @@ alloc_offs:
   %ob = shl i64 %mr_p1, 4 ; 2 * (max_r+1) * 8 bytes
   %h_offs = call ptr @lml_alloc_zero(i64 %ob)
   %ho_null = icmp eq ptr %h_offs, null
-  br i1 %ho_null, label %done, label %prep_y
+  br i1 %ho_null, label %alloc_failed, label %prep_y
+alloc_failed:
+  %failed = getelementptr %struct.FlipCtx, ptr %vctx, i64 0, i32 31
+  store atomic i32 1, ptr %failed release, align 4
+  ret void
 
 prep_y:
   %yLo = phi ptr [ %stk_lo, %entry ], [ %h_offs, %alloc_offs ]
@@ -1301,7 +1323,7 @@ done:
 }
 
 ; Trim trailing near-zero half-kernel taps (< 1e-9)
-define internal i32 @flip_trim_rad(ptr %k, i32 %r_in) nounwind memory(read) {
+define internal i32 @flip_trim_rad(ptr captures(none) %k, i32 %r_in) nounwind memory(read) {
 entry:
   br label %loop
 loop:
@@ -1413,7 +1435,12 @@ comp_radii:
   %fr_le = fcmp ole float %fr1, 1000000.0
   %fr_ok = and i1 %fr_ge0, %fr_le
 
-  %rad_ok = and i1 %rf_ok, %fr_ok
+  ; Positive finite spacing and variance are required by both kernels.
+  %dx_ok = call i1 @llvm.is.fpclass.f32(float %deltaX, i32 384)
+  %sd_ok = call i1 @llvm.is.fpclass.f32(float %sd2, i32 384)
+  %params_ok = and i1 %dx_ok, %sd_ok
+  %radii_ok = and i1 %rf_ok, %fr_ok
+  %rad_ok = and i1 %params_ok, %radii_ok
   br i1 %rad_ok, label %alloc_all, label %ret_fail
 
 alloc_all:
@@ -1645,7 +1672,10 @@ feat_norm:
 
   %p_gt0 = fcmp ogt float %p_v, 0.0
   %p_den = select i1 %p_gt0, float %sumPp1, float %sumPn1
-  %p_ok = fcmp ogt float %p_den, 0.0
+  ; Disable both lobes together to keep the DC response zero.
+  %pos_ok = call i1 @llvm.is.fpclass.f32(float %sumPp1, i32 384)
+  %neg_ok = call i1 @llvm.is.fpclass.f32(float %sumPn1, i32 384)
+  %p_ok = and i1 %pos_ok, %neg_ok
   %p_n0 = fdiv float %p_v, %p_den
   %p_n = select i1 %p_ok, float %p_n0, float 0.0
 
@@ -1742,10 +1772,22 @@ setup_ctx:
   store i64 %slot_elems, ptr %f29, align 8
   store i32 %n_slots, ptr %f30, align 4
 
+  %failed = getelementptr %struct.FlipCtx, ptr %ctx, i64 0, i32 31
+  store atomic i32 0, ptr %failed release, align 4
+
   ; 2-Pass Fused Parallel Pipeline (uses portable hook or sequential fallback)
   call void @lml_imgproc_parallel_for(i64 0, i64 %h64, i64 8, ptr @flip_pass1_worker, ptr %ctx)
-  call void @lml_imgproc_parallel_for(i64 0, i64 %h64, i64 8, ptr @flip_pass2_worker, ptr %ctx)
+  %status1 = load atomic i32, ptr %failed acquire, align 4
+  %ok1 = icmp eq i32 %status1, 0
+  br i1 %ok1, label %pass2, label %fail_free
 
+pass2:
+  call void @lml_imgproc_parallel_for(i64 0, i64 %h64, i64 8, ptr @flip_pass2_worker, ptr %ctx)
+  %status2 = load atomic i32, ptr %failed acquire, align 4
+  %ok2 = icmp eq i32 %status2, 0
+  br i1 %ok2, label %finish, label %fail_free
+
+finish:
   br i1 %want_mean, label %reduce_mean, label %cleanup_ok
 
 reduce_mean:

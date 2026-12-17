@@ -35,7 +35,14 @@ declare i32 @lml_str_eq(ptr, ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 
 ; GLib / GIO / GDBus imports
-declare ptr @g_bus_get_sync(i32, ptr, ptr)
+declare ptr @g_dbus_address_get_for_bus_sync(i32, ptr, ptr)
+declare ptr @g_dbus_connection_new_for_address_sync(ptr, i32, ptr, ptr, ptr)
+declare i32 @g_dbus_connection_close_sync(ptr, ptr, ptr)
+declare i32 @g_dbus_connection_is_closed(ptr)
+declare void @g_free(ptr)
+declare void @g_dbus_method_invocation_return_dbus_error(ptr, ptr, ptr)
+declare ptr @g_variant_lookup_value(ptr, ptr, ptr)
+declare void @g_variant_builder_clear(ptr)
 declare void @g_object_unref(ptr)
 declare void @g_error_free(ptr)
 declare i32 @g_dbus_error_quark()
@@ -72,8 +79,8 @@ declare ptr @g_variant_ref_sink(ptr)
 declare void @g_variant_unref(ptr)
 
 ; Introspection XMLs
-@s_sni_xml = private unnamed_addr constant [1431 x i8] c"<node><interface name='org.kde.StatusNotifierItem'><property name='Category' type='s' access='read'/><property name='Id' type='s' access='read'/><property name='Title' type='s' access='read'/><property name='Status' type='s' access='read'/><property name='WindowId' type='u' access='read'/><property name='IconName' type='s' access='read'/><property name='IconPixmap' type='a(iiay)' access='read'/><property name='OverlayIconName' type='s' access='read'/><property name='OverlayIconPixmap' type='a(iiay)' access='read'/><property name='AttentionIconName' type='s' access='read'/><property name='AttentionIconPixmap' type='a(iiay)' access='read'/><property name='ToolTip' type='(sa(iiay)ss)' access='read'/><property name='ItemIsMenu' type='b' access='read'/><property name='Menu' type='o' access='read'/><method name='Activate'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method><method name='SecondaryActivate'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method><method name='ContextMenu'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method><method name='Scroll'><arg name='delta' type='i' direction='in'/><arg name='orientation' type='s' direction='in'/></method><signal name='NewTitle'/><signal name='NewIcon'/><signal name='NewToolTip'/><signal name='NewStatus'><arg name='status' type='s'/></signal></interface></node>\00", align 1
-@s_menu_xml = private unnamed_addr constant [1181 x i8] c"<node><interface name='com.canonical.dbusmenu'><property name='Version' type='u' access='read'/><property name='Status' type='s' access='read'/><property name='TextDirection' type='s' access='read'/><property name='IconThemePath' type='as' access='read'/><method name='GetLayout'><arg name='parentId' type='i' direction='in'/><arg name='recursionDepth' type='i' direction='in'/><arg name='propertyNames' type='as' direction='in'/><arg name='revision' type='u' direction='out'/><arg name='layout' type='(ia{sv}av)' direction='out'/></method><method name='GetGroupProperties'><arg name='ids' type='ai' direction='in'/><arg name='propertyNames' type='as' direction='in'/><arg name='properties' type='a(ia{sv})' direction='out'/></method><method name='Event'><arg name='id' type='i' direction='in'/><arg name='eventId' type='s' direction='in'/><arg name='data' type='v' direction='in'/><arg name='timestamp' type='u' direction='in'/></method><method name='AboutToShow'><arg name='id' type='i' direction='in'/><arg name='needUpdate' type='b' direction='out'/></method><signal name='LayoutUpdated'><arg name='revision' type='u'/><arg name='parent' type='i'/></signal></interface></node>\00", align 1
+@s_sni_xml = private unnamed_addr constant [1431 x i8] c"<node><interface name='org.kde.StatusNotifierItem'><property name='Category' type='s' access='read'/><property name='Id' type='s' access='read'/><property name='Title' type='s' access='read'/><property name='Status' type='s' access='read'/><property name='WindowId' type='i' access='read'/><property name='IconName' type='s' access='read'/><property name='IconPixmap' type='a(iiay)' access='read'/><property name='OverlayIconName' type='s' access='read'/><property name='OverlayIconPixmap' type='a(iiay)' access='read'/><property name='AttentionIconName' type='s' access='read'/><property name='AttentionIconPixmap' type='a(iiay)' access='read'/><property name='ToolTip' type='(sa(iiay)ss)' access='read'/><property name='ItemIsMenu' type='b' access='read'/><property name='Menu' type='o' access='read'/><method name='Activate'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method><method name='SecondaryActivate'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method><method name='ContextMenu'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method><method name='Scroll'><arg name='delta' type='i' direction='in'/><arg name='orientation' type='s' direction='in'/></method><signal name='NewTitle'/><signal name='NewIcon'/><signal name='NewToolTip'/><signal name='NewStatus'><arg name='status' type='s'/></signal></interface></node>\00", align 1
+@s_menu_xml = private unnamed_addr constant [1660 x i8] c"<node><interface name='com.canonical.dbusmenu'><property name='Version' type='u' access='read'/><property name='Status' type='s' access='read'/><property name='TextDirection' type='s' access='read'/><property name='IconThemePath' type='as' access='read'/><method name='GetLayout'><arg name='parentId' type='i' direction='in'/><arg name='recursionDepth' type='i' direction='in'/><arg name='propertyNames' type='as' direction='in'/><arg name='revision' type='u' direction='out'/><arg name='layout' type='(ia{sv}av)' direction='out'/></method><method name='GetGroupProperties'><arg name='ids' type='ai' direction='in'/><arg name='propertyNames' type='as' direction='in'/><arg name='properties' type='a(ia{sv})' direction='out'/></method><method name='Event'><arg name='id' type='i' direction='in'/><arg name='eventId' type='s' direction='in'/><arg name='data' type='v' direction='in'/><arg name='timestamp' type='u' direction='in'/></method><method name='AboutToShow'><arg name='id' type='i' direction='in'/><arg name='needUpdate' type='b' direction='out'/></method><method name='EventGroup'><arg name='events' type='a(isvu)' direction='in'/><arg name='idErrors' type='ai' direction='out'/></method><method name='AboutToShowGroup'><arg name='ids' type='ai' direction='in'/><arg name='updatesNeeded' type='ai' direction='out'/><arg name='idErrors' type='ai' direction='out'/></method><method name='GetProperty'><arg name='id' type='i' direction='in'/><arg name='name' type='s' direction='in'/><arg name='value' type='v' direction='out'/></method><signal name='LayoutUpdated'><arg name='revision' type='u'/><arg name='parent' type='i'/></signal></interface></node>\00", align 1
 
 ; D-Bus names, paths, properties, methods, and GVariant type strings
 @s_sni_path = private unnamed_addr constant [20 x i8] c"/StatusNotifierItem\00", align 1
@@ -111,7 +118,6 @@ declare void @g_variant_unref(ptr)
 @s_mm_layout = private unnamed_addr constant [10 x i8] c"GetLayout\00", align 1
 @s_mm_group = private unnamed_addr constant [19 x i8] c"GetGroupProperties\00", align 1
 @s_mm_event = private unnamed_addr constant [6 x i8] c"Event\00", align 1
-@s_mm_about = private unnamed_addr constant [12 x i8] c"AboutToShow\00", align 1
 
 @s_v_appstat = private unnamed_addr constant [18 x i8] c"ApplicationStatus\00", align 1
 @s_v_active = private unnamed_addr constant [7 x i8] c"Active\00", align 1
@@ -128,9 +134,6 @@ declare void @g_variant_unref(ptr)
 @s_v_clicked = private unnamed_addr constant [8 x i8] c"clicked\00", align 1
 
 @vt_y = private unnamed_addr constant [2 x i8] c"y\00", align 1
-@vt_i = private unnamed_addr constant [2 x i8] c"i\00", align 1
-@vt_s = private unnamed_addr constant [2 x i8] c"s\00", align 1
-@vt_r = private unnamed_addr constant [2 x i8] c"r\00", align 1
 @vt_ai = private unnamed_addr constant [3 x i8] c"ai\00", align 1
 @vt_as = private unnamed_addr constant [3 x i8] c"as\00", align 1
 @vt_av = private unnamed_addr constant [3 x i8] c"av\00", align 1
@@ -140,6 +143,15 @@ declare void @g_variant_unref(ptr)
 @vt_gprops = private unnamed_addr constant [10 x i8] c"a(ia{sv})\00", align 1
 @s_err_unknown_prop = private unnamed_addr constant [17 x i8] c"Unknown property\00", align 1
 
+@s_events = private constant [11 x i8] c"EventGroup\00"
+@s_shows = private constant [17 x i8] c"AboutToShowGroup\00"
+@s_property = private constant [12 x i8] c"GetProperty\00"
+@s_vert = private constant [9 x i8] c"vertical\00"
+@s_hor = private constant [11 x i8] c"horizontal\00"
+@s_bad = private constant [39 x i8] c"org.freedesktop.DBus.Error.InvalidArgs\00"
+@s_unknown = private constant [41 x i8] c"org.freedesktop.DBus.Error.UnknownMethod\00"
+@s_bad_arg = private constant [40 x i8] c"Invalid menu item, property or argument\00"
+@s_unsupported = private constant [19 x i8] c"Unsupported method\00"
 ; VTables (constant static structs)
 @g_sni_vtable = private constant %struct.GDBusVTable {
   ptr @sni_method_call, ptr @sni_get_prop, ptr null, [8 x ptr] zeroinitializer
@@ -255,8 +267,40 @@ fallback:
   ret ptr %ve
 }
 
-define internal void @dict_add_str(ptr %builder, ptr %key, ptr %val) nounwind {
+; An empty propertyNames list (or null for GetProperty) requests all.
+define internal i1 @menu_wants(ptr %names, ptr %key) nounwind {
 entry:
+  %all = icmp eq ptr %names, null
+  br i1 %all, label %yes, label %count
+count:
+  %n = call i64 @g_variant_n_children(ptr %names)
+  %empty = icmp eq i64 %n, 0
+  br i1 %empty, label %yes, label %loop
+loop:
+  %i = phi i64 [ 0, %count ], [ %next, %step ]
+  %v = call ptr @g_variant_get_child_value(ptr %names, i64 %i)
+  %s = call ptr @g_variant_get_string(ptr %v, ptr null)
+  %eq = call i32 @lml_str_eq(ptr %s, ptr %key)
+  call void @g_variant_unref(ptr %v)
+  %hit = icmp ne i32 %eq, 0
+  br i1 %hit, label %yes, label %step
+step:
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, %n
+  br i1 %more, label %loop, label %no
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+define internal void @dict_add_str(ptr %names, ptr %builder, ptr %key, ptr %val) nounwind {
+entry:
+  %want = call i1 @menu_wants(ptr %names, ptr %key)
+  br i1 %want, label %add, label %skip
+skip:
+  ret void
+add:
   %vk = call ptr @safe_variant_string(ptr %key)
   %vs = call ptr @safe_variant_string(ptr %val)
   %vv = call ptr @g_variant_new_variant(ptr %vs)
@@ -265,8 +309,13 @@ entry:
   ret void
 }
 
-define internal void @dict_add_bool(ptr %builder, ptr %key, i32 %val) nounwind {
+define internal void @dict_add_bool(ptr %names, ptr %builder, ptr %key, i32 %val) nounwind {
 entry:
+  %want = call i1 @menu_wants(ptr %names, ptr %key)
+  br i1 %want, label %add, label %skip
+skip:
+  ret void
+add:
   %vk = call ptr @g_variant_new_string(ptr %key)
   %vb = call ptr @g_variant_new_boolean(i32 %val)
   %vv = call ptr @g_variant_new_variant(ptr %vb)
@@ -322,7 +371,7 @@ done:
   ret ptr %arr
 }
 
-define internal ptr @build_item_props(ptr %tray, i32 %idx) nounwind {
+define internal ptr @build_item_props(ptr %tray, i32 %idx, ptr %names) nounwind {
 entry:
   %b = alloca [128 x i8], align 8
   call void @g_variant_builder_init(ptr %b, ptr @vt_asv)
@@ -332,14 +381,14 @@ entry:
   %sep_b = icmp ne i32 %is_sep, 0
   br i1 %sep_b, label %mk_sep, label %mk_norm
 mk_sep:
-  call void @dict_add_str(ptr %b, ptr @s_v_type, ptr @s_v_sep)
-  call void @dict_add_bool(ptr %b, ptr @s_v_visible, i32 1)
+  call void @dict_add_str(ptr %names, ptr %b, ptr @s_v_type, ptr @s_v_sep)
+  call void @dict_add_bool(ptr %names, ptr %b, ptr @s_v_visible, i32 1)
   br label %done
 mk_norm:
   %lbl_p = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 15, i64 %i64, i64 0
-  call void @dict_add_str(ptr %b, ptr @s_v_label, ptr %lbl_p)
-  call void @dict_add_bool(ptr %b, ptr @s_v_enabled, i32 1)
-  call void @dict_add_bool(ptr %b, ptr @s_v_visible, i32 1)
+  call void @dict_add_str(ptr %names, ptr %b, ptr @s_v_label, ptr %lbl_p)
+  call void @dict_add_bool(ptr %names, ptr %b, ptr @s_v_enabled, i32 1)
+  call void @dict_add_bool(ptr %names, ptr %b, ptr @s_v_visible, i32 1)
   br label %done
 done:
   %v = call ptr @g_variant_builder_end(ptr %b)
@@ -368,13 +417,14 @@ invoke_cb:
 chk_scr:
   %is_scr = call i32 @lml_str_eq(ptr %method, ptr @s_m_scroll)
   %scr_b = icmp ne i32 %is_scr, 0
-  br i1 %scr_b, label %do_scr, label %reply
+  br i1 %scr_b, label %do_scr, label %unsupported
+unsupported:
+  call void @g_dbus_method_invocation_return_dbus_error(ptr %inv, ptr @s_unknown, ptr @s_unsupported)
+  ret void
 do_scr:
   %scbp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 19
   %scb = load ptr, ptr %scbp, align 8
   %has_scb = icmp ne ptr %scb, null
-  br i1 %has_scb, label %parse_scr, label %reply
-parse_scr:
   %has_p = icmp ne ptr %params, null
   br i1 %has_p, label %chk_scr_ty, label %reply
 chk_scr_ty:
@@ -386,25 +436,24 @@ read_scr:
   %c1 = call ptr @g_variant_get_child_value(ptr %params, i64 1)
   %delta = call i32 @g_variant_get_int32(ptr %c0)
   %os = call ptr @g_variant_get_string(ptr %c1, ptr null)
-  %has_os = icmp ne ptr %os, null
-  br i1 %has_os, label %load_os, label %scr_unref_reply
-load_os:
-  %b0 = load i8, ptr %os, align 1
+  %vert_i = call i32 @lml_str_eq(ptr %os, ptr @s_vert)
+  %hor = call i32 @lml_str_eq(ptr %os, ptr @s_hor)
   call void @g_variant_unref(ptr %c0)
   call void @g_variant_unref(ptr %c1)
-  %is_lh = icmp eq i8 %b0, 104 ; 'h'
-  %is_uh = icmp eq i8 %b0, 72  ; 'H'
-  %is_h = or i1 %is_lh, %is_uh
-  %is_v = xor i1 %is_h, true
-  %vert_i = zext i1 %is_v to i32
+  %valid = or i32 %hor, %vert_i
+  %known = icmp ne i32 %valid, 0
+  br i1 %known, label %check_cb, label %invalid
+check_cb:
+  br i1 %has_scb, label %scroll, label %reply
+invalid:
+  call void @g_dbus_method_invocation_return_dbus_error(ptr %inv, ptr @s_bad, ptr @s_bad_arg)
+  ret void
+scroll:
   %sudp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 9
   %suser = load ptr, ptr %sudp, align 8
   call void %scb(i32 %delta, i32 %vert_i, ptr %suser)
   br label %reply
-scr_unref_reply:
-  call void @g_variant_unref(ptr %c0)
-  call void @g_variant_unref(ptr %c1)
-  br label %reply
+
 reply:
   call void @g_dbus_method_invocation_return_value(ptr %inv, ptr null)
   ret void
@@ -451,7 +500,7 @@ chk5:
   %b5 = icmp ne i32 %c5, 0
   br i1 %b5, label %p_winid, label %chk6
 p_winid:
-  %v5 = call ptr @g_variant_new_uint32(i32 0)
+  %v5 = call ptr @g_variant_new_int32(i32 0)
   %r5 = call ptr @g_variant_ref_sink(ptr %v5)
   ret ptr %r5
 chk6:
@@ -531,11 +580,11 @@ ret_null:
 ; com.canonical.dbusmenu D-Bus Handlers
 ; ============================================================================
 
-define internal ptr @build_root_props() nounwind {
+define internal ptr @build_root_props(ptr %names) nounwind {
 entry:
   %b = alloca [128 x i8], align 8
   call void @g_variant_builder_init(ptr %b, ptr @vt_asv)
-  call void @dict_add_str(ptr %b, ptr @s_v_chdisp, ptr @s_v_submenu)
+  call void @dict_add_str(ptr %names, ptr %b, ptr @s_v_chdisp, ptr @s_v_submenu)
   %v = call ptr @g_variant_builder_end(ptr %b)
   ret ptr %v
 }
@@ -564,9 +613,48 @@ not_found:
   ret i32 -1
 }
 
+; Validate against the current menu for each event, including after a
+; preceding callback which may replace the menu or destroy the tray.
+define internal i1 @menu_event(ptr %tray, i32 %id, ptr %tuple) nounwind {
+entry:
+  %idx = call i32 @find_item_idx(ptr %tray, i32 %id)
+  %found = icmp sge i32 %idx, 0
+  %root = icmp eq i32 %id, 0
+  %exists = or i1 %root, %found
+  %about = icmp eq ptr %tuple, null
+  br i1 %about, label %result, label %event
+event:
+  %v = call ptr @g_variant_get_child_value(ptr %tuple, i64 1)
+  %s = call ptr @g_variant_get_string(ptr %v, ptr null)
+  %clicked = call i32 @lml_str_eq(ptr %s, ptr @s_v_clicked)
+  call void @g_variant_unref(ptr %v)
+  %click = icmp ne i32 %clicked, 0
+  br i1 %click, label %item, label %result
+item:
+  br i1 %found, label %check, label %invalid
+check:
+  %p = getelementptr %struct.LmlTrayLinux, ptr %tray, i32 0, i32 14, i32 %idx, i32 1
+  %sep = load i32, ptr %p
+  %normal = icmp eq i32 %sep, 0
+  br i1 %normal, label %callback, label %invalid
+callback:
+  %cp = getelementptr %struct.LmlTrayLinux, ptr %tray, i32 0, i32 8
+  %cb = load ptr, ptr %cp
+  %set = icmp ne ptr %cb, null
+  br i1 %set, label %invoke, label %result
+invoke:
+  %up = getelementptr %struct.LmlTrayLinux, ptr %tray, i32 0, i32 9
+  %user = load ptr, ptr %up
+  call void %cb(i32 %id, ptr %user)
+  br label %result
+result:
+  ret i1 %exists
+invalid:
+  ret i1 false
+}
+
 define internal void @menu_method_call(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %method, ptr %params, ptr %inv, ptr %ud) nounwind {
 entry:
-  %b_empty_props = alloca [128 x i8], align 8
   %b_children = alloca [128 x i8], align 8
   %b_empty_ch = alloca [128 x i8], align 8
   %b_gprops = alloca [128 x i8], align 8
@@ -581,44 +669,20 @@ entry:
   br i1 %b1, label %do_layout, label %chk_group
 
 do_layout:
-  %l_hp = icmp ne ptr %params, null
-  br i1 %l_hp, label %l_chk_r, label %have_largs
-l_chk_r:
-  %l_is_r = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_r)
-  %l_rok = icmp ne i32 %l_is_r, 0
-  br i1 %l_rok, label %l_chk_nc, label %have_largs
-l_chk_nc:
-  %l_nc = call i64 @g_variant_n_children(ptr %params)
-  %l_has2 = icmp uge i64 %l_nc, 2
-  br i1 %l_has2, label %read_largs, label %have_largs
-read_largs:
+  ; GDBus validates incoming tuples against the registered XML.
   %c_pid = call ptr @g_variant_get_child_value(ptr %params, i64 0)
   %c_dep = call ptr @g_variant_get_child_value(ptr %params, i64 1)
-  %t_pid = call i32 @g_variant_is_of_type(ptr %c_pid, ptr @vt_i)
-  %t_dep = call i32 @g_variant_is_of_type(ptr %c_dep, ptr @vt_i)
-  %b_pid = icmp ne i32 %t_pid, 0
-  %b_dep = icmp ne i32 %t_dep, 0
-  %l_tok = and i1 %b_pid, %b_dep
-  br i1 %l_tok, label %read_lvals, label %unref_largs_bad
-read_lvals:
-  %pid_v = call i32 @g_variant_get_int32(ptr %c_pid)
-  %dep_v = call i32 @g_variant_get_int32(ptr %c_dep)
+  %lnames = call ptr @g_variant_get_child_value(ptr %params, i64 2)
+  %parent_id = call i32 @g_variant_get_int32(ptr %c_pid)
+  %rec_depth = call i32 @g_variant_get_int32(ptr %c_dep)
   call void @g_variant_unref(ptr %c_pid)
   call void @g_variant_unref(ptr %c_dep)
-  br label %have_largs
-unref_largs_bad:
-  call void @g_variant_unref(ptr %c_pid)
-  call void @g_variant_unref(ptr %c_dep)
-  br label %have_largs
-have_largs:
-  %parent_id = phi i32 [ 0, %do_layout ], [ 0, %l_chk_r ], [ 0, %l_chk_nc ], [ 0, %unref_largs_bad ], [ %pid_v, %read_lvals ]
-  %rec_depth = phi i32 [ -1, %do_layout ], [ -1, %l_chk_r ], [ -1, %l_chk_nc ], [ -1, %unref_largs_bad ], [ %dep_v, %read_lvals ]
   call void @g_variant_builder_init(ptr %b_children, ptr @vt_av)
   %is_root = icmp eq i32 %parent_id, 0
   br i1 %is_root, label %layout_root, label %layout_child
 
 layout_root:
-  %v_rprops_r = call ptr @build_root_props()
+  %v_rprops_r = call ptr @build_root_props(ptr %lnames)
   %cntp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 13
   %cnt = load i32, ptr %cntp, align 4
   %want_ch = icmp ne i32 %rec_depth, 0
@@ -631,12 +695,12 @@ layout_child:
   %lfound = icmp sge i32 %lidx, 0
   br i1 %lfound, label %layout_child_hit, label %layout_child_miss
 layout_child_hit:
-  %v_cprops_h = call ptr @build_item_props(ptr %ud, i32 %lidx)
+  %v_cprops_h = call ptr @build_item_props(ptr %ud, i32 %lidx, ptr %lnames)
   br label %finish_layout
 layout_child_miss:
-  call void @g_variant_builder_init(ptr %b_empty_props, ptr @vt_asv)
-  %v_cprops_m = call ptr @g_variant_builder_end(ptr %b_empty_props)
-  br label %finish_layout
+  call void @g_variant_builder_clear(ptr %b_children)
+  call void @g_variant_unref(ptr %lnames)
+  br label %invalid
 
 it_loop:
   %i = phi i32 [ 0, %layout_root ], [ %i1, %it_loop ]
@@ -644,7 +708,7 @@ it_loop:
   %idp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 14, i64 %i64, i32 0
   %item_id = load i32, ptr %idp, align 4
   %vid = call ptr @g_variant_new_int32(i32 %item_id)
-  %vpr = call ptr @build_item_props(ptr %ud, i32 %i)
+  %vpr = call ptr @build_item_props(ptr %ud, i32 %i, ptr %lnames)
   call void @g_variant_builder_init(ptr %b_empty_ch, ptr @vt_av)
   %vech = call ptr @g_variant_builder_end(ptr %b_empty_ch)
   %it0 = getelementptr [3 x ptr], ptr %item_tup, i64 0, i64 0
@@ -661,7 +725,8 @@ it_loop:
   br i1 %more, label %it_loop, label %finish_layout
 
 finish_layout:
-  %v_rprops = phi ptr [ %v_rprops_r, %layout_root ], [ %v_rprops_r, %it_loop ], [ %v_cprops_h, %layout_child_hit ], [ %v_cprops_m, %layout_child_miss ]
+  %v_rprops = phi ptr [ %v_rprops_r, %layout_root ], [ %v_rprops_r, %it_loop ], [ %v_cprops_h, %layout_child_hit ]
+  call void @g_variant_unref(ptr %lnames)
   %v_ch = call ptr @g_variant_builder_end(ptr %b_children)
   %v_pid = call ptr @g_variant_new_int32(i32 %parent_id)
   %rt0 = getelementptr [3 x ptr], ptr %root_tup, i64 0, i64 0
@@ -692,28 +757,14 @@ do_group:
   call void @g_variant_builder_init(ptr %b_gprops, ptr @vt_gprops)
   %gp0 = getelementptr [2 x ptr], ptr %gp_tup, i64 0, i64 0
   %gp1 = getelementptr [2 x ptr], ptr %gp_tup, i64 0, i64 1
-  %g_hp = icmp ne ptr %params, null
-  br i1 %g_hp, label %g_chk_r, label %gp_all_root
-g_chk_r:
-  %g_is_r = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_r)
-  %g_rok = icmp ne i32 %g_is_r, 0
-  br i1 %g_rok, label %g_chk_nc, label %gp_all_root
-g_chk_nc:
-  %g_nc = call i64 @g_variant_n_children(ptr %params)
-  %g_has1 = icmp uge i64 %g_nc, 1
-  br i1 %g_has1, label %gp_get_ids, label %gp_all_root
-gp_get_ids:
+  %gnames = call ptr @g_variant_get_child_value(ptr %params, i64 1)
   %c_ids = call ptr @g_variant_get_child_value(ptr %params, i64 0)
-  %ids_ai = call i32 @g_variant_is_of_type(ptr %c_ids, ptr @vt_ai)
-  %ids_ok = icmp ne i32 %ids_ai, 0
-  br i1 %ids_ok, label %gp_chk_nids, label %gp_unref_all
-gp_chk_nids:
   %n_ids = call i64 @g_variant_n_children(ptr %c_ids)
   %has_filter = icmp ugt i64 %n_ids, 0
   br i1 %has_filter, label %gp_filt_loop, label %gp_unref_all
 
 gp_filt_loop:
-  %fi = phi i64 [ 0, %gp_chk_nids ], [ %fi1, %gp_filt_next ]
+  %fi = phi i64 [ 0, %do_group ], [ %fi1, %gp_filt_next ]
   %c_id_el = call ptr @g_variant_get_child_value(ptr %c_ids, i64 %fi)
   %req_id = call i32 @g_variant_get_int32(ptr %c_id_el)
   call void @g_variant_unref(ptr %c_id_el)
@@ -721,7 +772,7 @@ gp_filt_loop:
   br i1 %req_root, label %gp_filt_root, label %gp_filt_item
 gp_filt_root:
   %v_fr0 = call ptr @g_variant_new_int32(i32 0)
-  %v_frp = call ptr @build_root_props()
+  %v_frp = call ptr @build_root_props(ptr %gnames)
   store ptr %v_fr0, ptr %gp0, align 8
   store ptr %v_frp, ptr %gp1, align 8
   %v_fre = call ptr @g_variant_new_tuple(ptr %gp_tup, i64 2)
@@ -733,7 +784,7 @@ gp_filt_item:
   br i1 %fhit, label %gp_filt_add, label %gp_filt_next
 gp_filt_add:
   %v_fi0 = call ptr @g_variant_new_int32(i32 %req_id)
-  %v_fip = call ptr @build_item_props(ptr %ud, i32 %fidx)
+  %v_fip = call ptr @build_item_props(ptr %ud, i32 %fidx, ptr %gnames)
   store ptr %v_fi0, ptr %gp0, align 8
   store ptr %v_fip, ptr %gp1, align 8
   %v_fie = call ptr @g_variant_new_tuple(ptr %gp_tup, i64 2)
@@ -752,7 +803,7 @@ gp_unref_all:
   br label %gp_all_root
 gp_all_root:
   %v_ar0 = call ptr @g_variant_new_int32(i32 0)
-  %v_arp = call ptr @build_root_props()
+  %v_arp = call ptr @build_root_props(ptr %gnames)
   store ptr %v_ar0, ptr %gp0, align 8
   store ptr %v_arp, ptr %gp1, align 8
   %v_are = call ptr @g_variant_new_tuple(ptr %gp_tup, i64 2)
@@ -767,7 +818,7 @@ gp_loop:
   %gidp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 14, i64 %gi64, i32 0
   %gid = load i32, ptr %gidp, align 4
   %vgid = call ptr @g_variant_new_int32(i32 %gid)
-  %vgpr = call ptr @build_item_props(ptr %ud, i32 %gi)
+  %vgpr = call ptr @build_item_props(ptr %ud, i32 %gi, ptr %gnames)
   store ptr %vgid, ptr %gp0, align 8
   store ptr %vgpr, ptr %gp1, align 8
   %vge = call ptr @g_variant_new_tuple(ptr %gp_tup, i64 2)
@@ -776,6 +827,7 @@ gp_loop:
   %gmore = icmp slt i32 %gi1, %gcnt
   br i1 %gmore, label %gp_loop, label %gp_done
 gp_done:
+  call void @g_variant_unref(ptr %gnames)
   %v_ga = call ptr @g_variant_builder_end(ptr %b_gprops)
   %r1g = getelementptr [1 x ptr], ptr %ret1, i64 0, i64 0
   store ptr %v_ga, ptr %r1g, align 8
@@ -784,70 +836,119 @@ gp_done:
   ret void
 
 chk_event:
-  %m3 = call i32 @lml_str_eq(ptr %method, ptr @s_mm_event)
-  %b3 = icmp ne i32 %m3, 0
-  br i1 %b3, label %do_event, label %chk_about
-
-do_event:
-  %ev_hp = icmp ne ptr %params, null
-  br i1 %ev_hp, label %ev_chk_r, label %ev_reply
-ev_chk_r:
-  %ev_is_r = call i32 @g_variant_is_of_type(ptr %params, ptr @vt_r)
-  %ev_rok = icmp ne i32 %ev_is_r, 0
-  br i1 %ev_rok, label %ev_chk_nc, label %ev_reply
-ev_chk_nc:
-  %ev_nc = call i64 @g_variant_n_children(ptr %params)
-  %ev_has2 = icmp uge i64 %ev_nc, 2
-  br i1 %ev_has2, label %ev_get_ch, label %ev_reply
-ev_get_ch:
-  %c_id = call ptr @g_variant_get_child_value(ptr %params, i64 0)
-  %c_ev = call ptr @g_variant_get_child_value(ptr %params, i64 1)
-  %t_eid = call i32 @g_variant_is_of_type(ptr %c_id, ptr @vt_i)
-  %t_eev = call i32 @g_variant_is_of_type(ptr %c_ev, ptr @vt_s)
-  %b_eid = icmp ne i32 %t_eid, 0
-  %b_eev = icmp ne i32 %t_eev, 0
-  %ev_tok = and i1 %b_eid, %b_eev
-  br i1 %ev_tok, label %ev_read, label %ev_unref_bad
-ev_read:
-  %ev_id = call i32 @g_variant_get_int32(ptr %c_id)
-  %ev_str = call ptr @g_variant_get_string(ptr %c_ev, ptr null)
-  %is_clk = call i32 @lml_str_eq(ptr %ev_str, ptr @s_v_clicked)
-  call void @g_variant_unref(ptr %c_id)
-  call void @g_variant_unref(ptr %c_ev)
-  %clk_b = icmp ne i32 %is_clk, 0
-  br i1 %clk_b, label %fire_menu, label %ev_reply
-ev_unref_bad:
-  call void @g_variant_unref(ptr %c_id)
-  call void @g_variant_unref(ptr %c_ev)
-  br label %ev_reply
-fire_menu:
-  %mcbp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 8
-  %mcb = load ptr, ptr %mcbp, align 8
-  %has_mcb = icmp ne ptr %mcb, null
-  br i1 %has_mcb, label %invoke_mcb, label %ev_reply
-invoke_mcb:
-  %mudp = getelementptr %struct.LmlTrayLinux, ptr %ud, i64 0, i32 9
-  %muser = load ptr, ptr %mudp, align 8
-  call void %mcb(i32 %ev_id, ptr %muser)
-  br label %ev_reply
-ev_reply:
+  %prop = call i32 @lml_str_eq(ptr %method, ptr @s_property)
+  %get = icmp ne i32 %prop, 0
+  br i1 %get, label %property, label %check_group
+property:
+  %key_id = call ptr @g_variant_get_child_value(ptr %params, i64 0)
+  %id = call i32 @g_variant_get_int32(ptr %key_id)
+  call void @g_variant_unref(ptr %key_id)
+  %root = icmp eq i32 %id, 0
+  br i1 %root, label %get_root, label %get_item
+get_root:
+  %rp = call ptr @build_root_props(ptr null)
+  br label %lookup
+get_item:
+  %idx = call i32 @find_item_idx(ptr %ud, i32 %id)
+  %exists = icmp sge i32 %idx, 0
+  br i1 %exists, label %props, label %invalid
+props:
+  %ip = call ptr @build_item_props(ptr %ud, i32 %idx, ptr null)
+  br label %lookup
+lookup:
+  %dict = phi ptr [ %rp, %get_root ], [ %ip, %props ]
+  %name = call ptr @g_variant_get_child_value(ptr %params, i64 1)
+  %key = call ptr @g_variant_get_string(ptr %name, ptr null)
+  %value = call ptr @g_variant_lookup_value(ptr %dict, ptr %key, ptr null)
+  call void @g_variant_unref(ptr %name)
+  call void @g_variant_unref(ptr %dict)
+  %hit = icmp ne ptr %value, null
+  br i1 %hit, label %wrap, label %invalid
+wrap:
+  %boxed = call ptr @g_variant_new_variant(ptr %value)
+  call void @g_variant_unref(ptr %value)
+  br label %single
+check_group:
+  %evs = call i32 @lml_str_eq(ptr %method, ptr @s_events)
+  %shows = call i32 @lml_str_eq(ptr %method, ptr @s_shows)
+  %either = or i32 %evs, %shows
+  %batch = icmp ne i32 %either, 0
+  %arg = call ptr @g_variant_get_child_value(ptr %params, i64 0)
+  br i1 %batch, label %init, label %one
+one:
+  %eid = call i32 @g_variant_get_int32(ptr %arg)
+  call void @g_variant_unref(ptr %arg)
+  %ev = call i32 @lml_str_eq(ptr %method, ptr @s_mm_event)
+  %event = icmp ne i32 %ev, 0
+  %tuple = select i1 %event, ptr %params, ptr null
+  %valid = call i1 @menu_event(ptr %ud, i32 %eid, ptr %tuple)
+  br i1 %valid, label %respond, label %invalid
+respond:
+  br i1 %event, label %unit, label %about
+unit:
   call void @g_dbus_method_invocation_return_value(ptr %inv, ptr null)
   ret void
-
-chk_about:
-  %m4 = call i32 @lml_str_eq(ptr %method, ptr @s_mm_about)
-  %b4 = icmp ne i32 %m4, 0
-  br i1 %b4, label %do_about, label %def_reply
-do_about:
-  %v_f = call ptr @g_variant_new_boolean(i32 0)
-  %r1a = getelementptr [1 x ptr], ptr %ret1, i64 0, i64 0
-  store ptr %v_f, ptr %r1a, align 8
-  %v_ares = call ptr @g_variant_new_tuple(ptr %ret1, i64 1)
-  call void @g_dbus_method_invocation_return_value(ptr %inv, ptr %v_ares)
+about:
+  %no_update = call ptr @g_variant_new_boolean(i32 0)
+  br label %single
+init:
+  %events = icmp ne i32 %evs, 0
+  call void @g_variant_builder_init(ptr %b_gprops, ptr @vt_ai)
+  %length = call i64 @g_variant_n_children(ptr %arg)
+  br label %loop
+loop:
+  %j = phi i64 [ 0, %init ], [ %next, %step ]
+  %end = icmp eq i64 %j, %length
+  br i1 %end, label %finish, label %element
+element:
+  %entry_v = call ptr @g_variant_get_child_value(ptr %arg, i64 %j)
+  br i1 %events, label %extract, label %number
+extract:
+  %ev_id = call ptr @g_variant_get_child_value(ptr %entry_v, i64 0)
+  %item = call i32 @g_variant_get_int32(ptr %ev_id)
+  call void @g_variant_unref(ptr %ev_id)
+  br label %handle
+number:
+  %num = call i32 @g_variant_get_int32(ptr %entry_v)
+  br label %handle
+handle:
+  %target = phi i32 [ %item, %extract ], [ %num, %number ]
+  %args = select i1 %events, ptr %entry_v, ptr null
+  %ok = call i1 @menu_event(ptr %ud, i32 %target, ptr %args)
+  call void @g_variant_unref(ptr %entry_v)
+  %closed = call i32 @g_dbus_connection_is_closed(ptr %conn)
+  %alive = icmp eq i32 %closed, 0
+  br i1 %alive, label %record, label %finish
+record:
+  br i1 %ok, label %step, label %error_id
+error_id:
+  %bad = call ptr @g_variant_new_int32(i32 %target)
+  call void @g_variant_builder_add_value(ptr %b_gprops, ptr %bad)
+  br label %step
+step:
+  %next = add i64 %j, 1
+  br label %loop
+finish:
+  call void @g_variant_unref(ptr %arg)
+  %errors = call ptr @g_variant_builder_end(ptr %b_gprops)
+  br i1 %events, label %single, label %show_group
+show_group:
+  call void @g_variant_builder_init(ptr %b_children, ptr @vt_ai)
+  %updates = call ptr @g_variant_builder_end(ptr %b_children)
+  %second = getelementptr ptr, ptr %ret2, i64 1
+  store ptr %updates, ptr %ret2
+  store ptr %errors, ptr %second
+  %pair = call ptr @g_variant_new_tuple(ptr %ret2, i64 2)
+  call void @g_dbus_method_invocation_return_value(ptr %inv, ptr %pair)
   ret void
-
-def_reply:
-  call void @g_dbus_method_invocation_return_value(ptr %inv, ptr null)
+single:
+  %out = phi ptr [ %boxed, %wrap ], [ %no_update, %about ], [ %errors, %finish ]
+  store ptr %out, ptr %ret1
+  %reply = call ptr @g_variant_new_tuple(ptr %ret1, i64 1)
+  call void @g_dbus_method_invocation_return_value(ptr %inv, ptr %reply)
+  ret void
+invalid:
+  call void @g_dbus_method_invocation_return_dbus_error(ptr %inv, ptr @s_bad, ptr @s_bad_arg)
   ret void
 }
 
@@ -915,7 +1016,14 @@ define dso_local ptr @lml_tray_linux_create(ptr %id_u8, ptr %title_u8, ptr %on_a
 entry:
   %err = alloca ptr, align 8
   store ptr null, ptr %err, align 8
-  %conn = call ptr @g_bus_get_sync(i32 2, ptr null, ptr %err) ; G_BUS_TYPE_SESSION = 2
+  ; A private message bus connection gives each pair of objects its own
+  ; unique bus name. Closing it tells watchers that the item has gone.
+  %address = call ptr @g_dbus_address_get_for_bus_sync(i32 2, ptr null, ptr null)
+  %available = icmp ne ptr %address, null
+  br i1 %available, label %connect, label %ret_null
+connect:
+  %conn = call ptr @g_dbus_connection_new_for_address_sync(ptr %address, i32 9, ptr null, ptr null, ptr %err)
+  call void @g_free(ptr %address)
   %has_err = load ptr, ptr %err, align 8
   %herr = icmp ne ptr %has_err, null
   br i1 %herr, label %clr_e0, label %chk_conn
@@ -928,8 +1036,7 @@ chk_conn:
   br i1 %cok, label %alloc, label %ret_null
 
 alloc:
-  ; sizeof(%struct.LmlTrayLinux) = 8*3 + 4*4 + 8*3 + 4+4+8 + 4 + (pad4) + 16*16 + 16*128 + 128 + 128 + 256
-  ; Use safe over-allocated size via GEP from null
+  ; Derive the allocation size from the full tray layout.
   %sz_p = getelementptr %struct.LmlTrayLinux, ptr null, i64 1
   %sz = ptrtoint ptr %sz_p to i64
   %tray = call ptr @lml_alloc_zero(i64 %sz)
@@ -998,6 +1105,7 @@ fail_destroy:
   call void @lml_tray_linux_destroy(ptr %tray)
   ret ptr null
 fail_conn:
+  call i32 @g_dbus_connection_close_sync(ptr %conn, ptr null, ptr null)
   call void @g_object_unref(ptr %conn)
   ret ptr null
 ret_null:
@@ -1020,6 +1128,13 @@ upd:
   %h64 = sext i32 %h to i64
   %wh = mul i64 %w64, %h64
   %bytes = mul i64 %wh, 4
+  %limit = icmp ule i64 %bytes, 16777216
+  %width = icmp ule i32 %w, 2048
+  %height = icmp ule i32 %h, 2048
+  %dims = and i1 %width, %height
+  %fits = and i1 %dims, %limit
+  br i1 %fits, label %allocate, label %done
+allocate:
   %buf = call ptr @lml_alloc_zero(i64 %bytes)
   %bok = icmp ne ptr %buf, null
   br i1 %bok, label %copy, label %done
@@ -1081,12 +1196,36 @@ clamp:
   %c0 = select i1 %neg, i32 0, i32 %c_in
   %over = icmp sgt i32 %c0, 16
   %n = select i1 %over, i32 16, i32 %c0
+  br label %validate
+validate:
+  %vi = phi i32 [ 0, %clamp ], [ %vi1, %unique ]
+  %end = icmp eq i32 %vi, %n
+  br i1 %end, label %apply, label %check_id
+check_id:
+  %item = getelementptr %struct.LmlTrayMenuItem, ptr %items, i32 %vi
+  %id = load i32, ptr %item
+  %root = icmp eq i32 %id, 0
+  br i1 %root, label %done, label %scan
+scan:
+  %j = phi i32 [ 0, %check_id ], [ %j1, %compare ]
+  %all = icmp eq i32 %j, %vi
+  br i1 %all, label %unique, label %compare
+compare:
+  %other = getelementptr %struct.LmlTrayMenuItem, ptr %items, i32 %j
+  %prior = load i32, ptr %other
+  %dup = icmp eq i32 %prior, %id
+  %j1 = add i32 %j, 1
+  br i1 %dup, label %done, label %scan
+unique:
+  %vi1 = add i32 %vi, 1
+  br label %validate
+apply:
   %cntp = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 13
   store i32 %n, ptr %cntp, align 4
   %any = icmp sgt i32 %n, 0
   br i1 %any, label %loop, label %bump_rev
 loop:
-  %i = phi i32 [ 0, %clamp ], [ %i1, %next ]
+  %i = phi i32 [ 0, %apply ], [ %i1, %next ]
   %i64 = zext i32 %i to i64
   %s_id = getelementptr %struct.LmlTrayMenuItem, ptr %items, i64 %i64, i32 0
   %s_sep = getelementptr %struct.LmlTrayMenuItem, ptr %items, i64 %i64, i32 1
@@ -1180,6 +1319,7 @@ un_m:
   %u2 = call i32 @g_dbus_connection_unregister_object(ptr %conn, i32 %mid)
   br label %unref_c
 unref_c:
+  call i32 @g_dbus_connection_close_sync(ptr %conn, ptr null, ptr null)
   call void @g_object_unref(ptr %conn)
   br label %free_nodes
 free_nodes:

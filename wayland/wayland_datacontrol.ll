@@ -7,8 +7,8 @@
 %struct.WlMessage = type { ptr, ptr, ptr }
 %struct.WlInterface = type { ptr, i32, i32, ptr, i32, ptr }
 %struct.WlOfferSlot = type { ptr, i32, [64 x i8] }
-; 0: seat_name, 1: has_seat, 2: ext_name, 3: has_ext, 4: wlr_name, 5: wlr_ver, 6: has_wlr,
-; 7: offer_cnt, 8: prim_offer, 9: sel_offer, 10: sel_changed, 11: m_ver, 12: evict_idx, 13: slots[64]
+; 0: seat_name, 1: seat state (0 missing, 1 present, -1 stopped), 2: ext_name, 3: has_ext, 4: wlr_name, 5: wlr_ver, 6: has_wlr,
+; 7: offer_cnt, 8: prim_offer, 9: sel_offer, 10: selection generation, 11: bound manager, 12: evict_idx, 13: slots[64]
 %struct.WlCapState = type { i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, i32, i32, i32, [64 x %struct.WlOfferSlot] }
 
 ; lml/core imports
@@ -22,7 +22,7 @@ declare i32 @lml_str_copy(ptr, i32, ptr)
 
 ; POSIX libc
 declare ptr @__errno_location()
-declare ptr @getenv(ptr)
+declare i32 @fcntl(i32, i32, ...)
 declare i32 @pipe2(ptr, i32)
 declare i32 @poll(ptr, i64, i32)
 declare i64 @read(i32, ptr, i64)
@@ -34,16 +34,18 @@ declare i32 @clock_gettime(i32, ptr)
 @wl_seat_interface = external constant %struct.WlInterface
 declare ptr @wl_display_connect(ptr)
 declare void @wl_display_disconnect(ptr)
-declare i32 @wl_display_roundtrip(ptr)
+@wl_callback_interface = external constant %struct.WlInterface
+declare i32 @wl_display_prepare_read(ptr)
+declare i32 @wl_display_read_events(ptr)
+declare void @wl_display_cancel_read(ptr)
 declare i32 @wl_display_flush(ptr)
 declare i32 @wl_display_get_fd(ptr)
-declare i32 @wl_display_dispatch(ptr)
 declare i32 @wl_display_dispatch_pending(ptr)
 declare ptr @wl_proxy_marshal_flags(ptr, i32, ptr, i32, i32, ...)
 declare i32 @wl_proxy_add_listener(ptr, ptr, ptr)
 declare void @wl_proxy_destroy(ptr)
 
-@s_wl_dpy_env = private unnamed_addr constant [16 x i8] c"WAYLAND_DISPLAY\00", align 1
+@s_wlr_sig_primary = private constant [4 x i8] c"2?o\00"
 @s_wl_seat = private unnamed_addr constant [8 x i8] c"wl_seat\00", align 1
 @s_ext_mgr = private unnamed_addr constant [28 x i8] c"ext_data_control_manager_v1\00", align 1
 @s_ext_dev = private unnamed_addr constant [27 x i8] c"ext_data_control_device_v1\00", align 1
@@ -85,7 +87,7 @@ declare void @wl_proxy_destroy(ptr)
   ptr @s_ext_off, i32 1, i32 2, ptr @g_wl_off_reqs, i32 1, ptr @g_wl_off_evts
 }, align 8
 @g_wlr_off_iface = private unnamed_addr constant %struct.WlInterface {
-  ptr @s_wlr_off, i32 2, i32 2, ptr @g_wl_off_reqs, i32 1, ptr @g_wl_off_evts
+  ptr @s_wlr_off, i32 1, i32 2, ptr @g_wl_off_reqs, i32 1, ptr @g_wl_off_evts
 }, align 8
 
 @g_ext_off_types = private unnamed_addr constant [1 x ptr] [ptr @g_ext_off_iface], align 8
@@ -94,6 +96,11 @@ declare void @wl_proxy_destroy(ptr)
   %struct.WlMessage { ptr @s_wl_m_ss, ptr @s_wl_sig_qo, ptr @g_wl_null_types },
   %struct.WlMessage { ptr @s_wl_m_des, ptr @s_empty, ptr @g_wl_null_types },
   %struct.WlMessage { ptr @s_wl_m_sps, ptr @s_wl_sig_qo, ptr @g_wl_null_types }
+], align 8
+@g_wlr_dev_reqs = private unnamed_addr constant [3 x %struct.WlMessage] [
+  %struct.WlMessage { ptr @s_wl_m_ss, ptr @s_wl_sig_qo, ptr @g_wl_null_types },
+  %struct.WlMessage { ptr @s_wl_m_des, ptr @s_empty, ptr @g_wl_null_types },
+  %struct.WlMessage { ptr @s_wl_m_sps, ptr @s_wlr_sig_primary, ptr @g_wl_null_types }
 ], align 8
 @g_ext_dev_evts = private unnamed_addr constant [4 x %struct.WlMessage] [
   %struct.WlMessage { ptr @s_wl_e_do, ptr @s_wl_sig_n, ptr @g_ext_off_types },
@@ -105,13 +112,13 @@ declare void @wl_proxy_destroy(ptr)
   %struct.WlMessage { ptr @s_wl_e_do, ptr @s_wl_sig_n, ptr @g_wlr_off_types },
   %struct.WlMessage { ptr @s_wl_e_sel, ptr @s_wl_sig_qo, ptr @g_wlr_off_types },
   %struct.WlMessage { ptr @s_wl_e_fin, ptr @s_empty, ptr @g_wl_null_types },
-  %struct.WlMessage { ptr @s_wl_e_pri, ptr @s_wl_sig_qo, ptr @g_wlr_off_types }
+  %struct.WlMessage { ptr @s_wl_e_pri, ptr @s_wlr_sig_primary, ptr @g_wlr_off_types }
 ], align 8
 @g_ext_dev_iface = private unnamed_addr constant %struct.WlInterface {
   ptr @s_ext_dev, i32 1, i32 3, ptr @g_wl_dev_reqs, i32 4, ptr @g_ext_dev_evts
 }, align 8
 @g_wlr_dev_iface = private unnamed_addr constant %struct.WlInterface {
-  ptr @s_wlr_dev, i32 2, i32 3, ptr @g_wl_dev_reqs, i32 4, ptr @g_wlr_dev_evts
+  ptr @s_wlr_dev, i32 2, i32 3, ptr @g_wlr_dev_reqs, i32 4, ptr @g_wlr_dev_evts
 }, align 8
 
 @g_ext_gd_types = private unnamed_addr constant [2 x ptr] [ptr @g_ext_dev_iface, ptr @wl_seat_interface], align 8
@@ -184,8 +191,37 @@ done:
   ret void
 }
 
-define internal void @wl_on_reg_remove(ptr captures(none) %data, ptr captures(none) %reg, i32 %name) nounwind memory(none) {
+define internal void @wl_on_reg_remove(ptr captures(none) %data, ptr captures(none) %reg, i32 %name) nounwind {
 entry:
+  %seat = load i32, ptr %data
+  %mp = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 11
+  %mgr = load i32, ptr %mp
+  %is_seat = icmp eq i32 %seat, %name
+  %is_mgr = icmp eq i32 %mgr, %name
+  %invalid = or i1 %is_seat, %is_mgr
+  br i1 %invalid, label %stop, label %discovery
+stop:
+  call void @wl_on_dev_fin(ptr %data, ptr null)
+  br label %done
+discovery:
+  %ep = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 2
+  %wp = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 4
+  %ext = load i32, ptr %ep
+  %wlr = load i32, ptr %wp
+  %is_ext = icmp eq i32 %ext, %name
+  %is_wlr = icmp eq i32 %wlr, %name
+  br i1 %is_ext, label %clear_ext, label %check_wlr
+clear_ext:
+  %he = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 3
+  store i32 0, ptr %he
+  br label %done
+check_wlr:
+  br i1 %is_wlr, label %clear_wlr, label %done
+clear_wlr:
+  %hw = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 6
+  store i32 0, ptr %hw
+  br label %done
+done:
   ret void
 }
 
@@ -273,9 +309,7 @@ chk:
   %eq = icmp eq ptr %ov, %old_offer
   br i1 %eq, label %reclaim, label %next
 reclaim:
-  %vp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 11
-  %ver = load i32, ptr %vp, align 4
-  %xd = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %old_offer, i32 1, ptr null, i32 %ver, i32 1)
+  %xd = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %old_offer, i32 1, ptr null, i32 1, i32 1)
   %rp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 1
   %mp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %i64, i32 2, i64 0
   store ptr null, ptr %op, align 8
@@ -335,11 +369,9 @@ evict_init:
   ; Round-robin eviction over 64 slots so newly arrived pending offers are not immediately thrash-evicted
   %pp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 8
   %sp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 9
-  %vp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 11
   %ep = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 12
   %prim_o = load ptr, ptr %pp, align 8
   %sel_o = load ptr, ptr %sp, align 8
-  %ver = load i32, ptr %vp, align 4
   %e_start = load i32, ptr %ep, align 4
   br label %evict_scan
 evict_scan:
@@ -360,7 +392,7 @@ evict_reuse:
   %has_old = icmp ne ptr %eov, null
   br i1 %has_old, label %des_old, label %store_reused
 des_old:
-  %xd = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %eov, i32 1, ptr null, i32 %ver, i32 1)
+  %xd = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %eov, i32 1, ptr null, i32 1, i32 1)
   br label %store_reused
 store_reused:
   %erp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 13, i64 %ei64, i32 1
@@ -378,7 +410,7 @@ evict_next:
   br label %evict_scan
 drop_new:
   ; Defensive fallback: destroy excess offer proxy instead of leaking.
-  %xnew = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %offer, i32 1, ptr null, i32 %ver, i32 1)
+  %xnew = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %offer, i32 1, ptr null, i32 1, i32 1)
   br label %done
 done:
   ret void
@@ -401,18 +433,19 @@ reclaim:
   call void @wl_reclaim_offer(ptr %data, ptr %old)
   br label %chk_mark
 chk_mark:
-  %nz = icmp ne ptr %offer, null
-  br i1 %nz, label %mark, label %done
-mark:
   %cp = getelementptr %struct.WlCapState, ptr %data, i64 0, i32 10
-  store i32 1, ptr %cp, align 4
+  %gen = load i32, ptr %cp
+  %next = add i32 %gen, 1
+  store i32 %next, ptr %cp
   br label %done
 done:
   ret void
 }
 
-define internal void @wl_on_dev_fin(ptr captures(none) %data, ptr captures(none) %dev) nounwind memory(none) {
+define internal void @wl_on_dev_fin(ptr captures(none) %data, ptr captures(none) %dev) nounwind {
 entry:
+  %flag = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 1
+  store i32 -1, ptr %flag
   ret void
 }
 
@@ -440,10 +473,139 @@ done:
 ; Internal Offer Receive & Common Session Driver
 ; ============================================================================
 
-define internal ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %offer, i32 %ver, ptr %out_len) nounwind {
+; One private display per session. Each successful prepare is paired with
+; read_events or cancel_read, including timeout and flush error paths.
+define internal i1 @wl_pump(ptr %dpy, ptr %st, i32 %pipe, i64 %deadline) nounwind {
+entry:
+  %fds = alloca [2 x %struct.PollFd], align 4
+  %fd = call i32 @wl_display_get_fd(ptr %dpy)
+  store i32 %fd, ptr %fds
+  %events = getelementptr i8, ptr %fds, i64 4
+  %revents = getelementptr i8, ptr %fds, i64 6
+  %pfd = getelementptr i8, ptr %fds, i64 8
+  store i32 %pipe, ptr %pfd
+  %pev = getelementptr i8, ptr %fds, i64 12
+  store i16 1, ptr %pev
+  %prev = getelementptr i8, ptr %fds, i64 14
+  %flag = getelementptr %struct.WlCapState, ptr %st, i32 0, i32 1
+  br label %loop
+loop:
+  %now = call i64 @monotonic_ms()
+  %rem = sub i64 %deadline, %now
+  %time = icmp sgt i64 %rem, 0
+  %state = load i32, ptr %flag
+  %active = icmp sge i32 %state, 0
+  %clock_ok = icmp ne i64 %now, 0
+  %before = and i1 %clock_ok, %time
+  %go = and i1 %before, %active
+  br i1 %go, label %prepare, label %fail
+prepare:
+  %prep = call i32 @wl_display_prepare_read(ptr %dpy)
+  %prepared = icmp eq i32 %prep, 0
+  br i1 %prepared, label %flush, label %dispatch
+flush:
+  %r = call i32 @wl_display_flush(ptr %dpy)
+  %sent = icmp sge i32 %r, 0
+  br i1 %sent, label %wait, label %flush_err
+flush_err:
+  %ep = call ptr @__errno_location()
+  %e = load i32, ptr %ep
+  switch i32 %e, label %abort [
+    i32 11, label %wait
+    i32 4, label %retry
+  ]
+wait:
+  %mask = select i1 %sent, i16 1, i16 5
+  store i16 %mask, ptr %events
+  %ms = trunc i64 %rem to i32
+  %n = call i32 @poll(ptr %fds, i64 2, i32 %ms)
+  %neg = icmp slt i32 %n, 0
+  br i1 %neg, label %poll_err, label %check
+poll_err:
+  %pep = call ptr @__errno_location()
+  %pe = load i32, ptr %pep
+  %intr = icmp eq i32 %pe, 4
+  br i1 %intr, label %retry, label %abort
+retry:
+  call void @wl_display_cancel_read(ptr %dpy)
+  br label %loop
+check:
+  %timeout = icmp eq i32 %n, 0
+  %de = load i16, ptr %revents
+  %re = load i16, ptr %prev
+  %derr = and i16 %de, 56
+  %rerr = and i16 %re, 40 ; pipe HUP still requires a read to confirm EOF
+  %err = or i16 %derr, %rerr
+  %bad = icmp ne i16 %err, 0
+  %stop = or i1 %timeout, %bad
+  br i1 %stop, label %abort, label %ready
+ready:
+  %in = and i16 %de, 1
+  %readable = icmp ne i16 %in, 0
+  br i1 %readable, label %read, label %cancel
+cancel:
+  call void @wl_display_cancel_read(ptr %dpy)
+  br i1 %sent, label %dispatch, label %loop
+read:
+  %rd = call i32 @wl_display_read_events(ptr %dpy)
+  %ok = icmp eq i32 %rd, 0
+  br i1 %ok, label %dispatch, label %fail
+dispatch:
+  %count = call i32 @wl_display_dispatch_pending(ptr %dpy)
+  %good = icmp sge i32 %count, 0
+  %finished = load i32, ptr %flag
+  %live = icmp sge i32 %finished, 0
+  %valid = and i1 %good, %live
+  %after = call i64 @monotonic_ms()
+  %timely = icmp slt i64 %after, %deadline
+  %success = and i1 %valid, %timely
+  ret i1 %success
+abort:
+  call void @wl_display_cancel_read(ptr %dpy)
+  br label %fail
+fail:
+  ret i1 false
+}
+
+@g_sync_listener = private constant [1 x ptr] [ptr @wl_synced]
+define internal void @wl_synced(ptr captures(none) %done, ptr captures(none) %cb, i32 %serial) nounwind {
+entry:
+  store i8 1, ptr %done
+  ret void
+}
+
+define internal i1 @wl_sync(ptr %dpy, ptr %st) nounwind {
+entry:
+  %done = alloca i8, align 1
+  store i8 0, ptr %done
+  %now = call i64 @monotonic_ms()
+  %deadline = add i64 %now, 1000
+  %cb = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %dpy, i32 0, ptr @wl_callback_interface, i32 1, i32 0, ptr null)
+  %exists = icmp ne ptr %cb, null
+  br i1 %exists, label %listen, label %fail
+listen:
+  %r = call i32 @wl_proxy_add_listener(ptr %cb, ptr @g_sync_listener, ptr %done)
+  %ok = icmp eq i32 %r, 0
+  br i1 %ok, label %loop, label %end
+loop:
+  %valid = call i1 @wl_pump(ptr %dpy, ptr %st, i32 -1, i64 %deadline)
+  %v = load i8, ptr %done
+  %complete = icmp ne i8 %v, 0
+  %pending = icmp eq i8 %v, 0
+  %more = and i1 %pending, %valid
+  %success = and i1 %complete, %valid
+  br i1 %more, label %loop, label %end
+end:
+  %result = phi i1 [ false, %listen ], [ %success, %loop ]
+  call void @wl_proxy_destroy(ptr %cb)
+  ret i1 %result
+fail:
+  ret i1 false
+}
+
+define internal ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %offer, ptr %out_len) nounwind {
 entry:
   %fds = alloca [2 x i32], align 4
-  %pfd = alloca %struct.PollFd, align 4
   %chunk = alloca [4096 x i8], align 1
   %buf = alloca %struct.LmlByteBuf, align 8
   %nul = alloca i8, align 1
@@ -480,47 +642,35 @@ found:
   br i1 %has_m, label %do_pipe, label %ret_null
 do_pipe:
   %mime = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 13, i64 %i64, i32 2
-  ; O_CLOEXEC(524288) | O_NONBLOCK(2048) = 526336
-  %pr = call i32 @pipe2(ptr %fds, i32 526336)
+  %pr = call i32 @pipe2(ptr %fds, i32 524288)
   %pok = icmp eq i32 %pr, 0
   br i1 %pok, label %do_rcv, label %ret_null
 do_rcv:
   %rfd = load i32, ptr %fds, align 4
   %wfd_p = getelementptr [2 x i32], ptr %fds, i64 0, i64 1
   %wfd = load i32, ptr %wfd_p, align 4
-  %m0 = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %offer, i32 0, ptr null, i32 %ver, i32 0, ptr %mime, i32 %wfd)
-  %fl = call i32 @wl_display_flush(ptr %dpy)
+  ; F_SETFL on the read end only. The sender gets a blocking pipe.
+  %fc = call i32 (i32, i32, ...) @fcntl(i32 %rfd, i32 4, i32 2048)
+  %configured = icmp eq i32 %fc, 0
+  br i1 %configured, label %request, label %pipe_error
+pipe_error:
+  call i32 @close(i32 %wfd)
+  call i32 @close(i32 %rfd)
+  br label %ret_null
+request:
+  %m0 = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %offer, i32 0, ptr null, i32 1, i32 0, ptr %mime, i32 %wfd)
   %cw = call i32 @close(i32 %wfd)
   call void @lml_buf_init(ptr %buf)
   %t_start = call i64 @monotonic_ms()
   %deadline = add i64 %t_start, 1000 ; 1s overall cap (prevents slow-drip stalls)
-  %pf_fd = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
-  %pf_ev = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
-  %pf_re = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
+  %initial = add i64 %t_start, 300
   br label %rd_loop
 rd_loop:
-  %now = call i64 @monotonic_ms()
-  %rem = sub i64 %deadline, %now
-  %still = icmp sgt i64 %rem, 0
-  br i1 %still, label %do_poll_rd, label %done_rd
-do_poll_rd:
-  %gt300 = icmp sgt i64 %rem, 300
-  %pt64 = select i1 %gt300, i64 300, i64 %rem
-  %pt = trunc i64 %pt64 to i32
-  store i32 %rfd, ptr %pf_fd, align 4
-  store i16 1, ptr %pf_ev, align 2 ; POLLIN
-  store i16 0, ptr %pf_re, align 2
-  %pv = call i32 @poll(ptr %pfd, i64 1, i32 %pt)
-  %ready = icmp sgt i32 %pv, 0
-  br i1 %ready, label %do_rd, label %chk_poll_err
-chk_poll_err:
-  %p_neg = icmp slt i32 %pv, 0
-  br i1 %p_neg, label %chk_poll_eintr, label %done_rd
-chk_poll_eintr:
-  %pep = call ptr @__errno_location()
-  %pev = load i32, ptr %pep, align 4
-  %p_intr = icmp eq i32 %pev, 4 ; EINTR
-  br i1 %p_intr, label %rd_loop, label %done_rd
+  %idle = phi i64 [ %initial, %request ], [ %idle, %chk_rd_retry ], [ %next, %do_push ]
+  %earlier = icmp ult i64 %idle, %deadline
+  %until = select i1 %earlier, i64 %idle, i64 %deadline
+  %ready = call i1 @wl_pump(ptr %dpy, ptr %st, i32 %rfd, i64 %until)
+  br i1 %ready, label %do_rd, label %fail_close
 do_rd:
   %n = call i64 @read(i32 %rfd, ptr %chunk, i64 4096)
   %pos = icmp sgt i64 %n, 0
@@ -534,88 +684,30 @@ chk_rd_retry:
   %r_intr = icmp eq i32 %rev, 4  ; EINTR
   %r_ag = icmp eq i32 %rev, 11   ; EAGAIN/EWOULDBLOCK
   %r_ret = or i1 %r_intr, %r_ag
-  br i1 %r_ret, label %rd_loop, label %done_rd
+  br i1 %r_ret, label %rd_loop, label %fail_close
 push:
   %n32 = trunc i64 %n to i32
   %lp0 = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
   %cur = load i32, ptr %lp0, align 4
-  %at_cap = icmp sge i32 %cur, 262144
-  br i1 %at_cap, label %done_rd, label %do_push
+  %new_len = add i32 %cur, %n32
+  %overflow = icmp ugt i32 %new_len, 262144
+  br i1 %overflow, label %fail_close, label %do_push
 do_push:
-  %room = sub i32 262144, %cur
-  %gt_r = icmp sgt i32 %n32, %room
-  %take = select i1 %gt_r, i32 %room, i32 %n32
-  %pb = call i32 @lml_buf_push_bytes(ptr %buf, ptr %chunk, i32 %take)
+  %last = call i64 @monotonic_ms()
+  %next = add i64 %last, 300
+  %pb = call i32 @lml_buf_push_bytes(ptr %buf, ptr %chunk, i32 %n32)
   %pb_ok = icmp ne i32 %pb, 0
-  br i1 %pb_ok, label %chk_full, label %fail_close
-chk_full:
-  %new_len = add i32 %cur, %take
-  %full = icmp sge i32 %new_len, 262144
-  br i1 %full, label %done_rd_trunc, label %rd_loop
+  br i1 %pb_ok, label %rd_loop, label %fail_close
 fail_close:
-  %cf = call i32 @close(i32 %rfd)
+  call i32 @close(i32 %rfd)
   br label %free_null
-done_rd_trunc:
-  br label %done_rd
 done_rd:
-  %was_trunc = phi i1 [ false, %rd_loop ], [ false, %chk_poll_err ], [ false, %chk_poll_eintr ], [ false, %chk_rd_err ], [ false, %chk_rd_retry ], [ true, %push ], [ true, %done_rd_trunc ]
-  %cr = call i32 @close(i32 %rfd)
+  call i32 @close(i32 %rfd)
   %lp = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 1
-  %len0 = load i32, ptr %lp, align 4
-  %has0 = icmp sgt i32 %len0, 0
-  br i1 %has0, label %chk_trim, label %free_null
-chk_trim:
-  br i1 %was_trunc, label %trim_init, label %add_nul
-trim_init:
-  ; Trim any incomplete trailing multi-byte UTF-8 sequence split by the 256 KiB cap
-  %dp_t = getelementptr %struct.LmlByteBuf, ptr %buf, i64 0, i32 0
-  %d_t = load ptr, ptr %dp_t, align 8
-  %k0 = sub i32 %len0, 1
-  br label %trim_loop
-trim_loop:
-  %k = phi i32 [ %k0, %trim_init ], [ %k1, %trim_cont ]
-  %steps = phi i32 [ 0, %trim_init ], [ %steps1, %trim_cont ]
-  %k_neg = icmp slt i32 %k, 0
-  br i1 %k_neg, label %trim_zero, label %trim_chk
-trim_chk:
-  %k64 = zext i32 %k to i64
-  %kp = getelementptr i8, ptr %d_t, i64 %k64
-  %kb = load i8, ptr %kp, align 1
-  %km = and i8 %kb, -64
-  %is_cont = icmp eq i8 %km, -128
-  %can_step = icmp slt i32 %steps, 3
-  %go_cont = and i1 %is_cont, %can_step
-  br i1 %go_cont, label %trim_cont, label %trim_lead
-trim_cont:
-  %k1 = sub i32 %k, 1
-  %steps1 = add i32 %steps, 1
-  br label %trim_loop
-trim_lead:
-  %rem_u = sub i32 %len0, %k
-  %m1 = and i8 %kb, -128
-  %is_1 = icmp eq i8 %m1, 0
-  %m2 = and i8 %kb, -32
-  %is_2 = icmp eq i8 %m2, -64
-  %m3 = and i8 %kb, -16
-  %is_3 = icmp eq i8 %m3, -32
-  %m4 = and i8 %kb, -8
-  %is_4 = icmp eq i8 %m4, -16
-  %e3 = select i1 %is_4, i32 4, i32 5
-  %e2 = select i1 %is_3, i32 3, i32 %e3
-  %e1 = select i1 %is_2, i32 2, i32 %e2
-  %exp_u = select i1 %is_1, i32 1, i32 %e1
-  %incomp = icmp slt i32 %rem_u, %exp_u
-  %n_trim = select i1 %incomp, i32 %k, i32 %len0
-  br label %trim_apply
-trim_zero:
-  br label %trim_apply
-trim_apply:
-  %len_t = phi i32 [ %n_trim, %trim_lead ], [ 0, %trim_zero ]
-  store i32 %len_t, ptr %lp, align 4
-  %has_t = icmp sgt i32 %len_t, 0
-  br i1 %has_t, label %add_nul, label %free_null
+  %len = load i32, ptr %lp, align 4
+  %has = icmp sgt i32 %len, 0
+  br i1 %has, label %add_nul, label %free_null
 add_nul:
-  %len = phi i32 [ %len0, %chk_trim ], [ %len_t, %trim_apply ]
   %pn = call i32 @lml_buf_push_bytes(ptr %buf, ptr %nul, i32 1)
   %pn_ok = icmp ne i32 %pn, 0
   br i1 %pn_ok, label %ret_buf, label %free_null
@@ -639,7 +731,6 @@ ret_null:
 define internal ptr @wl_run_session(i32 %mode, ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len) nounwind {
 entry:
   %st = alloca %struct.WlCapState, align 8
-  %pfd = alloca %struct.PollFd, align 4
   %has_prev_out = icmp ne ptr %out_prev_u8, null
   br i1 %has_prev_out, label %z_prev, label %chk_ol
 z_prev:
@@ -647,18 +738,10 @@ z_prev:
   br label %chk_ol
 chk_ol:
   %has_ol = icmp ne ptr %out_len, null
-  br i1 %has_ol, label %z_ol, label %chk_env
+  br i1 %has_ol, label %z_ol, label %conn
 z_ol:
   store i32 0, ptr %out_len, align 4
-  br label %chk_env
-chk_env:
-  %env = call ptr @getenv(ptr @s_wl_dpy_env)
-  %he = icmp ne ptr %env, null
-  br i1 %he, label %chk_e0, label %ret_null
-chk_e0:
-  %e0 = load i8, ptr %env, align 1
-  %ne = icmp ne i8 %e0, 0
-  br i1 %ne, label %conn, label %ret_null
+  br label %conn
 conn:
   %dpy = call ptr @wl_display_connect(ptr null)
   %hd = icmp ne ptr %dpy, null
@@ -672,7 +755,9 @@ reg_step:
   br i1 %hr, label %reg_listen, label %disc_only
 reg_listen:
   %rl = call i32 @wl_proxy_add_listener(ptr %reg, ptr @g_wl_reg_listener, ptr %st)
-  %rt1 = call i32 @wl_display_roundtrip(ptr %dpy)
+  %rt1 = call i1 @wl_sync(ptr %dpy, ptr %st)
+  %listening = icmp eq i32 %rl, 0
+  %discovered = and i1 %rt1, %listening
   %hs_p = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 1
   %he_p = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 3
   %hw_p = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 6
@@ -680,9 +765,10 @@ reg_listen:
   %h_ext = load i32, ptr %he_p, align 4
   %h_wlr = load i32, ptr %hw_p, align 4
   %has_mgr = or i32 %h_ext, %h_wlr
-  %ok1 = icmp ne i32 %hs, 0
+  %ok1 = icmp eq i32 %hs, 1
   %ok2 = icmp ne i32 %has_mgr, 0
-  %can_bind = and i1 %ok1, %ok2
+  %both = and i1 %ok1, %ok2
+  %can_bind = and i1 %both, %discovered
   br i1 %can_bind, label %bind_objs, label %cleanup_reg
 
 bind_objs:
@@ -709,14 +795,19 @@ bind_objs:
 
 get_dev:
   %mv_p = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 11
-  store i32 %m_ver, ptr %mv_p, align 4
+  store i32 %m_name, ptr %mv_p, align 4
   %dev = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %mgr, i32 1, ptr %d_if, i32 %m_ver, i32 0, ptr null, ptr %seat)
   %hdev = icmp ne ptr %dev, null
   br i1 %hdev, label %dev_listen, label %cleanup_sm
 
 dev_listen:
   %dl = call i32 @wl_proxy_add_listener(ptr %dev, ptr @g_wl_dev_listener, ptr %st)
-  %rt2 = call i32 @wl_display_roundtrip(ptr %dpy)
+  %watching = icmp eq i32 %dl, 0
+  br i1 %watching, label %sync_device, label %trig_timeout
+sync_device:
+  %active = call i1 @wl_sync(ptr %dpy, ptr %st)
+  br i1 %active, label %choose, label %trig_timeout
+choose:
   switch i32 %mode, label %do_read_sel [
     i32 1, label %do_read_prim
     i32 2, label %do_trigger
@@ -725,13 +816,13 @@ dev_listen:
 do_read_prim:
   %pp = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 8
   %po = load ptr, ptr %pp, align 8
-  %u_prim = call ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %po, i32 %m_ver, ptr %out_len)
+  %u_prim = call ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %po, ptr %out_len)
   br label %cleanup_offers
 
 do_read_sel:
   %sp = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 9
   %so = load ptr, ptr %sp, align 8
-  %u_sel = call ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %so, i32 %m_ver, ptr %out_len)
+  %u_sel = call ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %so, ptr %out_len)
   br label %cleanup_offers
 
 do_trigger:
@@ -739,12 +830,20 @@ do_trigger:
   br i1 %has_prev_out, label %snap_prev, label %run_trig
 snap_prev:
   %so_old = load ptr, ptr %sp_old, align 8
-  %prev_u8 = call ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %so_old, i32 %m_ver, ptr null)
+  %prev_u8 = call ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %so_old, ptr null)
   store ptr %prev_u8, ptr %out_prev_u8, align 8
   br label %run_trig
 run_trig:
+  ; A sync barrier includes changes queued during the previous transfer.
+  %seat_state = load i32, ptr %hs_p
+  %running = icmp eq i32 %seat_state, 1
+  br i1 %running, label %drain, label %trig_timeout
+drain:
+  %drained = call i1 @wl_sync(ptr %dpy, ptr %st)
+  br i1 %drained, label %baseline, label %trig_timeout
+baseline:
   %chg_p = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 10
-  store i32 0, ptr %chg_p, align 4
+  %baseline_gen = load i32, ptr %chg_p
   %has_cb = icmp ne ptr %trigger_cb, null
   br i1 %has_cb, label %call_trig, label %prep_wait
 call_trig:
@@ -756,61 +855,19 @@ prep_wait:
   %to64 = sext i32 %to_ms to i64
   %w_start = call i64 @monotonic_ms()
   %w_dead = add i64 %w_start, %to64
-  %wl_fd = call i32 @wl_display_get_fd(ptr %dpy)
-  %pf_fd = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
-  %pf_ev = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
-  %pf_re = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
   br label %wait_sel
-
 wait_sel:
-  %dp0 = call i32 @wl_display_dispatch_pending(ptr %dpy)
-  %dp_err = icmp slt i32 %dp0, 0
-  br i1 %dp_err, label %trig_timeout, label %chk_chg
-chk_chg:
-  %chg_v = load i32, ptr %chg_p, align 4
-  %got_new = icmp ne i32 %chg_v, 0
-  br i1 %got_new, label %got_new_sel, label %wait_poll
-wait_poll:
-  %w_now = call i64 @monotonic_ms()
-  %w_rem = sub i64 %w_dead, %w_now
-  %w_done = icmp sle i64 %w_rem, 0
-  br i1 %w_done, label %trig_timeout, label %do_poll
-do_poll:
-  %fl_w = call i32 @wl_display_flush(ptr %dpy)
-  %fl_neg = icmp slt i32 %fl_w, 0
-  br i1 %fl_neg, label %chk_fl_err, label %poll_now
-chk_fl_err:
-  %fep = call ptr @__errno_location()
-  %fev = load i32, ptr %fep, align 4
-  %f_ag = icmp eq i32 %fev, 11 ; EAGAIN
-  br i1 %f_ag, label %poll_now, label %trig_timeout
-poll_now:
-  %gt25 = icmp sgt i64 %w_rem, 25
-  %pt64 = select i1 %gt25, i64 25, i64 %w_rem
-  %pt = trunc i64 %pt64 to i32
-  store i32 %wl_fd, ptr %pf_fd, align 4
-  store i16 1, ptr %pf_ev, align 2 ; POLLIN
-  store i16 0, ptr %pf_re, align 2
-  %pv = call i32 @poll(ptr %pfd, i64 1, i32 %pt)
-  %has_ev = icmp sgt i32 %pv, 0
-  br i1 %has_ev, label %disp_ev, label %chk_wp_err
-chk_wp_err:
-  %wp_neg = icmp slt i32 %pv, 0
-  br i1 %wp_neg, label %chk_wp_eintr, label %wait_sel
-chk_wp_eintr:
-  %wep = call ptr @__errno_location()
-  %wev = load i32, ptr %wep, align 4
-  %w_intr = icmp eq i32 %wev, 4 ; EINTR
-  br i1 %w_intr, label %wait_sel, label %trig_timeout
-disp_ev:
-  %dr = call i32 @wl_display_dispatch(ptr %dpy)
-  %dr_err = icmp slt i32 %dr, 0
-  br i1 %dr_err, label %trig_timeout, label %wait_sel
-
+  %event = call i1 @wl_pump(ptr %dpy, ptr %st, i32 -1, i64 %w_dead)
+  br i1 %event, label %check_sel, label %trig_timeout
+check_sel:
+  %gen = load i32, ptr %chg_p
+  %changed = icmp ne i32 %gen, %baseline_gen
+  %so_new = load ptr, ptr %sp_old
+  %offered = icmp ne ptr %so_new, null
+  %got = and i1 %changed, %offered
+  br i1 %got, label %got_new_sel, label %wait_sel
 got_new_sel:
-  %rt3 = call i32 @wl_display_roundtrip(ptr %dpy)
-  %so_new = load ptr, ptr %sp_old, align 8
-  %u_new = call ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %so_new, i32 %m_ver, ptr %out_len)
+  %u_new = call ptr @wl_receive_offer_u8(ptr %dpy, ptr %st, ptr %so_new, ptr %out_len)
   br label %cleanup_offers
 
 trig_timeout:
@@ -832,7 +889,7 @@ des_one:
   %hdov = icmp ne ptr %dov, null
   br i1 %hdov, label %do_des_o, label %des_next
 do_des_o:
-  %x1 = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %dov, i32 1, ptr null, i32 %m_ver, i32 1)
+  %x1 = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %dov, i32 1, ptr null, i32 1, i32 1)
   br label %des_next
 des_next:
   %di1 = add i32 %di, 1

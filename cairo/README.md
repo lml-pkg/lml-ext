@@ -21,3 +21,9 @@ Linux Cairo HiDPI backing surface (paired with [`lml-ext/gfx`](../gfx/README.md)
   - `@lml_cairo_measure_text_u8`, `@lml_cairo_measure_text_w`
   - `@lml_cairo_draw_text_u8`, `@lml_cairo_draw_text_w`
   - `@lml_cairo_shutdown` (releases shared 1x1 off-paint measurement surface)
+
+## Drawing behavior
+
+- Rounded blits, clip pushes and text rendering preserve the current path. An inverted or empty clip draws nothing and still needs a matching pop. Invalid rounded-blit sources leave the destination intact.
+- Alignment is physical, including for RTL text. Center and right alignment alone keep natural line widths. Word wrap and end ellipsis can be combined to fit multiple lines into the available height.
+- Font sizes must be finite and positive and fit in signed 32-bit Pango units (1024 per pixel). Invalid sizes measure as zero and skip drawing.

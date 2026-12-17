@@ -7,6 +7,9 @@
 %struct.LmlFrame = type { %struct.LmlVec3f, %struct.LmlVec3f, %struct.LmlVec3f }
 %struct.LmlRay = type { %struct.LmlVec3f, %struct.LmlVec3f, float, i32 }
 
+declare double @llvm.sqrt.f64(double)
+declare float @llvm.minnum.f32(float, float)
+declare float @llvm.maxnum.f32(float, float)
 declare float @llvm.fabs.f32(float)
 declare float @llvm.copysign.f32(float, float)
 declare float @llvm.fmuladd.f32(float, float, float)
@@ -124,21 +127,52 @@ entry:
   ret float %r
 }
 
+; The squares of all finite f32 components fit in f64, including subnormals.
+define internal double @vec3_length64(%struct.LmlVec3f %a) nounwind memory(none) {
+entry:
+  %x = extractvalue %struct.LmlVec3f %a, 0
+  %xd = fpext float %x to double
+  %x2 = fmul double %xd, %xd
+  %y = extractvalue %struct.LmlVec3f %a, 1
+  %yd = fpext float %y to double
+  %y2 = fmul double %yd, %yd
+  %z = extractvalue %struct.LmlVec3f %a, 2
+  %zd = fpext float %z to double
+  %z2 = fmul double %zd, %zd
+  %xy = fadd double %x2, %y2
+  %sum = fadd double %xy, %z2
+  %l = call double @llvm.sqrt.f64(double %sum)
+  ret double %l
+}
+
 define dso_local float @lml_vec3_len(%struct.LmlVec3f %a) nounwind memory(none) {
 entry:
-  %ls = call float @lml_vec3_len_sq(%struct.LmlVec3f %a)
-  %r = call float @lml_safe_sqrtf(float %ls)
+  %l = call double @vec3_length64(%struct.LmlVec3f %a)
+  %r = fptrunc double %l to float
   ret float %r
 }
 
 define dso_local %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f %a) nounwind memory(none) {
 entry:
-  %l = call float @lml_vec3_len(%struct.LmlVec3f %a)
-  %ok = fcmp ogt float %l, 0.0
+  %l = call double @vec3_length64(%struct.LmlVec3f %a)
+  %positive = fcmp ogt double %l, 0.0
+  %finite = fcmp olt double %l, 0x7FF0000000000000
+  %ok = and i1 %finite, %positive
   br i1 %ok, label %do_norm, label %ret_zero
 do_norm:
-  %inv = fdiv float 1.0, %l
-  %r = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %a, float %inv)
+  %x = extractvalue %struct.LmlVec3f %a, 0
+  %xd = fpext float %x to double
+  %xn = fdiv double %xd, %l
+  %rx = fptrunc double %xn to float
+  %y = extractvalue %struct.LmlVec3f %a, 1
+  %yd = fpext float %y to double
+  %yn = fdiv double %yd, %l
+  %ry = fptrunc double %yn to float
+  %z = extractvalue %struct.LmlVec3f %a, 2
+  %zd = fpext float %z to double
+  %zn = fdiv double %zd, %l
+  %rz = fptrunc double %zn to float
+  %r = call %struct.LmlVec3f @lml_vec3_make(float %rx, float %ry, float %rz)
   ret %struct.LmlVec3f %r
 ret_zero:
   ret %struct.LmlVec3f zeroinitializer
@@ -383,10 +417,28 @@ entry:
 
 define dso_local %struct.LmlBounds3f @lml_bounds3_union_box(%struct.LmlBounds3f %a, %struct.LmlBounds3f %b) nounwind memory(none) {
 entry:
-  %bp0 = extractvalue %struct.LmlBounds3f %b, 0
-  %bp1 = extractvalue %struct.LmlBounds3f %b, 1
-  %u0 = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %a, %struct.LmlVec3f %bp0)
-  %u1 = call %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %u0, %struct.LmlVec3f %bp1)
+  %a0x = extractvalue %struct.LmlBounds3f %a, 0, 0
+  %b0x = extractvalue %struct.LmlBounds3f %b, 0, 0
+  %r0x = call float @llvm.minnum.f32(float %a0x, float %b0x)
+  %a0y = extractvalue %struct.LmlBounds3f %a, 0, 1
+  %b0y = extractvalue %struct.LmlBounds3f %b, 0, 1
+  %r0y = call float @llvm.minnum.f32(float %a0y, float %b0y)
+  %a0z = extractvalue %struct.LmlBounds3f %a, 0, 2
+  %b0z = extractvalue %struct.LmlBounds3f %b, 0, 2
+  %r0z = call float @llvm.minnum.f32(float %a0z, float %b0z)
+  %v0 = call %struct.LmlVec3f @lml_vec3_make(float %r0x, float %r0y, float %r0z)
+  %u0 = insertvalue %struct.LmlBounds3f poison, %struct.LmlVec3f %v0, 0
+  %a1x = extractvalue %struct.LmlBounds3f %a, 1, 0
+  %b1x = extractvalue %struct.LmlBounds3f %b, 1, 0
+  %r1x = call float @llvm.maxnum.f32(float %a1x, float %b1x)
+  %a1y = extractvalue %struct.LmlBounds3f %a, 1, 1
+  %b1y = extractvalue %struct.LmlBounds3f %b, 1, 1
+  %r1y = call float @llvm.maxnum.f32(float %a1y, float %b1y)
+  %a1z = extractvalue %struct.LmlBounds3f %a, 1, 2
+  %b1z = extractvalue %struct.LmlBounds3f %b, 1, 2
+  %r1z = call float @llvm.maxnum.f32(float %a1z, float %b1z)
+  %v1 = call %struct.LmlVec3f @lml_vec3_make(float %r1x, float %r1y, float %r1z)
+  %u1 = insertvalue %struct.LmlBounds3f %u0, %struct.LmlVec3f %v1, 1
   ret %struct.LmlBounds3f %u1
 }
 
@@ -398,6 +450,15 @@ entry:
   %dx = extractvalue %struct.LmlVec3f %d, 0
   %dy = extractvalue %struct.LmlVec3f %d, 1
   %dz = extractvalue %struct.LmlVec3f %d, 2
+  %ex = fcmp olt float %dx, 0.0
+  %ey = fcmp olt float %dy, 0.0
+  %ez = fcmp olt float %dz, 0.0
+  %exy = or i1 %ex, %ey
+  %empty = or i1 %exy, %ez
+  br i1 %empty, label %zero, label %area
+zero:
+  ret float 0.0
+area:
   %xy = fmul float %dx, %dy
   %xz = fmul float %dx, %dz
   %yz = fmul float %dy, %dz

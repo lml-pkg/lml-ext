@@ -9,6 +9,7 @@
 declare void @lml_test_record(ptr, i32)
 declare void @lml_exit(i32)
 declare i32 @ext_test_run()
+declare dllimport i32 @GetCurrentProcessId()
 declare dllimport i32 @SetConsoleOutputCP(i32)
 
 ; lml-ext/gfx (Windows GDI)
@@ -35,15 +36,16 @@ declare i32 @lml_tray_register_taskbar_msg(ptr)
 @t_win_mtx = private unnamed_addr constant [20 x i8] c"win/single_instance\00", align 1
 @t_tray = private unnamed_addr constant [20 x i8] c"tray/init_and_tbmsg\00", align 1
 
-@w_test_mutex = private unnamed_addr constant [32 x i16] [
+@w_test_mutex = private unnamed_addr constant [31 x i16] [
   i16 76, i16 111, i16 99, i16 97, i16 108, i16 92,
   i16 76, i16 109, i16 108, i16 69, i16 120, i16 116, i16 84,
   i16 101, i16 115, i16 116, i16 77, i16 117, i16 116, i16 101, i16 120, i16 46,
-  i16 52, i16 55, i16 57, i16 54, i16 50, i16 98, i16 55, i16 98, i16 49, i16 0
+  i16 0, i16 0, i16 0, i16 0, i16 0, i16 0, i16 0, i16 0, i16 0
 ], align 2
 
 define dso_local void @test_ext_platform_extra() nounwind {
 entry:
+  %name = alloca [31 x i16], align 2
   %dib = alloca %struct.LmlDib, align 8
   %fc = alloca %struct.LmlFontCache, align 8
   %specs = alloca [2 x %struct.LmlFontSpec], align 8
@@ -58,6 +60,8 @@ entry:
   %d2 = call i32 @lml_dib_ensure(ptr %dib, i32 32, i32 32, i32 1)
   %dwp = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 4
   %dw = load i32, ptr %dwp, align 4
+  %dhp = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 5
+  %dh = load i32, ptr %dhp, align 4
   call void @lml_dib_destroy(ptr %dib)
 
   call void @lml_font_cache_init(ptr %fc)
@@ -85,10 +89,14 @@ entry:
   %df3 = icmp ne ptr %hf1, null
   %df4 = icmp eq ptr %hf1, %hf2
   %df5 = icmp ne ptr %hf3, null
-  %df6 = icmp ne ptr %hf1, %hf3
+  %df6 = icmp ne ptr %hf_s1, %hf3
   %df7 = icmp ne ptr %hf0, null
   %df8 = icmp ne ptr %hf_s1, null
-  %dfa = and i1 %df1, %df2
+  %grown = icmp ne i32 %d2, 0
+  %height = icmp eq i32 %dh, 48
+  %size = and i1 %df2, %height
+  %ensured = and i1 %df1, %grown
+  %dfa = and i1 %ensured, %size
   %dfb = and i1 %df3, %df4
   %dfc = and i1 %df5, %df6
   %dfd = and i1 %df7, %df8
@@ -113,11 +121,31 @@ entry:
   %poki = zext i1 %pok to i32
   call void @lml_test_record(ptr @t_win_dpi, i32 %poki)
 
-  %a1 = call i32 @lml_single_instance_acquire(ptr @w_test_mutex, ptr %hm1)
-  %a2 = call i32 @lml_single_instance_acquire(ptr @w_test_mutex, ptr %hm2)
+  ; Append eight base-16 PID digits (A..P) to the UTF-16 prefix.
+  %prefix = load [31 x i16], ptr @w_test_mutex, align 2
+  store [31 x i16] %prefix, ptr %name, align 2
+  %pid = call i32 @GetCurrentProcessId()
+  br label %suffix
+suffix:
+  %i = phi i32 [ 22, %entry ], [ %next, %suffix ]
+  %val = phi i32 [ %pid, %entry ], [ %rest, %suffix ]
+  %digit = and i32 %val, 15
+  %wide = trunc i32 %digit to i16
+  %letter = add i16 %wide, 65
+  %dst = getelementptr i16, ptr %name, i32 %i
+  store i16 %letter, ptr %dst, align 2
+  %rest = lshr i32 %val, 4
+  %next = add i32 %i, 1
+  %more = icmp ult i32 %next, 30
+  br i1 %more, label %suffix, label %mutex
+mutex:
+  %a1 = call i32 @lml_single_instance_acquire(ptr %name, ptr %hm1)
+  %a2 = call i32 @lml_single_instance_acquire(ptr %name, ptr %hm2)
+  %duplicate = load ptr, ptr %hm2, align 8
+  call void @lml_single_instance_release(ptr %duplicate)
   %h1 = load ptr, ptr %hm1, align 8
   call void @lml_single_instance_release(ptr %h1)
-  %a3 = call i32 @lml_single_instance_acquire(ptr @w_test_mutex, ptr %hm2)
+  %a3 = call i32 @lml_single_instance_acquire(ptr %name, ptr %hm2)
   %h2 = load ptr, ptr %hm2, align 8
   call void @lml_single_instance_release(ptr %h2)
   %m1 = icmp eq i32 %a1, 1

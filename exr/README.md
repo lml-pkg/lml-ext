@@ -11,11 +11,23 @@ Cross-platform zero-CRT / zero-libc pure LLVM IR **OpenEXR 2.0** decoder and enc
 - **Decoder**:
   - Compression codecs: `NO_COMPRESSION` (`0`), `RLE` (`1`), `ZIPS` (`2`), `ZIP` (`3`), `PIZ` (`4`), `PXR24` (`5`), `DWAA` (`8`), `DWAB` (`9`)
   - Layouts: single-part scanline, level-0 tiled, and multipart (part 0 flat scanline or tiled)
+  - All channels must use **1×1 sampling** (`xSampling == ySampling == 1`). Subsampled scanlines, including 2×2 chroma in Y/RY/BY images, are rejected. The reader checks every part header and the complete offset table, including mipmap and ripmap levels it skips.
+  - Channel planes follow alphabetical name order regardless of declaration order. Duplicate channel names are rejected. Lossless HALF images retain all 16 bits per sample, including signaling NaN payloads. UINT samples convert to FLOAT and may lose precision above 2²⁴.
   - Pixel types: `UINT` (`0`), `HALF` (`1`), `FLOAT` (`2`); canonical `R`/`G`/`B`/`A` or `Y` mapping plus arbitrary `1..64` channel images
   - Optional parallel scanline chunk decoding via portable runtime hooks (defaults to sequential with zero threading dependency)
 - **Encoder**:
   - OpenEXR 2.0 scanline writer with `NO_COMPRESSION` (`0`), `ZIPS` (`2`), and `ZIP` (`3`, 16-scanline blocks)
   - `Half` (`format == 1`) and `Float` output, `1..64` channels (`1 -> Y`, `3 -> B/G/R`, `4 -> A/B/G/R`, others -> `C00..C63`), checked 64-bit growable buffer, and optional `renderTimeSeconds` attribute
+  - The input must have a non-null pixel buffer with `byte_len` covering all samples. U8 inputs use one byte per sample and expand to FLOAT on output.
+
+## Multilayer DWAA and DWAB
+
+Use `@lml_exr_dwa_set_csc_sort_mode(i32 %mode) -> void` to select how the decoder assigns color transform (CSC) groups to the AC and DC streams.
+
+- **0 (default)** follows OpenEXRCore and visits prefixes in order of first appearance in the alphabetically sorted channel list.
+- **1** follows legacy OpenEXR C++ writers such as 3.2.4 and visits prefixes in lexicographic order, starting with the empty prefix.
+
+For channels `A.B, A.G, A.R, B, G, R`, mode 0 decodes layer `A` first and mode 1 decodes the unprefixed RGB group first. The DWA version does not distinguish these orders. Choosing the wrong mode can silently swap layers. Set this process-wide option before decoding and keep it unchanged until all concurrent decodes finish. Pass 0 to restore the default.
 
 ## Key Types & APIs
 
@@ -42,6 +54,6 @@ Cross-platform zero-CRT / zero-libc pure LLVM IR **OpenEXR 2.0** decoder and enc
   - `@lml_exr_dwa_idct8x8(ptr %data, i32 %zeroed_rows)`
   - `@lml_exr_dwa_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_len, ptr %channels, i32 %n_ch, i32 %width, i32 %height) -> i32`
   - `@lml_exr_decompress_block(i32 %comp, ptr %src, i64 %src_len, ptr %dst, i64 %dst_len, ptr %channels, i32 %n_ch, i32 %width, i32 %height) -> i32`
-  - `@lml_exr_decode_raw(ptr %buf, i64 %len, ptr %out_w, ptr %out_h, ptr %out_nch, ptr %out_fmt, ptr %out_pixels_f32) -> i32` (allocates `*out_pixels_f32` in file channel order; free with `@lml_free`)
+  - `@lml_exr_decode_raw(ptr %buf, i64 %len, ptr %out_w, ptr %out_h, ptr %out_nch, ptr %out_fmt, ptr %out_pixels_f32) -> i32` (always allocates interleaved FLOAT in alphabetical channel order. Free with `@lml_free`. Use `@lml_exr_decode` for native HALF output.)
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.

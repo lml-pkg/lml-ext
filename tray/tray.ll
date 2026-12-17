@@ -57,20 +57,14 @@ entry:
   %hp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 0
   %hwnd = load ptr, ptr %hp, align 8
   %ok_h = icmp ne ptr %hwnd, null
-  br i1 %ok_h, label %prep, label %fail
+  %uidp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 1
+  %uid = load i32, ptr %uidp
+  %fits = icmp ule i32 %uid, 65535
+  %valid = and i1 %ok_h, %fits
+  br i1 %valid, label %prep, label %fail
 prep:
   %icp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 5
-  store ptr %hicon, ptr %icp, align 8
   %tip_dst = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 6
-  %has_tip = icmp ne ptr %tip_w, null
-  br i1 %has_tip, label %copy_tip, label %clear_tip
-copy_tip:
-  %ct = call i32 @lml_wstr_copy(ptr %tip_dst, i32 128, ptr %tip_w)
-  br label %do_add
-clear_tip:
-  store i16 0, ptr %tip_dst, align 2
-  br label %do_add
-do_add:
   call void @lml_tray_fill_nid_hdr(ptr %nid, ptr %tray)
   %mp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 2
   %cb_msg = load i32, ptr %mp, align 4
@@ -81,11 +75,13 @@ do_add:
   %p32 = getelementptr i8, ptr %nid, i64 32
   store ptr %hicon, ptr %p32, align 8
   %p40 = getelementptr i8, ptr %nid, i64 40
-  %c2 = call i32 @lml_wstr_copy(ptr %p40, i32 128, ptr %tip_dst)
+  %c2 = call i32 @lml_wstr_copy(ptr %p40, i32 128, ptr %tip_w)
   %ok = call i32 @Shell_NotifyIconW(i32 0, ptr %nid) ; NIM_ADD
   %added = icmp ne i32 %ok, 0
   br i1 %added, label %set_ver, label %fail
 set_ver:
+  store ptr %hicon, ptr %icp, align 8
+  call i32 @lml_wstr_copy(ptr %tip_dst, i32 128, ptr %p40)
   call void @lml_tray_fill_nid_hdr(ptr %nid, ptr %tray)
   %p816 = getelementptr i8, ptr %nid, i64 816
   store i32 4, ptr %p816, align 4 ; NOTIFYICON_VERSION_4
@@ -140,7 +136,6 @@ entry:
   %is_same = icmp ne i32 %same, 0
   br i1 %is_same, label %ret1, label %upd
 upd:
-  %cp = call i32 @lml_wstr_copy(ptr %tip_dst, i32 128, ptr %tip_w)
   %sp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 3
   %hp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 0
   %shown = load i32, ptr %sp, align 4
@@ -148,7 +143,7 @@ upd:
   %ok1 = icmp ne i32 %shown, 0
   %ok2 = icmp ne ptr %hwnd, null
   %ok = and i1 %ok1, %ok2
-  br i1 %ok, label %mod, label %ret1
+  br i1 %ok, label %mod, label %failed
 mod:
   call void @lml_tray_fill_nid_hdr(ptr %nid, ptr %tray)
   %vp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 4
@@ -158,11 +153,15 @@ mod:
   %p20 = getelementptr i8, ptr %nid, i64 20
   store i32 %flags, ptr %p20, align 4
   %p40 = getelementptr i8, ptr %nid, i64 40
-  %c2 = call i32 @lml_wstr_copy(ptr %p40, i32 128, ptr %tip_dst)
+  %c2 = call i32 @lml_wstr_copy(ptr %p40, i32 128, ptr %tip_w)
   %r = call i32 @Shell_NotifyIconW(i32 1, ptr %nid) ; NIM_MODIFY
   %rb = icmp ne i32 %r, 0
-  %ri = zext i1 %rb to i32
-  ret i32 %ri
+  br i1 %rb, label %cache, label %failed
+failed:
+  ret i32 0
+cache:
+  call i32 @lml_wstr_copy(ptr %tip_dst, i32 128, ptr %p40)
+  br label %ret1
 ret1:
   ret i32 1
 }
@@ -181,10 +180,11 @@ entry:
 del:
   call void @lml_tray_fill_nid_hdr(ptr %nid, ptr %tray)
   %r = call i32 @Shell_NotifyIconW(i32 2, ptr %nid) ; NIM_DELETE
-  store i32 0, ptr %sp, align 4
   %rb = icmp ne i32 %r, 0
-  %ri = zext i1 %rb to i32
-  ret i32 %ri
+  br i1 %rb, label %removed, label %ret0
+removed:
+  store i32 0, ptr %sp, align 4
+  ret i32 1
 ret0:
   ret i32 0
 }

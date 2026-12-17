@@ -37,6 +37,10 @@ declare void @cairo_paint(ptr)
 declare void @cairo_rectangle(ptr, double, double, double, double)
 declare void @cairo_clip(ptr)
 declare void @cairo_new_sub_path(ptr)
+declare void @cairo_new_path(ptr)
+declare ptr @cairo_copy_path(ptr)
+declare void @cairo_append_path(ptr, ptr)
+declare void @cairo_path_destroy(ptr)
 declare void @cairo_close_path(ptr)
 declare void @cairo_arc(ptr, double, double, double, double, double)
 declare void @cairo_move_to(ptr, double, double)
@@ -54,6 +58,8 @@ declare void @pango_font_description_set_absolute_size(ptr, double)
 declare void @pango_layout_set_font_description(ptr, ptr)
 declare void @pango_layout_set_text(ptr, ptr, i32)
 declare void @pango_layout_set_width(ptr, i32)
+declare void @pango_layout_set_height(ptr, i32)
+declare void @pango_layout_set_auto_dir(ptr, i32)
 declare void @pango_layout_set_wrap(ptr, i32)
 declare void @pango_layout_set_alignment(ptr, i32)
 declare void @pango_layout_set_ellipsize(ptr, i32)
@@ -379,7 +385,30 @@ done:
   ret void
 }
 
+; cairo_save does not include the current path. Restore it in the same
+; coordinate system after clipping or drawing, including the current point.
+define internal ptr @begin_path(ptr %cr) nounwind {
+entry:
+  %path = call ptr @cairo_copy_path(ptr %cr)
+  call void @cairo_new_path(ptr %cr)
+  ret ptr %path
+}
+
+define internal void @end_path(ptr %cr, ptr %path) nounwind {
+entry:
+  call void @cairo_new_path(ptr %cr)
+  call void @cairo_append_path(ptr %cr, ptr %path)
+  call void @cairo_path_destroy(ptr %path)
+  ret void
+}
+
 define dso_local void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dst_cr, double %dx, double %dy, i32 %w, i32 %h, double %rad, i32 %has_border, i32 %border_rgb) nounwind {
+entry:
+  call void @blit_rounded(ptr %cs, ptr %dst_cr, double %dx, double %dy, i32 %w, i32 %h, double %rad, i32 %has_border, i32 %border_rgb, i1 false)
+  ret void
+}
+
+define internal void @blit_rounded(ptr %cs, ptr %dst_cr, double %dx, double %dy, i32 %w, i32 %h, double %rad, i32 %has_border, i32 %border_rgb, i1 %clear) nounwind {
 entry:
   %ok0 = icmp ne ptr %cs, null
   %ok1 = icmp ne ptr %dst_cr, null
@@ -394,9 +423,30 @@ chk_s:
   %p4 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 4
   %surf = load ptr, ptr %p0, align 8
   %hs = icmp ne ptr %surf, null
-  br i1 %hs, label %draw, label %done
-draw:
+  %wp = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 2
+  %hp = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 3
+  %sw = load i32, ptr %wp, align 4
+  %sh = load i32, ptr %hp, align 4
+  %positive_w = icmp sgt i32 %sw, 0
+  %positive_h = icmp sgt i32 %sh, 0
+  %nonempty = and i1 %positive_w, %positive_h
+  %source_ok = and i1 %hs, %nonempty
+  br i1 %source_ok, label %check_status, label %done
+check_status:
   call void @cairo_surface_mark_dirty(ptr %surf)
+  %status = call i32 @cairo_surface_status(ptr %surf)
+  %valid = icmp eq i32 %status, 0
+  br i1 %valid, label %prepare, label %done
+prepare:
+  %path = call ptr @begin_path(ptr %dst_cr)
+  br i1 %clear, label %do_clear, label %draw
+do_clear:
+  call void @cairo_save(ptr %dst_cr)
+  call void @cairo_set_operator(ptr %dst_cr, i32 0) ; CAIRO_OPERATOR_CLEAR
+  call void @cairo_paint(ptr %dst_cr)
+  call void @cairo_restore(ptr %dst_cr)
+  br label %draw
+draw:
   %sf = load i32, ptr %p4, align 4
   %inv = call double @surface_inv_scale(i32 %sf)
   %wd = sitofp i32 %w to double
@@ -416,7 +466,6 @@ clip_arc:
   %chmin = select i1 %cw_lt, double %chw, double %chh
   %cgt = fcmp ogt double %rad, %chmin
   %crad = select i1 %cgt, double %chmin, double %rad
-  call void @cairo_new_sub_path(ptr %dst_cr)
   %xr = fsub double %wd, %crad
   %yb = fsub double %hd, %crad
   call void @cairo_arc(ptr %dst_cr, double %xr, double %crad, double %crad, double -1.5707963267948966, double 0.0)
@@ -433,9 +482,12 @@ do_clip:
   call void @cairo_restore(ptr %dst_cr)
 
   %hb = icmp ne i32 %has_border, 0
-  br i1 %hb, label %draw_bdr, label %done
+  br i1 %hb, label %draw_bdr, label %restore_path
 draw_bdr:
   call void @stroke_rrect_border(ptr %dst_cr, double %dx, double %dy, double %wd, double %hd, double %rad, i32 %border_rgb)
+  br label %restore_path
+restore_path:
+  call void @end_path(ptr %dst_cr, ptr %path)
   br label %done
 done:
   ret void
@@ -443,30 +495,37 @@ done:
 
 define dso_local void @lml_cairo_surface_blit_rounded(ptr %cs, ptr %dst_cr, i32 %w, i32 %h, double %rad, i32 %border_rgb) nounwind {
 entry:
-  %ok = icmp ne ptr %dst_cr, null
-  br i1 %ok, label %do_clr, label %done
-do_clr:
-  call void @cairo_save(ptr %dst_cr)
-  call void @cairo_set_operator(ptr %dst_cr, i32 0) ; CAIRO_OPERATOR_CLEAR
-  call void @cairo_paint(ptr %dst_cr)
-  call void @cairo_restore(ptr %dst_cr)
-  call void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dst_cr, double 0.0, double 0.0, i32 %w, i32 %h, double %rad, i32 1, i32 %border_rgb)
-  br label %done
-done:
+  call void @blit_rounded(ptr %cs, ptr %dst_cr, double 0.0, double 0.0, i32 %w, i32 %h, double %rad, i32 1, i32 %border_rgb, i1 true)
   ret void
 }
 
 define dso_local void @lml_cairo_clip_push(ptr %cr, i32 %l, i32 %t, i32 %r, i32 %b) nounwind {
 entry:
   call void @cairo_save(ptr %cr)
+  %path = call ptr @begin_path(ptr %cr)
+  %x_ok = icmp sgt i32 %r, %l
+  %y_ok = icmp sgt i32 %b, %t
+  %valid = and i1 %x_ok, %y_ok
+  br i1 %valid, label %rect, label %empty
+empty:
+  call void @cairo_rectangle(ptr %cr, double 0.0, double 0.0, double 0.0, double 0.0)
+  br label %clip
+rect:
+  %l64 = sext i32 %l to i64
+  %t64 = sext i32 %t to i64
+  %r64 = sext i32 %r to i64
+  %b64 = sext i32 %b to i64
+  %wi = sub i64 %r64, %l64
+  %hi = sub i64 %b64, %t64
   %ld = sitofp i32 %l to double
   %td = sitofp i32 %t to double
-  %wi = sub i32 %r, %l
-  %hi = sub i32 %b, %t
-  %wd = sitofp i32 %wi to double
-  %hd = sitofp i32 %hi to double
+  %wd = sitofp i64 %wi to double
+  %hd = sitofp i64 %hi to double
   call void @cairo_rectangle(ptr %cr, double %ld, double %td, double %wd, double %hd)
+  br label %clip
+clip:
   call void @cairo_clip(ptr %cr)
+  call void @end_path(ptr %cr, ptr %path)
   ret void
 }
 
@@ -482,6 +541,14 @@ entry:
 
 define internal ptr @make_font_desc(ptr %family_u8, double %px_size, i32 %weight) nounwind {
 entry:
+  %pango_sz = fmul double %px_size, 1024.0
+  %positive = fcmp ogt double %px_size, 0.0
+  %fits = fcmp ole double %pango_sz, 2147483647.0
+  %valid = and i1 %positive, %fits
+  br i1 %valid, label %create, label %invalid
+invalid:
+  ret ptr null
+create:
   %fd = call ptr @pango_font_description_new()
   %has_f = icmp ne ptr %family_u8, null
   %fam = select i1 %has_f, ptr %family_u8, ptr @s_cairo_def_font
@@ -489,7 +556,6 @@ entry:
   %has_w = icmp sgt i32 %weight, 0
   %w = select i1 %has_w, i32 %weight, i32 400
   call void @pango_font_description_set_weight(ptr %fd, i32 %w)
-  %pango_sz = fmul double %px_size, 1.024000e+03 ; PANGO_SCALE = 1024
   call void @pango_font_description_set_absolute_size(ptr %fd, double %pango_sz)
   ret ptr %fd
 }
@@ -525,8 +591,11 @@ use_cr:
   %cr_ok = icmp ne ptr %cr, null
   br i1 %cr_ok, label %do_lay, label %zero
 do_lay:
-  %lay = call ptr @pango_cairo_create_layout(ptr %cr)
   %fd = call ptr @make_font_desc(ptr %family_u8, double %px_size, i32 %weight)
+  %font_ok = icmp ne ptr %fd, null
+  br i1 %font_ok, label %layout, label %zero
+layout:
+  %lay = call ptr @pango_cairo_create_layout(ptr %cr)
   call void @pango_layout_set_font_description(ptr %lay, ptr %fd)
   call void @pango_layout_set_text(ptr %lay, ptr %u8, i32 %u8len)
   %wrap = icmp sgt i32 %max_w, 0
@@ -611,8 +680,11 @@ mark_d:
   call void @cairo_surface_mark_dirty(ptr %surf)
   br label %mk_lay
 mk_lay:
-  %lay = call ptr @pango_cairo_create_layout(ptr %cr)
   %fd = call ptr @make_font_desc(ptr %family_u8, double %px_size, i32 %weight)
+  %font_ok = icmp ne ptr %fd, null
+  br i1 %font_ok, label %layout, label %done
+layout:
+  %lay = call ptr @pango_cairo_create_layout(ptr %cr)
   call void @pango_layout_set_font_description(ptr %lay, ptr %fd)
   call void @pango_layout_set_text(ptr %lay, ptr %u8, i32 %u8len)
 
@@ -630,42 +702,47 @@ mk_lay:
   ; DT_END_ELLIPSIS = 32768
   %f_ell = and i32 %flags, 32768
   %has_ell = icmp ne i32 %f_ell, 0
-  br i1 %has_ell, label %do_ell, label %chk_wb
-do_ell:
-  call void @pango_layout_set_width(ptr %lay, i32 %bw_p)
-  call void @pango_layout_set_ellipsize(ptr %lay, i32 3) ; PANGO_ELLIPSIZE_END
-  br label %chk_ctr
-chk_wb:
-  ; DT_WORDBREAK = 16
-  %f_wb = and i32 %flags, 16
+  %f_wb = and i32 %flags, 16 ; DT_WORDBREAK
   %has_wb = icmp ne i32 %f_wb, 0
-  br i1 %has_wb, label %do_wb, label %chk_ctr
-do_wb:
-  call void @pango_layout_set_width(ptr %lay, i32 %bw_p)
-  call void @pango_layout_set_wrap(ptr %lay, i32 2)
-  br label %chk_ctr
-chk_ctr:
-  ; DT_CENTER = 1
-  %f_ctr = and i32 %flags, 1
+  %constrained = or i1 %has_ell, %has_wb
+  %width = select i1 %constrained, i32 %bw_p, i32 -1
+  call void @pango_layout_set_width(ptr %lay, i32 %width)
+  call void @pango_layout_set_auto_dir(ptr %lay, i32 0)
+  br i1 %has_wb, label %wrap, label %check_ell
+wrap:
+  call void @pango_layout_set_wrap(ptr %lay, i32 2) ; PANGO_WRAP_WORD_CHAR
+  br label %check_ell
+check_ell:
+  br i1 %has_ell, label %ellipsize, label %align
+ellipsize:
+  call void @pango_layout_set_ellipsize(ptr %lay, i32 3) ; PANGO_ELLIPSIZE_END
+  br i1 %has_wb, label %limit_height, label %align
+limit_height:
+  %bh_hi = icmp sgt i64 %box_h64, 2097151
+  %bh_cl64 = select i1 %bh_hi, i64 2097151, i64 %box_h64
+  %bh_cl = trunc i64 %bh_cl64 to i32
+  %bh_p = mul i32 %bh_cl, 1024
+  call void @pango_layout_set_height(ptr %lay, i32 %bh_p)
+  br label %align
+align:
+  %f_ctr = and i32 %flags, 1 ; DT_CENTER
   %has_ctr = icmp ne i32 %f_ctr, 0
-  br i1 %has_ctr, label %do_ctr, label %chk_rgt
-do_ctr:
-  call void @pango_layout_set_width(ptr %lay, i32 %bw_p)
-  call void @pango_layout_set_alignment(ptr %lay, i32 1) ; PANGO_ALIGN_CENTER
-  br label %pos_y
-chk_rgt:
-  ; DT_RIGHT = 2
-  %f_rgt = and i32 %flags, 2
+  %f_rgt = and i32 %flags, 2 ; DT_RIGHT
   %has_rgt = icmp ne i32 %f_rgt, 0
-  br i1 %has_rgt, label %do_rgt, label %pos_y
-do_rgt:
-  call void @pango_layout_set_width(ptr %lay, i32 %bw_p)
-  call void @pango_layout_set_alignment(ptr %lay, i32 2) ; PANGO_ALIGN_RIGHT
-  br label %pos_y
-pos_y:
-  store i32 0, ptr %pw, align 4
-  store i32 0, ptr %ph, align 4
+  %side = select i1 %has_rgt, i32 2, i32 0
+  %alignment = select i1 %has_ctr, i32 1, i32 %side
+  call void @pango_layout_set_alignment(ptr %lay, i32 %alignment)
   call void @pango_layout_get_pixel_size(ptr %lay, ptr %pw, ptr %ph)
+  ; Unconstrained layouts align explicit lines within the widest line.
+  ; Position the resulting block ourselves without enabling word wrap.
+  %pwv = load i32, ptr %pw, align 4
+  %pw64 = sext i32 %pwv to i64
+  %space = sub i64 %box_w64, %pw64
+  %half = sdiv i64 %space, 2
+  %edge = select i1 %has_rgt, i64 %space, i64 0
+  %offset = select i1 %has_ctr, i64 %half, i64 %edge
+  %dx = select i1 %constrained, i64 0, i64 %offset
+  %xi64 = add i64 %l64, %dx
   %phv = load i32, ptr %ph, align 4
   %ph64 = sext i32 %phv to i64
   ; DT_VCENTER = 4
@@ -677,6 +754,7 @@ pos_y:
   %yi64 = add i64 %t64, %dy
 
   call void @cairo_save(ptr %cr)
+  %path = call ptr @begin_path(ptr %cr)
   %ld = sitofp i64 %l64 to double
   %td = sitofp i64 %t64 to double
   %wd = sitofp i64 %box_w64 to double
@@ -697,9 +775,11 @@ pos_y:
   %bd = fdiv double %bd0, 2.550000e+02
   call void @cairo_set_source_rgb(ptr %cr, double %rd, double %gd, double %bd)
   %yd = sitofp i64 %yi64 to double
-  call void @cairo_move_to(ptr %cr, double %ld, double %yd)
+  %xd = sitofp i64 %xi64 to double
+  call void @cairo_move_to(ptr %cr, double %xd, double %yd)
   call void @pango_cairo_show_layout(ptr %cr, ptr %lay)
   call void @cairo_restore(ptr %cr)
+  call void @end_path(ptr %cr, ptr %path)
 
   call void @pango_font_description_free(ptr %fd)
   call void @g_object_unref(ptr %lay)

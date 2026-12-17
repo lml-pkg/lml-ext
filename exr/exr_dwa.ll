@@ -6,6 +6,11 @@
 ;     RLE/UNKNOWN/LossyDCT block decoder (@lml_exr_dwa_decompress)
 ;   - Unified block dispatcher (@lml_exr_decompress_block) & scanline/tiled/multipart raw decoder
 
+; Private part-0 metadata shared by the two readers (see also the companion module).
+; Table start/end, width, height, ymin, channel count, compression, tile width/height
+; (zero for scanlines), multipart flag, preferred image format.
+%struct.ExrHeader = type { i64, i64, i32, i32, i32, i32, i32, i32, i32, i32, i32 }
+
 ; Channel descriptor passed to DWA & unified block decompressor (16 bytes, align 8)
 %struct.LmlExrChannelDesc = type { ptr, i32, i32 }
 ; 0: name (null-terminated C string)
@@ -32,6 +37,9 @@ declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_eq(ptr, ptr)
+declare i32 @lml_str_cmp(ptr captures(none), ptr captures(none)) nounwind memory(read)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
+declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 declare i32 @lml_str_eq_icase(ptr, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
@@ -44,7 +52,7 @@ declare float @lml_powf(float, float)
 declare void @lml_exr_yield()
 
 ; Bounded string length: returns offset of first NUL in [0, max_len), or -1 if none found.
-define internal i64 @exr_strnlen(ptr %p, i64 %max_len) nounwind memory(read) {
+define internal i64 @exr_strnlen(ptr captures(none) %p, i64 %max_len) nounwind memory(read) {
 entry:
   %ok = icmp sgt i64 %max_len, 0
   br i1 %ok, label %loop, label %not_found
@@ -94,14 +102,44 @@ not_found:
 
 @s_exr_channels = private unnamed_addr constant [9 x i8] c"channels\00", align 1
 @s_exr_chlist = private unnamed_addr constant [7 x i8] c"chlist\00", align 1
-@s_exr_comp = private unnamed_addr constant [12 x i8] c"compression\00", align 1
-@s_exr_dw = private unnamed_addr constant [11 x i8] c"dataWindow\00", align 1
+@s_exr_compression = private unnamed_addr constant [12 x i8] c"compression\00", align 1
+@s_exr_dataWindow = private unnamed_addr constant [11 x i8] c"dataWindow\00", align 1
 @s_exr_box2i = private unnamed_addr constant [6 x i8] c"box2i\00", align 1
+@s_exr_displayWindow = private unnamed_addr constant [14 x i8] c"displayWindow\00", align 1
+@s_exr_lineOrder = private unnamed_addr constant [10 x i8] c"lineOrder\00", align 1
+@s_exr_pixelAspectRatio = private unnamed_addr constant [17 x i8] c"pixelAspectRatio\00", align 1
+@s_exr_float = private unnamed_addr constant [6 x i8] c"float\00", align 1
+@s_exr_screenWindowCenter = private unnamed_addr constant [19 x i8] c"screenWindowCenter\00", align 1
+@s_exr_v2f = private unnamed_addr constant [4 x i8] c"v2f\00", align 1
+@s_exr_screenWindowWidth = private unnamed_addr constant [18 x i8] c"screenWindowWidth\00", align 1
 @s_exr_tiles = private unnamed_addr constant [6 x i8] c"tiles\00", align 1
 @s_exr_tiledesc = private unnamed_addr constant [9 x i8] c"tiledesc\00", align 1
 @s_exr_type = private unnamed_addr constant [5 x i8] c"type\00", align 1
-@s_exr_tiledimg = private unnamed_addr constant [11 x i8] c"tiledimage\00", align 1
-@s_exr_scanlineimg = private unnamed_addr constant [14 x i8] c"scanlineimage\00", align 1
+@s_exr_string = private unnamed_addr constant [7 x i8] c"string\00", align 1
+@s_exr_name = private unnamed_addr constant [5 x i8] c"name\00", align 1
+@s_exr_chunkCount = private unnamed_addr constant [11 x i8] c"chunkCount\00", align 1
+@s_exr_int = private unnamed_addr constant [4 x i8] c"int\00", align 1
+@s_exr_tiledimage = private unnamed_addr constant [11 x i8] c"tiledimage\00", align 1
+@s_exr_scanlineimage = private unnamed_addr constant [14 x i8] c"scanlineimage\00", align 1
+@s_exr_deeptile = private unnamed_addr constant [9 x i8] c"deeptile\00", align 1
+@s_exr_deepscanline = private unnamed_addr constant [13 x i8] c"deepscanline\00", align 1
+
+; Indices are also presence-mask bits. Size 0 denotes a variable-length value.
+%struct.ExrAttr = type { ptr, ptr, i32 }
+@exr_attrs = private constant [12 x %struct.ExrAttr] [
+  %struct.ExrAttr { ptr @s_exr_channels, ptr @s_exr_chlist, i32 0 },
+  %struct.ExrAttr { ptr @s_exr_compression, ptr @s_exr_compression, i32 1 },
+  %struct.ExrAttr { ptr @s_exr_dataWindow, ptr @s_exr_box2i, i32 16 },
+  %struct.ExrAttr { ptr @s_exr_displayWindow, ptr @s_exr_box2i, i32 16 },
+  %struct.ExrAttr { ptr @s_exr_lineOrder, ptr @s_exr_lineOrder, i32 1 },
+  %struct.ExrAttr { ptr @s_exr_pixelAspectRatio, ptr @s_exr_float, i32 4 },
+  %struct.ExrAttr { ptr @s_exr_screenWindowCenter, ptr @s_exr_v2f, i32 8 },
+  %struct.ExrAttr { ptr @s_exr_screenWindowWidth, ptr @s_exr_float, i32 4 },
+  %struct.ExrAttr { ptr @s_exr_tiles, ptr @s_exr_tiledesc, i32 9 },
+  %struct.ExrAttr { ptr @s_exr_type, ptr @s_exr_string, i32 0 },
+  %struct.ExrAttr { ptr @s_exr_name, ptr @s_exr_string, i32 0 },
+  %struct.ExrAttr { ptr @s_exr_chunkCount, ptr @s_exr_int, i32 4 }
+]
 
 ; Lazy-initialized 65536-entry dwaCompressorToLinear half LUT
 @g_dwa_to_linear = internal global [65536 x i16] zeroinitializer, align 16
@@ -224,7 +262,7 @@ do_sub:
 }
 
 ; OpenEXR RLE decompress with exact output length verification.
-define internal i32 @exr_dwa_rle_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_len) nounwind {
+define internal i32 @exr_dwa_rle_decompress(ptr captures(none) %src, i64 %src_len, ptr captures(none) %dst, i64 %dst_len) nounwind {
 entry:
   br label %loop
 loop:
@@ -279,7 +317,7 @@ fail:
 }
 
 ; OpenEXR delta predictor undo (in-place on %tmp) + even/odd byte re-interleave to %dst.
-define internal void @exr_dwa_unpredict_reorder(ptr %tmp, ptr %dst, i64 %n) nounwind {
+define internal void @exr_dwa_unpredict_reorder(ptr captures(none) %tmp, ptr captures(none) %dst, i64 %n) nounwind {
 entry:
   %gt1 = icmp sgt i64 %n, 1
   br i1 %gt1, label %p_loop, label %reinter
@@ -334,7 +372,7 @@ fin:
 ; OpenEXR Canonical Huffman Decoder (internal_huf.c)
 ; ============================================================================
 
-define internal i64 @huf_get_bits(i32 %nbits, ptr %br) nounwind {
+define internal i64 @huf_get_bits(i32 %nbits, ptr captures(none) %br) nounwind {
 entry:
   %dp = getelementptr %struct.HufBitReader, ptr %br, i64 0, i32 0
   %lp = getelementptr %struct.HufBitReader, ptr %br, i64 0, i32 1
@@ -393,7 +431,7 @@ extract:
 }
 
 ; Output symbol %po or RLE repeat if %po == %rlc. Returns 1 on success, 0 on error.
-define internal i32 @huf_emit_code(i32 %po, i32 %rlc, ptr %br, ptr %in_buf, i64 %ie, ptr %out_u16, i64 %out_len, ptr %o_ptr) nounwind {
+define internal i32 @huf_emit_code(i32 %po, i32 %rlc, ptr captures(none) %br, ptr captures(none) %in_buf, i64 %ie, ptr captures(none) %out_u16, i64 %out_len, ptr captures(none) %o_ptr) nounwind {
 entry:
   %o = load i64, ptr %o_ptr, align 8
   %is_rlc = icmp eq i32 %po, %rlc
@@ -512,6 +550,9 @@ chk_empty:
 read_hdr:
   %p_im = getelementptr i8, ptr %src, i64 0
   %p_iM = getelementptr i8, ptr %src, i64 4
+  %p_table = getelementptr i8, ptr %src, i64 8
+  %table32 = load i32, ptr %p_table, align 1
+  %declared_table = zext i32 %table32 to i64
   %p_nb = getelementptr i8, ptr %src, i64 12
   %im32 = load i32, ptr %p_im, align 1
   %iM32 = load i32, ptr %p_iM, align 1
@@ -608,8 +649,13 @@ unp_next:
 after_unpack:
   %tbl_bytes = load i64, ptr %br2, align 8
   %nleft = sub i64 %tbl_max, %tbl_bytes
-  %nleft_bits = shl i64 %nleft, 3
-  %bits_fit = icmp ule i64 %nbits, %nleft_bits
+  ; Some writers leave tableLength zero. Otherwise it must account for
+  ; exactly the bytes consumed, including the last partial byte.
+  %unspecified = icmp eq i64 %declared_table, 0
+  %table_exact = icmp eq i64 %declared_table, %tbl_bytes
+  %table_ok = or i1 %unspecified, %table_exact
+  %data_fit = icmp ule i64 %nbytes, %nleft
+  %bits_fit = and i1 %table_ok, %data_fit
   br i1 %bits_fit, label %canon_init, label %fail_free2
 
 canon_init:
@@ -634,16 +680,25 @@ cn_code:
   br label %cn_rev
 
 cn_rev:
-  %ri = phi i64 [ 58, %cn_code ], [ %ri1, %cn_rev ]
-  %cc = phi i64 [ 0, %cn_code ], [ %ncc, %cn_rev ]
+  %ri = phi i64 [ 58, %cn_code ], [ %ri1, %cn_pair ]
+  %cc = phi i64 [ 0, %cn_code ], [ %ncc, %cn_pair ]
   %rnp = getelementptr [59 x i64], ptr %ncnt, i64 0, i64 %ri
   %rnv = load i64, ptr %rnp, align 8
   %sum_c = add i64 %cc, %rnv
+  ; Every canonical level must pair exactly into parents. Dropping an
+  ; unmatched node here would allow a shorter code to prefix a longer one.
+  %odd = and i64 %sum_c, 1
+  %paired = icmp eq i64 %odd, 0
+  br i1 %paired, label %cn_pair, label %fail_free2
+cn_pair:
   %ncc = lshr i64 %sum_c, 1
   store i64 %cc, ptr %rnp, align 8
   %ri1 = sub i64 %ri, 1
   %rm = icmp sgt i64 %ri1, 0
-  br i1 %rm, label %cn_rev, label %cn_assign
+  br i1 %rm, label %cn_rev, label %cn_root
+cn_root:
+  %one_root = icmp eq i64 %ncc, 1
+  br i1 %one_root, label %cn_assign, label %fail_free2
 
 cn_assign:
   br label %cn_aloop
@@ -1034,7 +1089,7 @@ fail:
 ; OpenEXR PIZ 2D Wavelet Transform & Block Decompressor (internal_piz.c)
 ; ============================================================================
 
-define internal void @piz_wdec14(i16 %l, i16 %h, ptr %out_a, ptr %out_b) nounwind {
+define internal void @piz_wdec14(i16 %l, i16 %h, ptr captures(none) %out_a, ptr captures(none) %out_b) nounwind {
 entry:
   %li = sext i16 %l to i32
   %hi = sext i16 %h to i32
@@ -1050,7 +1105,7 @@ entry:
   ret void
 }
 
-define internal void @piz_wdec16(i16 %l, i16 %h, ptr %out_a, ptr %out_b) nounwind {
+define internal void @piz_wdec16(i16 %l, i16 %h, ptr captures(none) %out_a, ptr captures(none) %out_b) nounwind {
 entry:
   %m = zext i16 %l to i32
   %d = zext i16 %h to i32
@@ -1067,7 +1122,7 @@ entry:
   ret void
 }
 
-define internal void @exr_wav2d_decode_i64(ptr %buf, i64 %i0, i32 %nx, i64 %ox64, i32 %ny, i64 %oy64, i16 %mx) nounwind {
+define internal void @exr_wav2d_decode_i64(ptr captures(none) %buf, i64 %i0, i32 %nx, i64 %ox64, i32 %ny, i64 %oy64, i16 %mx) nounwind {
 entry:
   %t00 = alloca i16, align 2
   %t01 = alloca i16, align 2
@@ -1439,9 +1494,12 @@ wav_ch_next:
 apply_lut:
   br label %al_loop
 al_loop:
-  %ai = phi i64 [ 0, %apply_lut ], [ %ai1, %al_loop ]
+  %ai = phi i64 [ 0, %apply_lut ], [ %ai1, %al_store ]
   %wp = getelementptr i16, ptr %wavbuf, i64 %ai
   %wv = load i16, ptr %wp, align 2
+  %in_lut = icmp ule i16 %wv, %max_v
+  br i1 %in_lut, label %al_store, label %fail_free
+al_store:
   %wv64 = zext i16 %wv to i64
   %lup = getelementptr i16, ptr %lut, i64 %wv64
   %lv = load i16, ptr %lup, align 2
@@ -1842,7 +1900,7 @@ entry:
 }
 
 ; SIMD <4 x float> 1D inverse DCT on one 8-float row (exact AVX operation order).
-define internal void @dwa_idct_row_avx(ptr %row) nounwind {
+define internal void @dwa_idct_row_avx(ptr captures(none) %row) nounwind {
 entry:
   %p0 = getelementptr float, ptr %row, i64 0
   %p1 = getelementptr float, ptr %row, i64 1
@@ -1906,7 +1964,7 @@ entry:
 }
 
 ; SIMD <8 x float> 8x8 inverse DCT matching OpenEXR dctInverse8x8_avx_<zeroedRows> bit-for-bit.
-define dso_local void @lml_exr_dwa_idct8x8(ptr %data, i32 %zeroed_rows) nounwind {
+define dso_local void @lml_exr_dwa_idct8x8(ptr captures(none) %data, i32 %zeroed_rows) nounwind {
 entry:
   %is7 = icmp eq i32 %zeroed_rows, 7
   br i1 %is7, label %fast7, label %full_rows
@@ -2081,7 +2139,7 @@ col_pass:
   ret void
 }
 
-define internal i32 @dwa_prefix_eq(ptr %a, i32 %alen, ptr %b, i32 %blen) nounwind memory(read) {
+define internal i32 @dwa_prefix_eq(ptr captures(none) %a, i32 %alen, ptr captures(none) %b, i32 %blen) nounwind memory(read) {
 entry:
   %eq_l = icmp eq i32 %alen, %blen
   br i1 %eq_l, label %chk_z, label %ret0
@@ -2108,7 +2166,7 @@ ret0:
 }
 
 ; Populate the 25 legacy DWA v0/v1 rules into %rules (must have capacity >= 25).
-define internal void @dwa_fill_legacy_rules(ptr %rules) nounwind {
+define internal void @dwa_fill_legacy_rules(ptr captures(none) %rules) nounwind {
 entry:
   call void @dwa_set_rule_pair(ptr %rules, i64 0, ptr @s_dwa_r, i32 0)
   call void @dwa_set_rule_pair(ptr %rules, i64 2, ptr @s_dwa_red, i32 0)
@@ -2127,7 +2185,7 @@ entry:
   ret void
 }
 
-define internal void @dwa_set_rule(ptr %rules, i64 %idx, ptr %suf, i32 %scheme, i32 %pt, i32 %csc, i32 %ci) nounwind {
+define internal void @dwa_set_rule(ptr captures(none) %rules, i64 %idx, ptr %suf, i32 %scheme, i32 %pt, i32 %csc, i32 %ci) nounwind {
 entry:
   %p0 = getelementptr %struct.DwaRule, ptr %rules, i64 %idx, i32 0
   %p1 = getelementptr %struct.DwaRule, ptr %rules, i64 %idx, i32 1
@@ -2142,7 +2200,7 @@ entry:
   ret void
 }
 
-define internal void @dwa_set_rule_pair(ptr %rules, i64 %idx, ptr %suf, i32 %csc) nounwind {
+define internal void @dwa_set_rule_pair(ptr captures(none) %rules, i64 %idx, ptr %suf, i32 %csc) nounwind {
 entry:
   call void @dwa_set_rule(ptr %rules, i64 %idx, ptr %suf, i32 1, i32 1, i32 %csc, i32 1)
   %idx1 = add i64 %idx, 1
@@ -2153,7 +2211,7 @@ entry:
 ; Decode 1 or 3 LossyDCT channels into %dst.
 ; %ch_idx[0..num_comp-1]: channel indices; %ch_types[c]: PixelType; %row_offs: [n_ch * height x i64] row offsets.
 ; Updates *%ac_pos_p, *%dc_pos_p, *%rem_dc_p. Returns 1 on success, 0 on corrupt.
-define internal i32 @dwa_lossy_dct_decode(i32 %num_comp, ptr %ch_idx, ptr %channels, ptr %row_offs, ptr %packed_ac, i64 %ac_end, ptr %ac_pos_p, ptr %packed_dc, ptr %dc_pos_p, ptr %rem_dc_p, i32 %use_to_linear, i32 %width, i32 %height, ptr %dst) nounwind {
+define internal i32 @dwa_lossy_dct_decode(i32 %num_comp, ptr captures(none) %ch_idx, ptr captures(none) %channels, ptr captures(none) %row_offs, ptr captures(none) %packed_ac, i64 %ac_end, ptr captures(none) %ac_pos_p, ptr captures(none) %packed_dc, ptr captures(none) %dc_pos_p, ptr captures(none) %rem_dc_p, i32 %use_to_linear, i32 %width, i32 %height, ptr captures(none) %dst) nounwind {
 entry:
   %dct_data = alloca [3 x [64 x float]], align 32
   %half_zig = alloca [64 x i16], align 16
@@ -2289,8 +2347,10 @@ ac_chk_run:
 
 ac_run:
   %rlen = and i32 %av, 255
+  %remaining = sub i32 64, %dcomp
+  %run_fits = icmp ule i32 %rlen, %remaining
   %dc_run = add i32 %dcomp, %rlen
-  br label %ac_step
+  br i1 %run_fits, label %ac_step, label %fail_free
 
 ac_val:
   %dc64 = sext i32 %dcomp to i64
@@ -2651,6 +2711,48 @@ fail:
   ret i32 0
 }
 
+; OpenEXRCore groups prefixes by appearance. Older C++ writers traversed
+; a sorted map instead. Configure once before decoding a file.
+@exr_csc_sort_mode = internal global i32 0, align 4
+
+define dso_local void @lml_exr_dwa_set_csc_sort_mode(i32 %mode) nounwind {
+entry:
+  store atomic i32 %mode, ptr @exr_csc_sort_mode release, align 4
+  ret void
+}
+
+; Legacy map keys exclude the final separator. For example, "A" sorts
+; before "A!" even though "A!.R" precedes "A.R" in the channel list.
+define internal i1 @dwa_prefix_less(ptr captures(none) %a, i32 %alen, ptr captures(none) %b, i32 %blen) nounwind memory(read) {
+entry:
+  %a_empty = icmp eq i32 %alen, 0
+  %b_empty = icmp eq i32 %blen, 0
+  %a_end = sub i32 %alen, 1
+  %b_end = sub i32 %blen, 1
+  %an = select i1 %a_empty, i32 0, i32 %a_end
+  %bn = select i1 %b_empty, i32 0, i32 %b_end
+  %shorter = icmp ult i32 %an, %bn
+  %limit = select i1 %shorter, i32 %an, i32 %bn
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %next, %compare ]
+  %done = icmp eq i32 %i, %limit
+  br i1 %done, label %equal, label %compare
+compare:
+  %pa = getelementptr i8, ptr %a, i32 %i
+  %pb = getelementptr i8, ptr %b, i32 %i
+  %av = load i8, ptr %pa, align 1
+  %bv = load i8, ptr %pb, align 1
+  %same = icmp eq i8 %av, %bv
+  %next = add i32 %i, 1
+  br i1 %same, label %loop, label %different
+different:
+  %less = icmp ult i8 %av, %bv
+  ret i1 %less
+equal:
+  ret i1 %shorter
+}
+
 ; Full OpenEXR DWAA / DWAB chunk decompressor (DwaCompressor_uncompress).
 define dso_local i32 @lml_exr_dwa_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_len, ptr %channels, i32 %n_ch, i32 %width, i32 %height) nounwind {
 entry:
@@ -2661,8 +2763,6 @@ entry:
   %rem_dc_v = alloca i64, align 8
   %one_ch = alloca i32, align 4
   %rle_planes = alloca [4 x i64], align 8
-
-  call void @dwa_lut_init()
 
   %s_nn = icmp ne ptr %src, null
   %d_nn = icmp ne ptr %dst, null
@@ -2683,7 +2783,12 @@ entry:
   %a1 = and i1 %ok_h, %ok_c
   %a2 = and i1 %a0, %a1
   %ok0 = and i1 %a2, %p1
-  br i1 %ok0, label %read_hdr, label %fail
+  %h64 = sext i32 %height to i64
+  %w64 = sext i32 %width to i64
+  %pix_cnt = mul i64 %w64, %h64
+  %cap = icmp ule i64 %pix_cnt, 1073741824
+  %valid_size = and i1 %ok0, %cap
+  br i1 %valid_size, label %read_hdr, label %fail
 
 read_hdr:
   %p_c0 = getelementptr i64, ptr %src, i64 0
@@ -2727,9 +2832,14 @@ read_hdr:
   %le_5 = icmp sle i64 %rle_comp, %src_len
   %s01 = add i64 %unk_comp, %ac_comp
   %s23 = add i64 %dc_comp, %rle_comp
-  %comp_sum = add i64 %s01, %s23
-  %hdr_plus = add i64 88, %comp_sum
-  %fit_all = icmp sle i64 %hdr_plus, %src_len
+  ; Each pair fits unsigned i64 after the sign checks. Test the sum
+  ; against remaining bytes so adding the header cannot wrap.
+  %sum = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %s01, i64 %s23)
+  %comp_sum = extractvalue { i64, i1 } %sum, 0
+  %sum_wrap = extractvalue { i64, i1 } %sum, 1
+  %payload = sub i64 %src_len, 88
+  %fits = icmp ule i64 %comp_sum, %payload
+  %fit_all = select i1 %sum_wrap, i1 false, i1 %fits
 
   %b0 = and i1 %ok_v, %ok_1
   %b1 = and i1 %ok_2, %ok_3
@@ -2910,29 +3020,24 @@ after_rules:
   %off_dc = add i64 %off_ac, %ac_comp
   %off_rle = add i64 %off_dc, %dc_comp
   %off_end = add i64 %off_rle, %rle_comp
-  %fit_streams = icmp sle i64 %off_end, %src_len
+  %fit_streams = icmp ule i64 %off_end, %src_len
   br i1 %fit_streams, label %alloc_class, label %fail_rules
 
 alloc_class:
-  ; Allocate per-channel arrays: schemes[n_ch], processed[n_ch], prefix_slots[n_ch], row_offs[n_ch * height]
+  %sort_mode = load atomic i32, ptr @exr_csc_sort_mode acquire, align 4
+  %legacy_order = icmp eq i32 %sort_mode, 1
+  ; Allocate per-channel arrays: schemes[n_ch], processed[n_ch], prefix_slots[n_ch]
   %nch64 = sext i32 %n_ch to i64
-  %h64 = sext i32 %height to i64
-  %w64 = sext i32 %width to i64
   %sch_bytes = shl i64 %nch64, 2
   %ch_schemes = call ptr @lml_alloc_zero(i64 %sch_bytes)
   %ch_proc = call ptr @lml_alloc_zero(i64 %sch_bytes)
   %pfx_bytes = mul i64 %nch64, 24 ; sizeof(DwaPrefixSlot) == 24
   %pfx_slots = call ptr @lml_alloc_zero(i64 %pfx_bytes)
-  %n_rows_tot = mul i64 %nch64, %h64
-  %ro_bytes = shl i64 %n_rows_tot, 3
-  %row_offs = call ptr @lml_alloc_zero(i64 %ro_bytes)
   %ac_0 = icmp ne ptr %ch_schemes, null
   %ac_1 = icmp ne ptr %ch_proc, null
   %ac_2 = icmp ne ptr %pfx_slots, null
-  %ac_3 = icmp ne ptr %row_offs, null
   %ac_01 = and i1 %ac_0, %ac_1
-  %ac_23 = and i1 %ac_2, %ac_3
-  %ac_all = and i1 %ac_01, %ac_23
+  %ac_all = and i1 %ac_01, %ac_2
   br i1 %ac_all, label %cls_loop, label %fail_cls
 
 ; Classify each channel against channelRules & build prefixMap for CSC709
@@ -2948,13 +3053,18 @@ cls_body:
   %ct_p = getelementptr %struct.LmlExrChannelDesc, ptr %channels, i64 %c64, i32 1
   %cname = load ptr, ptr %cn_p, align 8
   %ctype = load i32, ptr %ct_p, align 4
+  %name_ok = icmp ne ptr %cname, null
+  %type_ok = icmp ule i32 %ctype, 2
+  %desc_ok = and i1 %name_ok, %type_ok
+  br i1 %desc_ok, label %read_name, label %fail_cls
+read_name:
   %cnlen = call i32 @lml_str_len(ptr %cname)
   ; Find last '.' in cname
   br label %dot_loop
 
 dot_loop:
-  %di = phi i32 [ 0, %cls_body ], [ %di1, %dot_chk ]
-  %last_dot = phi i32 [ -1, %cls_body ], [ %ld_n, %dot_chk ]
+  %di = phi i32 [ 0, %read_name ], [ %di1, %dot_chk ]
+  %last_dot = phi i32 [ -1, %read_name ], [ %ld_n, %dot_chk ]
   %d_done = icmp sge i32 %di, %cnlen
   br i1 %d_done, label %dot_done, label %dot_chk
 dot_chk:
@@ -2988,13 +3098,26 @@ pfx_fcmp:
   %sp_len = load i32, ptr %sp_l, align 4
   %peq = call i32 @dwa_prefix_eq(ptr %sp_ptr, i32 %sp_len, ptr %cname, i32 %pfx_len)
   %is_peq = icmp ne i32 %peq, 0
-  br i1 %is_peq, label %pfx_found, label %pfx_fnext
+  br i1 %is_peq, label %pfx_found, label %pfx_order
+pfx_order:
+  br i1 %legacy_order, label %pfx_compare, label %pfx_fnext
+pfx_compare:
+  %before = call i1 @dwa_prefix_less(ptr %cname, i32 %pfx_len, ptr %sp_ptr, i32 %sp_len)
+  br i1 %before, label %pfx_shift, label %pfx_fnext
+pfx_shift:
+  ; At most one new slot per channel, so the tail fits in n_ch slots.
+  %next_slot = getelementptr %struct.DwaPrefixSlot, ptr %sp_p, i64 1
+  %tail_count = sub i32 %n_pfx, %mi
+  %tail64 = zext i32 %tail_count to i64
+  %tail_bytes = mul i64 %tail64, 24
+  call void @llvm.memmove.p0.p0.i64(ptr %next_slot, ptr %sp_p, i64 %tail_bytes, i1 false)
+  br label %pfx_add
 pfx_fnext:
   %mi1 = add i32 %mi, 1
   br label %pfx_find
 
 pfx_add:
-  %np64 = sext i32 %n_pfx to i64
+  %np64 = sext i32 %mi to i64
   %ap0 = getelementptr %struct.DwaPrefixSlot, ptr %pfx_slots, i64 %np64, i32 0
   %ap1 = getelementptr %struct.DwaPrefixSlot, ptr %pfx_slots, i64 %np64, i32 1
   %ai0 = getelementptr %struct.DwaPrefixSlot, ptr %pfx_slots, i64 %np64, i32 2, i64 0
@@ -3009,9 +3132,8 @@ pfx_add:
   br label %pfx_found
 
 pfx_found:
-  %slot_i = phi i32 [ %mi, %pfx_fcmp ], [ %n_pfx, %pfx_add ]
   %n_pfx_n = phi i32 [ %n_pfx, %pfx_fcmp ], [ %n_pfx1, %pfx_add ]
-  %slot64 = sext i32 %slot_i to i64
+  %slot64 = sext i32 %mi to i64
   br label %rule_match
 
 rule_match:
@@ -3076,7 +3198,6 @@ calc_bufs:
   %blocks = mul i64 %nbx, %nby
   %max_ac_b = mul i64 %blocks, 126 ; blocks * 63 * 2
   %max_dc_b = shl i64 %blocks, 1   ; blocks * 2
-  %pix_cnt = mul i64 %w64, %h64
   br label %cb_loop
 
 cb_loop:
@@ -3094,9 +3215,14 @@ cb_step:
   %bpt = load i32, ptr %bpt_p, align 4
   %b_is_h = icmp eq i32 %bpt, 1
   %bps = select i1 %b_is_h, i64 2, i64 4
+  ; One row fits by the dimension cap. Check aggregate buffer sizes.
   %row_b_c = mul i64 %w64, %bps
-  %exp_row_n = add i64 %exp_row, %row_b_c
-  %pix_b = mul i64 %pix_cnt, %bps
+  %exp_row_n_pair = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %exp_row, i64 %row_b_c)
+  %exp_row_n = extractvalue { i64, i1 } %exp_row_n_pair, 0
+  %exp_row_n_ov = extractvalue { i64, i1 } %exp_row_n_pair, 1
+  %pix_b_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %pix_cnt, i64 %bps)
+  %pix_b = extractvalue { i64, i1 } %pix_b_pair, 0
+  %pix_b_ov = extractvalue { i64, i1 } %pix_b_pair, 1
   %bsch_p = getelementptr i32, ptr %ch_schemes, i64 %bc64
   %bsch = load i32, ptr %bsch_p, align 4
   %is_ld = icmp eq i32 %bsch, 1
@@ -3104,45 +3230,70 @@ cb_step:
   %n_dct1 = add i64 %n_dct, 1
   %n_dct_n = select i1 %is_ld, i64 %n_dct1, i64 %n_dct
   %pix_b2 = shl i64 %pix_b, 1
-  %rle_b1 = add i64 %rle_bsz, %pix_b2
-  %rle_bsz_n = select i1 %is_rl, i64 %rle_b1, i64 %rle_bsz
+  %rle_inc = select i1 %is_rl, i64 %pix_b2, i64 0
   %is_unk = icmp eq i32 %bsch, 0
-  %unk_b1 = add i64 %unk_bsz, %pix_b
-  %unk_bsz_n = select i1 %is_unk, i64 %unk_b1, i64 %unk_bsz
-  br label %cb_next
+  %unk_inc = select i1 %is_unk, i64 %pix_b, i64 0
+  %rle_bsz_n_pair = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %rle_bsz, i64 %rle_inc)
+  %rle_bsz_n = extractvalue { i64, i1 } %rle_bsz_n_pair, 0
+  %rle_bsz_n_ov = extractvalue { i64, i1 } %rle_bsz_n_pair, 1
+  %unk_bsz_n_pair = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %unk_bsz, i64 %unk_inc)
+  %unk_bsz_n = extractvalue { i64, i1 } %unk_bsz_n_pair, 0
+  %unk_bsz_n_ov = extractvalue { i64, i1 } %unk_bsz_n_pair, 1
+  %row_wrap = or i1 %exp_row_n_ov, %pix_b_ov
+  %plane_wrap = or i1 %rle_bsz_n_ov, %unk_bsz_n_ov
+  %overflow = or i1 %row_wrap, %plane_wrap
+  br i1 %overflow, label %fail_cls, label %cb_next
 
 cb_next:
   %bc1 = add i32 %bc, 1
   br label %cb_loop
 
 cb_done:
-  %exp_dst = mul i64 %exp_row, %h64
+  %exp_dst_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %exp_row, i64 %h64)
+  %exp_dst = extractvalue { i64, i1 } %exp_dst_pair, 0
+  %exp_dst_ov = extractvalue { i64, i1 } %exp_dst_pair, 1
+  %packed_ac_sz_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %max_ac_b, i64 %n_dct)
+  %packed_ac_sz = extractvalue { i64, i1 } %packed_ac_sz_pair, 0
+  %packed_ac_sz_ov = extractvalue { i64, i1 } %packed_ac_sz_pair, 1
+  %packed_dc_sz_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %max_dc_b, i64 %n_dct)
+  %packed_dc_sz = extractvalue { i64, i1 } %packed_dc_sz_pair, 0
+  %packed_dc_sz_ov = extractvalue { i64, i1 } %packed_dc_sz_pair, 1
+  %packed_wrap = or i1 %packed_ac_sz_ov, %packed_dc_sz_ov
+  %size_wrap = or i1 %packed_wrap, %exp_dst_ov
+  br i1 %size_wrap, label %fail_cls, label %check_dst
+check_dst:
   %dst_ok = icmp eq i64 %exp_dst, %dst_len
-  br i1 %dst_ok, label %calc_unk_cap, label %fail_cls
-
-calc_unk_cap:
-  ; CompressMaxBufferSize if unk_bsz > 0
-  %has_ub = icmp sgt i64 %unk_bsz, 0
-  %ub_p = add i64 %unk_bsz, 9999
-  %ub_q0 = udiv i64 %ub_p, 10000
-  %ub_q_lt1 = icmp ult i64 %ub_q0, 1
-  %ub_q = select i1 %ub_q_lt1, i64 1, i64 %ub_q0
-  %ub_q5 = mul i64 %ub_q, 5
-  %ub_c0 = add i64 %unk_bsz, %ub_q5
-  %ub_c1 = add i64 %ub_c0, 24 ; 6 + 1 + 8 + 9
-  %planar_unk_sz = select i1 %has_ub, i64 %ub_c1, i64 0
-
-  %packed_ac_sz = mul i64 %max_ac_b, %n_dct
-  %packed_dc_sz = mul i64 %max_dc_b, %n_dct
+  ; Reject inconsistent sizes before allocating any pixel-dependent buffers.
   %packed_ac_len = lshr i64 %packed_ac_sz, 1
   %packed_dc_len = lshr i64 %packed_dc_sz, 1
+  %rle_expected = lshr i64 %rle_bsz, 1
+  %unk_match = icmp eq i64 %unk_uncomp, %unk_bsz
+  %rle_match = icmp eq i64 %rle_raw, %rle_expected
+  %ac_fit = icmp ule i64 %tot_ac, %packed_ac_len
+  %dc_match = icmp eq i64 %tot_dc, %packed_dc_len
+  %planes_ok = and i1 %unk_match, %rle_match
+  %coeffs_ok = and i1 %ac_fit, %dc_match
+  %streams_ok = and i1 %planes_ok, %coeffs_ok
+  %sizes_ok = and i1 %streams_ok, %dst_ok
+  br i1 %sizes_ok, label %alloc_rows, label %fail_cls
 
+alloc_rows:
+  ; n_ch <= 64 and height <= 2^30.
+  %n_rows_tot = mul i64 %nch64, %h64
+  %ro_bytes = shl i64 %n_rows_tot, 3
+  %row_offs = call ptr @lml_alloc_zero(i64 %ro_bytes)
+  %rows_ok = icmp ne ptr %row_offs, null
+  br i1 %rows_ok, label %alloc_streams, label %fail_cls
+
+alloc_streams:
+  call void @dwa_lut_init()
   ; Allocate & decompress the 4 sub-streams
   ; 1. UNKNOWN
-  %unk_alloc = select i1 %has_ub, i64 %planar_unk_sz, i64 1
+  %has_ub = icmp ne i64 %unk_bsz, 0
+  %unk_alloc = select i1 %has_ub, i64 %unk_bsz, i64 1
   %planar_unk = call ptr @lml_alloc_zero(i64 %unk_alloc)
   %unk_null = icmp eq ptr %planar_unk, null
-  br i1 %unk_null, label %fail_cls, label %chk_unk_c
+  br i1 %unk_null, label %fail_rows, label %chk_unk_c
 
 chk_unk_c:
   %has_unk_c = icmp sgt i64 %unk_comp, 0
@@ -3153,9 +3304,6 @@ chk_unk_z:
   br i1 %unk_z, label %prep_ac, label %fail_s1
 
 dec_unk:
-  %unk_fit = icmp sle i64 %unk_uncomp, %planar_unk_sz
-  br i1 %unk_fit, label %do_dec_unk, label %fail_s1
-do_dec_unk:
   %unk_src = getelementptr i8, ptr %src, i64 %off_unk
   %uinf = call i32 @lml_zlib_decompress(ptr %unk_src, i64 %unk_comp, ptr %planar_unk, i64 %unk_uncomp, ptr %zlen)
   %udl = load i64, ptr %zlen, align 8
@@ -3329,8 +3477,6 @@ decode_csc_init:
   store i64 0, ptr %ac_pos_v, align 8
   store i64 0, ptr %dc_pos_v, align 8
   store i64 %tot_dc, ptr %rem_dc_v, align 8
-  %ac_lim_gt = icmp ugt i64 %tot_ac, %packed_ac_len
-  %ac_lim = select i1 %ac_lim_gt, i64 %packed_ac_len, i64 %tot_ac
   br label %csc_set_loop
 
 csc_set_loop:
@@ -3371,7 +3517,7 @@ csc_set_run:
   br i1 %all_ld, label %csc_call, label %fail_s4
 
 csc_call:
-  %dok = call i32 @dwa_lossy_dct_decode(i32 3, ptr %ip0, ptr %channels, ptr %row_offs, ptr %packed_ac, i64 %ac_lim, ptr %ac_pos_v, ptr %packed_dc, ptr %dc_pos_v, ptr %rem_dc_v, i32 1, i32 %width, i32 %height, ptr %dst)
+  %dok = call i32 @dwa_lossy_dct_decode(i32 3, ptr %ip0, ptr %channels, ptr %row_offs, ptr %packed_ac, i64 %tot_ac, ptr %ac_pos_v, ptr %packed_dc, ptr %dc_pos_v, ptr %rem_dc_v, i32 1, i32 %width, i32 %height, ptr %dst)
   %d_good = icmp ne i32 %dok, 0
   br i1 %d_good, label %csc_mark, label %fail_s4
 
@@ -3397,7 +3543,21 @@ rem_loop:
   %rle_pl = phi i64 [ 0, %rem_ch_init ], [ %rle_pl_n, %rem_next ]
   %unk_pos = phi i64 [ 0, %rem_ch_init ], [ %unk_pos_n, %rem_next ]
   %rem_done = icmp sge i32 %ch, %n_ch
-  br i1 %rem_done, label %ok_all, label %rem_body
+  br i1 %rem_done, label %check_consumption, label %rem_body
+
+check_consumption:
+  ; Counters describe inner streams only. Reference writers may leave an
+  ; extra byte after the final compressed stream in the enclosing chunk.
+  %used_ac = load i64, ptr %ac_pos_v, align 8
+  %dc_left = load i64, ptr %rem_dc_v, align 8
+  %ac_exact = icmp eq i64 %used_ac, %tot_ac
+  %dc_exact = icmp eq i64 %dc_left, 0
+  %unk_exact = icmp eq i64 %unk_pos, %unk_uncomp
+  %rle_exact = icmp eq i64 %rle_pl, %rle_raw
+  %dct_exact = and i1 %ac_exact, %dc_exact
+  %planes_exact = and i1 %unk_exact, %rle_exact
+  %all_exact = and i1 %dct_exact, %planes_exact
+  br i1 %all_exact, label %ok_all, label %fail_s4
 
 rem_body:
   %ch64 = sext i32 %ch to i64
@@ -3430,7 +3590,7 @@ rem_ld:
   store i32 %ch, ptr %one_ch, align 4
   %use_lin = icmp eq i32 %cpl, 0
   %use_lin32 = zext i1 %use_lin to i32
-  %dok1 = call i32 @dwa_lossy_dct_decode(i32 1, ptr %one_ch, ptr %channels, ptr %row_offs, ptr %packed_ac, i64 %ac_lim, ptr %ac_pos_v, ptr %packed_dc, ptr %dc_pos_v, ptr %rem_dc_v, i32 %use_lin32, i32 %width, i32 %height, ptr %dst)
+  %dok1 = call i32 @dwa_lossy_dct_decode(i32 1, ptr %one_ch, ptr %channels, ptr %row_offs, ptr %packed_ac, i64 %tot_ac, ptr %ac_pos_v, ptr %packed_dc, ptr %dc_pos_v, ptr %rem_dc_v, i32 %use_lin32, i32 %width, i32 %height, ptr %dst)
   %d1_ok = icmp ne i32 %dok1, 0
   br i1 %d1_ok, label %rem_ld_done, label %fail_s4
 rem_ld_done:
@@ -3556,6 +3716,9 @@ fail_s2:
   br label %fail_s1
 fail_s1:
   call void @lml_free(ptr %planar_unk)
+  br label %fail_rows
+fail_rows:
+  call void @lml_free(ptr %row_offs)
   br label %fail_cls
 fail_cls:
   %f_cs = icmp ne ptr %ch_schemes, null
@@ -3571,15 +3734,9 @@ fc_2:
   br label %fc_3
 fc_3:
   %f_pf = icmp ne ptr %pfx_slots, null
-  br i1 %f_pf, label %fc_4, label %fc_5
+  br i1 %f_pf, label %fc_4, label %fail_rules
 fc_4:
   call void @lml_free(ptr %pfx_slots)
-  br label %fc_5
-fc_5:
-  %f_ro = icmp ne ptr %row_offs, null
-  br i1 %f_ro, label %fc_6, label %fail_rules
-fc_6:
-  call void @lml_free(ptr %row_offs)
   br label %fail_rules
 fail_rules:
   %rh_f_nz = icmp ne ptr %rules_heap, null
@@ -3731,174 +3888,35 @@ fail:
   ret i32 0
 }
 
-; Full OpenEXR 2.0 reader (scanline, level-0 tiled, multipart part 0) supporting
-; NONE, RLE, ZIPS, ZIP, PIZ, PXR24, DWAA, DWAB.
-; Allocates *out_pixels_f32 (w * h * n_ch floats, channel-interleaved in file channel order).
-; Caller frees *out_pixels_f32 via @lml_free. Returns 1 on success, 0 on error.
-define dso_local i32 @lml_exr_decode_raw(ptr %buf, i64 %len, ptr %out_w, ptr %out_h, ptr %out_nch, ptr %out_fmt, ptr %out_pixels_f32) nounwind {
+; Bound the scan itself as well as the accepted length.
+define internal i64 @exr_name_length(ptr captures(none) %p, i64 %remaining, i64 %limit) nounwind memory(read) {
 entry:
-  %chs = alloca [64 x %struct.LmlExrChannelDesc], align 8
-  %ow_nn = icmp ne ptr %out_w, null
-  %oh_nn = icmp ne ptr %out_h, null
-  %oc_nn = icmp ne ptr %out_nch, null
-  %of_nn = icmp ne ptr %out_fmt, null
-  %op_nn = icmp ne ptr %out_pixels_f32, null
-  %o01 = and i1 %ow_nn, %oh_nn
-  %o23 = and i1 %oc_nn, %of_nn
-  %o03 = and i1 %o01, %o23
-  %o_all = and i1 %o03, %op_nn
-  br i1 %o_all, label %init_out, label %fail
+  %cap = add i64 %limit, 1
+  %short = icmp ult i64 %remaining, %cap
+  %bound = select i1 %short, i64 %remaining, i64 %cap
+  %len = call i64 @exr_strnlen(ptr %p, i64 %bound)
+  ret i64 %len
+}
 
-init_out:
-  store ptr null, ptr %out_pixels_f32, align 8
-
-  %buf_ok = icmp ne ptr %buf, null
-  %ge16 = icmp sge i64 %len, 16
-  %in_ok = and i1 %buf_ok, %ge16
-  br i1 %in_ok, label %chk_magic, label %fail
-
-chk_magic:
-  %magic = load i32, ptr %buf, align 1
-  %vp = getelementptr i8, ptr %buf, i64 4
-  %ver = load i32, ptr %vp, align 1
-  %ok_m = icmp eq i32 %magic, 20000630
-  %ver_lo = and i32 %ver, 255
-  %ok_v = icmp eq i32 %ver_lo, 2
-  %m_ok = and i1 %ok_m, %ok_v
-  br i1 %m_ok, label %hdr_init, label %fail
-
-hdr_init:
-  %tiled_b0 = and i32 %ver, 512 ; 0x200
-  %tiled0 = icmp ne i32 %tiled_b0, 0
-  %tiled0_i = zext i1 %tiled0 to i32
-  %mp_b0 = and i32 %ver, 4096 ; 0x1000
-  %is_mp = icmp ne i32 %mp_b0, 0
-  ; Reject single-part deep EXR (0x800 when multipart 0x1000 is clear)
-  %deep_b0 = and i32 %ver, 2048 ; 0x800
-  %is_deep = icmp ne i32 %deep_b0, 0
-  %not_mp = xor i1 %is_mp, true
-  %bad_deep = and i1 %is_deep, %not_mp
-  br i1 %bad_deep, label %fail, label %part_loop
-
-part_loop:
-  %ppos = phi i64 [ 8, %hdr_init ], [ %ppos_after, %part_next ]
-  %part_idx = phi i32 [ 0, %hdr_init ], [ %part_idx1, %part_next ]
-  %n_ch = phi i32 [ 0, %hdr_init ], [ %n_ch_p, %part_next ]
-  %comp = phi i32 [ 0, %hdr_init ], [ %comp_p, %part_next ]
-  %xmin = phi i32 [ 0, %hdr_init ], [ %xmin_p, %part_next ]
-  %ymin = phi i32 [ 0, %hdr_init ], [ %ymin_p, %part_next ]
-  %xmax = phi i32 [ -1, %hdr_init ], [ %xmax_p, %part_next ]
-  %ymax = phi i32 [ -1, %hdr_init ], [ %ymax_p, %part_next ]
-  %tiled = phi i32 [ %tiled0_i, %hdr_init ], [ %tiled_p, %part_next ]
-  %tile_w = phi i32 [ 0, %hdr_init ], [ %tw_p, %part_next ]
-  %tile_h = phi i32 [ 0, %hdr_init ], [ %th_p, %part_next ]
-  %has_ty = phi i32 [ 0, %hdr_init ], [ %has_ty_p, %part_next ]
-
-  %pinb = icmp slt i64 %ppos, %len
-  br i1 %pinb, label %chk_mp_end, label %fail
-
-chk_mp_end:
-  %gt0_p = icmp sgt i32 %part_idx, 0
-  %chk_emp = and i1 %is_mp, %gt0_p
-  br i1 %chk_emp, label %mp_peek, label %attr_loop
-
-mp_peek:
-  %pk_p = getelementptr i8, ptr %buf, i64 %ppos
-  %pk_b = load i8, ptr %pk_p, align 1
-  %mp_done = icmp eq i8 %pk_b, 0
-  br i1 %mp_done, label %mp_finish, label %attr_loop
-
-mp_finish:
-  %otbl_mp = add i64 %ppos, 1
-  br label %after_hdr
-
-attr_loop:
-  %pos = phi i64 [ %ppos, %chk_mp_end ], [ %ppos, %mp_peek ], [ %next_pos, %attr_next ]
-  %a_nch = phi i32 [ %n_ch, %chk_mp_end ], [ %n_ch, %mp_peek ], [ %a_nch_n, %attr_next ]
-  %a_comp = phi i32 [ %comp, %chk_mp_end ], [ %comp, %mp_peek ], [ %a_comp_n, %attr_next ]
-  %a_x0 = phi i32 [ %xmin, %chk_mp_end ], [ %xmin, %mp_peek ], [ %a_x0_n, %attr_next ]
-  %a_y0 = phi i32 [ %ymin, %chk_mp_end ], [ %ymin, %mp_peek ], [ %a_y0_n, %attr_next ]
-  %a_x1 = phi i32 [ %xmax, %chk_mp_end ], [ %xmax, %mp_peek ], [ %a_x1_n, %attr_next ]
-  %a_y1 = phi i32 [ %ymax, %chk_mp_end ], [ %ymax, %mp_peek ], [ %a_y1_n, %attr_next ]
-  %a_tl = phi i32 [ %tiled, %chk_mp_end ], [ %tiled, %mp_peek ], [ %a_tl_n, %attr_next ]
-  %a_tw = phi i32 [ %tile_w, %chk_mp_end ], [ %tile_w, %mp_peek ], [ %a_tw_n, %attr_next ]
-  %a_th = phi i32 [ %tile_h, %chk_mp_end ], [ %tile_h, %mp_peek ], [ %a_th_n, %attr_next ]
-  %a_hty = phi i32 [ %has_ty, %chk_mp_end ], [ %has_ty, %mp_peek ], [ %a_hty_n, %attr_next ]
-
-  %ainb = icmp slt i64 %pos, %len
-  br i1 %ainb, label %chk_ahdr, label %fail
-
-chk_ahdr:
-  %aname_p = getelementptr i8, ptr %buf, i64 %pos
-  %ab0 = load i8, ptr %aname_p, align 1
-  %part_end = icmp eq i8 %ab0, 0
-  br i1 %part_end, label %part_done, label %read_attr
-
-read_attr:
-  %rem_an = sub i64 %len, %pos
-  %nl = call i64 @exr_strnlen(ptr %aname_p, i64 %rem_an)
-  %nl_ok = icmp sge i64 %nl, 0
-  br i1 %nl_ok, label %chk_type_b, label %fail
-chk_type_b:
-  %toff0 = add i64 %pos, %nl
-  %toff = add i64 %toff0, 1
-  %fit_t = icmp slt i64 %toff, %len
-  br i1 %fit_t, label %rd_type, label %fail
-rd_type:
-  %type_p = getelementptr i8, ptr %buf, i64 %toff
-  %rem_ty = sub i64 %len, %toff
-  %tl = call i64 @exr_strnlen(ptr %type_p, i64 %rem_ty)
-  %tl_ok = icmp sge i64 %tl, 0
-  br i1 %tl_ok, label %chk_sz_b, label %fail
-chk_sz_b:
-  %soff0 = add i64 %toff, %tl
-  %soff = add i64 %soff0, 1
-  %rem_s = sub i64 %len, %soff
-  %fit_s = icmp sge i64 %rem_s, 4
-  br i1 %fit_s, label %rd_asz, label %fail
-rd_asz:
-  %voff = add i64 %soff, 4
-  %szp = getelementptr i8, ptr %buf, i64 %soff
-  %asz32 = load i32, ptr %szp, align 1
-  %asz = sext i32 %asz32 to i64
-  %rem_v = sub i64 %len, %voff
-  %v_ok = icmp ule i64 %asz, %rem_v
-  %next_pos = add i64 %voff, %asz
-  br i1 %v_ok, label %chk_part0, label %fail
-
-chk_part0:
-  %is_p0 = icmp eq i32 %part_idx, 0
-  br i1 %is_p0, label %parse_p0_attr, label %attr_skip
-
-attr_skip:
-  br label %attr_next
-
-parse_p0_attr:
-  %val_p = getelementptr i8, ptr %buf, i64 %voff
-  %is_ch = call i32 @lml_str_eq(ptr %aname_p, ptr @s_exr_channels)
-  %b_ch = icmp ne i32 %is_ch, 0
-  br i1 %b_ch, label %chk_ch_ty, label %chk_acomp
-chk_ch_ty:
-  %is_chl = call i32 @lml_str_eq(ptr %type_p, ptr @s_exr_chlist)
-  %b_chl = icmp ne i32 %is_chl, 0
-  br i1 %b_chl, label %p_chlist, label %fail
-
-p_chlist:
+; Insert each descriptor in unsigned byte order. The sample planes and all
+; compression-specific channel state follow this order, even for unsorted headers.
+define internal i32 @exr_channels(ptr %val_p, i64 %asz, i64 %limit, ptr captures(none) %chs) nounwind {
+entry:
   br label %chl_loop
 chl_loop:
-  %cp = phi i64 [ 0, %p_chlist ], [ %cp_n, %chl_store ]
-  %ci = phi i32 [ 0, %p_chlist ], [ %ci1, %chl_store ]
+  %cp = phi i64 [ 0, %entry ], [ %cp_n, %save ]
+  %ci = phi i32 [ 0, %entry ], [ %ci1, %save ]
   %c_inb = icmp slt i64 %cp, %asz
-  br i1 %c_inb, label %chl_chk, label %attr_next
+  br i1 %c_inb, label %chl_chk, label %fail
 chl_chk:
   %cnp = getelementptr i8, ptr %val_p, i64 %cp
   %cb0 = load i8, ptr %cnp, align 1
   %c_end = icmp eq i8 %cb0, 0
-  br i1 %c_end, label %attr_next, label %chl_step
+  br i1 %c_end, label %terminator, label %chl_step
 chl_step:
   %rem_cn = sub i64 %asz, %cp
-  %cnl = call i64 @exr_strnlen(ptr %cnp, i64 %rem_cn)
-  %cnl_ok = icmp sge i64 %cnl, 0
+  %cnl = call i64 @exr_name_length(ptr %cnp, i64 %rem_cn, i64 %limit)
+  %cnl_ok = icmp ule i64 %cnl, %limit
   br i1 %cnl_ok, label %chl_chk16, label %fail
 chl_chk16:
   %pto0 = add i64 %cp, %cnl
@@ -3931,198 +3949,559 @@ chl_store:
   %plv0 = icmp ne i8 %pl8, 0
   %plv = zext i1 %plv0 to i32
   %ci64 = sext i32 %ci to i64
-  %cd0 = getelementptr [64 x %struct.LmlExrChannelDesc], ptr %chs, i64 0, i64 %ci64, i32 0
-  %cd1 = getelementptr [64 x %struct.LmlExrChannelDesc], ptr %chs, i64 0, i64 %ci64, i32 1
-  %cd2 = getelementptr [64 x %struct.LmlExrChannelDesc], ptr %chs, i64 0, i64 %ci64, i32 2
+  br label %insert
+insert:
+  %j = phi i64 [ %ci64, %chl_store ], [ %prev, %shift ]
+  %slot = getelementptr %struct.LmlExrChannelDesc, ptr %chs, i64 %j
+  %first = icmp eq i64 %j, 0
+  br i1 %first, label %save, label %compare
+compare:
+  %prev = sub i64 %j, 1
+  %prior = getelementptr %struct.LmlExrChannelDesc, ptr %chs, i64 %prev
+  %prev_name = load ptr, ptr %prior, align 8
+  %cmp = call i32 @lml_str_cmp(ptr %prev_name, ptr %cnp)
+  %dup = icmp eq i32 %cmp, 0
+  br i1 %dup, label %fail, label %order
+order:
+  %greater = icmp sgt i32 %cmp, 0
+  br i1 %greater, label %shift, label %save
+shift:
+  %desc = load %struct.LmlExrChannelDesc, ptr %prior, align 8
+  store %struct.LmlExrChannelDesc %desc, ptr %slot, align 8
+  br label %insert
+save:
+  %cd0 = getelementptr [64 x %struct.LmlExrChannelDesc], ptr %chs, i64 0, i64 %j, i32 0
+  %cd1 = getelementptr [64 x %struct.LmlExrChannelDesc], ptr %chs, i64 0, i64 %j, i32 1
+  %cd2 = getelementptr [64 x %struct.LmlExrChannelDesc], ptr %chs, i64 0, i64 %j, i32 2
   store ptr %cnp, ptr %cd0, align 8
   store i32 %ptv, ptr %cd1, align 4
   store i32 %plv, ptr %cd2, align 4
   %ci1 = add i32 %ci, 1
   br label %chl_loop
 
-chk_acomp:
-  %is_cp = call i32 @lml_str_eq(ptr %aname_p, ptr @s_exr_comp)
-  %b_cp = icmp ne i32 %is_cp, 0
-  br i1 %b_cp, label %chk_acomp_sz, label %chk_adw
-chk_acomp_sz:
-  %ty_cp = call i32 @lml_str_eq(ptr %type_p, ptr @s_exr_comp)
-  %b_tycp = icmp ne i32 %ty_cp, 0
-  %cp_sz_ok = icmp eq i64 %asz, 1
-  %cp_ok = and i1 %b_tycp, %cp_sz_ok
-  br i1 %cp_ok, label %rd_acomp, label %fail
-rd_acomp:
-  %c8 = load i8, ptr %val_p, align 1
-  %comp_v = zext i8 %c8 to i32
-  br label %attr_next
+terminator:
+  %end = add i64 %cp, 1
+  %exact = icmp eq i64 %end, %asz
+  %count = select i1 %exact, i32 %ci, i32 0
+  ret i32 %count
+fail:
+  ret i32 0
+}
 
-chk_adw:
-  %is_dw = call i32 @lml_str_eq(ptr %aname_p, ptr @s_exr_dw)
-  %b_dw = icmp ne i32 %is_dw, 0
-  br i1 %b_dw, label %chk_adw_sz, label %chk_atiles
-chk_adw_sz:
-  %ty_dw = call i32 @lml_str_eq(ptr %type_p, ptr @s_exr_box2i)
-  %b_tydw = icmp ne i32 %ty_dw, 0
-  %dw_sz_ok = icmp eq i64 %asz, 16
-  %dw_ok = and i1 %b_tydw, %dw_sz_ok
-  br i1 %dw_ok, label %rd_adw, label %fail
-rd_adw:
-  %dx0p = getelementptr i32, ptr %val_p, i64 0
-  %dy0p = getelementptr i32, ptr %val_p, i64 1
-  %dx1p = getelementptr i32, ptr %val_p, i64 2
-  %dy1p = getelementptr i32, ptr %val_p, i64 3
-  %dx0 = load i32, ptr %dx0p, align 1
-  %dy0 = load i32, ptr %dy0p, align 1
-  %dx1 = load i32, ptr %dx1p, align 1
-  %dy1 = load i32, ptr %dy1p, align 1
-  br label %attr_next
-
-chk_atiles:
-  %is_tl = call i32 @lml_str_eq(ptr %aname_p, ptr @s_exr_tiles)
-  %b_tl = icmp ne i32 %is_tl, 0
-  br i1 %b_tl, label %chk_atiles_sz, label %chk_atype
-chk_atiles_sz:
-  %ty_tl = call i32 @lml_str_eq(ptr %type_p, ptr @s_exr_tiledesc)
-  %b_tytl = icmp ne i32 %ty_tl, 0
-  %tl_sz_ok = icmp sge i64 %asz, 8
-  %tiles_ok = and i1 %b_tytl, %tl_sz_ok
-  br i1 %tiles_ok, label %rd_atiles, label %fail
-rd_atiles:
-  %twp = getelementptr i32, ptr %val_p, i64 0
-  %thp = getelementptr i32, ptr %val_p, i64 1
-  %twv = load i32, ptr %twp, align 1
-  %thv = load i32, ptr %thp, align 1
-  br label %attr_next
-
-chk_atype:
-  %is_ty = call i32 @lml_str_eq(ptr %aname_p, ptr @s_exr_type)
-  %b_ty = icmp ne i32 %is_ty, 0
-  br i1 %b_ty, label %rd_atype, label %attr_next
-rd_atype:
-  ; Only flat part-0 types "tiledimage" (len 10) and "scanlineimage" (len 13) are accepted;
-  ; reject "deepscanline", "deeptile", and any unknown part type!
-  %len10 = icmp eq i64 %asz, 10
-  br i1 %len10, label %cmp_ti, label %chk_scan_ty
-cmp_ti:
-  %ti_eq = call i32 @dwa_prefix_eq(ptr %val_p, i32 10, ptr @s_exr_tiledimg, i32 10)
-  %b_ti = icmp ne i32 %ti_eq, 0
-  br i1 %b_ti, label %ty_tiled_ok, label %fail
-ty_tiled_ok:
-  br label %attr_next
-chk_scan_ty:
-  %len13 = icmp eq i64 %asz, 13
-  br i1 %len13, label %cmp_si, label %fail
-cmp_si:
-  %si_eq = call i32 @dwa_prefix_eq(ptr %val_p, i32 13, ptr @s_exr_scanlineimg, i32 13)
-  %b_si = icmp ne i32 %si_eq, 0
-  br i1 %b_si, label %ty_scan, label %fail
-ty_scan:
-  br label %attr_next
-
-attr_next:
-  %a_nch_n = phi i32 [ %a_nch, %attr_skip ], [ %ci, %chl_loop ], [ %ci, %chl_chk ], [ %a_nch, %rd_acomp ], [ %a_nch, %rd_adw ], [ %a_nch, %rd_atiles ], [ %a_nch, %chk_atype ], [ %a_nch, %ty_tiled_ok ], [ %a_nch, %ty_scan ]
-  %a_comp_n = phi i32 [ %a_comp, %attr_skip ], [ %a_comp, %chl_loop ], [ %a_comp, %chl_chk ], [ %comp_v, %rd_acomp ], [ %a_comp, %rd_adw ], [ %a_comp, %rd_atiles ], [ %a_comp, %chk_atype ], [ %a_comp, %ty_tiled_ok ], [ %a_comp, %ty_scan ]
-  %a_x0_n = phi i32 [ %a_x0, %attr_skip ], [ %a_x0, %chl_loop ], [ %a_x0, %chl_chk ], [ %a_x0, %rd_acomp ], [ %dx0, %rd_adw ], [ %a_x0, %rd_atiles ], [ %a_x0, %chk_atype ], [ %a_x0, %ty_tiled_ok ], [ %a_x0, %ty_scan ]
-  %a_y0_n = phi i32 [ %a_y0, %attr_skip ], [ %a_y0, %chl_loop ], [ %a_y0, %chl_chk ], [ %a_y0, %rd_acomp ], [ %dy0, %rd_adw ], [ %a_y0, %rd_atiles ], [ %a_y0, %chk_atype ], [ %a_y0, %ty_tiled_ok ], [ %a_y0, %ty_scan ]
-  %a_x1_n = phi i32 [ %a_x1, %attr_skip ], [ %a_x1, %chl_loop ], [ %a_x1, %chl_chk ], [ %a_x1, %rd_acomp ], [ %dx1, %rd_adw ], [ %a_x1, %rd_atiles ], [ %a_x1, %chk_atype ], [ %a_x1, %ty_tiled_ok ], [ %a_x1, %ty_scan ]
-  %a_y1_n = phi i32 [ %a_y1, %attr_skip ], [ %a_y1, %chl_loop ], [ %a_y1, %chl_chk ], [ %a_y1, %rd_acomp ], [ %dy1, %rd_adw ], [ %a_y1, %rd_atiles ], [ %a_y1, %chk_atype ], [ %a_y1, %ty_tiled_ok ], [ %a_y1, %ty_scan ]
-  %a_tl_n = phi i32 [ %a_tl, %attr_skip ], [ %a_tl, %chl_loop ], [ %a_tl, %chl_chk ], [ %a_tl, %rd_acomp ], [ %a_tl, %rd_adw ], [ %a_tl, %rd_atiles ], [ %a_tl, %chk_atype ], [ 1, %ty_tiled_ok ], [ 0, %ty_scan ]
-  %a_tw_n = phi i32 [ %a_tw, %attr_skip ], [ %a_tw, %chl_loop ], [ %a_tw, %chl_chk ], [ %a_tw, %rd_acomp ], [ %a_tw, %rd_adw ], [ %twv, %rd_atiles ], [ %a_tw, %chk_atype ], [ %a_tw, %ty_tiled_ok ], [ %a_tw, %ty_scan ]
-  %a_th_n = phi i32 [ %a_th, %attr_skip ], [ %a_th, %chl_loop ], [ %a_th, %chl_chk ], [ %a_th, %rd_acomp ], [ %a_th, %rd_adw ], [ %thv, %rd_atiles ], [ %a_th, %chk_atype ], [ %a_th, %ty_tiled_ok ], [ %a_th, %ty_scan ]
-  %a_hty_n = phi i32 [ %a_hty, %attr_skip ], [ %a_hty, %chl_loop ], [ %a_hty, %chl_chk ], [ %a_hty, %rd_acomp ], [ %a_hty, %rd_adw ], [ %a_hty, %rd_atiles ], [ %a_hty, %chk_atype ], [ 1, %ty_tiled_ok ], [ 1, %ty_scan ]
+; Return the byte after one header, or zero. Unknown attributes are skipped
+; only after checking both names and the complete value extent.
+define internal i64 @exr_attributes(ptr %buf, i64 %len, i64 %start, i64 %limit, i1 %mp, ptr captures(none) %values, ptr captures(none) %sizes) nounwind {
+entry:
+  store [12 x ptr] zeroinitializer, ptr %values, align 8
+  store [12 x i32] zeroinitializer, ptr %sizes, align 4
   br label %attr_loop
+attr_loop:
+  %pos = phi i64 [ %start, %entry ], [ %next_pos, %next ], [ %next_pos, %save ]
+  %seen = phi i32 [ 0, %entry ], [ %seen, %next ], [ %mask, %save ]
+  %ainb = icmp slt i64 %pos, %len
+  br i1 %ainb, label %chk_ahdr, label %fail
 
+chk_ahdr:
+  %aname_p = getelementptr i8, ptr %buf, i64 %pos
+  %ab0 = load i8, ptr %aname_p, align 1
+  %part_end = icmp eq i8 %ab0, 0
+  br i1 %part_end, label %done, label %read_attr
+
+read_attr:
+  %rem_an = sub i64 %len, %pos
+  %nl = call i64 @exr_name_length(ptr %aname_p, i64 %rem_an, i64 %limit)
+  %nl_ok = icmp ule i64 %nl, %limit
+  br i1 %nl_ok, label %chk_type_b, label %fail
+chk_type_b:
+  %toff0 = add i64 %pos, %nl
+  %toff = add i64 %toff0, 1
+  %fit_t = icmp slt i64 %toff, %len
+  br i1 %fit_t, label %rd_type, label %fail
+rd_type:
+  %type_p = getelementptr i8, ptr %buf, i64 %toff
+  %rem_ty = sub i64 %len, %toff
+  %tl = call i64 @exr_name_length(ptr %type_p, i64 %rem_ty, i64 %limit)
+  %tl_fit = icmp ule i64 %tl, %limit
+  %tl_nonempty = icmp ne i64 %tl, 0
+  %tl_ok = and i1 %tl_fit, %tl_nonempty
+  br i1 %tl_ok, label %chk_sz_b, label %fail
+chk_sz_b:
+  %soff0 = add i64 %toff, %tl
+  %soff = add i64 %soff0, 1
+  %rem_s = sub i64 %len, %soff
+  %fit_s = icmp sge i64 %rem_s, 4
+  br i1 %fit_s, label %rd_asz, label %fail
+rd_asz:
+  %voff = add i64 %soff, 4
+  %szp = getelementptr i8, ptr %buf, i64 %soff
+  %asz32 = load i32, ptr %szp, align 1
+  %asz = sext i32 %asz32 to i64
+  %rem_v = sub i64 %len, %voff
+  %v_ok = icmp ule i64 %asz, %rem_v
+  %next_pos = add i64 %voff, %asz
+  br i1 %v_ok, label %lookup, label %fail
+
+lookup:
+  %i = phi i64 [ 0, %rd_asz ], [ %i1, %next ]
+  %rule = getelementptr %struct.ExrAttr, ptr @exr_attrs, i64 %i
+  %key = load ptr, ptr %rule, align 8
+  %eq = call i32 @lml_str_eq(ptr %aname_p, ptr %key)
+  %found = icmp ne i32 %eq, 0
+  br i1 %found, label %check, label %next
+next:
+  %i1 = add i64 %i, 1
+  %more = icmp ult i64 %i1, 12
+  br i1 %more, label %lookup, label %attr_loop
+
+check:
+  %idx = trunc i64 %i to i32
+  %bit = shl i32 1, %idx
+  %mask = or i32 %seen, %bit
+  %fresh = icmp ne i32 %mask, %seen
+  %tp = getelementptr %struct.ExrAttr, ptr %rule, i64 0, i32 1
+  %sp = getelementptr %struct.ExrAttr, ptr %rule, i64 0, i32 2
+  %type = load ptr, ptr %tp, align 8
+  %size = load i32, ptr %sp, align 4
+  %teq = call i32 @lml_str_eq(ptr %type_p, ptr %type)
+  %type_ok = icmp ne i32 %teq, 0
+  %fixed = icmp eq i32 %asz32, %size
+  %variable = icmp eq i32 %size, 0
+  %size_ok = or i1 %fixed, %variable
+  %a = and i1 %type_ok, %fresh
+  %valid = and i1 %a, %size_ok
+  br i1 %valid, label %save, label %fail
+save:
+  %value = getelementptr i8, ptr %buf, i64 %voff
+  %vp = getelementptr ptr, ptr %values, i64 %i
+  %sz = getelementptr i32, ptr %sizes, i64 %i
+  store ptr %value, ptr %vp, align 8
+  store i32 %asz32, ptr %sz, align 4
+  br label %attr_loop
+done:
+  ; Base eight attributes plus type, name and chunkCount for multipart.
+  %required = select i1 %mp, i32 3839, i32 255
+  %present = and i32 %seen, %required
+  %complete = icmp eq i32 %present, %required
+  %end = add i64 %pos, 1
+  %result = select i1 %complete, i64 %end, i64 0
+  ret i64 %result
+fail:
+  ret i64 0
+}
+
+; Level 0 has at most 2^30 pixels. At most 31 levels per axis, so
+; even the ripmap sum of all pairwise products fits comfortably in i64.
+define internal i64 @exr_tile_count(i64 %w, i64 %h, i64 %tw, i64 %th, i8 %mode) nounwind memory(none) {
+entry:
+  %levels = and i8 %mode, 15
+  %single = icmp eq i8 %levels, 0
+  %rip = icmp eq i8 %levels, 2
+  %round = lshr i8 %mode, 4
+  %bias = zext i8 %round to i64
+  br label %level
+level:
+  %x = phi i64 [ %w, %entry ], [ %xn, %next ]
+  %y = phi i64 [ %h, %entry ], [ %yn, %next ]
+  %mip = phi i64 [ 0, %entry ], [ %mip1, %next ]
+  %sx = phi i64 [ 0, %entry ], [ %sx1, %next ]
+  %sy = phi i64 [ 0, %entry ], [ %sy1, %next ]
+  ; An exhausted axis contributes one tile to a mip level but no new
+  ; levels to the independent ripmap axis sum.
+  %xd = icmp eq i64 %x, 0
+  %yd = icmp eq i64 %y, 0
+  %wx = add i64 %x, %tw
+  %hy = add i64 %y, %th
+  %wx1 = sub i64 %wx, 1
+  %hy1 = sub i64 %hy, 1
+  %nx = udiv i64 %wx1, %tw
+  %ny = udiv i64 %hy1, %th
+  %sx1 = add i64 %sx, %nx
+  %sy1 = add i64 %sy, %ny
+  %mx = select i1 %xd, i64 1, i64 %nx
+  %my = select i1 %yd, i64 1, i64 %ny
+  %tiles = mul i64 %mx, %my
+  %mip1 = add i64 %mip, %tiles
+  %last_x = icmp ule i64 %x, 1
+  %last_y = icmp ule i64 %y, 1
+  %both = and i1 %last_x, %last_y
+  %done = or i1 %single, %both
+  br i1 %done, label %finish, label %next
+next:
+  %xb = add i64 %x, %bias
+  %yb = add i64 %y, %bias
+  %xh = lshr i64 %xb, 1
+  %yh = lshr i64 %yb, 1
+  %xn = select i1 %last_x, i64 0, i64 %xh
+  %yn = select i1 %last_y, i64 0, i64 %yh
+  br label %level
+finish:
+  %pairs = mul i64 %sx1, %sy1
+  %count = select i1 %rip, i64 %pairs, i64 %mip1
+  ret i64 %count
+}
+
+; Check every part before exposing any chunk to a decoder. Keep only part 0.
+define hidden i32 @exr_read_headers(ptr %buf, i64 %len, ptr captures(none) %header, ptr captures(none) %chs) nounwind {
+entry:
+  %values = alloca [12 x ptr], align 8
+  %sizes = alloca [12 x i32], align 4
+  %scratch = alloca [64 x %struct.LmlExrChannelDesc], align 8
+  %nn = icmp ne ptr %buf, null
+  %enough = icmp sge i64 %len, 16
+  %in = and i1 %nn, %enough
+  br i1 %in, label %magic, label %fail
+magic:
+  %id = load i32, ptr %buf, align 1
+  %vp = getelementptr i8, ptr %buf, i64 4
+  %ver = load i32, ptr %vp, align 1
+  %magic_ok = icmp eq i32 %id, 20000630
+  ; Only flags 0x200, 0x400, 0x800 and 0x1000 are defined.
+  %fixed = and i32 %ver, -7681
+  %version_ok = icmp eq i32 %fixed, 2
+  %mp_bit = and i32 %ver, 4096
+  %mp = icmp ne i32 %mp_bit, 0
+  %tile_bit = and i32 %ver, 512
+  %tile_flag = icmp ne i32 %tile_bit, 0
+  %deep_bit = and i32 %ver, 2048
+  %deep = icmp ne i32 %deep_bit, 0
+  %names = and i32 %ver, 1024
+  %long = icmp ne i32 %names, 0
+  %limit = select i1 %long, i64 255, i64 31
+  %bad_flags = select i1 %mp, i1 %tile_flag, i1 %deep
+  %flags_ok = xor i1 %bad_flags, true
+  %ok0 = and i1 %magic_ok, %version_ok
+  %ok = and i1 %ok0, %flags_ok
+  br i1 %ok, label %part, label %fail
+
+part:
+  %start = phi i64 [ 8, %magic ], [ %end, %peek ]
+  %prior = phi i64 [ 0, %magic ], [ %total, %peek ]
+  %first = icmp eq i64 %prior, 0
+  %descs = select i1 %first, ptr %chs, ptr %scratch
+  %end = call i64 @exr_attributes(ptr %buf, i64 %len, i64 %start, i64 %limit, i1 %mp, ptr %values, ptr %sizes)
+  %fits = icmp ult i64 %end, %len
+  %parsed = icmp ne i64 %end, 0
+  %header_ok = and i1 %parsed, %fits
+  br i1 %header_ok, label %check_part, label %fail
+check_part:
+  %list_p = getelementptr ptr, ptr %values, i64 0
+  %list = load ptr, ptr %list_p, align 8
+  %compression_p = getelementptr ptr, ptr %values, i64 1
+  %compression = load ptr, ptr %compression_p, align 8
+  %window_p = getelementptr ptr, ptr %values, i64 2
+  %window = load ptr, ptr %window_p, align 8
+  %display_p = getelementptr ptr, ptr %values, i64 3
+  %display = load ptr, ptr %display_p, align 8
+  %order_p = getelementptr ptr, ptr %values, i64 4
+  %order = load ptr, ptr %order_p, align 8
+  %aspect_p = getelementptr ptr, ptr %values, i64 5
+  %aspect = load ptr, ptr %aspect_p, align 8
+  %screen_p = getelementptr ptr, ptr %values, i64 7
+  %screen = load ptr, ptr %screen_p, align 8
+  %tiles_p = getelementptr ptr, ptr %values, i64 8
+  %tiles = load ptr, ptr %tiles_p, align 8
+  %type_p = getelementptr ptr, ptr %values, i64 9
+  %type = load ptr, ptr %type_p, align 8
+  %count_p = getelementptr ptr, ptr %values, i64 11
+  %count = load ptr, ptr %count_p, align 8
+  %list_sp = getelementptr i32, ptr %sizes, i64 0
+  %list_size = load i32, ptr %list_sp, align 4
+  %type_sp = getelementptr i32, ptr %sizes, i64 9
+  %type_size = load i32, ptr %type_sp, align 4
+  %name_sp = getelementptr i32, ptr %sizes, i64 10
+  %name_size = load i32, ptr %name_sp, align 4
+  %list_len = zext i32 %list_size to i64
+  %nch = call i32 @exr_channels(ptr %list, i64 %list_len, i64 %limit, ptr %descs)
+  %has_ch = icmp sgt i32 %nch, 0
+  %comp8 = load i8, ptr %compression, align 1
+  %comp = zext i8 %comp8 to i32
+  %lines = call i32 @lml_exr_lines_per_block(i32 %comp)
+  ; Later parts can use B44 or B44A even though part 0 cannot.
+  %b44 = and i32 %comp, -2
+  %other_b44 = icmp eq i32 %b44, 6
+  %skip_b44 = select i1 %first, i1 false, i1 %other_b44
+  %lpb = select i1 %skip_b44, i32 32, i32 %lines
+  %supported = icmp sgt i32 %lpb, 0
+  %channels_ok = and i1 %has_ch, %supported
+  %name_present = icmp sgt i32 %name_size, 0
+  %name_ok = select i1 %mp, i1 %name_present, i1 true
+  ; Match the reference header's 1e-6 to 1e6 pixel aspect ratio range.
+  %ratio = load float, ptr %aspect, align 1
+  %ratio_min = fcmp oge float %ratio, 0x3EB0C6F7A0000000
+  %ratio_max = fcmp ole float %ratio, 1000000.0
+  %ratio_ok = and i1 %ratio_min, %ratio_max
+  %screen_width = load float, ptr %screen, align 1
+  %screen_ok = fcmp oge float %screen_width, 0.0
+  %view_ok = and i1 %ratio_ok, %screen_ok
+  %fields_ok = and i1 %channels_ok, %name_ok
+  %part_ok = and i1 %fields_ok, %view_ok
+  br i1 %part_ok, label %dimensions, label %fail
+dimensions:
+  %dxmin_p = getelementptr i32, ptr %display, i64 0
+  %dxmin = load i32, ptr %dxmin_p, align 1
+  %dymin_p = getelementptr i32, ptr %display, i64 1
+  %dymin = load i32, ptr %dymin_p, align 1
+  %dxmax_p = getelementptr i32, ptr %display, i64 2
+  %dxmax = load i32, ptr %dxmax_p, align 1
+  %dymax_p = getelementptr i32, ptr %display, i64 3
+  %dymax = load i32, ptr %dymax_p, align 1
+  %xmin_p = getelementptr i32, ptr %window, i64 0
+  %xmin = load i32, ptr %xmin_p, align 1
+  %xmin64 = sext i32 %xmin to i64
+  %ymin_p = getelementptr i32, ptr %window, i64 1
+  %ymin = load i32, ptr %ymin_p, align 1
+  %ymin64 = sext i32 %ymin to i64
+  %xmax_p = getelementptr i32, ptr %window, i64 2
+  %xmax = load i32, ptr %xmax_p, align 1
+  %xmax64 = sext i32 %xmax to i64
+  %ymax_p = getelementptr i32, ptr %window, i64 3
+  %ymax = load i32, ptr %ymax_p, align 1
+  %ymax64 = sext i32 %ymax to i64
+  %dx = icmp sge i32 %dxmax, %dxmin
+  %dy = icmp sge i32 %dymax, %dymin
+  %display_ok = and i1 %dx, %dy
+  %wm1 = sub i64 %xmax64, %xmin64
+  %hm1 = sub i64 %ymax64, %ymin64
+  %w_ok = icmp ult i64 %wm1, 1073741824
+  %h_ok = icmp ult i64 %hm1, 1073741824
+  %w = add i64 %wm1, 1
+  %h = add i64 %hm1, 1
+  %pixels = mul i64 %w, %h
+  %cap = icmp ule i64 %pixels, 1073741824
+  %axes = and i1 %w_ok, %h_ok
+  %windows = and i1 %axes, %display_ok
+  %size_ok = and i1 %windows, %cap
+  br i1 %size_ok, label %layout, label %fail
+layout:
+  %has_tiles = icmp ne ptr %tiles, null
+  %consistent = icmp eq i1 %tile_flag, %has_tiles
+  %tile_ok = or i1 %mp, %consistent
+  %line = load i8, ptr %order, align 1
+  %max_order = select i1 %has_tiles, i8 2, i8 1
+  %line_ok = icmp ule i8 %line, %max_order
+  %layout_ok = and i1 %line_ok, %tile_ok
+  br i1 %layout_ok, label %part_type, label %fail
+part_type:
+  %has_type = icmp ne ptr %type, null
+  br i1 %has_type, label %check_type, label %chunks
+check_type:
+  %flat_type = select i1 %has_tiles, ptr @s_exr_tiledimage, ptr @s_exr_scanlineimage
+  %flat_size = select i1 %has_tiles, i32 10, i32 13
+  %flat_match = call i32 @dwa_prefix_eq(ptr %type, i32 %type_size, ptr %flat_type, i32 %flat_size)
+  %flat = icmp ne i32 %flat_match, 0
+  %deep_type = select i1 %has_tiles, ptr @s_exr_deeptile, ptr @s_exr_deepscanline
+  %deep_size = select i1 %has_tiles, i32 8, i32 12
+  %deep_match = call i32 @dwa_prefix_eq(ptr %type, i32 %type_size, ptr %deep_type, i32 %deep_size)
+  %is_deep = icmp ne i32 %deep_match, 0
+  %deep_allowed = select i1 %first, i1 false, i1 %deep
+  %skip_deep = and i1 %is_deep, %deep_allowed
+  %type_ok = or i1 %flat, %skip_deep
+  br i1 %type_ok, label %chunks, label %fail
+chunks:
+  br i1 %has_tiles, label %tile_info, label %scan
+scan:
+  %lpb64 = zext i32 %lpb to i64
+  %blocks0 = udiv i64 %hm1, %lpb64
+  %blocks = add i64 %blocks0, 1
+  br label %check_count
+tile_info:
+  %thp = getelementptr i8, ptr %tiles, i64 4
+  %modep = getelementptr i8, ptr %tiles, i64 8
+  %tw = load i32, ptr %tiles, align 1
+  %th = load i32, ptr %thp, align 1
+  %mode = load i8, ptr %modep, align 1
+  %tw_ok = icmp sgt i32 %tw, 0
+  %th_ok = icmp sgt i32 %th, 0
+  %ts_ok = and i1 %tw_ok, %th_ok
+  %level = and i8 %mode, 15
+  %level_ok = icmp ule i8 %level, 2
+  %round_ok = icmp ult i8 %mode, 32
+  %mode_ok = and i1 %level_ok, %round_ok
+  %tiles_ok = and i1 %ts_ok, %mode_ok
+  br i1 %tiles_ok, label %tile_count, label %fail
+tile_count:
+  %tw64 = zext i32 %tw to i64
+  %th64 = zext i32 %th to i64
+  %tile_total = call i64 @exr_tile_count(i64 %w, i64 %h, i64 %tw64, i64 %th64, i8 %mode)
+  br label %check_count
+check_count:
+  %entries = phi i64 [ %blocks, %scan ], [ %tile_total, %tile_count ]
+  %tile_w = phi i32 [ 0, %scan ], [ %tw, %tile_count ]
+  %tile_h = phi i32 [ 0, %scan ], [ %th, %tile_count ]
+  %has_count = icmp ne ptr %count, null
+  br i1 %has_count, label %declared, label %add_count
+declared:
+  %n = load i32, ptr %count, align 1
+  %n64 = sext i32 %n to i64
+  %matches = icmp eq i64 %entries, %n64
+  br i1 %matches, label %add_count, label %fail
+add_count:
+  ; Prior count already fits len/8 and this part has at most 31^2 * 2^30 entries.
+  %total = add i64 %prior, %entries
+  %available = sub i64 %len, %end
+  %capacity = lshr i64 %available, 3
+  %fit = icmp ule i64 %total, %capacity
+  br i1 %fit, label %keep, label %fail
+keep:
+  br i1 %first, label %format, label %part_done
+format:
+  %ci = phi i32 [ 0, %keep ], [ %ci1, %format ]
+  %tp = getelementptr %struct.LmlExrChannelDesc, ptr %chs, i32 %ci, i32 1
+  %pt = load i32, ptr %tp, align 4
+  %half = icmp eq i32 %pt, 1
+  %ci1 = add i32 %ci, 1
+  %more = icmp ult i32 %ci1, %nch
+  %again = and i1 %half, %more
+  br i1 %again, label %format, label %save
+save:
+  %fmt = select i1 %half, i32 1, i32 2
+  %width = trunc i64 %w to i32
+  %height = trunc i64 %h to i32
+  %multi = zext i1 %mp to i32
+  %h2 = insertvalue %struct.ExrHeader zeroinitializer, i32 %width, 2
+  %h3 = insertvalue %struct.ExrHeader %h2, i32 %height, 3
+  %h4 = insertvalue %struct.ExrHeader %h3, i32 %ymin, 4
+  %h5 = insertvalue %struct.ExrHeader %h4, i32 %nch, 5
+  %h6 = insertvalue %struct.ExrHeader %h5, i32 %comp, 6
+  %h7 = insertvalue %struct.ExrHeader %h6, i32 %tile_w, 7
+  %h8 = insertvalue %struct.ExrHeader %h7, i32 %tile_h, 8
+  %h9 = insertvalue %struct.ExrHeader %h8, i32 %multi, 9
+  %h10 = insertvalue %struct.ExrHeader %h9, i32 %fmt, 10
+  store %struct.ExrHeader %h10, ptr %header, align 8
+  br label %part_done
 part_done:
-  %ppos_after = add i64 %pos, 1
-  br i1 %is_mp, label %part_next, label %after_hdr
+  br i1 %mp, label %peek, label %table
+peek:
+  %p = getelementptr i8, ptr %buf, i64 %end
+  %byte = load i8, ptr %p, align 1
+  %last = icmp eq i8 %byte, 0
+  br i1 %last, label %table, label %part
+table:
+  %extra = zext i1 %mp to i64
+  %offset = add i64 %end, %extra
+  %bytes = shl i64 %total, 3
+  %table_end = add i64 %offset, %bytes
+  %valid = icmp ule i64 %table_end, %len
+  br i1 %valid, label %validate, label %fail
+; Include even skipped parts and nonzero levels in the offset bounds check.
+validate:
+  %pos = phi i64 [ %offset, %table ], [ %next, %advance ]
+  %op = getelementptr i8, ptr %buf, i64 %pos
+  %off = load i64, ptr %op, align 1
+  %lower = icmp uge i64 %off, %table_end
+  %upper = icmp ult i64 %off, %len
+  %bounds = and i1 %lower, %upper
+  br i1 %bounds, label %advance, label %fail
+advance:
+  %next = add i64 %pos, 8
+  %done = icmp eq i64 %next, %table_end
+  br i1 %done, label %success, label %validate
+success:
+  %ep = getelementptr %struct.ExrHeader, ptr %header, i64 0, i32 1
+  store i64 %offset, ptr %header, align 8
+  store i64 %table_end, ptr %ep, align 8
+  ret i32 1
+fail:
+  ret i32 0
+}
 
-part_next:
-  %part_idx1 = add i32 %part_idx, 1
-  %n_ch_p = add i32 %a_nch, 0
-  %comp_p = add i32 %a_comp, 0
-  %xmin_p = add i32 %a_x0, 0
-  %ymin_p = add i32 %a_y0, 0
-  %xmax_p = add i32 %a_x1, 0
-  %ymax_p = add i32 %a_y1, 0
-  %tiled_p = add i32 %a_tl, 0
-  %tw_p = add i32 %a_tw, 0
-  %th_p = add i32 %a_th, 0
-  %has_ty_p = add i32 %a_hty, 0
-  br label %part_loop
+; Full OpenEXR 2.0 reader (scanline, level-0 tiled, multipart part 0) supporting
+; NONE, RLE, ZIPS, ZIP, PIZ, PXR24, DWAA, DWAB.
+; Allocates *out_pixels_f32 (w * h * n_ch floats, channel-interleaved in sorted channel order).
+; Caller frees *out_pixels_f32 via @lml_free. Returns 1 on success, 0 on error.
+define dso_local i32 @lml_exr_decode_raw(ptr %buf, i64 %len, ptr %out_w, ptr %out_h, ptr %out_nch, ptr %out_fmt, ptr %out_pixels_f32) nounwind {
+entry:
+  %header = alloca %struct.ExrHeader, align 8
+  %chs = alloca [64 x %struct.LmlExrChannelDesc], align 8
+  %ow_nn = icmp ne ptr %out_w, null
+  %oh_nn = icmp ne ptr %out_h, null
+  %oc_nn = icmp ne ptr %out_nch, null
+  %of_nn = icmp ne ptr %out_fmt, null
+  %op_nn = icmp ne ptr %out_pixels_f32, null
+  %o01 = and i1 %ow_nn, %oh_nn
+  %o23 = and i1 %oc_nn, %of_nn
+  %o03 = and i1 %o01, %o23
+  %o_all = and i1 %o03, %op_nn
+  br i1 %o_all, label %init_out, label %fail
 
-after_hdr:
-  %otbl_off = phi i64 [ %ppos_after, %part_done ], [ %otbl_mp, %mp_finish ]
-  %f_nch = phi i32 [ %a_nch, %part_done ], [ %n_ch, %mp_finish ]
-  %f_comp = phi i32 [ %a_comp, %part_done ], [ %comp, %mp_finish ]
-  %f_x0 = phi i32 [ %a_x0, %part_done ], [ %xmin, %mp_finish ]
-  %f_y0 = phi i32 [ %a_y0, %part_done ], [ %ymin, %mp_finish ]
-  %f_x1 = phi i32 [ %a_x1, %part_done ], [ %xmax, %mp_finish ]
-  %f_y1 = phi i32 [ %a_y1, %part_done ], [ %ymax, %mp_finish ]
-  %f_tiled = phi i32 [ %a_tl, %part_done ], [ %tiled, %mp_finish ]
-  %f_tw = phi i32 [ %a_tw, %part_done ], [ %tile_w, %mp_finish ]
-  %f_th = phi i32 [ %a_th, %part_done ], [ %tile_h, %mp_finish ]
-  %f_hty = phi i32 [ %a_hty, %part_done ], [ %has_ty, %mp_finish ]
+init_out:
+  store ptr null, ptr %out_pixels_f32, align 8
 
-  ; Multipart part 0 MUST have a valid flat `type` attribute
-  %hty_nz = icmp ne i32 %f_hty, 0
-  %mp_ty_ok = or i1 %not_mp, %hty_nz
-  br i1 %mp_ty_ok, label %chk_dw_vals, label %fail
+  %read = call i32 @exr_read_headers(ptr %buf, i64 %len, ptr %header, ptr %chs)
+  %valid = icmp ne i32 %read, 0
+  br i1 %valid, label %allocate, label %fail
+allocate:
+  %meta = load %struct.ExrHeader, ptr %header, align 8
+  %w = extractvalue %struct.ExrHeader %meta, 2
+  %h = extractvalue %struct.ExrHeader %meta, 3
+  %nch = extractvalue %struct.ExrHeader %meta, 5
+  %fmt = extractvalue %struct.ExrHeader %meta, 10
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %c64 = zext i32 %nch to i64
+  %pixels = mul i64 %w64, %h64
+  %samples = mul i64 %pixels, %c64
+  %bytes = shl i64 %samples, 2
+  %out = call ptr @lml_alloc_zero(i64 %bytes)
+  %allocated = icmp ne ptr %out, null
+  br i1 %allocated, label %decode, label %fail
+decode:
+  %status = call i32 @exr_scatter_chunks(ptr %buf, i64 %len, ptr %header, ptr %chs, ptr null, ptr %out, i1 false)
+  %ok = icmp ne i32 %status, 0
+  br i1 %ok, label %success, label %release
+success:
+  store i32 %w, ptr %out_w, align 4
+  store i32 %h, ptr %out_h, align 4
+  store i32 %nch, ptr %out_nch, align 4
+  store i32 %fmt, ptr %out_fmt, align 4
+  store ptr %out, ptr %out_pixels_f32, align 8
+  ret i32 1
+release:
+  call void @lml_free(ptr %out)
+  br label %fail
+fail:
+  ret i32 0
+}
 
-chk_dw_vals:
-
-  %fx0_64 = sext i32 %f_x0 to i64
-  %fy0_64 = sext i32 %f_y0 to i64
-  %fx1_64 = sext i32 %f_x1 to i64
-  %fy1_64 = sext i32 %f_y1 to i64
-  %w0_64 = sub i64 %fx1_64, %fx0_64
-  %w64 = add i64 %w0_64, 1
-  %h0_64 = sub i64 %fy1_64, %fy0_64
-  %h64 = add i64 %h0_64, 1
-  %ok_w0 = icmp sgt i64 %w64, 0
-  %ok_w1 = icmp sle i64 %w64, 1073741824 ; <= 2^30
-  %ok_h0 = icmp sgt i64 %h64, 0
-  %ok_h1 = icmp sle i64 %h64, 1073741824
-  %ok_c = icmp sgt i32 %f_nch, 0
-  %ok_w = and i1 %ok_w0, %ok_w1
-  %ok_h = and i1 %ok_h0, %ok_h1
-  %ok01 = and i1 %ok_w, %ok_h
-  %ok_whc = and i1 %ok01, %ok_c
-  br i1 %ok_whc, label %calc_pix, label %fail
-
-calc_pix:
-  %w = trunc i64 %w64 to i32
-  %h = trunc i64 %h64 to i32
+; Raw callers request interleaved FLOAT in alphabetical order. Image callers
+; supply the channel map and can request direct, bit-exact HALF stores.
+define hidden i32 @exr_scatter_chunks(ptr %buf, i64 %len, ptr captures(none) %header, ptr %chs, ptr %map, ptr captures(none) %out_pix, i1 %native_half) nounwind {
+entry:
+  %meta = load %struct.ExrHeader, ptr %header, align 8
+  %otbl_off = extractvalue %struct.ExrHeader %meta, 0
+  %otbl_end = extractvalue %struct.ExrHeader %meta, 1
+  %w = extractvalue %struct.ExrHeader %meta, 2
+  %h = extractvalue %struct.ExrHeader %meta, 3
+  %fy0 = extractvalue %struct.ExrHeader %meta, 4
+  %f_nch = extractvalue %struct.ExrHeader %meta, 5
+  %f_comp = extractvalue %struct.ExrHeader %meta, 6
+  %f_tw = extractvalue %struct.ExrHeader %meta, 7
+  %f_th = extractvalue %struct.ExrHeader %meta, 8
+  %multi = extractvalue %struct.ExrHeader %meta, 9
+  %is_mp = icmp ne i32 %multi, 0
+  %is_tiled = icmp ne i32 %f_tw, 0
+  %mapped = icmp ne ptr %map, null
+  %fy0_64 = sext i32 %fy0 to i64
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
   br label %bpp_loop
 bpp_loop:
-  %bi = phi i32 [ 0, %calc_pix ], [ %bi1, %bpp_loop ]
-  %bpp = phi i64 [ 0, %calc_pix ], [ %bpp1, %bpp_loop ]
-  %any_fl = phi i32 [ 0, %calc_pix ], [ %any_fl1, %bpp_loop ]
+  %bi = phi i32 [ 0, %entry ], [ %bi1, %bpp_loop ]
+  %bpp = phi i64 [ 0, %entry ], [ %bpp1, %bpp_loop ]
   %bi64 = sext i32 %bi to i64
   %btp = getelementptr [64 x %struct.LmlExrChannelDesc], ptr %chs, i64 0, i64 %bi64, i32 1
   %bt = load i32, ptr %btp, align 4
   %b_is_h = icmp eq i32 %bt, 1
   %cb = select i1 %b_is_h, i64 2, i64 4
   %bpp1 = add i64 %bpp, %cb
-  %not_h = icmp ne i32 %bt, 1
-  %nh_i = zext i1 %not_h to i32
-  %any_fl1 = or i32 %any_fl, %nh_i
   %bi1 = add i32 %bi, 1
   %bm = icmp slt i32 %bi1, %f_nch
   br i1 %bm, label %bpp_loop, label %setup_chunks
 
 setup_chunks:
-  %is_tiled = icmp ne i32 %f_tiled, 0
   %lpb = call i32 @lml_exr_lines_per_block(i32 %f_comp)
-  %lpb_ok = icmp sgt i32 %lpb, 0
   %blk_w = select i1 %is_tiled, i32 %f_tw, i32 %w
   %blk_h = select i1 %is_tiled, i32 %f_th, i32 %lpb
-  %bw_ok = icmp sgt i32 %blk_w, 0
-  %bh_ok = icmp sgt i32 %blk_h, 0
-  %bwh0 = and i1 %bw_ok, %bh_ok
-  %bwh_ok = and i1 %bwh0, %lpb_ok
-  br i1 %bwh_ok, label %alloc_out, label %fail
-
-alloc_out:
-  ; Compute chunk counts in i64 to prevent 32-bit overflow (e.g. 65536*65536 == 0)
   %bw64 = sext i32 %blk_w to i64
   %bh64 = sext i32 %blk_h to i64
   %wm1_bw = add i64 %w64, %bw64
@@ -4131,52 +4510,19 @@ alloc_out:
   %hm1_bh = add i64 %h64, %bh64
   %hm1_bh1 = sub i64 %hm1_bh, 1
   %ny_t64 = sdiv i64 %hm1_bh1, %bh64
-  %rem_otbl = sub i64 %len, %otbl_off
-  %max_ck = lshr i64 %rem_otbl, 3
-  %nx_ok = icmp sgt i64 %nx_t64, 0
-  %ny_ok = icmp sgt i64 %ny_t64, 0
-  %nx_le = icmp sle i64 %nx_t64, %max_ck
-  %ny_le = icmp sle i64 %ny_t64, %max_ck
-  %nxy0 = and i1 %nx_ok, %ny_ok
-  %nxy1 = and i1 %nx_le, %ny_le
-  %nxy_ok = and i1 %nxy0, %nxy1
-  br i1 %nxy_ok, label %chk_nck, label %fail
-
-chk_nck:
   %n_chunks64 = mul i64 %nx_t64, %ny_t64
-  %otbl_fit0 = icmp ule i64 %n_chunks64, %max_ck
-  %otbl_fit1 = icmp sle i64 %n_chunks64, 2147483647
-  %otbl_fit = and i1 %otbl_fit0, %otbl_fit1
-  br i1 %otbl_fit, label %do_alloc, label %fail
-
-do_alloc:
-  %nx_t = trunc i64 %nx_t64 to i32
-  %ny_t = trunc i64 %ny_t64 to i32
   %n_chunks = trunc i64 %n_chunks64 to i32
   %fnch64 = sext i32 %f_nch to i64
-  %wh = mul i64 %w64, %h64
   ; Clamp effective block dims to min(blk, img) to prevent memory amplification
   %bw_gt = icmp sgt i64 %bw64, %w64
   %bh_gt = icmp sgt i64 %bh64, %h64
   %eff_bw = select i1 %bw_gt, i64 %w64, i64 %bw64
   %eff_bh = select i1 %bh_gt, i64 %h64, i64 %bh64
-  ; Guard against pixel buffer & block buffer size overflow before allocation
-  %wh_cap = icmp ule i64 %wh, 1073741824 ; <= 1B pixels (4GB per channel)
   %max_b0 = mul i64 %eff_bw, %eff_bh
-  %mb_cap = icmp ule i64 %max_b0, 1073741824
-  %caps_ok = and i1 %wh_cap, %mb_cap
-  br i1 %caps_ok, label %do_alloc_mem, label %fail
-
-do_alloc_mem:
-  %tot_fl = mul i64 %wh, %fnch64
-  %out_bytes = shl i64 %tot_fl, 2
-  %out_pix = call ptr @lml_alloc_zero(i64 %out_bytes)
   %max_blk = mul i64 %max_b0, %bpp1
   %raw_blk = call ptr @lml_alloc_zero(i64 %max_blk)
-  %op_ok = icmp ne ptr %out_pix, null
   %rb_ok = icmp ne ptr %raw_blk, null
-  %mem_ok = and i1 %op_ok, %rb_ok
-  br i1 %mem_ok, label %ck_init, label %fail_free
+  br i1 %rb_ok, label %ck_init, label %fail
 
 ck_init:
   %chs0 = getelementptr [64 x %struct.LmlExrChannelDesc], ptr %chs, i64 0, i64 0
@@ -4194,7 +4540,7 @@ ck_read:
   %op_p = getelementptr i8, ptr %buf, i64 %op_off
   %boff0 = load i64, ptr %op_p, align 1
   %boff_in = icmp ule i64 %boff0, %len
-  %boff_pos = icmp sgt i64 %boff0, 0
+  %boff_pos = icmp uge i64 %boff0, %otbl_end
   %boff_rem = sub i64 %len, %boff0
   %boff_fit8 = icmp sge i64 %boff_rem, 8
   %boff_a = and i1 %boff_in, %boff_pos
@@ -4237,19 +4583,17 @@ ck_tile_rd:
   %tsz32 = load i32, ptr %tsp, align 1
   %lx0 = icmp eq i32 %lx, 0
   %ly0 = icmp eq i32 %ly, 0
-  %tx_nn = icmp sge i32 %tx, 0
-  %tx_lt = icmp slt i32 %tx, %nx_t
-  %ty_nn = icmp sge i32 %ty, 0
-  %ty_lt = icmp slt i32 %ty, %ny_t
   %l0_a = and i1 %lx0, %ly0
-  %tx_ok = and i1 %tx_nn, %tx_lt
-  %ty_ok = and i1 %ty_nn, %ty_lt
+  %tx64 = sext i32 %tx to i64
+  %ty64 = sext i32 %ty to i64
+  %expected_x = urem i64 %ck64, %nx_t64
+  %expected_y = udiv i64 %ck64, %nx_t64
+  %tx_ok = icmp eq i64 %tx64, %expected_x
+  %ty_ok = icmp eq i64 %ty64, %expected_y
   %txy_ok = and i1 %tx_ok, %ty_ok
   %l0 = and i1 %l0_a, %txy_ok
   br i1 %l0, label %ck_tile_ok, label %fail_free
 ck_tile_ok:
-  %tx64 = sext i32 %tx to i64
-  %ty64 = sext i32 %ty to i64
   %tx0_64 = mul i64 %tx64, %bw64
   %ty0_64 = mul i64 %ty64, %bh64
   %tx0 = trunc i64 %tx0_64 to i32
@@ -4269,9 +4613,8 @@ ck_scan_rd:
   %ssz32 = load i32, ptr %ssp, align 1
   %sy_raw64 = sext i32 %sy_raw to i64
   %sy0_64 = sub i64 %sy_raw64, %fy0_64
-  %sy_in0 = icmp sge i64 %sy0_64, 0
-  %sy_in1 = icmp slt i64 %sy0_64, %h64
-  %sy_in = and i1 %sy_in0, %sy_in1
+  %expected_row = mul i64 %ck64, %bh64
+  %sy_in = icmp eq i64 %sy0_64, %expected_row
   br i1 %sy_in, label %ck_scan_ok, label %fail_free
 ck_scan_ok:
   %sy0 = trunc i64 %sy0_64 to i32
@@ -4337,20 +4680,38 @@ sc_xinit:
   %dy64 = sext i32 %dy_tot to i64
   %x0_64 = sext i32 %x0 to i64
   %row_px = mul i64 %dy64, %w64
+  br i1 %mapped, label %remap, label %destination
+remap:
+  %map_p = getelementptr i32, ptr %map, i64 %sc64
+  %mapped_idx = load i32, ptr %map_p, align 4
+  %dst_idx = zext i32 %mapped_idx to i64
+  br label %destination
+destination:
+  %dst_ch = phi i64 [ %sc64, %sc_xinit ], [ %dst_idx, %remap ]
   br label %sc_x
 
 sc_x:
-  %sx = phi i64 [ 0, %sc_xinit ], [ %sx1, %sc_xnext ]
-  %bp = phi i64 [ %bpos_c, %sc_xinit ], [ %bp1, %sc_xnext ]
+  %sx = phi i64 [ 0, %destination ], [ %sx1, %sc_xnext ]
+  %bp = phi i64 [ %bpos_c, %destination ], [ %bp1, %sc_xnext ]
   %sx_done = icmp sge i64 %sx, %cbw64
   br i1 %sx_done, label %sc_cnext, label %sc_val
 
 sc_val:
+  %dx_tot = add i64 %x0_64, %sx
+  %px_idx = add i64 %row_px, %dx_tot
+  %px_ch = mul i64 %px_idx, %fnch64
+  %out_idx = add i64 %px_ch, %dst_ch
   %vp_b = getelementptr i8, ptr %raw_blk, i64 %bp
   br i1 %s_is_h, label %sc_ld_h, label %sc_chk_u
 
 sc_ld_h:
   %hv = load i16, ptr %vp_b, align 1
+  br i1 %native_half, label %sc_st_h, label %sc_convert
+sc_st_h:
+  %op_h = getelementptr i16, ptr %out_pix, i64 %out_idx
+  store i16 %hv, ptr %op_h, align 2
+  br label %sc_xnext
+sc_convert:
   %fh = call float @lml_half_to_f32(i16 %hv)
   br label %sc_st
 
@@ -4367,11 +4728,7 @@ sc_ld_f:
   br label %sc_st
 
 sc_st:
-  %fval = phi float [ %fh, %sc_ld_h ], [ %fu, %sc_ld_u ], [ %ff, %sc_ld_f ]
-  %dx_tot = add i64 %x0_64, %sx
-  %px_idx = add i64 %row_px, %dx_tot
-  %px_ch = mul i64 %px_idx, %fnch64
-  %out_idx = add i64 %px_ch, %sc64
+  %fval = phi float [ %fh, %sc_convert ], [ %fu, %sc_ld_u ], [ %ff, %sc_ld_f ]
   %op_f = getelementptr float, ptr %out_pix, i64 %out_idx
   store float %fval, ptr %op_f, align 4
   br label %sc_xnext
@@ -4397,28 +4754,10 @@ ck_next:
 
 decode_ok:
   call void @lml_free(ptr %raw_blk)
-  store i32 %w, ptr %out_w, align 4
-  store i32 %h, ptr %out_h, align 4
-  store i32 %f_nch, ptr %out_nch, align 4
-  %is_fl_out = icmp ne i32 %any_fl1, 0
-  %fmt_out = select i1 %is_fl_out, i32 2, i32 1
-  store i32 %fmt_out, ptr %out_fmt, align 4
-  store ptr %out_pix, ptr %out_pixels_f32, align 8
   ret i32 1
-
 fail_free:
-  %rb_nz = icmp ne ptr %raw_blk, null
-  br i1 %rb_nz, label %fr_rb, label %chk_op_f
-fr_rb:
   call void @lml_free(ptr %raw_blk)
-  br label %chk_op_f
-chk_op_f:
-  %op_nz = icmp ne ptr %out_pix, null
-  br i1 %op_nz, label %fr_op, label %fail
-fr_op:
-  call void @lml_free(ptr %out_pix)
   br label %fail
-
 fail:
   ret i32 0
 }

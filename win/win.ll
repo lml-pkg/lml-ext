@@ -10,16 +10,15 @@
 ; lml/core & lml-ext/gfx imports
 declare ptr @memset(ptr, i32, i64)
 declare i64 @lml_pack_point(i32, i32)
-declare i32 @lml_wstr_copy(ptr, i32, ptr)
-declare i32 @lml_wstr_append(ptr, i32, ptr)
 declare i32 @lml_point_in_rect(i32, i32, ptr)
 
 ; Win32 imports
 declare dllimport i32 @GetLastError()
 declare dllimport ptr @GetCurrentProcess()
-declare dllimport i32 @GetCurrentThreadId()
 declare dllimport i32 @SetProcessWorkingSetSize(ptr, i64, i64)
 declare dllimport i32 @GetModuleFileNameW(ptr, ptr, i32)
+declare dllimport ptr @GetModuleHandleW(ptr)
+declare dllimport i32 @CompareStringOrdinal(ptr, i32, ptr, i32, i32)
 declare dllimport ptr @LoadLibraryW(ptr)
 declare dllimport ptr @GetProcAddress(ptr, ptr)
 declare dllimport ptr @CreateMutexW(ptr, i32, ptr)
@@ -34,8 +33,6 @@ declare dllimport ptr @MonitorFromPoint(i64, i32)
 declare dllimport i32 @GetMonitorInfoW(ptr, ptr)
 declare dllimport ptr @GetForegroundWindow()
 declare dllimport i32 @IsWindow(ptr)
-declare dllimport i32 @GetWindowThreadProcessId(ptr, ptr)
-declare dllimport i32 @AttachThreadInput(i32, i32, i32)
 declare dllimport i32 @BringWindowToTop(ptr)
 declare dllimport i32 @SetForegroundWindow(ptr)
 declare dllimport i16 @GetAsyncKeyState(i32)
@@ -63,7 +60,8 @@ declare dllimport i32 @DwmSetWindowAttribute(ptr, i32, ptr, i32)
 @w_lml_run_key = private unnamed_addr constant [46 x i16] [i16 83, i16 111, i16 102, i16 116, i16 119, i16 97, i16 114, i16 101, i16 92, i16 77, i16 105, i16 99, i16 114, i16 111, i16 115, i16 111, i16 102, i16 116, i16 92, i16 87, i16 105, i16 110, i16 100, i16 111, i16 119, i16 115, i16 92, i16 67, i16 117, i16 114, i16 114, i16 101, i16 110, i16 116, i16 86, i16 101, i16 114, i16 115, i16 105, i16 111, i16 110, i16 92, i16 82, i16 117, i16 110, i16 0], align 2
 ; "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 @w_lml_approved_key = private unnamed_addr constant [71 x i16] [i16 83, i16 111, i16 102, i16 116, i16 119, i16 97, i16 114, i16 101, i16 92, i16 77, i16 105, i16 99, i16 114, i16 111, i16 115, i16 111, i16 102, i16 116, i16 92, i16 87, i16 105, i16 110, i16 100, i16 111, i16 119, i16 115, i16 92, i16 67, i16 117, i16 114, i16 114, i16 101, i16 110, i16 116, i16 86, i16 101, i16 114, i16 115, i16 105, i16 111, i16 110, i16 92, i16 69, i16 120, i16 112, i16 108, i16 111, i16 114, i16 101, i16 114, i16 92, i16 83, i16 116, i16 97, i16 114, i16 116, i16 117, i16 112, i16 65, i16 112, i16 112, i16 114, i16 111, i16 118, i16 101, i16 100, i16 92, i16 82, i16 117, i16 110, i16 0], align 2
-@w_lml_quote = private unnamed_addr constant [2 x i16] [i16 34, i16 0], align 2
+@w_lml_ntdll = private unnamed_addr constant [10 x i16] [i16 110, i16 116, i16 100, i16 108, i16 108, i16 46, i16 100, i16 108, i16 108, i16 0], align 2
+@lml_version_proc = private unnamed_addr constant [14 x i8] c"RtlGetVersion\00"
 
 ; Cached uxtheme dark-menu state (leak-free one-time load)
 @g_lml_ux_loaded = internal global i32 0, align 4
@@ -75,15 +73,20 @@ declare dllimport i32 @DwmSetWindowAttribute(ptr, i32, ptr, i32)
 ; Single Instance & Process Helpers
 ; ============================================================================
 
-; Acquires a named mutex. Stores handle in *out_handle if non-null.
-; Returns: 1 = acquired (owner), 0 = already running, -1 = OS error.
+; Acquires a named mutex. Requires a nonempty name and an output handle.
+; Returns: 1 = acquired (owner), 0 = already running, -1 = invalid argument or OS error.
 define dso_local i32 @lml_single_instance_acquire(ptr %mutex_name_w, ptr %out_handle) nounwind {
 entry:
   %has_out = icmp ne ptr %out_handle, null
-  br i1 %has_out, label %zero_out, label %create
+  br i1 %has_out, label %zero_out, label %err
 zero_out:
   store ptr null, ptr %out_handle, align 8
-  br label %create
+  %named = icmp ne ptr %mutex_name_w, null
+  br i1 %named, label %check_name, label %err
+check_name:
+  %first = load i16, ptr %mutex_name_w, align 2
+  %nonempty = icmp ne i16 %first, 0
+  br i1 %nonempty, label %create, label %err
 create:
   %h = call ptr @CreateMutexW(ptr null, i32 0, ptr %mutex_name_w)
   %is_null = icmp eq ptr %h, null
@@ -96,11 +99,7 @@ dup:
   %c = call i32 @CloseHandle(ptr %h)
   ret i32 0
 ok:
-  br i1 %has_out, label %store_h, label %ret1
-store_h:
   store ptr %h, ptr %out_handle, align 8
-  br label %ret1
-ret1:
   ret i32 1
 err:
   ret i32 -1
@@ -220,28 +219,27 @@ get_dpi:
   store i32 1, ptr %o5, align 4
   ret void
 fallback:
-  %f0 = getelementptr %struct.LmlWorkArea, ptr %out_wa, i64 0, i32 0
-  %f1 = getelementptr %struct.LmlWorkArea, ptr %out_wa, i64 0, i32 1
-  %f2 = getelementptr %struct.LmlWorkArea, ptr %out_wa, i64 0, i32 2
-  %f3 = getelementptr %struct.LmlWorkArea, ptr %out_wa, i64 0, i32 3
-  %f4 = getelementptr %struct.LmlWorkArea, ptr %out_wa, i64 0, i32 4
-  %f5 = getelementptr %struct.LmlWorkArea, ptr %out_wa, i64 0, i32 5
-  store i32 0, ptr %f0, align 4
-  store i32 0, ptr %f1, align 4
-  store i32 1920, ptr %f2, align 4
-  store i32 1080, ptr %f3, align 4
-  store float 1.0, ptr %f4, align 4
-  store i32 0, ptr %f5, align 4
+  call void @work_area_fallback(ptr %out_wa)
+  ret void
+}
+
+define internal void @work_area_fallback(ptr captures(none) %out_wa) nounwind {
+entry:
+  store %struct.LmlWorkArea { i32 0, i32 0, i32 1920, i32 1080, float 1.0, i32 0 }, ptr %out_wa, align 4
   ret void
 }
 
 define dso_local void @lml_work_area_near_cursor(ptr captures(none) %out_wa) nounwind {
 entry:
   %pt = alloca %struct.LmlPoint, align 4
-  store i32 0, ptr %pt, align 4
   %py = getelementptr %struct.LmlPoint, ptr %pt, i64 0, i32 1
-  store i32 0, ptr %py, align 4
   %ok = call i32 @GetCursorPos(ptr %pt)
+  %got_pos = icmp ne i32 %ok, 0
+  br i1 %got_pos, label %lookup, label %fallback
+fallback:
+  call void @work_area_fallback(ptr %out_wa)
+  ret void
+lookup:
   %x = load i32, ptr %pt, align 4
   %y = load i32, ptr %py, align 4
   call void @lml_work_area_for_point(i32 %x, i32 %y, ptr %out_wa)
@@ -323,6 +321,32 @@ fallback:
   ret i32 %def
 }
 
+; Ordinal 135 changed from AllowDarkModeForApp(bool) in 1809 to
+; SetPreferredAppMode(PreferredAppMode) in 1903. Avoid manifest version lies.
+define internal i1 @supports_preferred_app_mode() nounwind {
+entry:
+  %info = alloca [276 x i8], align 4 ; RTL_OSVERSIONINFOW
+  %nt = call ptr @GetModuleHandleW(ptr @w_lml_ntdll)
+  %found = icmp ne ptr %nt, null
+  br i1 %found, label %lookup, label %fail
+lookup:
+  %fn = call ptr @GetProcAddress(ptr %nt, ptr @lml_version_proc)
+  %available = icmp ne ptr %fn, null
+  br i1 %available, label %query, label %fail
+query:
+  store i32 276, ptr %info, align 4
+  %status = call i32 %fn(ptr %info)
+  %success = icmp eq i32 %status, 0
+  br i1 %success, label %check, label %fail
+check:
+  %bp = getelementptr i32, ptr %info, i64 3
+  %build = load i32, ptr %bp, align 4
+  %supported = icmp uge i32 %build, 18362
+  ret i1 %supported
+fail:
+  ret i1 false
+}
+
 define dso_local void @lml_theme_set_menu_dark(i32 %dark_mode) nounwind {
 entry:
   %is_dark = icmp ne i32 %dark_mode, 0
@@ -335,11 +359,14 @@ ensure_ux:
   %has_l = icmp ne i32 %loaded, 0
   br i1 %has_l, label %apply, label %do_load
 do_load:
-  store i32 1, ptr @g_lml_ux_loaded, align 4
+  %supported = call i1 @supports_preferred_app_mode()
+  br i1 %supported, label %load_ux, label %done
+load_ux:
   %hm = call ptr @LoadLibraryW(ptr @w_lml_uxtheme)
   %hm_ok = icmp ne ptr %hm, null
-  br i1 %hm_ok, label %resolve, label %apply
+  br i1 %hm_ok, label %resolve, label %done
 resolve:
+  store i32 1, ptr @g_lml_ux_loaded, align 4
   %f1 = call ptr @GetProcAddress(ptr %hm, ptr inttoptr (i64 135 to ptr))
   %f2 = call ptr @GetProcAddress(ptr %hm, ptr inttoptr (i64 136 to ptr))
   store ptr %f1, ptr @g_lml_ux_set_mode, align 8
@@ -348,11 +375,13 @@ resolve:
 apply:
   %fn_mode = load ptr, ptr @g_lml_ux_set_mode, align 8
   %has_m = icmp ne ptr %fn_mode, null
-  br i1 %has_m, label %call_m, label %chk_f
+  br i1 %has_m, label %call_m, label %done
 call_m:
   %arg = select i1 %is_dark, i32 2, i32 3 ; ForceDark=2, ForceLight=3
   %mr = call i32 %fn_mode(i32 %arg)
-  br label %chk_f
+  ; Returns the previous mode (Default = 0 is valid).
+  %valid_prev = icmp ult i32 %mr, 4
+  br i1 %valid_prev, label %chk_f, label %done
 chk_f:
   %fn_flush = load ptr, ptr @g_lml_ux_flush, align 8
   %has_f = icmp ne ptr %fn_flush, null
@@ -435,29 +464,16 @@ chk_fg:
   %already = icmp eq ptr %fg, %hwnd
   br i1 %already, label %ret1, label %switch_fg
 switch_fg:
-  %cur_tid = call i32 @GetCurrentThreadId()
-  %fg_tid = call i32 @GetWindowThreadProcessId(ptr %fg, ptr null)
-  %has_fg = icmp ne i32 %fg_tid, 0
-  %diff_t = icmp ne i32 %fg_tid, %cur_tid
-  %try_att = and i1 %has_fg, %diff_t
-  br i1 %try_att, label %do_att, label %do_set
-do_att:
-  %att_r = call i32 @AttachThreadInput(i32 %cur_tid, i32 %fg_tid, i32 1)
-  br label %do_set
-do_set:
-  %attached = phi i32 [ %att_r, %do_att ], [ 0, %switch_fg ]
-  %bt = call i32 @BringWindowToTop(ptr %hwnd)
   %sf = call i32 @SetForegroundWindow(ptr %hwnd)
-  %was_att = icmp ne i32 %attached, 0
-  br i1 %was_att, label %do_det, label %finish
-do_det:
-  %det = call i32 @AttachThreadInput(i32 %cur_tid, i32 %fg_tid, i32 0)
-  br label %finish
-finish:
+  %activated = icmp ne i32 %sf, 0
+  br i1 %activated, label %raise, label %ret0
+raise:
+  %bt = call i32 @BringWindowToTop(ptr %hwnd)
+  %raised = icmp ne i32 %bt, 0
+  br i1 %raised, label %ret1, label %check
+check:
   %fg2 = call ptr @GetForegroundWindow()
-  %ok1 = icmp ne i32 %sf, 0
-  %ok2 = icmp eq ptr %fg2, %hwnd
-  %ok = or i1 %ok1, %ok2
+  %ok = icmp eq ptr %fg2, %hwnd
   %res = zext i1 %ok to i32
   ret i32 %res
 ret1:
@@ -466,9 +482,34 @@ ret0:
   ret i32 0
 }
 
+; Format directly in a 261-unit buffer. The Run limit includes both
+; quotes but excludes the terminator. Return the REG_SZ byte count or zero.
+define internal i32 @startup_command(ptr %cmd) nounwind {
+entry:
+  %path = getelementptr i16, ptr %cmd, i64 1
+  %n = call i32 @GetModuleFileNameW(ptr null, ptr %path, i32 259)
+  %nonempty = icmp ugt i32 %n, 0
+  %fits = icmp ult i32 %n, 259
+  %ok = and i1 %nonempty, %fits
+  br i1 %ok, label %format, label %fail
+format:
+  %end = getelementptr i16, ptr %path, i32 %n
+  %nul = getelementptr i16, ptr %end, i64 1
+  store i16 34, ptr %cmd, align 2
+  store i16 34, ptr %end, align 2
+  store i16 0, ptr %nul, align 2
+  %units = add i32 %n, 3
+  %bytes = mul i32 %units, 2
+  ret i32 %bytes
+fail:
+  ret i32 0
+}
+
 define dso_local i32 @lml_startup_is_enabled(ptr %value_name_w) nounwind {
 entry:
   %sz = alloca i32, align 4
+  %cmd = alloca [261 x i16], align 2
+  %actual = alloca [261 x i16], align 2
   %appr = alloca [12 x i8], align 1
   %asz = alloca i32, align 4
   %has_nm = icmp ne ptr %value_name_w, null
@@ -478,23 +519,35 @@ chk_nm0:
   %nm_ok = icmp ne i16 %nm0, 0
   br i1 %nm_ok, label %query_run, label %ret0
 query_run:
-  store i32 0, ptr %sz, align 4
-  ; RRF_RT_REG_SZ = 2
-  %r1 = call i32 @RegGetValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_run_key, ptr %value_name_w, i32 2, ptr null, ptr null, ptr %sz)
+  %expected = call i32 @startup_command(ptr %cmd)
+  %valid = icmp ne i32 %expected, 0
+  br i1 %valid, label %read_run, label %ret0
+read_run:
+  store i32 522, ptr %sz, align 4
+  %r1 = call i32 @RegGetValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_run_key, ptr %value_name_w, i32 2, ptr null, ptr %actual, ptr %sz)
   %ok1 = icmp eq i32 %r1, 0
-  %more1 = icmp eq i32 %r1, 234 ; ERROR_MORE_DATA
-  %reg = or i1 %ok1, %more1
-  br i1 %reg, label %chk_appr, label %ret0
+  %bytes = load i32, ptr %sz, align 4
+  %exact = icmp eq i32 %bytes, %expected
+  %read = and i1 %ok1, %exact
+  br i1 %read, label %compare, label %ret0
+compare:
+  %units = lshr i32 %expected, 1
+  %cmp = call i32 @CompareStringOrdinal(ptr %actual, i32 %units, ptr %cmd, i32 %units, i32 1)
+  %matches = icmp eq i32 %cmp, 2 ; CSTR_EQUAL
+  br i1 %matches, label %chk_appr, label %ret0
 chk_appr:
   store i32 12, ptr %asz, align 4
   ; RRF_RT_REG_BINARY = 8
   %r2 = call i32 @RegGetValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_approved_key, ptr %value_name_w, i32 8, ptr null, ptr %appr, ptr %asz)
   %r2_ok = icmp eq i32 %r2, 0
-  br i1 %r2_ok, label %chk_byte, label %ret1
+  br i1 %r2_ok, label %chk_byte, label %check_missing
+check_missing:
+  %missing = icmp eq i32 %r2, 2 ; ERROR_FILE_NOT_FOUND only
+  br i1 %missing, label %ret1, label %ret0
 chk_byte:
   %as = load i32, ptr %asz, align 4
   %has_b = icmp ugt i32 %as, 0
-  br i1 %has_b, label %chk_bit, label %ret1
+  br i1 %has_b, label %chk_bit, label %ret0
 chk_bit:
   %b0 = load i8, ptr %appr, align 1
   %bit = and i8 %b0, 1
@@ -509,14 +562,18 @@ ret0:
 
 define dso_local i32 @lml_startup_set_enabled(ptr %value_name_w, i32 %enabled) nounwind {
 entry:
-  %exe_w = alloca [520 x i16], align 2
-  %cmd_w = alloca [540 x i16], align 2
+  %cmd_w = alloca [261 x i16], align 2
   %has_nm = icmp ne ptr %value_name_w, null
   br i1 %has_nm, label %chk_nm0, label %fail
 chk_nm0:
   %nm0 = load i16, ptr %value_name_w, align 2
   %nm_ok = icmp ne i16 %nm0, 0
-  br i1 %nm_ok, label %clr_appr, label %fail
+  br i1 %nm_ok, label %validate, label %fail
+validate:
+  %bytes = call i32 @startup_command(ptr %cmd_w)
+  %valid = icmp ne i32 %bytes, 0
+  br i1 %valid, label %chk_en, label %fail
+; Never remove a disabled flag until Run has been updated successfully.
 clr_appr:
   %c1 = call i32 @RegDeleteKeyValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_approved_key, ptr %value_name_w)
   %c1_ok = icmp eq i32 %c1, 0
@@ -524,7 +581,8 @@ clr_appr:
   %c1_pnf = icmp eq i32 %c1, 3 ; ERROR_PATH_NOT_FOUND
   %c1_a = or i1 %c1_ok, %c1_nf
   %cleared = or i1 %c1_a, %c1_pnf
-  br i1 %cleared, label %chk_en, label %fail
+  %result = zext i1 %cleared to i32
+  ret i32 %result
 chk_en:
   %en = icmp ne i32 %enabled, 0
   br i1 %en, label %do_enable, label %do_disable
@@ -535,25 +593,12 @@ do_disable:
   %c2_pnf = icmp eq i32 %c2, 3
   %c2_a = or i1 %c2_ok, %c2_nf
   %rem = or i1 %c2_a, %c2_pnf
-  br i1 %rem, label %ok, label %fail
+  br i1 %rem, label %clr_appr, label %fail
 do_enable:
-  %n = call i32 @GetModuleFileNameW(ptr null, ptr %exe_w, i32 520)
-  %n_gt = icmp ugt i32 %n, 0
-  %n_lt = icmp ult i32 %n, 518
-  %n_ok = and i1 %n_gt, %n_lt
-  br i1 %n_ok, label %write_reg, label %fail
-write_reg:
-  %q1 = call i32 @lml_wstr_copy(ptr %cmd_w, i32 540, ptr @w_lml_quote)
-  %q2 = call i32 @lml_wstr_append(ptr %cmd_w, i32 540, ptr %exe_w)
-  %q3 = call i32 @lml_wstr_append(ptr %cmd_w, i32 540, ptr @w_lml_quote)
-  %chars1 = add i32 %q3, 1
-  %bytes = mul i32 %chars1, 2
   ; REG_SZ = 1
   %w = call i32 @RegSetKeyValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_run_key, ptr %value_name_w, i32 1, ptr %cmd_w, i32 %bytes)
   %w_ok = icmp eq i32 %w, 0
-  br i1 %w_ok, label %ok, label %fail
-ok:
-  ret i32 1
+  br i1 %w_ok, label %clr_appr, label %fail
 fail:
   ret i32 0
 }

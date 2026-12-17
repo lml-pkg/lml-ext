@@ -15,6 +15,7 @@ declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 declare i32 @llvm.bswap.i32(i32)
 declare float @llvm.fabs.f32(float)
+declare double @llvm.fabs.f64(double)
 declare float @llvm.fmuladd.f32(float, float, float)
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
@@ -25,77 +26,10 @@ declare float @lml_srgb_to_linear(float)
 declare i32 @lml_parse_i64_n(ptr, i64, ptr, ptr)
 declare i32 @lml_parse_f64_n(ptr, i64, ptr, ptr)
 declare void @lml_fmt_i64(ptr, i64)
+declare i32 @lml_img_validate(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare i32 @lml_img_init(ptr, i32, i32, i32, i32, i32)
 declare void @lml_img_free(ptr)
 declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
-
-; Exact 256-entry Radiance RGBE exponent scale table: 0.0 at index 0, 2^(e - 136) for e = 1..255.
-@g_rgbe_exp_lut = private unnamed_addr constant [256 x float] [
-  float 0.0, float 0x3780000000000000, float 0x3790000000000000, float 0x37A0000000000000,
-  float 0x37B0000000000000, float 0x37C0000000000000, float 0x37D0000000000000, float 0x37E0000000000000,
-  float 0x37F0000000000000, float 0x3800000000000000, float 0x3810000000000000, float 0x3820000000000000,
-  float 0x3830000000000000, float 0x3840000000000000, float 0x3850000000000000, float 0x3860000000000000,
-  float 0x3870000000000000, float 0x3880000000000000, float 0x3890000000000000, float 0x38A0000000000000,
-  float 0x38B0000000000000, float 0x38C0000000000000, float 0x38D0000000000000, float 0x38E0000000000000,
-  float 0x38F0000000000000, float 0x3900000000000000, float 0x3910000000000000, float 0x3920000000000000,
-  float 0x3930000000000000, float 0x3940000000000000, float 0x3950000000000000, float 0x3960000000000000,
-  float 0x3970000000000000, float 0x3980000000000000, float 0x3990000000000000, float 0x39A0000000000000,
-  float 0x39B0000000000000, float 0x39C0000000000000, float 0x39D0000000000000, float 0x39E0000000000000,
-  float 0x39F0000000000000, float 0x3A00000000000000, float 0x3A10000000000000, float 0x3A20000000000000,
-  float 0x3A30000000000000, float 0x3A40000000000000, float 0x3A50000000000000, float 0x3A60000000000000,
-  float 0x3A70000000000000, float 0x3A80000000000000, float 0x3A90000000000000, float 0x3AA0000000000000,
-  float 0x3AB0000000000000, float 0x3AC0000000000000, float 0x3AD0000000000000, float 0x3AE0000000000000,
-  float 0x3AF0000000000000, float 0x3B00000000000000, float 0x3B10000000000000, float 0x3B20000000000000,
-  float 0x3B30000000000000, float 0x3B40000000000000, float 0x3B50000000000000, float 0x3B60000000000000,
-  float 0x3B70000000000000, float 0x3B80000000000000, float 0x3B90000000000000, float 0x3BA0000000000000,
-  float 0x3BB0000000000000, float 0x3BC0000000000000, float 0x3BD0000000000000, float 0x3BE0000000000000,
-  float 0x3BF0000000000000, float 0x3C00000000000000, float 0x3C10000000000000, float 0x3C20000000000000,
-  float 0x3C30000000000000, float 0x3C40000000000000, float 0x3C50000000000000, float 0x3C60000000000000,
-  float 0x3C70000000000000, float 0x3C80000000000000, float 0x3C90000000000000, float 0x3CA0000000000000,
-  float 0x3CB0000000000000, float 0x3CC0000000000000, float 0x3CD0000000000000, float 0x3CE0000000000000,
-  float 0x3CF0000000000000, float 0x3D00000000000000, float 0x3D10000000000000, float 0x3D20000000000000,
-  float 0x3D30000000000000, float 0x3D40000000000000, float 0x3D50000000000000, float 0x3D60000000000000,
-  float 0x3D70000000000000, float 0x3D80000000000000, float 0x3D90000000000000, float 0x3DA0000000000000,
-  float 0x3DB0000000000000, float 0x3DC0000000000000, float 0x3DD0000000000000, float 0x3DE0000000000000,
-  float 0x3DF0000000000000, float 0x3E00000000000000, float 0x3E10000000000000, float 0x3E20000000000000,
-  float 0x3E30000000000000, float 0x3E40000000000000, float 0x3E50000000000000, float 0x3E60000000000000,
-  float 0x3E70000000000000, float 0x3E80000000000000, float 0x3E90000000000000, float 0x3EA0000000000000,
-  float 0x3EB0000000000000, float 0x3EC0000000000000, float 0x3ED0000000000000, float 0x3EE0000000000000,
-  float 0x3EF0000000000000, float 0x3F00000000000000, float 0x3F10000000000000, float 0x3F20000000000000,
-  float 0x3F30000000000000, float 0x3F40000000000000, float 0x3F50000000000000, float 0x3F60000000000000,
-  float 0x3F70000000000000, float 0x3F80000000000000, float 0x3F90000000000000, float 0x3FA0000000000000,
-  float 0x3FB0000000000000, float 0x3FC0000000000000, float 0x3FD0000000000000, float 0x3FE0000000000000,
-  float 1.0, float 0x4000000000000000, float 0x4010000000000000, float 0x4020000000000000,
-  float 0x4030000000000000, float 0x4040000000000000, float 0x4050000000000000, float 0x4060000000000000,
-  float 0x4070000000000000, float 0x4080000000000000, float 0x4090000000000000, float 0x40A0000000000000,
-  float 0x40B0000000000000, float 0x40C0000000000000, float 0x40D0000000000000, float 0x40E0000000000000,
-  float 0x40F0000000000000, float 0x4100000000000000, float 0x4110000000000000, float 0x4120000000000000,
-  float 0x4130000000000000, float 0x4140000000000000, float 0x4150000000000000, float 0x4160000000000000,
-  float 0x4170000000000000, float 0x4180000000000000, float 0x4190000000000000, float 0x41A0000000000000,
-  float 0x41B0000000000000, float 0x41C0000000000000, float 0x41D0000000000000, float 0x41E0000000000000,
-  float 0x41F0000000000000, float 0x4200000000000000, float 0x4210000000000000, float 0x4220000000000000,
-  float 0x4230000000000000, float 0x4240000000000000, float 0x4250000000000000, float 0x4260000000000000,
-  float 0x4270000000000000, float 0x4280000000000000, float 0x4290000000000000, float 0x42A0000000000000,
-  float 0x42B0000000000000, float 0x42C0000000000000, float 0x42D0000000000000, float 0x42E0000000000000,
-  float 0x42F0000000000000, float 0x4300000000000000, float 0x4310000000000000, float 0x4320000000000000,
-  float 0x4330000000000000, float 0x4340000000000000, float 0x4350000000000000, float 0x4360000000000000,
-  float 0x4370000000000000, float 0x4380000000000000, float 0x4390000000000000, float 0x43A0000000000000,
-  float 0x43B0000000000000, float 0x43C0000000000000, float 0x43D0000000000000, float 0x43E0000000000000,
-  float 0x43F0000000000000, float 0x4400000000000000, float 0x4410000000000000, float 0x4420000000000000,
-  float 0x4430000000000000, float 0x4440000000000000, float 0x4450000000000000, float 0x4460000000000000,
-  float 0x4470000000000000, float 0x4480000000000000, float 0x4490000000000000, float 0x44A0000000000000,
-  float 0x44B0000000000000, float 0x44C0000000000000, float 0x44D0000000000000, float 0x44E0000000000000,
-  float 0x44F0000000000000, float 0x4500000000000000, float 0x4510000000000000, float 0x4520000000000000,
-  float 0x4530000000000000, float 0x4540000000000000, float 0x4550000000000000, float 0x4560000000000000,
-  float 0x4570000000000000, float 0x4580000000000000, float 0x4590000000000000, float 0x45A0000000000000,
-  float 0x45B0000000000000, float 0x45C0000000000000, float 0x45D0000000000000, float 0x45E0000000000000,
-  float 0x45F0000000000000, float 0x4600000000000000, float 0x4610000000000000, float 0x4620000000000000,
-  float 0x4630000000000000, float 0x4640000000000000, float 0x4650000000000000, float 0x4660000000000000,
-  float 0x4670000000000000, float 0x4680000000000000, float 0x4690000000000000, float 0x46A0000000000000,
-  float 0x46B0000000000000, float 0x46C0000000000000, float 0x46D0000000000000, float 0x46E0000000000000,
-  float 0x46F0000000000000, float 0x4700000000000000, float 0x4710000000000000, float 0x4720000000000000,
-  float 0x4730000000000000, float 0x4740000000000000, float 0x4750000000000000, float 0x4760000000000000
-], align 16
 
 @s_pfm_rgb = private unnamed_addr constant [4 x i8] c"PF\0A\00", align 1
 @s_pfm_gray = private unnamed_addr constant [4 x i8] c"Pf\0A\00", align 1
@@ -166,9 +100,11 @@ entry:
   %end_p = alloca ptr, align 8
   %null_b = icmp eq ptr %buf, null
   %null_o = icmp eq ptr %out_img, null
+  br i1 %null_o, label %fail, label %clear
+clear:
+  call void @llvm.memset.p0.i8.i64(ptr %out_img, i8 0, i64 40, i1 false)
   %lt8 = icmp slt i64 %len, 8
-  %bad0 = or i1 %null_b, %null_o
-  %bad = or i1 %bad0, %lt8
+  %bad = or i1 %null_b, %lt8
   br i1 %bad, label %fail, label %chk_m
 
 chk_m:
@@ -250,24 +186,9 @@ rd_term:
   %ta0 = or i1 %tw0, %tw1
   %ta1 = or i1 %tw2, %tw3
   %tr_ws = or i1 %ta0, %ta1
-  br i1 %tr_ws, label %chk_crlf, label %fail
+  br i1 %tr_ws, label %check_layout, label %fail
 
-chk_crlf:
-  %off3_1 = add i64 %off3, 1
-  %has_tr1 = icmp slt i64 %off3_1, %len
-  %try_crlf = and i1 %tw1, %has_tr1
-  br i1 %try_crlf, label %rd_lf, label %alloc_im
-
-rd_lf:
-  %trp1 = getelementptr i8, ptr %buf, i64 %off3_1
-  %tr1 = load i8, ptr %trp1, align 1
-  %is_lf = icmp eq i8 %tr1, 10
-  %off3_2 = add i64 %off3, 2
-  %doff_cr = select i1 %is_lf, i64 %off3_2, i64 %off3_1
-  br label %alloc_im
-
-alloc_im:
-  %data_off = phi i64 [ %off3_1, %chk_crlf ], [ %doff_cr, %rd_lf ]
+check_layout:
   %w64 = load i64, ptr %w_val, align 8
   %h64 = load i64, ptr %h_val, align 8
   %sc = load double, ptr %sc_val, align 8
@@ -278,19 +199,16 @@ alloc_im:
   %wh_ok0 = and i1 %w_pos, %h_pos
   %wh_ok1 = and i1 %w_fit, %h_fit
   %wh_ok = and i1 %wh_ok0, %wh_ok1
-  %doff_ok = icmp sle i64 %data_off, %len
-  %sc_f = fptrunc double %sc to float
-  %abs_sc = call float @llvm.fabs.f32(float %sc_f)
-  %sc_pos = fcmp ogt float %abs_sc, 0.0
-  %sc_fin = fcmp olt float %abs_sc, 0x7FF0000000000000
+  %abs_sc = call double @llvm.fabs.f64(double %sc)
+  %sc_pos = fcmp ogt double %abs_sc, 0.0
+  %sc_fin = fcmp olt double %abs_sc, 0x7FF0000000000000
   %sc_ok = and i1 %sc_pos, %sc_fin
-  %pre0 = and i1 %wh_ok, %doff_ok
-  %pre_ok = and i1 %pre0, %sc_ok
+  %pre_ok = and i1 %wh_ok, %sc_ok
   br i1 %pre_ok, label %chk_pfm_sz, label %fail
 
 chk_pfm_sz:
   %is_be = fcmp ogt double %sc, 0.0
-  %need_sc = fcmp one float %abs_sc, 1.0
+  %need_sc = fcmp one double %abs_sc, 1.0
   %w32 = trunc i64 %w64 to i32
   %h32 = trunc i64 %h64 to i32
   %ch64 = zext i32 %ch to i64
@@ -306,12 +224,28 @@ chk_pfm_sz:
   %ov12 = or i1 %ov1, %ov2
   %any_ov = or i1 %ov12, %ov3
   %no_ov = xor i1 %any_ov, true
-  %rem_bytes = sub i64 %len, %data_off
+  %off3_1 = add i64 %off3, 1
+  %rem_bytes = sub i64 %len, %off3_1
   %fit_rem = icmp ule i64 %tot_bytes, %rem_bytes
   %fit = and i1 %no_ov, %fit_rem
-  br i1 %fit, label %do_init, label %fail
+  br i1 %fit, label %chk_crlf, label %fail
 
-do_init:
+chk_crlf:
+  ; A leading LF belongs to the raster if exactly one raster remains.
+  %has_tr1 = icmp ugt i64 %rem_bytes, %tot_bytes
+  %try_crlf = and i1 %tw1, %has_tr1
+  br i1 %try_crlf, label %rd_lf, label %alloc_im
+
+rd_lf:
+  %trp1 = getelementptr i8, ptr %buf, i64 %off3_1
+  %tr1 = load i8, ptr %trp1, align 1
+  %is_lf = icmp eq i8 %tr1, 10
+  %off3_2 = add i64 %off3, 2
+  %doff_cr = select i1 %is_lf, i64 %off3_2, i64 %off3_1
+  br label %alloc_im
+
+alloc_im:
+  %data_off = phi i64 [ %off3_1, %chk_crlf ], [ %doff_cr, %rd_lf ]
   %iok = call i32 @lml_img_init(ptr %out_img, i32 %w32, i32 %h32, i32 %ch, i32 2, i32 0)
   %ok_i = icmp ne i32 %iok, 0
   br i1 %ok_i, label %copy_rows, label %fail
@@ -357,7 +291,9 @@ xloop:
   %swp = call i32 @llvm.bswap.i32(i32 %raw)
   %val = select i1 %is_be, i32 %swp, i32 %raw
   %fv0 = bitcast i32 %val to float
-  %fv_sc = fmul float %fv0, %abs_sc
+  %sample = fpext float %fv0 to double
+  %scaled = fmul double %sample, %abs_sc
+  %fv_sc = fptrunc double %scaled to float
   %fv = select i1 %need_sc, float %fv_sc, float %fv0
   store float %fv, ptr %dbp, align 4
   %x1 = add i64 %x, 1
@@ -375,7 +311,8 @@ fail:
 define dso_local i32 @lml_pfm_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %hdr = alloca %struct.LmlByteBuf, align 8
-  %n0 = icmp eq ptr %img, null
+  %valid = call i32 @lml_img_validate(ptr %img)
+  %n0 = icmp eq i32 %valid, 0
   %n1 = icmp eq ptr %out_buf, null
   %n2 = icmp eq ptr %out_len, null
   %na = or i1 %n0, %n1
@@ -386,21 +323,10 @@ chk_meta:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
-  %p6 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
   %w = load i32, ptr %p0, align 4
   %h = load i32, ptr %p1, align 4
   %ch0 = load i32, ptr %p2, align 4
-  %pix = load ptr, ptr %p6, align 8
-  %bad_w = icmp sle i32 %w, 0
-  %bad_h = icmp sle i32 %h, 0
-  %bad_c = icmp sle i32 %ch0, 0
-  %bad_p = icmp eq ptr %pix, null
-  %bm0 = or i1 %bad_w, %bad_h
-  %bm1 = or i1 %bad_c, %bad_p
-  %bad_m = or i1 %bm0, %bm1
-  br i1 %bad_m, label %fail, label %build_hdr
 
-build_hdr:
   %is1 = icmp eq i32 %ch0, 1
   %out_ch = select i1 %is1, i32 1, i32 3
 
@@ -849,7 +775,8 @@ entry:
 define dso_local i32 @lml_qoi_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %idx_arr = alloca [64 x i32], align 4
-  %n0 = icmp eq ptr %img, null
+  %valid = call i32 @lml_img_validate(ptr %img)
+  %n0 = icmp eq i32 %valid, 0
   %n1 = icmp eq ptr %out_buf, null
   %n2 = icmp eq ptr %out_len, null
   %na = or i1 %n0, %n1
@@ -869,14 +796,8 @@ chk_meta:
   %fmt = load i32, ptr %p3, align 4
   %enc = load i32, ptr %p4, align 4
   %pix = load ptr, ptr %p6, align 8
-  %bad_w = icmp sle i32 %w, 0
-  %bad_h = icmp sle i32 %h, 0
-  %bad_c = icmp sle i32 %ch0, 0
-  %bad_p = icmp eq ptr %pix, null
-  %bm0 = or i1 %bad_w, %bad_h
-  %bm1 = or i1 %bad_c, %bad_p
-  %bad_m = or i1 %bm0, %bm1
-  br i1 %bad_m, label %fail, label %calc_sz
+  %too_many = icmp sgt i32 %ch0, 4
+  br i1 %too_many, label %fail, label %calc_sz
 
 calc_sz:
   %has_a = icmp sge i32 %ch0, 4
@@ -905,7 +826,7 @@ alloc_buf:
 write_hdr:
   call void @llvm.memset.p0.i8.i64(ptr %idx_arr, i8 0, i64 256, i1 false)
 
-  ; Header: 'q','o','i','f', w(BE), h(BE), ch, colorspace=0 (sRGB + linear alpha)
+  ; Header: 'q','o','i','f', w(BE), h(BE), ch, colorspace (1 = linear U8, 0 = sRGB)
   store i8 113, ptr %buf, align 1
   %h1 = getelementptr i8, ptr %buf, i64 1
   %h2 = getelementptr i8, ptr %buf, i64 2
@@ -923,14 +844,12 @@ write_hdr:
   store i32 %h_be, ptr %hp, align 1
   %ch8 = trunc i32 %ch to i8
   store i8 %ch8, ptr %cp, align 1
-  store i8 0, ptr %csp, align 1
-
-  ; Fast path when source is already U8 sRGB (ch0 in 1..4)
-  %q_u8 = icmp eq i32 %fmt, 0
-  %q_srgb = icmp eq i32 %enc, 1
-  %q_le4 = icmp sle i32 %ch0, 4
-  %q_f0 = and i1 %q_u8, %q_srgb
-  %q_fast = and i1 %q_f0, %q_le4
+  ; Both U8 encodings can be copied without a transfer or quantization.
+  %q_fast = icmp eq i32 %fmt, 0
+  %linear = icmp eq i32 %enc, 0
+  %linear_u8 = and i1 %q_fast, %linear
+  %colorspace = zext i1 %linear_u8 to i8
+  store i8 %colorspace, ptr %csp, align 1
   %ch0_64 = zext i32 %ch0 to i64
   %q_ge2 = icmp sge i32 %ch0, 2
   %q_ge3 = icmp sge i32 %ch0, 3
@@ -1155,6 +1074,7 @@ chk_magic:
 hdr_line:
   ; Parse Radiance header lines until blank line; validate FORMAT= and accumulate EXPOSURE=
   %lstart = phi i64 [ 0, %chk_magic ], [ %lnext, %hdr_next ]
+  %seen_fmt = phi i1 [ false, %chk_magic ], [ %seen_fmt_n, %hdr_next ]
   %exp_acc = phi double [ 1.0, %chk_magic ], [ %exp_acc_n, %hdr_next ]
   %ls_in = icmp slt i64 %lstart, %len
   br i1 %ls_in, label %scan_eol, label %fail
@@ -1237,7 +1157,9 @@ fmt_cmp:
 fmt_cmp_str:
   %fvp = getelementptr i8, ptr %buf, i64 %fs
   %feq = call i32 @bytes_eq_n(ptr %fvp, ptr @s_hdr_fmt_rgbe, i64 15)
-  %f_ok = icmp ne i32 %feq, 0
+  %matches = icmp ne i32 %feq, 0
+  %first_fmt = xor i1 %seen_fmt, true
+  %f_ok = and i1 %matches, %first_fmt
   br i1 %f_ok, label %hdr_next, label %fail
 
 chk_exp_pfx:
@@ -1304,24 +1226,25 @@ exp_apply:
   br i1 %exp_all_ok, label %hdr_next, label %fail
 
 hdr_next:
+  %seen_fmt_n = phi i1 [ true, %fmt_cmp_str ], [ %seen_fmt, %chk_exp_pfx ], [ %seen_fmt, %cmp_exp_pfx ], [ %seen_fmt, %exp_apply ]
   %exp_acc_n = phi double [ %exp_acc, %fmt_cmp_str ], [ %exp_acc, %chk_exp_pfx ], [ %exp_acc, %cmp_exp_pfx ], [ %exp_mul, %exp_apply ]
   br label %hdr_line
 
 hdr_done:
-  %inv_exp_d = fdiv double 1.0, %exp_acc
-  %inv_exp = fptrunc double %inv_exp_d to float
-  %ie_pos = fcmp ogt float %inv_exp, 0.0
-  %ie_fin = fcmp olt float %inv_exp, 0x7FF0000000000000
+  %inv_exp = fdiv double 1.0, %exp_acc
+  %ie_pos = fcmp ogt double %inv_exp, 0.0
+  %ie_fin = fcmp olt double %inv_exp, 0x7FF0000000000000
   %ie_ok = and i1 %ie_pos, %ie_fin
   br i1 %ie_ok, label %parse_res, label %fail
 
 parse_res:
   %res_pos = add i64 %si, 1
-  ; Validate "-Y <H> +X <W>\n" (or "\r\n")
+  ; The first axis counts scanlines (h64), the second samples per line (w64).
+  ; Only the final stores map those scan coordinates to image coordinates.
   %pos_h0 = add i64 %res_pos, 3
   %ok_p = icmp slt i64 %pos_h0, %len
-  br i1 %ok_p, label %chk_neg_y, label %fail
-chk_neg_y:
+  br i1 %ok_p, label %chk_major, label %fail
+chk_major:
   %ry0p = getelementptr i8, ptr %buf, i64 %res_pos
   %ry1_off = add i64 %res_pos, 1
   %ry2_off = add i64 %res_pos, 2
@@ -1330,8 +1253,13 @@ chk_neg_y:
   %ry0 = load i8, ptr %ry0p, align 1
   %ry1 = load i8, ptr %ry1p, align 1
   %ry2 = load i8, ptr %ry2p, align 1
-  %y_c0 = icmp eq i8 %ry0, 45 ; '-'
-  %y_c1 = icmp eq i8 %ry1, 89 ; 'Y'
+  %major_neg = icmp eq i8 %ry0, 45
+  %major_pos = icmp eq i8 %ry0, 43
+  %y_c0 = or i1 %major_neg, %major_pos
+  %x_first = icmp eq i8 %ry1, 88
+  %y_first = icmp eq i8 %ry1, 89
+  %y_c1 = or i1 %x_first, %y_first
+  %flip_major = select i1 %x_first, i1 %major_neg, i1 %major_pos
   %y_c2 = icmp eq i8 %ry2, 32 ; ' '
   %y_ok0 = and i1 %y_c0, %y_c1
   %y_ok = and i1 %y_ok0, %y_c2
@@ -1363,24 +1291,28 @@ skip_mid_ld:
   %mpp = getelementptr i8, ptr %buf, i64 %mp
   %mpc = load i8, ptr %mpp, align 1
   %is_msp = icmp eq i8 %mpc, 32
-  br i1 %is_msp, label %skip_mid_adv, label %chk_pos_x
+  br i1 %is_msp, label %skip_mid_adv, label %chk_minor
 skip_mid_adv:
   %mp1_next = add i64 %mp, 1
   br label %skip_mid_sp
 
-chk_pos_x:
+chk_minor:
   %pos_w0 = add i64 %mp, 3
   %pw_ok = icmp slt i64 %pos_w0, %len
-  br i1 %pw_ok, label %chk_pos_x2, label %fail
-chk_pos_x2:
+  br i1 %pw_ok, label %chk_minor2, label %fail
+chk_minor2:
   %rx1_off = add i64 %mp, 1
   %rx2_off = add i64 %mp, 2
   %rx1p = getelementptr i8, ptr %buf, i64 %rx1_off
   %rx2p = getelementptr i8, ptr %buf, i64 %rx2_off
   %rx1 = load i8, ptr %rx1p, align 1
   %rx2 = load i8, ptr %rx2p, align 1
-  %x_c0 = icmp eq i8 %mpc, 43 ; '+'
-  %x_c1 = icmp eq i8 %rx1, 88 ; 'X'
+  %minor_neg = icmp eq i8 %mpc, 45
+  %minor_pos = icmp eq i8 %mpc, 43
+  %x_c0 = or i1 %minor_neg, %minor_pos
+  %other_axis = select i1 %x_first, i8 89, i8 88
+  %x_c1 = icmp eq i8 %rx1, %other_axis
+  %flip_minor = select i1 %x_first, i1 %minor_pos, i1 %minor_neg
   %x_c2 = icmp eq i8 %rx2, 32 ; ' '
   %x_ok0 = and i1 %x_c0, %x_c1
   %x_ok = and i1 %x_ok0, %x_c2
@@ -1468,7 +1400,9 @@ init_hdr_ok:
 do_hdr_init:
   %w32 = trunc i64 %w64 to i32
   %h32 = trunc i64 %h64 to i32
-  %iok = call i32 @lml_img_init(ptr %out_img, i32 %w32, i32 %h32, i32 3, i32 2, i32 0)
+  %width = select i1 %x_first, i32 %h32, i32 %w32
+  %height = select i1 %x_first, i32 %w32, i32 %h32
+  %iok = call i32 @lml_img_init(ptr %out_img, i32 %width, i32 %height, i32 3, i32 2, i32 0)
   %ok_i = icmp ne i32 %iok, 0
   br i1 %ok_i, label %alloc_scan, label %fail
 
@@ -1489,8 +1423,15 @@ setup_hdr:
   %scan_g = getelementptr i8, ptr %scan, i64 %w64
   %scan_b = getelementptr i8, ptr %scan, i64 %w2_s
   %scan_e = getelementptr i8, ptr %scan, i64 %w3_s
-  %ie_v0 = insertelement <4 x float> poison, float %inv_exp, i64 0
-  %inv_exp_v = shufflevector <4 x float> %ie_v0, <4 x float> poison, <4 x i32> zeroinitializer
+  %ie_v0 = insertelement <4 x double> poison, double %inv_exp, i64 0
+  %inv_exp_v = shufflevector <4 x double> %ie_v0, <4 x double> poison, <4 x i32> zeroinitializer
+  %major_step = select i1 %x_first, i64 1, i64 %w64
+  %minor_step = select i1 %x_first, i64 %h64, i64 1
+  %last_major = sub i64 %h64, 1
+  %last_minor = sub i64 %w64, 1
+  %forward = and i1 %y_first, %minor_pos
+  %wide = icmp uge i64 %w64, 4
+  %vectorize = and i1 %wide, %forward
   br label %yloop
 
 yloop:
@@ -1524,10 +1465,11 @@ chk_rle:
   %rw = or i32 %r2s, %r3_32
   %eqw = icmp eq i32 %rw, %w32
   %a0 = and i1 %is2a, %is2b
-  %a1 = and i1 %rb2_lo, %w_rle_ok
-  %a2 = and i1 %a0, %a1
-  %is_new_rle = and i1 %a2, %eqw
-  br i1 %is_new_rle, label %dec_rle, label %dec_flat
+  %marker = and i1 %a0, %rb2_lo
+  br i1 %marker, label %check_width, label %dec_flat
+check_width:
+  %valid_width = and i1 %eqw, %w_rle_ok
+  br i1 %valid_width, label %dec_rle, label %fail_free
 
 dec_flat:
   ; Flat uncompressed scanlines AND Radiance old-style RLE (1, 1, 1, count)
@@ -1681,13 +1623,16 @@ rle_ch_next:
 
 row_conv:
   %sp_after = phi i64 [ %fl_sp4, %fl_step_done ], [ %rsp, %rle_ch ]
-  %yw = mul i64 %y, %w64
+  %rev_major = sub i64 %last_major, %y
+  %major = select i1 %flip_major, i64 %rev_major, i64 %y
+  %yw = mul i64 %major, %major_step
   %drow_f_off = mul i64 %yw, 3
   %drow_f = getelementptr float, ptr %dst, i64 %drow_f_off
-  %w_ge4 = icmp sge i64 %w64, 4
-  br i1 %w_ge4, label %conv_v4, label %conv_tail_chk
+  br i1 %vectorize, label %conv_v4, label %conv_tail_chk
 
-; 4-pixel SIMD RGBE -> RGB float conversion using 256-entry @g_rgbe_exp_lut
+; RGBE scale is 2^(E-136) for nonzero E. Construct the binary64 exponent
+; directly (1023 - 136 = 887), including for subnormal binary32 scales.
+; Apply exposure last so a zero mantissa stays zero at extreme exposures.
 conv_v4:
   %vx = phi i64 [ 0, %row_conv ], [ %vx4, %conv_v4 ]
   %vrp = getelementptr i8, ptr %scan, i64 %vx
@@ -1698,33 +1643,24 @@ conv_v4:
   %vg8 = load <4 x i8>, ptr %vgp, align 1
   %vb8 = load <4 x i8>, ptr %vbp, align 1
   %ve8 = load <4 x i8>, ptr %vep, align 1
-  %e0 = extractelement <4 x i8> %ve8, i64 0
-  %e1 = extractelement <4 x i8> %ve8, i64 1
-  %e2 = extractelement <4 x i8> %ve8, i64 2
-  %e3 = extractelement <4 x i8> %ve8, i64 3
-  %ei0 = zext i8 %e0 to i64
-  %ei1 = zext i8 %e1 to i64
-  %ei2 = zext i8 %e2 to i64
-  %ei3 = zext i8 %e3 to i64
-  %lp0 = getelementptr inbounds [256 x float], ptr @g_rgbe_exp_lut, i64 0, i64 %ei0
-  %lp1 = getelementptr inbounds [256 x float], ptr @g_rgbe_exp_lut, i64 0, i64 %ei1
-  %lp2 = getelementptr inbounds [256 x float], ptr @g_rgbe_exp_lut, i64 0, i64 %ei2
-  %lp3 = getelementptr inbounds [256 x float], ptr @g_rgbe_exp_lut, i64 0, i64 %ei3
-  %ls0 = load float, ptr %lp0, align 4
-  %ls1 = load float, ptr %lp1, align 4
-  %ls2 = load float, ptr %lp2, align 4
-  %ls3 = load float, ptr %lp3, align 4
-  %sv0 = insertelement <4 x float> poison, float %ls0, i64 0
-  %sv1 = insertelement <4 x float> %sv0, float %ls1, i64 1
-  %sv2 = insertelement <4 x float> %sv1, float %ls2, i64 2
-  %sv3 = insertelement <4 x float> %sv2, float %ls3, i64 3
-  %sc_v = fmul <4 x float> %sv3, %inv_exp_v
-  %rf4_0 = uitofp <4 x i8> %vr8 to <4 x float>
-  %gf4_0 = uitofp <4 x i8> %vg8 to <4 x float>
-  %bf4_0 = uitofp <4 x i8> %vb8 to <4 x float>
-  %rf4 = fmul <4 x float> %rf4_0, %sc_v
-  %gf4 = fmul <4 x float> %gf4_0, %sc_v
-  %bf4 = fmul <4 x float> %bf4_0, %sc_v
+  %exponents = zext <4 x i8> %ve8 to <4 x i64>
+  %biased_v = add <4 x i64> %exponents, splat (i64 887)
+  %nonzero_v = icmp ne <4 x i8> %ve8, zeroinitializer
+  %fields = select <4 x i1> %nonzero_v, <4 x i64> %biased_v, <4 x i64> zeroinitializer
+  %bits_v = shl <4 x i64> %fields, splat (i64 52)
+  %powers = bitcast <4 x i64> %bits_v to <4 x double>
+  %rf4_0 = uitofp <4 x i8> %vr8 to <4 x double>
+  %r_value_v = fmul <4 x double> %rf4_0, %powers
+  %rd4 = fmul <4 x double> %r_value_v, %inv_exp_v
+  %rf4 = fptrunc <4 x double> %rd4 to <4 x float>
+  %gf4_0 = uitofp <4 x i8> %vg8 to <4 x double>
+  %g_value_v = fmul <4 x double> %gf4_0, %powers
+  %gd4 = fmul <4 x double> %g_value_v, %inv_exp_v
+  %gf4 = fptrunc <4 x double> %gd4 to <4 x float>
+  %bf4_0 = uitofp <4 x i8> %vb8 to <4 x double>
+  %b_value_v = fmul <4 x double> %bf4_0, %powers
+  %bd4 = fmul <4 x double> %b_value_v, %inv_exp_v
+  %bf4 = fptrunc <4 x double> %bd4 to <4 x float>
   ; Interleave planar (rf4, gf4, bf4) into 3 contiguous <4 x float> RGB stores (12 floats)
   %rg0 = shufflevector <4 x float> %rf4, <4 x float> %gf4, <4 x i32> <i32 0, i32 4, i32 1, i32 5>
   %rg1 = shufflevector <4 x float> %rf4, <4 x float> %gf4, <4 x i32> <i32 2, i32 6, i32 3, i32 7>
@@ -1760,16 +1696,27 @@ conv_x:
   %bb = load i8, ptr %p_b, align 1
   %be = load i8, ptr %p_e, align 1
   %e64 = zext i8 %be to i64
-  %elp = getelementptr inbounds [256 x float], ptr @g_rgbe_exp_lut, i64 0, i64 %e64
-  %sc_lut = load float, ptr %elp, align 4
-  %sc_f = fmul float %sc_lut, %inv_exp
-  %r_f0 = uitofp i8 %br to float
-  %g_f0 = uitofp i8 %bg to float
-  %b_f0 = uitofp i8 %bb to float
-  %rf = fmul float %r_f0, %sc_f
-  %gf = fmul float %g_f0, %sc_f
-  %bf = fmul float %b_f0, %sc_f
-  %cx3 = mul i64 %cx, 3
+  %biased = add i64 %e64, 887
+  %nonzero = icmp ne i8 %be, 0
+  %field = select i1 %nonzero, i64 %biased, i64 0
+  %bits = shl i64 %field, 52
+  %power = bitcast i64 %bits to double
+  %r_f0 = uitofp i8 %br to double
+  %r_value = fmul double %r_f0, %power
+  %r_d = fmul double %r_value, %inv_exp
+  %rf = fptrunc double %r_d to float
+  %g_f0 = uitofp i8 %bg to double
+  %g_value = fmul double %g_f0, %power
+  %g_d = fmul double %g_value, %inv_exp
+  %gf = fptrunc double %g_d to float
+  %b_f0 = uitofp i8 %bb to double
+  %b_value = fmul double %b_f0, %power
+  %b_d = fmul double %b_value, %inv_exp
+  %bf = fptrunc double %b_d to float
+  %rev_minor = sub i64 %last_minor, %cx
+  %minor = select i1 %flip_minor, i64 %rev_minor, i64 %cx
+  %pixel_off = mul i64 %minor, %minor_step
+  %cx3 = mul i64 %pixel_off, 3
   %d0 = getelementptr float, ptr %drow_f, i64 %cx3
   %d1 = getelementptr float, ptr %d0, i64 1
   %d2 = getelementptr float, ptr %d0, i64 2
@@ -1805,7 +1752,8 @@ ret0_hf:
 define dso_local i32 @lml_hdr_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %hdr = alloca %struct.LmlByteBuf, align 8
-  %n0 = icmp eq ptr %img, null
+  %valid = call i32 @lml_img_validate(ptr %img)
+  %n0 = icmp eq i32 %valid, 0
   %n1 = icmp eq ptr %out_buf, null
   %n2 = icmp eq ptr %out_len, null
   %na = or i1 %n0, %n1
@@ -1823,16 +1771,7 @@ chk_meta:
   %ch0 = load i32, ptr %p2, align 4
   %fmt = load i32, ptr %p3, align 4
   %pix = load ptr, ptr %p6, align 8
-  %bad_w = icmp sle i32 %w, 0
-  %bad_h = icmp sle i32 %h, 0
-  %bad_c = icmp sle i32 %ch0, 0
-  %bad_p = icmp eq ptr %pix, null
-  %bm0 = or i1 %bad_w, %bad_h
-  %bm1 = or i1 %bad_c, %bad_p
-  %bad_m = or i1 %bm0, %bm1
-  br i1 %bad_m, label %fail, label %build_hdr
 
-build_hdr:
   %w64 = zext i32 %w to i64
   %h64 = zext i32 %h to i64
 
