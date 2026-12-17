@@ -127,14 +127,18 @@ jobs:
             $imports = @(llvm-readobj --coff-imports $outExe)
             if ($LASTEXITCODE -ne 0) { throw "llvm-readobj failed for $outExe" }
             $allowed = @("kernel32.dll", "user32.dll", "gdi32.dll", "advapi32.dll",
-                         "shell32.dll", "shcore.dll", "dwmapi.dll")
+                         "shell32.dll", "shcore.dll", "dwmapi.dll",
+                         "api-ms-win-shcore-scaling-l1-1-1.dll")
             $blocks = @($imports -match '^(Delay)?Import \{$')
             $names = @($imports -match '^  Name: ')
             if ($blocks.Count -eq 0 -or $names.Count -ne $blocks.Count) {
               throw "Missing or malformed COFF import list for $outExe"
             }
-            foreach ($line in $names) {
-              $dll = $line.Substring(8).Trim()
+            $dlls = @($names | ForEach-Object { $_.Substring(8).Trim() })
+            if ($dlls -notcontains "kernel32.dll") {
+              throw "Missing kernel32.dll import in $outExe"
+            }
+            foreach ($dll in $dlls) {
               if ($dll -notin $allowed) { throw "Unexpected DLL in ${outExe}: $dll" }
             }
             Write-Host "Built $outExe ($((Get-Item $outExe).Length) bytes, zero-CRT OK)"
@@ -397,7 +401,13 @@ jobs:
             if [ "$opt_flag" = "-O0" ]; then
               clang -Werror -target "$triple" -isysroot "$SDKROOT" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "$out_bin" $objs -lSystem
             else
-              clang -Werror -target "$triple" -isysroot "$SDKROOT" -flto -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "$out_bin" $objs -lSystem
+              # Merge LLVM 23 bitcode with llvm-link and lower to Mach-O .o so Apple ld links
+              # cleanly against $SDKROOT without Apple libLTO.dylib bitcode version skew.
+              local all_bc="build/obj-macos-${arch}-${opt_tag}/all.bc"
+              local all_o="build/obj-macos-${arch}-${opt_tag}/all.o"
+              llvm-link $objs -o "$all_bc"
+              clang -Werror -target "$triple" "$opt_flag" -fno-stack-protector -Wno-override-module -c "$all_bc" -o "$all_o"
+              clang -Werror -target "$triple" -isysroot "$SDKROOT" -nostdlib -Wl,-dead_strip -Wl,-e,_main -o "$out_bin" "$all_o" -lSystem
             fi
 
             file "$out_bin"
