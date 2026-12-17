@@ -4,7 +4,7 @@
 
 ## Runtime Guarantees by Package
 
-| Package | Windows (`x64`/`arm64`) | Linux (`x86_64`/`aarch64`) | macOS (`arm64`/`x86_64`) |
+| Package | Windows (`x64`/`arm64`) | Linux (`x86_64`/`aarch64`) | macOS (`arm64`) |
 |---|---|---|---|
 | `lml-ext/gfx` | Zero-CRT (`gdi32.lib`, `user32.lib`) | Static zero-libc | `-nostdlib -lSystem` |
 | `lml-ext/img` | Zero-CRT | Static zero-libc | `-nostdlib -lSystem` |

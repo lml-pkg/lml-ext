@@ -3,12 +3,12 @@
 Cross-platform zero-CRT / zero-libc image processing in pure LLVM IR: **NVIDIA FLIP** perceptual error map, **MIPMap** pyramid with **EWA** anisotropic filtering (Float32 & compact U8 Linear/sRGB), separable **Gaussian filter**, **ACES** filmic tone mapping, and core image operations.
 
 - **Spec**: `github:lml-pkg/lml-ext@main#imgproc`
-- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`)
+- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`)
 - **Dependencies**: `lml/core`, `lml/math`, `lml-ext/img` (no dependency on `lml/thread`)
 
 ## Optional Parallelism Hook
 
-All heavy loops (`@lml_flip_compute`, `@lml_mipmap_init`, `@lml_img_gaussian_filter`) default to a portable single-threaded fallback across all 6 targets. To enable multi-core execution (e.g. with `lml/thread`), register hooks once at startup:
+All heavy loops (`@lml_flip_compute`, `@lml_mipmap_init`, `@lml_img_gaussian_filter`) default to a portable single-threaded fallback across all 5 targets. To enable multi-core execution (e.g. with `lml/thread`), register hooks once at startup:
 
 - `@lml_imgproc_set_parallel_hooks(ptr %parallel_for_fn, ptr %num_threads_fn)`
   - `parallel_for_fn`: `void(i64 start, i64 end, i64 chunk, ptr fn, ptr ctx)` (matching `@lml_parallel_for`)

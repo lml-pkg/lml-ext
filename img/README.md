@@ -3,7 +3,7 @@
 Cross-platform zero-CRT / zero-libc image buffer and memory-based codecs for **PNG**, **QOI**, **PFM**, and **Radiance RGBE (`.hdr`)** in pure LLVM IR.
 
 - **Spec**: `github:lml-pkg/lml-ext@main#img`
-- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`)
+- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`)
 - **Dependencies**: `lml/core`, `lml/math`, `lml/compress`
 
 ## Key Types & APIs

@@ -3,7 +3,7 @@
 Cross-platform zero-CRT / zero-libc pure LLVM IR **OpenEXR 2.0** decoder and encoder, operating directly on `%struct.LmlImage` from `lml-ext/img`.
 
 - **Spec**: `github:lml-pkg/lml-ext@main#exr`
-- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`)
+- **Platforms**: Windows (`x64`, `arm64`), Linux (`x86_64`, `aarch64`), macOS (`arm64`)
 - **Dependencies**: `lml/core`, `lml/math`, `lml/compress`, `lml-ext/img` (no dependency on `lml/thread`)
 
 ## Supported Features

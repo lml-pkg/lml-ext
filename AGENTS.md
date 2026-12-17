@@ -26,7 +26,7 @@ This repository targets **LLVM/Clang 23+** exclusively. Do not maintain backward
 - **Linux** (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`):
   - `lml-ext/gfx` and `lml-ext/img` MUST remain strictly static zero-libc (`ld.lld -static -e _start`, empty `NeededLibraries`, no `libc`, `libstdc++`, `libgcc`, or `ld-linux`).
   - Desktop packages (`linux`, `cairo`, `tray`, `portal`, `secret`, `wayland`) opt into `"allowCrt": true` and link only the exact system libraries listed in their `lml-pkg.json`.
-- **macOS** (`arm64-apple-macos11`, `x86_64-apple-macos11`): `lml-ext/gfx` and `lml-ext/img` link with `-nostdlib -lSystem` (`/usr/lib/libSystem.B.dylib` only; no `libc++`, `libstdc++`, `libgcc`, `/opt/homebrew`, or `/usr/local`).
+- **macOS** (`arm64-apple-macos11`): `lml-ext/gfx` and `lml-ext/img` link with `-nostdlib -lSystem` (`/usr/lib/libSystem.B.dylib` only; no `libc++`, `libstdc++`, `libgcc`, `/opt/homebrew`, or `/usr/local`).
 
 ## Verification
 
@@ -41,6 +41,6 @@ lml lint
 lml test
 ```
 
-- Cross-compile all `.ll` modules with `clang -x ir -O0` and `-O2` across their supported target triples (`x86_64`/`aarch64` Windows, Linux, macOS) with zero warnings or errors.
+- Cross-compile all `.ll` modules with `clang -x ir -O0` and `-O2` across their supported target triples (`x86_64`/`aarch64` Windows & Linux, `arm64` macOS) with zero warnings or errors.
 - Verify static zero-libc `test_ext` + `test_img` binaries (`llvm-readobj --needed-libs` shows empty `NeededLibraries`) and dynamic Linux desktop tests (`test_linux_dyn`) at both `-O0` and `-O2`.
 - Never commit personal paths or machine-specific references.

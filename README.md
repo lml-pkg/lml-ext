@@ -22,7 +22,7 @@ Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `l
 
 - **Windows** (`x64`, `arm64`): `/NODEFAULTLIB`, Win32 system DLLs only (zero CRT) for `gfx`, `img`, `win`, and `tray`.
 - **Linux** (`x86_64`, `aarch64`): `lml-ext/gfx` and `lml-ext/img` are static zero-libc; desktop packages opt into `"allowCrt": true` and link only the exact system libraries they need (`linux`: `-lc` POSIX libc; `cairo`: Cairo + Pango; `tray`, `portal`, `secret`: GLib/GIO; `wayland`: `libwayland-client`).
-- **macOS** (`arm64`, `x86_64`): `-nostdlib -lSystem` for `lml-ext/gfx` and `lml-ext/img`.
+- **macOS** (`arm64`): `-nostdlib -lSystem` for `lml-ext/gfx` and `lml-ext/img`.
 
 See [docs/ABI.md](docs/ABI.md) for struct layouts, the dynamic Linux `@lml_linux_save_startup` contract, and single-threaded UI initialization requirements.
 

@@ -369,7 +369,7 @@ jobs:
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
 
-      - name: Build, libSystem-only check & run extension tests (macOS arm64 & x86_64, -O0, -O1 & -O2)
+      - name: Build, libSystem-only check & run extension tests (macOS arm64, -O0, -O1 & -O2)
         run: |
           set -euo pipefail
           export SDKROOT="$(xcrun --show-sdk-path)"
@@ -379,7 +379,6 @@ jobs:
             local triple="$2"
             local core_arch="$3"
             local opt_flag="$4"
-            local run_it="$5"
             local opt_tag="${opt_flag#-}"
 
             mkdir -p "build/obj-macos-${arch}-${opt_tag}"
@@ -417,17 +416,13 @@ jobs:
               { print "Unexpected otool output: " $0 > "/dev/stderr"; exit 1 }
               END { if (NR != 2) exit 1 }
             '
-            if [ "$run_it" = "1" ]; then
-              echo "=== Running extension tests (macOS $arch $opt_flag) ==="
-              "./$out_bin"
-            fi
+            echo "=== Running extension tests (macOS $arch $opt_flag) ==="
+            "./$out_bin"
           }
 
-          run_macos arm64  arm64-apple-macos11  _lml-std/core/core_macos_arm64.ll -O0 1
-          run_macos arm64  arm64-apple-macos11  _lml-std/core/core_macos_arm64.ll -O1 1
-          run_macos arm64  arm64-apple-macos11  _lml-std/core/core_macos_arm64.ll -O2 1
-          run_macos x86_64 x86_64-apple-macos11 _lml-std/core/core_macos_x64.ll   -O0 0
-          run_macos x86_64 x86_64-apple-macos11 _lml-std/core/core_macos_x64.ll   -O2 0
+          run_macos arm64 arm64-apple-macos11 _lml-std/core/core_macos_arm64.ll -O0
+          run_macos arm64 arm64-apple-macos11 _lml-std/core/core_macos_arm64.ll -O1
+          run_macos arm64 arm64-apple-macos11 _lml-std/core/core_macos_arm64.ll -O2
 
       - name: Run lml test (manifest integration)
         run: |
