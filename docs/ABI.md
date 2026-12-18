@@ -120,3 +120,7 @@ Monte Carlo sampling, inverse CDFs, and scalar and SIMD low-discrepancy sequence
 ### `lml-ext/nanovdb`
 
 NanoVDB 32.x sparse grids, ZIP, read accessors and trilinear interpolation. See the [package ABI and usage](../nanovdb/README.md).
+
+### `lml-ext/ptex`
+
+Ptex v1 quad/triangle textures, lazy tile decoding and UV filters. See the [package ABI and usage](../ptex/README.md).

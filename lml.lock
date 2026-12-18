@@ -35,6 +35,9 @@
     "lml-ext/nanovdb": {
       "spec": "path:nanovdb"
     },
+    "lml-ext/ptex": {
+      "spec": "path:ptex"
+    },
     "lml-ext/gfx": {
       "spec": "path:gfx"
     },

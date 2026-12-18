@@ -1,0 +1,20 @@
+{
+  "name": "lml-ext/ptex",
+  "version": "0.0.1",
+  "description": "Ptex v1 quad/triangle textures, lazy tile decoding and UV filters.",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "sources": [
+    "ptex.ll"
+  ],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/math": "github:lml-pkg/lml-std@main#math",
+    "lml/fs": "github:lml-pkg/lml-std@main#fs",
+    "lml/compress": "github:lml-pkg/lml-std@main#compress",
+    "lml-ext/linalg": "path:../linalg"
+  }
+}
