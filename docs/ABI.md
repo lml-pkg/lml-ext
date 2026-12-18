@@ -112,3 +112,7 @@ As for the existing API, only consume outputs on success (1).
 ### `lml-ext/color`
 
 Linear RGB, CIE XYZ and Bradford white balance. See the [package ABI and usage](../color/README.md).
+
+### `lml-ext/sampling`
+
+Monte Carlo sampling, inverse CDFs, and scalar and SIMD low-discrepancy sequences. See the [package ABI and usage](../sampling/README.md).

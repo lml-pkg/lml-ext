@@ -1,0 +1,678 @@
+; SPDX-License-Identifier: Apache-2.0 (see LICENSES/Apache-2.0.txt)
+; Adapted and modified from pbrt-ports/ll/lib/math/sampling.ll, lib/math/scattering.ll and apps/pspec/samplers.ll.
+; pbrt is Copyright(c) 1998-2020 Matt Pharr, Wenzel Jakob, and Greg Humphreys.
+
+%struct.LmlVec2f = type { float, float }
+%struct.LmlVec3f = type { float, float, float }
+%struct.LmlPiecewiseConstant1D = type { ptr, ptr, float, float, float, i32 }
+
+declare ptr @lml_alloc_zero(i64)
+declare void @lml_free(ptr)
+declare float @llvm.sqrt.f32(float)
+declare float @llvm.fabs.f32(float)
+declare float @llvm.fmuladd.f32(float, float, float)
+declare double @lml_rint(double) memory(none)
+declare float @lml_fclamp(float, float, float) memory(none)
+declare float @lml_safe_sqrtf(float) memory(none)
+declare i32 @lml_find_interval_f32(i32, ptr, float) memory(read)
+declare %struct.LmlVec3f @lml_vec3_make(float, float, float) memory(none)
+
+; Angle in radians (sampling azimuths, not arbitrary range reduction).
+define dso_local { float, float } @lml_sampling_sincosf(float %x) alwaysinline nounwind memory(none) {
+entry:
+  %ax = call float @llvm.fabs.f32(float %x)
+  %in_rng = fcmp olt float %ax, 0x41D0000000000000 ; 2^30 (guards NaN/Inf/huge before fptosi)
+  %xs = select i1 %in_rng, float %x, float 0.0
+  %t4 = fmul contract nsz float %xs, 0x3FE45F3060000000 ; 2 / pi
+  %wide = fpext float %t4 to double
+  %nearest = call double @lml_rint(double %wide)
+  %qf = fptrunc double %nearest to float
+  %qi = fptosi float %qf to i32
+  ; 3-term Cody-Waite reduction: r = xs - qf * (DP1 + DP2 + DP3)
+  %r0 = call contract nsz float @llvm.fmuladd.f32(float %qf, float 0xBFF9200000000000, float %xs)
+  %r1 = call contract nsz float @llvm.fmuladd.f32(float %qf, float 0xBF3FB40000000000, float %r0)
+  %r = call contract nsz float @llvm.fmuladd.f32(float %qf, float 0xBE74442D20000000, float %r1)
+  %r2 = fmul contract nsz float %r, %r
+  %r3 = fmul contract nsz float %r, %r2
+  %sp0 = call contract nsz float @llvm.fmuladd.f32(float %r2, float 0xBF29943F20000000, float 0x3F811073C0000000)
+  %sp1 = call contract nsz float @llvm.fmuladd.f32(float %r2, float %sp0, float 0xBFC5555460000000)
+  %sin_r = call contract nsz float @llvm.fmuladd.f32(float %r3, float %sp1, float %r)
+  %cp0 = call contract nsz float @llvm.fmuladd.f32(float %r2, float 0x3EF99EB9C0000000, float 0xBF56C0C340000000)
+  %cp1 = call contract nsz float @llvm.fmuladd.f32(float %r2, float %cp0, float 0x3FA55554A0000000)
+  %cp2 = call contract nsz float @llvm.fmuladd.f32(float %r2, float %cp1, float -0.5)
+  %cos_r = call contract nsz float @llvm.fmuladd.f32(float %r2, float %cp2, float 1.0)
+  %q = and i32 %qi, 3
+  %q_b0 = and i32 %q, 1
+  %swap = icmp ne i32 %q_b0, 0
+  %s_abs = select i1 %swap, float %cos_r, float %sin_r
+  %c_abs = select i1 %swap, float %sin_r, float %cos_r
+  %q_b1 = and i32 %q, 2
+  %s_neg = icmp ne i32 %q_b1, 0
+  %ns_abs = fneg contract nsz float %s_abs
+  %sp = select i1 %s_neg, float %ns_abs, float %s_abs
+  %qp1 = add i32 %q, 1
+  %qp1_b1 = and i32 %qp1, 2
+  %c_neg = icmp ne i32 %qp1_b1, 0
+  %nc_abs = fneg contract nsz float %c_abs
+  %cp = select i1 %c_neg, float %nc_abs, float %c_abs
+  %res0 = insertvalue { float, float } poison, float %sp, 0
+  %res1 = insertvalue { float, float } %res0, float %cp, 1
+  ret { float, float } %res1
+}
+
+; ============================================================================
+; MIS Heuristics
+; ============================================================================
+
+define dso_local float @lml_balance_heuristic(i32 %nf, float %fpdf, i32 %ng, float %gpdf) nounwind memory(none) {
+entry:
+  %nff = sitofp i32 %nf to float
+  %ngf = sitofp i32 %ng to float
+  %a = fmul float %nff, %fpdf
+  %b = fmul float %ngf, %gpdf
+  %den = fadd float %a, %b
+  %a_bad = fcmp ule float %a, 0.0
+  %d_bad = fcmp ule float %den, 0.0
+  %bad = or i1 %a_bad, %d_bad
+  %a_inf = fcmp oeq float %a, 0x7FF0000000000000
+  %b_inf = fcmp oeq float %b, 0x7FF0000000000000
+  %q = fdiv float %a, %den
+  %inf_val = select i1 %b_inf, float 0.5, float 1.0
+  %r0 = select i1 %a_inf, float %inf_val, float %q
+  %res = select i1 %bad, float 0.0, float %r0
+  ret float %res
+}
+
+define dso_local float @lml_power_heuristic(i32 %nf, float %fpdf, i32 %ng, float %gpdf) nounwind memory(none) {
+entry:
+  %nfd = sitofp i32 %nf to double
+  %ngd = sitofp i32 %ng to double
+  %fpd = fpext float %fpdf to double
+  %gpd = fpext float %gpdf to double
+  %f = fmul double %nfd, %fpd
+  %g = fmul double %ngd, %gpd
+  %f2 = fmul double %f, %f
+  %g2 = fmul double %g, %g
+  %den = fadd double %f2, %g2
+  %f_bad = fcmp ule double %f, 0.0
+  %d_bad = fcmp ule double %den, 0.0
+  %bad = or i1 %f_bad, %d_bad
+  %f_inf = fcmp oeq double %f2, 0x7FF0000000000000
+  %g_inf = fcmp oeq double %g2, 0x7FF0000000000000
+  %q = fdiv double %f2, %den
+  %inf_val = select i1 %g_inf, double 0.5, double 1.0
+  %r0 = select i1 %f_inf, double %inf_val, double %q
+  %r1 = select i1 %bad, double 0.0, double %r0
+  %res = fptrunc double %r1 to float
+  ret float %res
+}
+
+; ============================================================================
+; Geometric Distributions (Disk, Hemisphere, Sphere, Cone, Triangle, Exponential)
+; ============================================================================
+
+define dso_local %struct.LmlVec2f @lml_sample_uniform_disk_polar(%struct.LmlVec2f %u) nounwind memory(none) {
+entry:
+  %u0 = extractvalue %struct.LmlVec2f %u, 0
+  %u1 = extractvalue %struct.LmlVec2f %u, 1
+  %r = call float @llvm.sqrt.f32(float %u0)
+  %theta = fmul contract nsz float 0x401921FB60000000, %u1
+  %sc = call { float, float } @lml_sampling_sincosf(float %theta)
+  %st = extractvalue { float, float } %sc, 0
+  %ct = extractvalue { float, float } %sc, 1
+  %x = fmul contract nsz float %r, %ct
+  %y = fmul contract nsz float %r, %st
+  %p0 = insertvalue %struct.LmlVec2f poison, float %x, 0
+  %p1 = insertvalue %struct.LmlVec2f %p0, float %y, 1
+  ret %struct.LmlVec2f %p1
+}
+
+define dso_local %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f %u) nounwind memory(none) {
+entry:
+  %ux = extractvalue %struct.LmlVec2f %u, 0
+  %uy = extractvalue %struct.LmlVec2f %u, 1
+  %uox0 = fmul contract nsz float 2.0, %ux
+  %uox = fsub contract nsz float %uox0, 1.0
+  %uoy0 = fmul contract nsz float 2.0, %uy
+  %uoy = fsub contract nsz float %uoy0, 1.0
+  %zx = fcmp oeq float %uox, 0.0
+  %zy = fcmp oeq float %uoy, 0.0
+  %bothz = and i1 %zx, %zy
+  br i1 %bothz, label %ret_z, label %compute
+ret_z:
+  ret %struct.LmlVec2f zeroinitializer
+compute:
+  %ax = call float @llvm.fabs.f32(float %uox)
+  %ay = call float @llvm.fabs.f32(float %uoy)
+  %gt = fcmp ogt float %ax, %ay
+  br i1 %gt, label %case_x, label %case_y
+case_x:
+  %q1 = fdiv contract nsz float %uoy, %uox
+  %th1 = fmul contract nsz float 0x3FE921FB60000000, %q1 ; pi/4 * (uoy/uox)
+  br label %finish
+case_y:
+  %q2 = fdiv contract nsz float %uox, %uoy
+  %p2 = fmul contract nsz float 0x3FE921FB60000000, %q2
+  %th2 = fsub contract nsz float 0x3FF921FB60000000, %p2 ; pi/2 - pi/4 * (uox/uoy)
+  br label %finish
+finish:
+  %r = phi float [ %uox, %case_x ], [ %uoy, %case_y ]
+  %th = phi float [ %th1, %case_x ], [ %th2, %case_y ]
+  %sc = call { float, float } @lml_sampling_sincosf(float %th)
+  %s = extractvalue { float, float } %sc, 0
+  %c = extractvalue { float, float } %sc, 1
+  %rx = fmul contract nsz float %r, %c
+  %ry = fmul contract nsz float %r, %s
+  %v0 = insertvalue %struct.LmlVec2f poison, float %rx, 0
+  %v1 = insertvalue %struct.LmlVec2f %v0, float %ry, 1
+  ret %struct.LmlVec2f %v1
+}
+
+define dso_local %struct.LmlVec3f @lml_sample_cosine_hemisphere(%struct.LmlVec2f %u) nounwind memory(none) {
+entry:
+  %d = call %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f %u)
+  %dx = extractvalue %struct.LmlVec2f %d, 0
+  %dy = extractvalue %struct.LmlVec2f %d, 1
+  %x2 = fmul contract nsz float %dx, %dx
+  %y2 = fmul contract nsz float %dy, %dy
+  %s2 = fadd contract nsz float %x2, %y2
+  %rem = fsub contract nsz float 1.0, %s2
+  %z = call float @lml_safe_sqrtf(float %rem)
+  %r = call %struct.LmlVec3f @lml_vec3_make(float %dx, float %dy, float %z)
+  ret %struct.LmlVec3f %r
+}
+
+define dso_local float @lml_cosine_hemisphere_pdf(float %cos_theta) nounwind memory(none) {
+entry:
+  %r = fmul contract nsz float %cos_theta, 0x3FD45F3060000000 ; cos_theta * InvPi
+  ret float %r
+}
+
+define dso_local %struct.LmlVec3f @lml_sample_uniform_hemisphere(%struct.LmlVec2f %u) nounwind memory(none) {
+entry:
+  %z = extractvalue %struct.LmlVec2f %u, 0
+  %u1 = extractvalue %struct.LmlVec2f %u, 1
+  %z2 = fmul contract nsz float %z, %z
+  %rem = fsub contract nsz float 1.0, %z2
+  %r = call float @lml_safe_sqrtf(float %rem)
+  %phi = fmul contract nsz float 0x401921FB60000000, %u1 ; 2*pi * u1
+  %sc = call { float, float } @lml_sampling_sincosf(float %phi)
+  %s = extractvalue { float, float } %sc, 0
+  %c = extractvalue { float, float } %sc, 1
+  %x = fmul contract nsz float %r, %c
+  %y = fmul contract nsz float %r, %s
+  %res = call %struct.LmlVec3f @lml_vec3_make(float %x, float %y, float %z)
+  ret %struct.LmlVec3f %res
+}
+
+define dso_local %struct.LmlVec3f @lml_sample_uniform_sphere(%struct.LmlVec2f %u) nounwind memory(none) {
+entry:
+  %u0 = extractvalue %struct.LmlVec2f %u, 0
+  %u1 = extractvalue %struct.LmlVec2f %u, 1
+  %u02 = fmul contract nsz float 2.0, %u0
+  %z = fsub contract nsz float 1.0, %u02
+  %z2 = fmul contract nsz float %z, %z
+  %rem = fsub contract nsz float 1.0, %z2
+  %r = call float @lml_safe_sqrtf(float %rem)
+  %phi = fmul contract nsz float 0x401921FB60000000, %u1
+  %sc = call { float, float } @lml_sampling_sincosf(float %phi)
+  %s = extractvalue { float, float } %sc, 0
+  %c = extractvalue { float, float } %sc, 1
+  %x = fmul contract nsz float %r, %c
+  %y = fmul contract nsz float %r, %s
+  %res = call %struct.LmlVec3f @lml_vec3_make(float %x, float %y, float %z)
+  ret %struct.LmlVec3f %res
+}
+
+define dso_local %struct.LmlVec3f @lml_sample_uniform_cone(%struct.LmlVec2f %u, float %cos_theta_max) nounwind memory(none) {
+entry:
+  %u0 = extractvalue %struct.LmlVec2f %u, 0
+  %u1 = extractvalue %struct.LmlVec2f %u, 1
+  %omu = fsub contract nsz float 1.0, %u0
+  %p1 = fmul contract nsz float %u0, %cos_theta_max
+  %cos_th = fadd contract nsz float %omu, %p1
+  %c2 = fmul contract nsz float %cos_th, %cos_th
+  %s2 = fsub contract nsz float 1.0, %c2
+  %sin_th = call float @lml_safe_sqrtf(float %s2)
+  %phi = fmul contract nsz float 0x401921FB60000000, %u1
+  %sc = call { float, float } @lml_sampling_sincosf(float %phi)
+  %sp = extractvalue { float, float } %sc, 0
+  %cp = extractvalue { float, float } %sc, 1
+  %x = fmul contract nsz float %cp, %sin_th
+  %y = fmul contract nsz float %sp, %sin_th
+  %res = call %struct.LmlVec3f @lml_vec3_make(float %x, float %y, float %cos_th)
+  ret %struct.LmlVec3f %res
+}
+
+define dso_local float @lml_uniform_cone_pdf(float %cos_theta_max) nounwind memory(none) {
+entry:
+  %omc = fsub float 1.0, %cos_theta_max
+  %bad = fcmp ule float %omc, 0.0
+  br i1 %bad, label %ret0, label %ok
+ret0:
+  ret float 0.0
+ok:
+  %den = fmul float 0x401921FB60000000, %omc ; 2*pi*(1 - cos_theta_max)
+  %res = fdiv float 1.0, %den
+  ret float %res
+}
+
+; Exact pbrt-v4 low-distortion SampleUniformTriangle
+define dso_local %struct.LmlVec3f @lml_sample_uniform_triangle(%struct.LmlVec2f %u) nounwind memory(none) {
+entry:
+  %u0 = extractvalue %struct.LmlVec2f %u, 0
+  %u1 = extractvalue %struct.LmlVec2f %u, 1
+  %lt = fcmp olt float %u0, %u1
+  br i1 %lt, label %br_a, label %br_b
+br_a:
+  %b0a = fmul float %u0, 0.5
+  %b1a = fsub float %u1, %b0a
+  br label %done
+br_b:
+  %b1b = fmul float %u1, 0.5
+  %b0b = fsub float %u0, %b1b
+  br label %done
+done:
+  %b0 = phi float [ %b0a, %br_a ], [ %b0b, %br_b ]
+  %b1 = phi float [ %b1a, %br_a ], [ %b1b, %br_b ]
+  %s = fadd float %b0, %b1
+  %b2 = fsub float 1.0, %s
+  %res = call %struct.LmlVec3f @lml_vec3_make(float %b0, float %b1, float %b2)
+  ret %struct.LmlVec3f %res
+}
+
+declare float @lml_logf(float) nounwind memory(none)
+
+; VolPath, NanoVDB and wavefront share the full FP32 uniform range.
+define dso_local float @lml_sample_exponential_inv(float %u_in, float %inv_sigma) nounwind memory(none) alwaysinline {
+entry:
+  %u = call float @lml_fclamp(float %u_in, float 0.0, float 0x3FEFFFFFE0000000)
+  %omu = fsub float 1.0, %u
+  %lg = call float @lml_logf(float %omu)
+  %nlg = fneg float %lg
+  %t = fmul float %nlg, %inv_sigma
+  ret float %t
+}
+
+define dso_local float @lml_sample_exponential(float %u, float %a) nounwind memory(none) {
+entry:
+  %omu = fsub contract nsz float 1.0, %u
+  %l = call float @lml_logf(float %omu)
+  %nl = fneg contract nsz float %l
+  %res = fdiv contract nsz float %nl, %a
+  ret float %res
+}
+
+; ============================================================================
+; Linear & Bilinear 1D/2D Sampling and Inversion (Zero-Weight Guarded, #571)
+; ============================================================================
+
+define dso_local float @lml_linear_pdf(float %x, float %a, float %b) nounwind memory(none) {
+entry:
+  %x_lt0 = fcmp ult float %x, 0.0
+  %x_gt1 = fcmp ugt float %x, 1.0
+  %x_oob = or i1 %x_lt0, %x_gt1
+  br i1 %x_oob, label %ret0, label %chk_ab
+ret0:
+  ret float 0.0
+chk_ab:
+  %ab = fadd float %a, %b
+  %z = fcmp ule float %ab, 0.0
+  br i1 %z, label %ret1, label %calc
+ret1:
+  ret float 1.0
+calc:
+  %omx = fsub float 1.0, %x
+  %t0 = fmul float %omx, %a
+  %t1 = fmul float %x, %b
+  %lerp = fadd float %t0, %t1
+  %num = fmul float 2.0, %lerp
+  %res = fdiv float %num, %ab
+  ret float %res
+}
+
+define dso_local float @lml_sample_linear(float %u, float %a, float %b) nounwind memory(none) {
+entry:
+  %ab = fadd float %a, %b
+  %z = fcmp ule float %ab, 0.0
+  br i1 %z, label %ret_unif, label %chk_ua
+ret_unif:
+  %u_lt = fcmp olt float %u, 0x3FEFFFFFE0000000
+  %u_c = select i1 %u_lt, float %u, float 0x3FEFFFFFE0000000
+  ret float %u_c
+chk_ua:
+  %u0 = fcmp oeq float %u, 0.0
+  %a0 = fcmp oeq float %a, 0.0
+  %ua0 = and i1 %u0, %a0
+  br i1 %ua0, label %ret0, label %calc
+ret0:
+  ret float 0.0
+calc:
+  %a2 = fmul float %a, %a
+  %b2 = fmul float %b, %b
+  %omu = fsub float 1.0, %u
+  %l0 = fmul float %omu, %a2
+  %l1 = fmul float %u, %b2
+  %lerp2 = fadd float %l0, %l1
+  %sq = call float @lml_safe_sqrtf(float %lerp2)
+  %den = fadd float %a, %sq
+  %den_bad = fcmp ule float %den, 0.0
+  br i1 %den_bad, label %ret_unif, label %div_ok
+div_ok:
+  %num = fmul float %u, %ab
+  %x = fdiv float %num, %den
+  %x_lt = fcmp olt float %x, 0x3FEFFFFFE0000000
+  %res = select i1 %x_lt, float %x, float 0x3FEFFFFFE0000000
+  ret float %res
+}
+
+define dso_local float @lml_invert_linear_sample(float %x, float %a, float %b) nounwind memory(none) {
+entry:
+  %ab = fadd float %a, %b
+  %z = fcmp ule float %ab, 0.0
+  br i1 %z, label %ret_x, label %calc
+ret_x:
+  ret float %x
+calc:
+  %tmx = fsub float 2.0, %x
+  %t0 = fmul float %a, %tmx
+  %t1 = fmul float %b, %x
+  %s = fadd float %t0, %t1
+  %num = fmul float %x, %s
+  %res = fdiv float %num, %ab
+  ret float %res
+}
+
+define dso_local float @lml_bilinear_pdf(%struct.LmlVec2f %p, ptr captures(none) %w) nounwind memory(read) {
+entry:
+  %px = extractvalue %struct.LmlVec2f %p, 0
+  %py = extractvalue %struct.LmlVec2f %p, 1
+  %x_lo = fcmp ult float %px, 0.0
+  %x_hi = fcmp ugt float %px, 1.0
+  %y_lo = fcmp ult float %py, 0.0
+  %y_hi = fcmp ugt float %py, 1.0
+  %xb = or i1 %x_lo, %x_hi
+  %yb = or i1 %y_lo, %y_hi
+  %oob = or i1 %xb, %yb
+  br i1 %oob, label %ret0, label %load_w
+ret0:
+  ret float 0.0
+load_w:
+  %p1 = getelementptr float, ptr %w, i64 1
+  %p2 = getelementptr float, ptr %w, i64 2
+  %p3 = getelementptr float, ptr %w, i64 3
+  %w0 = load float, ptr %w, align 4
+  %w1 = load float, ptr %p1, align 4
+  %w2 = load float, ptr %p2, align 4
+  %w3 = load float, ptr %p3, align 4
+  %w01 = fadd float %w0, %w1
+  %w23 = fadd float %w2, %w3
+  %wsum = fadd float %w01, %w23
+  %z = fcmp ule float %wsum, 0.0
+  br i1 %z, label %ret1, label %calc
+ret1:
+  ret float 1.0
+calc:
+  %omx = fsub float 1.0, %px
+  %omy = fsub float 1.0, %py
+  %b00 = fmul float %omx, %omy
+  %b10 = fmul float %px, %omy
+  %b01 = fmul float %omx, %py
+  %b11 = fmul float %px, %py
+  %t0 = fmul float %b00, %w0
+  %t1 = fmul float %b10, %w1
+  %t2 = fmul float %b01, %w2
+  %t3 = fmul float %b11, %w3
+  %s01 = fadd float %t0, %t1
+  %s23 = fadd float %t2, %t3
+  %s = fadd float %s01, %s23
+  %num = fmul float 4.0, %s
+  %res = fdiv float %num, %wsum
+  ret float %res
+}
+
+define dso_local %struct.LmlVec2f @lml_sample_bilinear(%struct.LmlVec2f %u, ptr captures(none) %w) nounwind memory(read) {
+entry:
+  %ux = extractvalue %struct.LmlVec2f %u, 0
+  %uy = extractvalue %struct.LmlVec2f %u, 1
+  %p1 = getelementptr float, ptr %w, i64 1
+  %p2 = getelementptr float, ptr %w, i64 2
+  %p3 = getelementptr float, ptr %w, i64 3
+  %w0 = load float, ptr %w, align 4
+  %w1 = load float, ptr %p1, align 4
+  %w2 = load float, ptr %p2, align 4
+  %w3 = load float, ptr %p3, align 4
+  %w01 = fadd float %w0, %w1
+  %w23 = fadd float %w2, %w3
+  %wsum = fadd float %w01, %w23
+  %z = fcmp ule float %wsum, 0.0
+  br i1 %z, label %ret_unif, label %calc
+ret_unif:
+  %xl = fcmp olt float %ux, 0x3FEFFFFFE0000000
+  %yl = fcmp olt float %uy, 0x3FEFFFFFE0000000
+  %xc = select i1 %xl, float %ux, float 0x3FEFFFFFE0000000
+  %yc = select i1 %yl, float %uy, float 0x3FEFFFFFE0000000
+  %ru0 = insertvalue %struct.LmlVec2f poison, float %xc, 0
+  %ru1 = insertvalue %struct.LmlVec2f %ru0, float %yc, 1
+  ret %struct.LmlVec2f %ru1
+calc:
+  %py = call float @lml_sample_linear(float %uy, float %w01, float %w23)
+  %omy = fsub float 1.0, %py
+  %la0 = fmul float %omy, %w0
+  %la1 = fmul float %py, %w2
+  %wa = fadd float %la0, %la1
+  %lb0 = fmul float %omy, %w1
+  %lb1 = fmul float %py, %w3
+  %wb = fadd float %lb0, %lb1
+  %px = call float @lml_sample_linear(float %ux, float %wa, float %wb)
+  %r0 = insertvalue %struct.LmlVec2f poison, float %px, 0
+  %r1 = insertvalue %struct.LmlVec2f %r0, float %py, 1
+  ret %struct.LmlVec2f %r1
+}
+
+define dso_local %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f %p, ptr captures(none) %w) nounwind memory(read) {
+entry:
+  %px = extractvalue %struct.LmlVec2f %p, 0
+  %py = extractvalue %struct.LmlVec2f %p, 1
+  %p1 = getelementptr float, ptr %w, i64 1
+  %p2 = getelementptr float, ptr %w, i64 2
+  %p3 = getelementptr float, ptr %w, i64 3
+  %w0 = load float, ptr %w, align 4
+  %w1 = load float, ptr %p1, align 4
+  %w2 = load float, ptr %p2, align 4
+  %w3 = load float, ptr %p3, align 4
+  %w01 = fadd float %w0, %w1
+  %w23 = fadd float %w2, %w3
+  %wsum = fadd float %w01, %w23
+  %z = fcmp ule float %wsum, 0.0
+  br i1 %z, label %ret_p, label %calc
+ret_p:
+  ret %struct.LmlVec2f %p
+calc:
+  %omy = fsub float 1.0, %py
+  %la0 = fmul float %omy, %w0
+  %la1 = fmul float %py, %w2
+  %wa = fadd float %la0, %la1
+  %lb0 = fmul float %omy, %w1
+  %lb1 = fmul float %py, %w3
+  %wb = fadd float %lb0, %lb1
+  %ux = call float @lml_invert_linear_sample(float %px, float %wa, float %wb)
+  %uy = call float @lml_invert_linear_sample(float %py, float %w01, float %w23)
+  %r0 = insertvalue %struct.LmlVec2f poison, float %ux, 0
+  %r1 = insertvalue %struct.LmlVec2f %r0, float %uy, 1
+  ret %struct.LmlVec2f %r1
+}
+
+; ============================================================================
+; PiecewiseConstant1D
+; ============================================================================
+
+define dso_local i32 @lml_pc1d_init(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v) nounwind {
+entry:
+  %pc_null = icmp eq ptr %pc, null
+  br i1 %pc_null, label %ret_zero, label %chk_args
+ret_zero:
+  ret i32 0
+chk_args:
+  store %struct.LmlPiecewiseConstant1D zeroinitializer, ptr %pc, align 8
+  %n_le0 = icmp sle i32 %n, 0
+  %n_hi = icmp sgt i32 %n, 268435455
+  %v_null = icmp eq ptr %values, null
+  %bad0 = or i1 %n_le0, %n_hi
+  %bad = or i1 %bad0, %v_null
+  br i1 %bad, label %ret_zero, label %do_alloc
+do_alloc:
+  %n64 = zext i32 %n to i64
+  %fbytes = shl i64 %n64, 2
+  %np1 = add i64 %n64, 1
+  %cbytes = shl i64 %np1, 2
+  %func = call ptr @lml_alloc_zero(i64 %fbytes)
+  %cdf = call ptr @lml_alloc_zero(i64 %cbytes)
+  %ok1 = icmp ne ptr %func, null
+  %ok2 = icmp ne ptr %cdf, null
+  %ok = and i1 %ok1, %ok2
+  br i1 %ok, label %build, label %fail
+fail:
+  call void @lml_free(ptr %func)
+  call void @lml_free(ptr %cdf)
+  ret i32 0
+build:
+  %span = fsub float %max_v, %min_v
+  %nf = sitofp i32 %n to float
+  %dx = fdiv float %span, %nf
+  store float 0.0, ptr %cdf, align 4
+  br label %sum_loop
+sum_loop:
+  %i = phi i64 [ 0, %build ], [ %i1, %sum_loop ]
+  %acc = phi float [ 0.0, %build ], [ %acc1, %sum_loop ]
+  %sp = getelementptr float, ptr %values, i64 %i
+  %v0 = load float, ptr %sp, align 4
+  %av = call float @llvm.fabs.f32(float %v0)
+  %fp = getelementptr float, ptr %func, i64 %i
+  store float %av, ptr %fp, align 4
+  %term = fmul float %av, %dx
+  %acc1 = fadd float %acc, %term
+  %i1 = add i64 %i, 1
+  %cp = getelementptr float, ptr %cdf, i64 %i1
+  store float %acc1, ptr %cp, align 4
+  %more = icmp slt i64 %i1, %n64
+  br i1 %more, label %sum_loop, label %norm_start
+norm_start:
+  %is_z = fcmp oeq float %acc1, 0.0
+  br label %norm_loop
+norm_loop:
+  %j = phi i64 [ 1, %norm_start ], [ %j1, %norm_loop ]
+  %cjp = getelementptr float, ptr %cdf, i64 %j
+  %cj = load float, ptr %cjp, align 4
+  %jf = sitofp i64 %j to float
+  %uni = fdiv float %jf, %nf
+  %nor = fdiv float %cj, %acc1
+  %nv = select i1 %is_z, float %uni, float %nor
+  store float %nv, ptr %cjp, align 4
+  %j1 = add i64 %j, 1
+  %nmore = icmp sle i64 %j1, %n64
+  br i1 %nmore, label %norm_loop, label %finish
+finish:
+  %p0 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 0
+  %p1 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 1
+  %p2 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 4
+  %p5 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 5
+  store ptr %func, ptr %p0, align 8
+  store ptr %cdf, ptr %p1, align 8
+  store float %min_v, ptr %p2, align 4
+  store float %max_v, ptr %p3, align 4
+  store float %acc1, ptr %p4, align 4
+  store i32 %n, ptr %p5, align 4
+  ret i32 1
+}
+
+define dso_local void @lml_pc1d_free(ptr captures(none) %pc) nounwind {
+entry:
+  %p0 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 0
+  %p1 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 1
+  %f = load ptr, ptr %p0, align 8
+  %c = load ptr, ptr %p1, align 8
+  call void @lml_free(ptr %f)
+  call void @lml_free(ptr %c)
+  store ptr null, ptr %p0, align 8
+  store ptr null, ptr %p1, align 8
+  ret void
+}
+
+define dso_local float @lml_pc1d_sample(ptr noalias captures(none) %pc, float %u, ptr noalias captures(address_is_null) %out_pdf, ptr noalias captures(address_is_null) %out_off) nounwind memory(read, argmem: readwrite) {
+entry:
+  %p0 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 0
+  %p1 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 1
+  %p2 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 2
+  %p3 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 3
+  %p4 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 4
+  %p5 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 5
+  %func = load ptr, ptr %p0, align 8
+  %cdf = load ptr, ptr %p1, align 8
+  %min_v = load float, ptr %p2, align 4
+  %max_v = load float, ptr %p3, align 4
+  %fint = load float, ptr %p4, align 4
+  %n = load i32, ptr %p5, align 4
+  %bad_n = icmp sle i32 %n, 0
+  %bad_f = icmp eq ptr %func, null
+  %bad_c = icmp eq ptr %cdf, null
+  %b0 = or i1 %bad_n, %bad_f
+  %bad_pc = or i1 %b0, %bad_c
+  br i1 %bad_pc, label %empty_ret, label %do_sample
+empty_ret:
+  %ho_e = icmp ne ptr %out_off, null
+  br i1 %ho_e, label %st_off_e, label %chk_pdf_e
+st_off_e:
+  store i32 0, ptr %out_off, align 4
+  br label %chk_pdf_e
+chk_pdf_e:
+  %hp_e = icmp ne ptr %out_pdf, null
+  br i1 %hp_e, label %st_pdf_e, label %ret_min_e
+st_pdf_e:
+  store float 0.0, ptr %out_pdf, align 4
+  br label %ret_min_e
+ret_min_e:
+  ret float %min_v
+do_sample:
+  %np1 = add i32 %n, 1
+  %off = call i32 @lml_find_interval_f32(i32 %np1, ptr %cdf, float %u)
+  %has_off = icmp ne ptr %out_off, null
+  br i1 %has_off, label %st_off, label %calc
+st_off:
+  store i32 %off, ptr %out_off, align 4
+  br label %calc
+calc:
+  %o64 = sext i32 %off to i64
+  %cp0 = getelementptr float, ptr %cdf, i64 %o64
+  %o1 = add i64 %o64, 1
+  %cp1 = getelementptr float, ptr %cdf, i64 %o1
+  %c0 = load float, ptr %cp0, align 4
+  %c1 = load float, ptr %cp1, align 4
+  %du0 = fsub float %u, %c0
+  %dc = fsub float %c1, %c0
+  %pos_dc = fcmp ogt float %dc, 0.0
+  %du_q = fdiv float %du0, %dc
+  %du = select i1 %pos_dc, float %du_q, float %du0
+  %has_pdf = icmp ne ptr %out_pdf, null
+  br i1 %has_pdf, label %st_pdf, label %ret_val
+st_pdf:
+  %fp = getelementptr float, ptr %func, i64 %o64
+  %fv = load float, ptr %fp, align 4
+  %pos_fi = fcmp ogt float %fint, 0.0
+  %pdf_q = fdiv float %fv, %fint
+  %pdf = select i1 %pos_fi, float %pdf_q, float 0.0
+  store float %pdf, ptr %out_pdf, align 4
+  br label %ret_val
+ret_val:
+  %of = sitofp i32 %off to float
+  %nf = sitofp i32 %n to float
+  %t0 = fadd float %of, %du
+  %t = fdiv float %t0, %nf
+  %omt = fsub float 1.0, %t
+  %r0 = fmul float %omt, %min_v
+  %r1 = fmul float %t, %max_v
+  %res = fadd float %r0, %r1
+  ret float %res
+}

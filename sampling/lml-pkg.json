@@ -1,0 +1,19 @@
+{
+  "name": "lml-ext/sampling",
+  "version": "0.0.1",
+  "description": "Monte Carlo sampling, inverse CDFs, and scalar and SIMD low-discrepancy sequences.",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "sources": [
+    "sampling.ll",
+    "sequences.ll"
+  ],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/math": "github:lml-pkg/lml-std@main#math",
+    "lml-ext/linalg": "path:../linalg"
+  }
+}

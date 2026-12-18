@@ -29,6 +29,9 @@
     },{
       "spec": "path:linalg"
     }],
+    "lml-ext/sampling": {
+      "spec": "path:sampling"
+    },
     "lml-ext/gfx": {
       "spec": "path:gfx"
     },

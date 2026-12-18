@@ -4,6 +4,7 @@
   "platforms": ["windows", "linux", "macos"],
   "testSources": [
     "tests/test_ext.ll",
+    "tests/test_sampling.ll",
     "tests/test_img.ll"
   ],
   "devDependencies": {
@@ -13,6 +14,7 @@
     "lml/fs": "github:lml-pkg/lml-std@main#fs",
     "lml/test": "github:lml-pkg/lml-std@main#test",
     "lml-ext/color": "path:color",
+    "lml-ext/sampling": "path:sampling",
     "lml-ext/gfx": "path:gfx",
     "lml-ext/img": "path:img",
     "lml-ext/exr": "path:exr",
