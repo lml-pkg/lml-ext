@@ -31,6 +31,7 @@ declare void @test_ext_platform_extra()
 declare void @test_sampling_all()
 declare void @test_nanovdb_all()
 declare void @test_ptex_all()
+declare void @test_mesh_all()
 declare void @test_img_all()
 
 @t_gfx_col = private unnamed_addr constant [18 x i8] c"gfx/color_and_lum\00", align 1
@@ -201,6 +202,7 @@ entry:
   call void @test_sampling_all()
   call void @test_nanovdb_all()
   call void @test_ptex_all()
+  call void @test_mesh_all()
   call void @test_img_all()
   call void @test_ext_platform_extra()
   %rc = call i32 @lml_test_finish()

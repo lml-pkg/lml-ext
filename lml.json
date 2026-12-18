@@ -7,6 +7,7 @@
     "tests/test_sampling.ll",
     "tests/test_nanovdb.ll",
     "tests/test_ptex.ll",
+    "tests/test_mesh.ll",
     "tests/test_img.ll"
   ],
   "devDependencies": {
@@ -19,6 +20,7 @@
     "lml-ext/sampling": "path:sampling",
     "lml-ext/nanovdb": "path:nanovdb",
     "lml-ext/ptex": "path:ptex",
+    "lml-ext/mesh": "path:mesh",
     "lml-ext/gfx": "path:gfx",
     "lml-ext/img": "path:img",
     "lml-ext/exr": "path:exr",

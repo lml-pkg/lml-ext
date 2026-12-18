@@ -124,3 +124,7 @@ NanoVDB 32.x sparse grids, ZIP, read accessors and trilinear interpolation. See 
 ### `lml-ext/ptex`
 
 Ptex v1 quad/triangle textures, lazy tile decoding and UV filters. See the [package ABI and usage](../ptex/README.md).
+
+### `lml-ext/mesh`
+
+Loop subdivision, smooth normals, longest-edge refinement and image displacement. See the [package ABI and usage](../mesh/README.md).

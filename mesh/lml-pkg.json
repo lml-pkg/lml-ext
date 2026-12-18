@@ -1,0 +1,21 @@
+{
+  "name": "lml-ext/mesh",
+  "version": "0.0.1",
+  "description": "Loop subdivision, smooth normals, longest-edge refinement and image displacement.",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "sources": [
+    "loop.ll",
+    "displace.ll"
+  ],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml-ext/linalg": "path:../linalg",
+    "lml-ext/ply": "path:../ply",
+    "lml-ext/img": "path:../img",
+    "lml-ext/imgproc": "path:../imgproc"
+  }
+}

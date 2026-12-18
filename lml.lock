@@ -38,20 +38,29 @@
     "lml-ext/ptex": {
       "spec": "path:ptex"
     },
+    "lml-ext/mesh": {
+      "spec": "path:mesh"
+    },
+    "lml-ext/ply": [{
+      "spec": "path:../ply"
+    },{
+      "spec": "path:ply"
+    }],
+    "lml-ext/img": [{
+      "spec": "path:../img"
+    },{
+      "spec": "path:img"
+    }],
+    "lml-ext/imgproc": [{
+      "spec": "path:../imgproc"
+    },{
+      "spec": "path:imgproc"
+    }],
     "lml-ext/gfx": {
       "spec": "path:gfx"
     },
-    "lml-ext/img": {
-      "spec": "path:img"
-    },
     "lml-ext/exr": {
       "spec": "path:exr"
-    },
-    "lml-ext/ply": {
-      "spec": "path:ply"
-    },
-    "lml-ext/imgproc": {
-      "spec": "path:imgproc"
     },
     "lml-ext/linux": {
       "spec": "path:linux"
