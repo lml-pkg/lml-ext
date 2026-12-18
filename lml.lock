@@ -24,16 +24,16 @@
     "lml-ext/color": {
       "spec": "path:color"
     },
-    "lml-ext/linalg": [
-      {
-        "spec": "path:../linalg"
-      },
-      {
-        "spec": "path:linalg"
-      }
-    ],
+    "lml-ext/linalg": [{
+      "spec": "path:../linalg"
+    },{
+      "spec": "path:linalg"
+    }],
     "lml-ext/sampling": {
       "spec": "path:sampling"
+    },
+    "lml-ext/nanovdb": {
+      "spec": "path:nanovdb"
     },
     "lml-ext/gfx": {
       "spec": "path:gfx"

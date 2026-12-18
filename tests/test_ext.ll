@@ -29,6 +29,7 @@ declare void @lml_place_near_point(ptr, i32, i32, i32, i32, i32, i32, ptr, ptr)
 ; Platform-specific extra tests (implemented in test_win.ll / test_linux.ll / test_macos.ll)
 declare void @test_ext_platform_extra()
 declare void @test_sampling_all()
+declare void @test_nanovdb_all()
 declare void @test_img_all()
 
 @t_gfx_col = private unnamed_addr constant [18 x i8] c"gfx/color_and_lum\00", align 1
@@ -197,6 +198,7 @@ entry:
   %ears = call i32 @test_pentagon()
   call void @lml_test_record(ptr @t_ears, i32 %ears)
   call void @test_sampling_all()
+  call void @test_nanovdb_all()
   call void @test_img_all()
   call void @test_ext_platform_extra()
   %rc = call i32 @lml_test_finish()

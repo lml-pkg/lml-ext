@@ -1,0 +1,20 @@
+{
+  "name": "lml-ext/nanovdb",
+  "version": "0.0.1",
+  "description": "NanoVDB 32.x sparse grids, ZIP, read accessors and trilinear interpolation.",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "sources": [
+    "nanovdb.ll"
+  ],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/math": "github:lml-pkg/lml-std@main#math",
+    "lml/fs": "github:lml-pkg/lml-std@main#fs",
+    "lml/compress": "github:lml-pkg/lml-std@main#compress",
+    "lml-ext/linalg": "path:../linalg"
+  }
+}

@@ -10,6 +10,7 @@ Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `l
 |---|---|---|
 | [`lml-ext/color`](color/README.md) | Windows, Linux, macOS | Linear RGB, CIE XYZ and Bradford white balance. |
 | [`lml-ext/sampling`](sampling/README.md) | Windows, Linux, macOS | Monte Carlo sampling, inverse CDFs, and scalar and SIMD low-discrepancy sequences. |
+| [`lml-ext/nanovdb`](nanovdb/README.md) | Windows, Linux, macOS | NanoVDB 32.x sparse grids, ZIP, read accessors and trilinear interpolation. |
 | [`lml-ext/gfx`](gfx/README.md) | Windows, Linux, macOS | Zero-CRT software SDF 2D canvas & placement math (`gfx_canvas`, `gfx_place`); Windows GDI DIB double-buffer & multi-DPI font cache (`gfx_win`) |
 | [`lml-ext/img`](img/README.md) | Windows, Linux, macOS | Zero-CRT pure-IR image buffer and PNG, QOI, PFM, and Radiance RGBE (`.hdr`) codecs |
 | [`lml-ext/cairo`](cairo/README.md) | Linux | Cairo HiDPI backing surface (paired with `lml-ext/gfx`) & PangoCairo UTF-8/UTF-16 text measurement and drawing |
