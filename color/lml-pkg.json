@@ -1,0 +1,16 @@
+{
+  "name": "lml-ext/color",
+  "version": "0.0.1",
+  "description": "Linear RGB spaces, CIE XYZ and Bradford adaptation",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "sources": [
+    "color.ll"
+  ],
+  "dependencies": {
+    "lml-ext/linalg": "path:../linalg"
+  }
+}

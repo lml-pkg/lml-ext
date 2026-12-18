@@ -21,6 +21,14 @@
       "spec": "github:lml-pkg/lml-std@main#test",
       "commit": "639fa1e07373bd7aa3c7186511950d049177049d"
     },
+    "lml-ext/color": {
+      "spec": "path:color"
+    },
+    "lml-ext/linalg": [{
+      "spec": "path:../linalg"
+    },{
+      "spec": "path:linalg"
+    }],
     "lml-ext/gfx": {
       "spec": "path:gfx"
     },
@@ -29,9 +37,6 @@
     },
     "lml-ext/exr": {
       "spec": "path:exr"
-    },
-    "lml-ext/linalg": {
-      "spec": "path:linalg"
     },
     "lml-ext/ply": {
       "spec": "path:ply"

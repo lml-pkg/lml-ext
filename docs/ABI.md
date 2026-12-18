@@ -108,3 +108,7 @@ Dynamic Linux executables linked via `clang` (`"allowCrt": true`, including any 
 - `i32 lml_exr_encode_with_metadata(img,compression,metadata,out_buf,out_len)` accepts the encoder's existing 0/2/3 compression choices, independently of source compression. Missing windows default to the image rectangle; data extents must match the image. Negative or NaN render times are omitted. Null metadata means defaults. Release successful buffers with `lml_free`.
 
 As for the existing API, only consume outputs on success (1).
+
+### `lml-ext/color`
+
+Linear RGB, CIE XYZ and Bradford white balance. See the [package ABI and usage](../color/README.md).

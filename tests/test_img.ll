@@ -2021,6 +2021,8 @@ entry:
   call void @lml_test_record(ptr @t_resize, i32 %resize)
   %exr_metadata = call i32 @test_exr_metadata()
   call void @lml_test_record(ptr @t_exr_metadata, i32 %exr_metadata)
+  %color = call i32 @test_color()
+  call void @lml_test_record(ptr @t_color, i32 %color)
   %ms = call i32 @test_mipmap_srgb_and_n_levels()
   call void @lml_test_record(ptr @t_mip_srgb_nl, i32 %ms)
 
@@ -2525,6 +2527,64 @@ advance:
   br i1 %more, label %compare, label %done
 done:
   ret i32 1
+fail:
+  ret i32 0
+}
+
+@t_color = private unnamed_addr constant [30 x i8] c"color/xy RGB XYZ AP0 Bradford\00", align 1
+%struct.LmlVec3f = type { float, float, float }
+declare ptr @lml_color_chromaticities(i32)
+declare i32 @lml_color_identify(ptr)
+declare i32 @lml_color_init(ptr, ptr)
+declare %struct.LmlVec3f @lml_color_rgb_to_xyz(ptr, %struct.LmlVec3f)
+declare %struct.LmlVec3f @lml_color_xyz_to_rgb(ptr, %struct.LmlVec3f)
+declare void @lml_color_white_balance(float, float, float, float, ptr)
+@degenerate = private constant [8 x float] [float 0.5, float 0.5, float 0.5, float 0.5, float 0.25, float 0.125, float 0.25, float 0.25]
+
+define internal i32 @test_color() nounwind {
+entry:
+  %cs = alloca [26 x float], align 4
+  %mat = alloca [9 x float], align 4
+  %bad = call i32 @lml_color_init(ptr @degenerate, ptr %cs)
+  %rejected = icmp eq i32 %bad, 0
+  br i1 %rejected, label %loop, label %fail
+loop:
+  %id = phi i32 [ 1, %entry ], [ %next, %advance ]
+  %xy = call ptr @lml_color_chromaticities(i32 %id)
+  %k = call i32 @lml_color_identify(ptr %xy)
+  %ok = call i32 @lml_color_init(ptr %xy, ptr %cs)
+  %valid = icmp eq i32 %ok, 1
+  %match = icmp eq i32 %id, %k
+  %both = and i1 %valid, %match
+  br i1 %both, label %roundtrip, label %fail
+roundtrip:
+  %v = call %struct.LmlVec3f @lml_color_rgb_to_xyz(ptr %cs, %struct.LmlVec3f {float 0.5, float -0.25, float 1.5})
+  %w = call %struct.LmlVec3f @lml_color_xyz_to_rgb(ptr %cs, %struct.LmlVec3f %v)
+  %r = extractvalue %struct.LmlVec3f %w, 0
+  %g = extractvalue %struct.LmlVec3f %w, 1
+  %b = extractvalue %struct.LmlVec3f %w, 2
+  %dr = fsub float %r, 0.5
+  %dg = fadd float %g, 0.25
+  %db = fsub float %b, 1.5
+  %ar = call float @llvm.fabs.f32(float %dr)
+  %ag = call float @llvm.fabs.f32(float %dg)
+  %ab = call float @llvm.fabs.f32(float %db)
+  %a = fadd float %ar, %ag
+  %e = fadd float %a, %ab
+  %close = fcmp olt float %e, 0.0000152587890625
+  br i1 %close, label %advance, label %fail
+advance:
+  %next = add i32 %id, 1
+  %more = icmp ule i32 %next, 4
+  br i1 %more, label %loop, label %adapt
+adapt:
+  call void @lml_color_white_balance(float 0.25, float 0.5, float 0.25, float 0.5, ptr %mat)
+  %m = load float, ptr %mat, align 4
+  %d = fsub float %m, 1.0
+  %abs = call float @llvm.fabs.f32(float %d)
+  %pass = fcmp olt float %abs, 0.0000152587890625
+  %res = zext i1 %pass to i32
+  ret i32 %res
 fail:
   ret i32 0
 }

@@ -12,6 +12,7 @@
     "lml/compress": "github:lml-pkg/lml-std@main#compress",
     "lml/fs": "github:lml-pkg/lml-std@main#fs",
     "lml/test": "github:lml-pkg/lml-std@main#test",
+    "lml-ext/color": "path:color",
     "lml-ext/gfx": "path:gfx",
     "lml-ext/img": "path:img",
     "lml-ext/exr": "path:exr",
