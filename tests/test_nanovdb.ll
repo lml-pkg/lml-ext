@@ -4,6 +4,8 @@ declare void @lml_test_record(ptr, i32)
 @t_zip = private unnamed_addr constant [27 x i8] c"nanovdb/ZIP and truncation\00", align 1
 @t_corrupt = private unnamed_addr constant [29 x i8] c"nanovdb/invalid child offset\00", align 1
 
+@t_cache = private unnamed_addr constant [36 x i8] c"nanovdb/leaf reuse and SIMD padding\00", align 1
+
 define dso_local void @test_nanovdb_all() nounwind {
 entry:
   %raw = call i32 @test_raw()
@@ -12,6 +14,8 @@ entry:
   call void @lml_test_record(ptr @t_zip, i32 %zip)
   %corrupt = call i32 @test_corrupt()
   call void @lml_test_record(ptr @t_corrupt, i32 %corrupt)
+  %cache = call i32 @test_cache()
+  call void @lml_test_record(ptr @t_cache, i32 %cache)
   ret void
 }
 
@@ -85,4 +89,39 @@ define internal i32 @test_corrupt() nounwind {
 entry:
   %rc = call i32 @check_grid(ptr @corrupt, i64 274, i1 true)
   ret i32 %rc
+}
+
+; Same grid with root -> upper -> lower -> leaf at the origin. The first
+; two values along z are 0.25 and 0.75; all other values are zero.
+@leaf_file = private constant [628 x i8] c"\4E\61\6E\6F\56\44\42\30\00\00\00\04\01\00\01\00\20\B0\04\00\00\00\00\00\AC\01\00\00\00\00\00\00\18\02\08\6C\5A\08\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\08\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\64\65\6E\73\69\74\79\00\A4\01\00\00\00\00\00\00\78\DA\ED\DA\BB\0D\C2\30\10\00\D0\0B\A1\60\8C\8C\C0\04\89\85\A8\29\A9\61\01\B2\42\0A\06\62\44\5C\50\04\C4\C7\20\3A\BF\27\5D\61\59\BA\93\EE\AE\B2\BC\3B\9E\C6\FD\76\B3\8E\27\9A\1C\DD\65\19\94\9A\86\EF\CE\F5\5A\DC\F6\EB\57\E9\C3\FD\EA\C5\3E\CF\23\CF\A3\2F\AD\77\98\E5\C8\D5\CD\11\00\00\00\88\B8\7B\2F\00\00\00\00\6A\96\3A\FF\6B\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\28\D7\68\01\6F\A4\B3\1E\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\C0\A3\F6\EF\19\A7\3E\22\0D\3A\0B\00\F5\B8\02\16\58\0A\02"
+declare float @lml_nanovdb_sample_trilinear_fast_v4(ptr, ptr, ptr, i64, <4 x float>)
+
+define internal i32 @test_cache() nounwind {
+entry:
+  %grid = alloca [14 x i64], align 8
+  %acc = alloca [9 x i64], align 8
+  %opened = call i32 @lml_nanovdb_read_mem(ptr @leaf_file, i64 628, ptr @density, ptr %grid)
+  %ok = icmp eq i32 %opened, 1
+  br i1 %ok, label %sample, label %fail
+sample:
+  call void @lml_nanovdb_accessor_init(ptr %acc, ptr %grid)
+  %data = load ptr, ptr %grid, align 8
+  %len_p = getelementptr i64, ptr %grid, i64 1
+  %len = load i64, ptr %len_p, align 8
+  %a = call float @lml_nanovdb_sample_trilinear_fast_v4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 0.0, float 0.0, float 0.5, float 0x7FF8000000000000>)
+  %b = call float @lml_nanovdb_accessor_get(ptr %acc, i32 0, i32 0, i32 1)
+  %c = call float @lml_nanovdb_sample_trilinear_acc(ptr %acc, %struct.LmlVec3f {float 0.0, float 0.0, float 0.25})
+  %err = call i32 @lml_nanovdb_accessor_error(ptr %acc)
+  %aok = fcmp oeq float %a, 0.5
+  %bok = fcmp oeq float %b, 0.75
+  %cok = fcmp oeq float %c, 0.375
+  %clean = icmp eq i32 %err, 0
+  %ab = and i1 %aok, %bok
+  %cc = and i1 %cok, %clean
+  %good = and i1 %ab, %cc
+  %status = zext i1 %good to i32
+  call void @lml_nanovdb_free(ptr %grid)
+  ret i32 %status
+fail:
+  ret i32 0
 }

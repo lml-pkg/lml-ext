@@ -1020,9 +1020,12 @@ ret_v:
   ret void
 }
 
+; The accessor caches a pointer into %data at field 11. This pointer may
+; outlive the call, so %data must not be marked captures(none) anywhere
+; on the path from the public fast samplers to this probe.
 ; Cold tree-walk slow path on LeafNode cache miss (Lower -> Upper -> Root).
 ; Kept cold noinline so hot trilinear callers inline only the compact leaf-cache check!
-define internal preserve_allcc %struct.NanoLeafVals @nvdb_probe_leaf_vals_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr captures(none) %data, i64 %dsz, i32 %i, i32 %j, i32 %k, i32 %lkx, i32 %lky, i32 %lkz) nounwind cold noinline {
+define internal preserve_allcc %struct.NanoLeafVals @nvdb_probe_leaf_vals_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, i32 %i, i32 %j, i32 %k, i32 %lkx, i32 %lky, i32 %lkz) nounwind cold noinline {
 entry:
   %mkx = and i32 %i, -128
   %mky = and i32 %j, -128
@@ -1294,7 +1297,7 @@ entry:
 }
 
 ; Fast inline LeafNode cache probe (caller already validated acc/grid/data/gtype == 1)
-define internal %struct.NanoLeafVals @nvdb_probe_leaf_inline(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr captures(none) %data, i64 %dsz, i32 %i, i32 %j, i32 %k) nounwind alwaysinline {
+define internal %struct.NanoLeafVals @nvdb_probe_leaf_inline(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, i32 %i, i32 %j, i32 %k) nounwind alwaysinline {
 entry:
   %lkx = and i32 %i, -8
   %lky = and i32 %j, -8
@@ -1324,7 +1327,7 @@ miss:
   ret %struct.NanoLeafVals %slow
 }
 
-define internal float @nvdb_voxel_checked(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr captures(none) %data, i64 %dsz, i32 %i, i32 %j, i32 %k) nounwind alwaysinline {
+define internal float @nvdb_voxel_checked(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, i32 %i, i32 %j, i32 %k) nounwind alwaysinline {
 entry:
   %pr = call %struct.NanoLeafVals @nvdb_probe_leaf_inline(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %i, i32 %j, i32 %k)
   %vbase = extractvalue %struct.NanoLeafVals %pr, 0
@@ -2069,7 +2072,7 @@ entry:
 }
 
 ; Cold 2-axis / 3-axis leaf-edge/corner trilinear fallback (~4.3% of lookups)
-define internal preserve_allcc float @nvdb_trilinear_multi_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr captures(none) %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck, float %ux, float %uy, float %uz) nounwind cold noinline {
+define internal preserve_allcc float @nvdb_trilinear_multi_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck, float %ux, float %uy, float %uz) nounwind cold noinline {
 entry:
   %ci1 = add i32 %ci, 1
   %cj1 = add i32 %cj, 1
@@ -2100,7 +2103,7 @@ entry:
 }
 
 ; Cold 1-axis / multi-axis leaf-boundary trilinear handler (all args in registers via SIMD vectors!)
-define internal preserve_allcc float @nvdb_trilinear_boundary_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr captures(none) %data, i64 %dsz, <4 x i32> %vi, <4 x i32> %vl, <4 x float> %vu) nounwind cold noinline {
+define internal preserve_allcc float @nvdb_trilinear_boundary_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x i32> %vi, <4 x i32> %vl, <4 x float> %vu) nounwind cold noinline {
 entry:
   %ci = extractelement <4 x i32> %vi, i32 0
   %cj = extractelement <4 x i32> %vi, i32 1
@@ -2308,8 +2311,10 @@ multi_slow:
 ; Caller passes vxyz = {x, y, z, 0.0} directly in an XMM register (zero scalar-to-vector packing per step!).
 ; Single combined SIMD interior check ((lx < 7) & (ly < 7) & (lz < 7)), vectorized <4 x i32>
 ; leaf key compare + direct leaf pointer cache hit, and cold noinline boundary/miss helpers.
-define dso_local float @lml_nanovdb_sample_trilinear_fast_v4(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr captures(none) %data, i64 %dsz, <4 x float> %vxyz) nounwind alwaysinline {
+define dso_local float @lml_nanovdb_sample_trilinear_fast_v4(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x float> %xyz_pad) nounwind alwaysinline {
 entry:
+  ; Lane 3 is padding. Do not let it participate in a branch or fptosi.
+  %vxyz = insertelement <4 x float> %xyz_pad, float 0.0, i32 3
   ; Guard nonfinite/out-of-range lanes before converting to signed integers.
   %vabs = call <4 x float> @llvm.fabs.v4f32(<4 x float> %vxyz)
   %vok = fcmp ole <4 x float> %vabs, <float 0x41DFFFFFE0000000, float 0x41DFFFFFE0000000, float 0x41DFFFFFE0000000, float 0x41DFFFFFE0000000>
@@ -2422,7 +2427,7 @@ boundary_slow:
   ret float %bres
 }
 
-define dso_local float @lml_nanovdb_sample_trilinear_fast(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr captures(none) %data, i64 %dsz, float %x, float %y, float %z) nounwind alwaysinline {
+define dso_local float @lml_nanovdb_sample_trilinear_fast(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, float %x, float %y, float %z) nounwind alwaysinline {
 entry:
   %v0 = insertelement <4 x float> zeroinitializer, float %x, i32 0
   %v1 = insertelement <4 x float> %v0, float %y, i32 1

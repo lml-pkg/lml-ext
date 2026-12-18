@@ -30,6 +30,13 @@
 | `lml-ext/gfx` | `%struct.LmlFontCache` | `{ i32, i32, [4 x %struct.LmlFontSet] }` (`count`, `spec_count`, `slots[4]` in MRU-to-LRU order) | 296 B |
 | `lml-ext/img` | `%struct.LmlImage` | `{ i32, i32, i32, i32, i32, i32, ptr, i64 }` (`width`, `height`, `nchannels`, `format`: `0`=U8/`1`=Half/`2`=Float, `encoding`: `0`=Linear/`1`=sRGB, `colorspace`, `pixels`, `byte_len`) | 40 B |
 | `lml-ext/exr` | `%struct.LmlExrChannelDesc` | `{ ptr, i32, i32 }` (`name`, `pixel_type` [0 UINT, 1 HALF, 2 FLOAT], `p_linear` [0 or 1]) | 16 B |
+| `lml-ext/exr` | `%struct.LmlExrMetadata` | `{ i32, i32, [4 x i32], [4 x i32], [8 x float], float, i32, float }` ([fields and mask](../exr/README.md#exr-part-zero-metadata)) | 84 B |
+| `lml-ext/color`, `lml-ext/sampling` | `%struct.LmlVec2f` | `{ float, float }` (`x`, `y`) | 8 B |
+| `lml-ext/color` | `%struct.LmlColorSpace` | Four xy pairs followed by two `%struct.LmlMat3` matrices (XYZ from RGB and its inverse) | 104 B |
+| `lml-ext/sampling` | `%struct.LmlPiecewiseConstant1D` | `{ ptr, ptr, float, float, float, i32 }` (weights, CDF, min, max, integral, count) | 32 B |
+| `lml-ext/nanovdb` | `%struct.LmlNanoVDBGrid` | [Owned grid](../nanovdb/README.md), 8-byte alignment | 112 B |
+| `lml-ext/nanovdb` | `%struct.LmlNanoVDBAccessor` | Per-thread cache borrowing a grid, 8-byte alignment | 72 B |
+| `lml-ext/ptex` | `%struct.LmlPtex` | [Owned texture and lazy face cache](../ptex/README.md), 8-byte alignment | 112 B |
 | `lml-ext/imgproc` | `%struct.LmlMIPMap` | `{ i32, i32, i32, float, ptr }` (`n_levels`, `wrap_mode`, `filter_mode`, `max_aniso`, `levels`) | 24 B |
 | `lml-ext/linalg` | `%struct.LmlVec3f` | `{ float, float, float }` (`x`, `y`, `z`) | 12 B |
 | `lml-ext/linalg` | `%struct.LmlBounds3f` | `{ %struct.LmlVec3f, %struct.LmlVec3f }` (minimum, maximum) | 24 B |
@@ -97,7 +104,7 @@ Dynamic Linux executables linked via `clang` (`"allowCrt": true`, including any 
 
 `i32 lml_img_resize_bilinear(src,w,h,wrap,dst)` and `lml_img_resize_lanczos` with the same arguments produce an owned linear FP32 image preserving channel count and color-space tag. Use a fresh, distinct destination; free successful outputs with `lml_img_free`. The latter is for enlargement (or equal dimensions): four taps per axis, radius and tau 2, signed intermediate values, nonnegative final samples. `lml_img_resize_pow2(src,wrap,filter,dst)` rounds each dimension up, using 0 for bilinear or 1 for Lanczos. All use the existing synchronous imgproc parallel hook.
 
-`i32 lml_mipmap_init_ex(mm,src,wrap,filter_mode,max_aniso,flags)` adds one i32 to `lml_mipmap_init`. Bit 0 selects Lanczos enlargement of NPOT images; bit 1 builds U8 reductions in linear FP32 before encoding finished levels (including linear alpha). Use 3 for both; 0 preserves the legacy path. Other bits are invalid. Storage ownership, lookup/LOD semantics and `lml_mipmap_free` are unchanged. All return 1 on success, 0 on failure.
+`i32 lml_mipmap_init_ex(mm,src,wrap,filter_mode,max_aniso,flags)` adds one i32 to `lml_mipmap_init`. Bit 0 selects Lanczos enlargement of NPOT images; bit 1 builds U8 reductions in linear FP32 before encoding finished levels (including linear alpha). Use 3 for both; 0 preserves the legacy path. Other bits are invalid. With Lanczos, a resized Half source is reduced in FP32 and the finished levels are stored as Half; an unresized Half source retains the original builder’s FP32 storage. Storage ownership, lookup/LOD semantics and `lml_mipmap_free` are unchanged. All return 1 on success, 0 on failure.
 
 ### EXR part-zero metadata
 

@@ -1,6 +1,6 @@
 # lml-pkg/lml-ext
 
-Non-standard ecosystem extension packages for [`lml`](https://github.com/lml-pkg/lml): graphics, windowing, system tray, desktop portals, OS keyrings, and Wayland protocols.
+Non-standard ecosystem extension packages for [`lml`](https://github.com/lml-pkg/lml): image and mesh processing, color science, sampling, sparse volumes, graphics, windowing, and desktop integration.
 
 Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `lml/test`) live in [`lml-pkg/lml-std`](https://github.com/lml-pkg/lml-std).
 
@@ -8,6 +8,10 @@ Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `l
 
 | Package | Platforms | Description |
 |---|---|---|
+| [`lml-ext/linalg`](linalg/) | Windows, Linux, macOS | 3D vectors and transforms, matrices, noise and splines. |
+| [`lml-ext/imgproc`](imgproc/README.md) | Windows, Linux, macOS | Bilinear and Lanczos resize, linear FP32 pyramid generation, EWA, FLIP and image operations. |
+| [`lml-ext/exr`](exr/README.md) | Windows, Linux, macOS | OpenEXR codecs, data and display windows, chromaticities and render metadata. |
+| [`lml-ext/ply`](ply/) | Windows, Linux, macOS | ASCII and binary PLY meshes with triangle and quad face IDs. |
 | [`lml-ext/color`](color/README.md) | Windows, Linux, macOS | Linear RGB, CIE XYZ and Bradford white balance. |
 | [`lml-ext/sampling`](sampling/README.md) | Windows, Linux, macOS | Monte Carlo sampling, inverse CDFs, and scalar and SIMD low-discrepancy sequences. |
 | [`lml-ext/nanovdb`](nanovdb/README.md) | Windows, Linux, macOS | NanoVDB 32.x sparse grids, ZIP, read accessors and trilinear interpolation. |
@@ -24,6 +28,8 @@ Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `l
 | [`lml-ext/wayland`](wayland/README.md) | Linux | Pure-IR `libwayland-client` `ext_data_control_v1` / `zwlr_data_control_v1` clipboard & primary-selection capture |
 
 ## Runtime Contract
+
+The portable `linalg`, `color`, `img`, `imgproc`, `exr`, `sampling`, `ply`, `mesh`, `nanovdb`, and `ptex` packages follow the same zero-CRT contract as `gfx`. They do not require a window system or a thread pool.
 
 - **Windows** (`x64`, `arm64`): `/NODEFAULTLIB`, Win32 system DLLs only (zero CRT) for `gfx`, `img`, `win`, and `tray`.
 - **Linux** (`x86_64`, `aarch64`): `lml-ext/gfx` and `lml-ext/img` are static zero-libc; desktop packages opt into `"allowCrt": true` and link only the exact system libraries they need (`linux`: `-lc` POSIX libc; `cairo`: Cairo + Pango; `tray`, `portal`, `secret`: GLib/GIO; `wayland`: `libwayland-client`).
