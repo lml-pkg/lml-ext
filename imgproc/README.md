@@ -56,3 +56,9 @@ Use a separate, empty MIPMap for `@lml_mipmap_init`. The pyramid owns its levels
   - `@lml_aces_film(float %x) -> float`
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
+
+### Resizing and precise reductions
+
+`i32 lml_img_resize_bilinear(src,w,h,wrap,dst)` and `lml_img_resize_lanczos` with the same arguments produce an owned linear FP32 image preserving channel count and color-space tag. Use a fresh, distinct destination; free successful outputs with `lml_img_free`. The latter is for enlargement (or equal dimensions): four taps per axis, radius and tau 2, signed intermediate values, nonnegative final samples. `lml_img_resize_pow2(src,wrap,filter,dst)` rounds each dimension up, using 0 for bilinear or 1 for Lanczos. All use the existing synchronous imgproc parallel hook.
+
+`i32 lml_mipmap_init_ex(mm,src,wrap,filter_mode,max_aniso,flags)` adds one i32 to `lml_mipmap_init`. Bit 0 selects Lanczos enlargement of NPOT images; bit 1 builds U8 reductions in linear FP32 before encoding finished levels (including linear alpha). Use 3 for both; 0 preserves the legacy path. Other bits are invalid. Storage ownership, lookup/LOD semantics and `lml_mipmap_free` are unchanged. All return 1 on success, 0 on failure.

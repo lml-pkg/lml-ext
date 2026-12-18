@@ -49,4 +49,4 @@ See [docs/ABI.md](docs/ABI.md) for ABI and struct layout conventions.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE), except where otherwise noted. Adaptations from pbrt-ports are distributed under [Apache-2.0](LICENSES/Apache-2.0.txt); see the source headers.

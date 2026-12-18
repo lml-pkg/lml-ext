@@ -2017,6 +2017,8 @@ entry:
   call void @lml_test_record(ptr @t_mip_u8l_3ch, i32 %m3)
   %m4 = call i32 @test_mipmap_u8_linear_4ch_npot()
   call void @lml_test_record(ptr @t_mip_u8l_4ch, i32 %m4)
+  %resize = call i32 @test_resize()
+  call void @lml_test_record(ptr @t_resize, i32 %resize)
   %ms = call i32 @test_mipmap_srgb_and_n_levels()
   call void @lml_test_record(ptr @t_mip_srgb_nl, i32 %ms)
 
@@ -2400,4 +2402,63 @@ entry:
   %pass = and i1 %zero, %invalid
   %rc = select i1 %pass, i32 %r, i32 0
   ret i32 %rc
+}
+
+@t_resize = private unnamed_addr constant [35 x i8] c"imgproc/resize and FP32 mip levels\00", align 1
+; SPDX-License-Identifier: Apache-2.0 (see LICENSES/Apache-2.0.txt)
+; Adapted and modified from pbrt-ports/ll/tests/test_io.ll.
+; pbrt is Copyright(c) 1998-2020 Matt Pharr, Wenzel Jakob, and Greg Humphreys.
+
+@impulse = private constant [9 x float] [float 1.0, float 0.0, float 0.0, float 0.0, float 0.0, float 0.0, float 0.0, float 0.0, float 0.0]
+@impulse_image = private constant %struct.LmlImage { i32 3, i32 3, i32 1, i32 2, i32 0, i32 1, ptr @impulse, i64 36 }
+@u8_codes = private constant [16 x i8] c"\01\01\00\00\00\00\00\00\01\01\00\00\00\00\00\00"
+@u8_image = private constant %struct.LmlImage { i32 4, i32 4, i32 1, i32 0, i32 0, i32 1, ptr @u8_codes, i64 16 }
+
+declare i32 @lml_img_resize_pow2(ptr, i32, i32, ptr)
+declare i32 @lml_img_resize_lanczos(ptr, i32, i32, i32, ptr)
+declare i32 @lml_img_resize_bilinear(ptr, i32, i32, i32, ptr)
+declare i32 @lml_mipmap_init_ex(ptr, ptr, i32, i32, float, i32)
+
+define internal i32 @test_resize() nounwind {
+entry:
+  %im = alloca %struct.LmlImage, align 8
+  %mm = alloca %struct.LmlMIPMap, align 8
+  %invalid = call i32 @lml_img_resize_pow2(ptr null, i32 2, i32 0, ptr %im)
+  %shrink = call i32 @lml_img_resize_lanczos(ptr @impulse_image, i32 2, i32 2, i32 2, ptr %im)
+  %bad = or i32 %invalid, %shrink
+  %reject = icmp eq i32 %bad, 0
+  %a = call i32 @lml_img_resize_pow2(ptr @impulse_image, i32 2, i32 1, ptr %im)
+  %ok = icmp ne i32 %a, 0
+  br i1 %ok, label %read, label %fail
+read:
+  ; Two negative lobes must give a positive diagonal sample.
+  %v = call float @lml_img_get_channel(ptr %im, i32 2, i32 2, i32 0, i32 2)
+  %d = fsub float %v, 0x3F8D5F55A0000000
+  %err = call float @llvm.fabs.f32(float %d)
+  %tail = fcmp olt float %err, 0x3EC0C6F7A0000000
+  call void @lml_img_free(ptr %im)
+  %b = call i32 @lml_img_resize_bilinear(ptr @impulse_image, i32 4, i32 4, i32 1, ptr %im)
+  %ok2 = icmp ne i32 %b, 0
+  br i1 %ok2, label %linear, label %fail
+linear:
+  %s = call float @lml_img_get_channel(ptr %im, i32 1, i32 1, i32 0, i32 1)
+  %correct = fcmp oeq float %s, 0.140625
+  call void @lml_img_free(ptr %im)
+  %m = call i32 @lml_mipmap_init_ex(ptr %mm, ptr @u8_image, i32 2, i32 2, float 8.0, i32 2)
+  %built = icmp ne i32 %m, 0
+  br i1 %built, label %levels, label %fail
+levels:
+  %lp = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 4
+  %base = load ptr, ptr %lp, align 8
+  %top = getelementptr %struct.LmlImage, ptr %base, i64 2
+  %code = call float @lml_img_get_channel(ptr %top, i32 0, i32 0, i32 0, i32 1)
+  %zero = fcmp oeq float %code, 0.0
+  call void @lml_mipmap_free(ptr %mm)
+  %p = and i1 %reject, %tail
+  %q = and i1 %correct, %zero
+  %r = and i1 %p, %q
+  %z = zext i1 %r to i32
+  ret i32 %z
+fail:
+  ret i32 0
 }
