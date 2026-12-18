@@ -57,3 +57,13 @@ For channels `A.B, A.G, A.R, B, G, R`, mode 0 decodes layer `A` first and mode 1
   - `@lml_exr_decode_raw(ptr %buf, i64 %len, ptr %out_w, ptr %out_h, ptr %out_nch, ptr %out_fmt, ptr %out_pixels_f32) -> i32` (always allocates interleaved FLOAT in alphabetical channel order. Free with `@lml_free`. Use `@lml_exr_decode` for native HALF output.)
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
+
+### EXR part-zero metadata
+
+`%struct.LmlExrMetadata = type { i32, i32, [4 x i32], [4 x i32], [8 x float], float, i32, float }` (84 bytes, align 4). Zero-initialize before writing. Fields: presence mask, source compression, data and display windows (inclusive xMin, yMin, xMax, yMax), chromaticities (xy pairs for R,G,B,white), render time in seconds, samples per pixel, MSE. Mask bits 0 through 5 correspond to fields 2 through 7. Values are copied; there are no borrowed pointers.
+
+- `i32 lml_exr_read_metadata(buf,len,out)` needs the first complete header but no pixel data. It checks required attributes and framing, not the offset table or decodability. Unknown attributes are skipped.
+- `i32 lml_exr_decode_with_metadata(buf,len,img,out)` shares the existing validated header walk. `out` may be null.
+- `i32 lml_exr_encode_with_metadata(img,compression,metadata,out_buf,out_len)` accepts the encoder's existing 0/2/3 compression choices, independently of source compression. Missing windows default to the image rectangle; data extents must match the image. Negative or NaN render times are omitted. Null metadata means defaults. Release successful buffers with `lml_free`.
+
+As for the existing API, only consume outputs on success (1).

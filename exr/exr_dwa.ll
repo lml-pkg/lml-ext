@@ -9,6 +9,7 @@
 ; Private part-0 metadata shared by the two readers (see also the companion module).
 ; Table start/end, width, height, ymin, channel count, compression, tile width/height
 ; (zero for scanlines), multipart flag, preferred image format.
+%struct.LmlExrMetadata = type { i32, i32, [4 x i32], [4 x i32], [8 x float], float, i32, float }
 %struct.ExrHeader = type { i64, i64, i32, i32, i32, i32, i32, i32, i32, i32, i32 }
 
 ; Channel descriptor passed to DWA & unified block decompressor (16 bytes, align 8)
@@ -126,7 +127,11 @@ not_found:
 
 ; Indices are also presence-mask bits. Size 0 denotes a variable-length value.
 %struct.ExrAttr = type { ptr, ptr, i32 }
-@exr_attrs = private constant [12 x %struct.ExrAttr] [
+@md_chromaticities = private unnamed_addr constant [15 x i8] c"chromaticities\00", align 1
+@md_renderTimeSeconds = private unnamed_addr constant [18 x i8] c"renderTimeSeconds\00", align 1
+@md_samplesPerPixel = private unnamed_addr constant [16 x i8] c"samplesPerPixel\00", align 1
+@md_MSE = private unnamed_addr constant [4 x i8] c"MSE\00", align 1
+@exr_attrs = private constant [16 x %struct.ExrAttr] [
   %struct.ExrAttr { ptr @s_exr_channels, ptr @s_exr_chlist, i32 0 },
   %struct.ExrAttr { ptr @s_exr_compression, ptr @s_exr_compression, i32 1 },
   %struct.ExrAttr { ptr @s_exr_dataWindow, ptr @s_exr_box2i, i32 16 },
@@ -138,7 +143,11 @@ not_found:
   %struct.ExrAttr { ptr @s_exr_tiles, ptr @s_exr_tiledesc, i32 9 },
   %struct.ExrAttr { ptr @s_exr_type, ptr @s_exr_string, i32 0 },
   %struct.ExrAttr { ptr @s_exr_name, ptr @s_exr_string, i32 0 },
-  %struct.ExrAttr { ptr @s_exr_chunkCount, ptr @s_exr_int, i32 4 }
+  %struct.ExrAttr { ptr @s_exr_chunkCount, ptr @s_exr_int, i32 4 },
+  %struct.ExrAttr { ptr @md_chromaticities, ptr @md_chromaticities, i32 32 },
+  %struct.ExrAttr { ptr @md_renderTimeSeconds, ptr @s_exr_float, i32 4 },
+  %struct.ExrAttr { ptr @md_samplesPerPixel, ptr @s_exr_int, i32 4 },
+  %struct.ExrAttr { ptr @md_MSE, ptr @s_exr_float, i32 4 }
 ]
 
 ; Lazy-initialized 65536-entry dwaCompressorToLinear half LUT
@@ -3992,12 +4001,12 @@ fail:
 ; only after checking both names and the complete value extent.
 define internal i64 @exr_attributes(ptr %buf, i64 %len, i64 %start, i64 %limit, i1 %mp, ptr captures(none) %values, ptr captures(none) %sizes) nounwind {
 entry:
-  store [12 x ptr] zeroinitializer, ptr %values, align 8
-  store [12 x i32] zeroinitializer, ptr %sizes, align 4
+  store [16 x ptr] zeroinitializer, ptr %values, align 8
+  store [16 x i32] zeroinitializer, ptr %sizes, align 4
   br label %attr_loop
 attr_loop:
-  %pos = phi i64 [ %start, %entry ], [ %next_pos, %next ], [ %next_pos, %save ]
-  %seen = phi i32 [ 0, %entry ], [ %seen, %next ], [ %mask, %save ]
+  %pos = phi i64 [ %start, %entry ], [ %next_pos, %next ], [ %next_pos, %unexpected ], [ %next_pos, %save ]
+  %seen = phi i32 [ 0, %entry ], [ %seen, %next ], [ %seen, %unexpected ], [ %mask, %save ]
   %ainb = icmp slt i64 %pos, %len
   br i1 %ainb, label %chk_ahdr, label %fail
 
@@ -4050,7 +4059,7 @@ lookup:
   br i1 %found, label %check, label %next
 next:
   %i1 = add i64 %i, 1
-  %more = icmp ult i64 %i1, 12
+  %more = icmp ult i64 %i1, 16
   br i1 %more, label %lookup, label %attr_loop
 
 check:
@@ -4069,7 +4078,12 @@ check:
   %size_ok = or i1 %fixed, %variable
   %a = and i1 %type_ok, %fresh
   %valid = and i1 %a, %size_ok
-  br i1 %valid, label %save, label %fail
+  br i1 %valid, label %save, label %unexpected
+unexpected:
+  ; These four names are ancillary. Preserve the decoder's historical
+  ; behavior for files using a different type or a nonstandard size.
+  %optional = icmp uge i64 %i, 12
+  br i1 %optional, label %attr_loop, label %fail
 save:
   %value = getelementptr i8, ptr %buf, i64 %voff
   %vp = getelementptr ptr, ptr %values, i64 %i
@@ -4141,10 +4155,10 @@ finish:
 }
 
 ; Check every part before exposing any chunk to a decoder. Keep only part 0.
-define hidden i32 @exr_read_headers(ptr %buf, i64 %len, ptr captures(none) %header, ptr captures(none) %chs) nounwind {
+define hidden i32 @exr_read_headers(ptr %buf, i64 %len, ptr captures(none) %header, ptr captures(none) %chs, ptr %metadata) nounwind {
 entry:
-  %values = alloca [12 x ptr], align 8
-  %sizes = alloca [12 x i32], align 4
+  %values = alloca [16 x ptr], align 8
+  %sizes = alloca [16 x i32], align 4
   %scratch = alloca [64 x %struct.LmlExrChannelDesc], align 8
   %nn = icmp ne ptr %buf, null
   %enough = icmp sge i64 %len, 16
@@ -4182,7 +4196,14 @@ part:
   %fits = icmp ult i64 %end, %len
   %parsed = icmp ne i64 %end, 0
   %header_ok = and i1 %parsed, %fits
-  br i1 %header_ok, label %check_part, label %fail
+  br i1 %header_ok, label %maybe_copy, label %fail
+maybe_copy:
+  %requested = icmp ne ptr %metadata, null
+  %collect = and i1 %requested, %first
+  br i1 %collect, label %copy, label %check_part
+copy:
+  call void @copy_metadata(ptr %values, ptr %metadata)
+  br label %check_part
 check_part:
   %list_p = getelementptr ptr, ptr %values, i64 0
   %list = load ptr, ptr %list_p, align 8
@@ -4427,7 +4448,7 @@ entry:
 init_out:
   store ptr null, ptr %out_pixels_f32, align 8
 
-  %read = call i32 @exr_read_headers(ptr %buf, i64 %len, ptr %header, ptr %chs)
+  %read = call i32 @exr_read_headers(ptr %buf, i64 %len, ptr %header, ptr %chs, ptr null)
   %valid = icmp ne i32 %read, 0
   br i1 %valid, label %allocate, label %fail
 allocate:
@@ -4758,6 +4779,122 @@ decode_ok:
 fail_free:
   call void @lml_free(ptr %raw_blk)
   br label %fail
+fail:
+  ret i32 0
+}
+
+; Collect typed values while the validated header is still live. All values
+; are copied, so no pointer into the input buffer escapes to the caller.
+define internal void @copy_metadata(ptr captures(none) %values, ptr captures(none) %out) nounwind {
+entry:
+  store %struct.LmlExrMetadata zeroinitializer, ptr %out, align 4
+  %cp = getelementptr ptr, ptr %values, i64 1
+  %c = load ptr, ptr %cp, align 8
+  %byte = load i8, ptr %c, align 1
+  %comp = zext i8 %byte to i32
+  %oc = getelementptr %struct.LmlExrMetadata, ptr %out, i64 0, i32 1
+  store i32 %comp, ptr %oc, align 4
+  store i32 3, ptr %out, align 4
+  %p2 = getelementptr ptr, ptr %values, i64 2
+  %s2 = load ptr, ptr %p2, align 8
+  %d2 = getelementptr %struct.LmlExrMetadata, ptr %out, i64 0, i32 2
+  call void @llvm.memcpy.p0.p0.i64(ptr %d2, ptr %s2, i64 16, i1 false)
+  %p3 = getelementptr ptr, ptr %values, i64 3
+  %s3 = load ptr, ptr %p3, align 8
+  %d3 = getelementptr %struct.LmlExrMetadata, ptr %out, i64 0, i32 3
+  call void @llvm.memcpy.p0.p0.i64(ptr %d3, ptr %s3, i64 16, i1 false)
+  %p4 = getelementptr ptr, ptr %values, i64 12
+  %s4 = load ptr, ptr %p4, align 8
+  %d4 = getelementptr %struct.LmlExrMetadata, ptr %out, i64 0, i32 4
+  %has4 = icmp ne ptr %s4, null
+  br i1 %has4, label %copy4, label %next4
+copy4:
+  %old4 = load i32, ptr %out, align 4
+  %flags4 = or i32 %old4, 4
+  store i32 %flags4, ptr %out, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr %d4, ptr %s4, i64 32, i1 false)
+  br label %next4
+next4:
+  %p5 = getelementptr ptr, ptr %values, i64 13
+  %s5 = load ptr, ptr %p5, align 8
+  %d5 = getelementptr %struct.LmlExrMetadata, ptr %out, i64 0, i32 5
+  %has5 = icmp ne ptr %s5, null
+  br i1 %has5, label %copy5, label %next5
+copy5:
+  %old5 = load i32, ptr %out, align 4
+  %flags5 = or i32 %old5, 8
+  store i32 %flags5, ptr %out, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr %d5, ptr %s5, i64 4, i1 false)
+  br label %next5
+next5:
+  %p6 = getelementptr ptr, ptr %values, i64 14
+  %s6 = load ptr, ptr %p6, align 8
+  %d6 = getelementptr %struct.LmlExrMetadata, ptr %out, i64 0, i32 6
+  %has6 = icmp ne ptr %s6, null
+  br i1 %has6, label %copy6, label %next6
+copy6:
+  %old6 = load i32, ptr %out, align 4
+  %flags6 = or i32 %old6, 16
+  store i32 %flags6, ptr %out, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr %d6, ptr %s6, i64 4, i1 false)
+  br label %next6
+next6:
+  %p7 = getelementptr ptr, ptr %values, i64 15
+  %s7 = load ptr, ptr %p7, align 8
+  %d7 = getelementptr %struct.LmlExrMetadata, ptr %out, i64 0, i32 7
+  %has7 = icmp ne ptr %s7, null
+  br i1 %has7, label %copy7, label %next7
+copy7:
+  %old7 = load i32, ptr %out, align 4
+  %flags7 = or i32 %old7, 32
+  store i32 %flags7, ptr %out, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr %d7, ptr %s7, i64 4, i1 false)
+  br label %next7
+next7:
+  ret void
+}
+
+; Part zero, complete header only: no offset table or pixel payload needed.
+define dso_local i32 @lml_exr_read_metadata(ptr %buf, i64 %len, ptr %out) nounwind {
+entry:
+  %values = alloca [16 x ptr], align 8
+  %sizes = alloca [16 x i32], align 4
+  %missing = icmp eq ptr %out, null
+  br i1 %missing, label %fail, label %validate
+validate:
+  %nn = icmp ne ptr %buf, null
+  %enough = icmp sge i64 %len, 16
+  %in = and i1 %nn, %enough
+  br i1 %in, label %magic, label %fail
+magic:
+  %id = load i32, ptr %buf, align 1
+  %vp = getelementptr i8, ptr %buf, i64 4
+  %ver = load i32, ptr %vp, align 1
+  %magic_ok = icmp eq i32 %id, 20000630
+  ; Only flags 0x200, 0x400, 0x800 and 0x1000 are defined.
+  %fixed = and i32 %ver, -7681
+  %version_ok = icmp eq i32 %fixed, 2
+  %mp_bit = and i32 %ver, 4096
+  %mp = icmp ne i32 %mp_bit, 0
+  %tile_bit = and i32 %ver, 512
+  %tile_flag = icmp ne i32 %tile_bit, 0
+  %deep_bit = and i32 %ver, 2048
+  %deep = icmp ne i32 %deep_bit, 0
+  %names = and i32 %ver, 1024
+  %long = icmp ne i32 %names, 0
+  %limit = select i1 %long, i64 255, i64 31
+  %bad_flags = select i1 %mp, i1 %tile_flag, i1 %deep
+  %flags_ok = xor i1 %bad_flags, true
+  %ok0 = and i1 %magic_ok, %version_ok
+  %ok = and i1 %ok0, %flags_ok
+  br i1 %ok, label %read, label %fail
+read:
+  %end = call i64 @exr_attributes(ptr %buf, i64 %len, i64 8, i64 %limit, i1 %mp, ptr %values, ptr %sizes)
+  %parsed = icmp ne i64 %end, 0
+  br i1 %parsed, label %copy, label %fail
+copy:
+  call void @copy_metadata(ptr %values, ptr %out)
+  ret i32 1
 fail:
   ret i32 0
 }

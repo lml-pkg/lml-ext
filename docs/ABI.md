@@ -98,3 +98,13 @@ Dynamic Linux executables linked via `clang` (`"allowCrt": true`, including any 
 `i32 lml_img_resize_bilinear(src,w,h,wrap,dst)` and `lml_img_resize_lanczos` with the same arguments produce an owned linear FP32 image preserving channel count and color-space tag. Use a fresh, distinct destination; free successful outputs with `lml_img_free`. The latter is for enlargement (or equal dimensions): four taps per axis, radius and tau 2, signed intermediate values, nonnegative final samples. `lml_img_resize_pow2(src,wrap,filter,dst)` rounds each dimension up, using 0 for bilinear or 1 for Lanczos. All use the existing synchronous imgproc parallel hook.
 
 `i32 lml_mipmap_init_ex(mm,src,wrap,filter_mode,max_aniso,flags)` adds one i32 to `lml_mipmap_init`. Bit 0 selects Lanczos enlargement of NPOT images; bit 1 builds U8 reductions in linear FP32 before encoding finished levels (including linear alpha). Use 3 for both; 0 preserves the legacy path. Other bits are invalid. Storage ownership, lookup/LOD semantics and `lml_mipmap_free` are unchanged. All return 1 on success, 0 on failure.
+
+### EXR part-zero metadata
+
+`%struct.LmlExrMetadata = type { i32, i32, [4 x i32], [4 x i32], [8 x float], float, i32, float }` (84 bytes, align 4). Zero-initialize before writing. Fields: presence mask, source compression, data and display windows (inclusive xMin, yMin, xMax, yMax), chromaticities (xy pairs for R,G,B,white), render time in seconds, samples per pixel, MSE. Mask bits 0 through 5 correspond to fields 2 through 7. Values are copied; there are no borrowed pointers.
+
+- `i32 lml_exr_read_metadata(buf,len,out)` needs the first complete header but no pixel data. It checks required attributes and framing, not the offset table or decodability. Unknown attributes are skipped.
+- `i32 lml_exr_decode_with_metadata(buf,len,img,out)` shares the existing validated header walk. `out` may be null.
+- `i32 lml_exr_encode_with_metadata(img,compression,metadata,out_buf,out_len)` accepts the encoder's existing 0/2/3 compression choices, independently of source compression. Missing windows default to the image rectangle; data extents must match the image. Negative or NaN render times are omitted. Null metadata means defaults. Release successful buffers with `lml_free`.
+
+As for the existing API, only consume outputs on success (1).

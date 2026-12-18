@@ -10,6 +10,7 @@
 ; Private part-0 metadata shared by the two readers (see also the companion module).
 ; Table start/end, width, height, ymin, channel count, compression, tile width/height
 ; (zero for scanlines), multipart flag, preferred image format.
+%struct.LmlExrMetadata = type { i32, i32, [4 x i32], [4 x i32], [8 x float], float, i32, float }
 %struct.ExrHeader = type { i64, i64, i32, i32, i32, i32, i32, i32, i32, i32, i32 }
 %struct.LmlExrChannelDesc = type { ptr, i32, i32 }
 %struct.ExrDecCtx = type {
@@ -36,7 +37,7 @@ declare void @lml_img_free(ptr)
 declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
 declare i32 @lml_exr_lines_per_block(i32)
 declare i32 @lml_exr_decompress_block(i32, ptr, i64, ptr, i64, ptr, i32, i32, i32)
-declare hidden i32 @exr_read_headers(ptr, i64, ptr, ptr)
+declare hidden i32 @exr_read_headers(ptr, i64, ptr, ptr, ptr)
 declare hidden i32 @exr_scatter_chunks(ptr, i64, ptr, ptr, ptr, ptr, i1)
 
 @s_channels = private unnamed_addr constant [9 x i8] c"channels\00", align 1
@@ -734,6 +735,12 @@ done:
 
 define dso_local i32 @lml_exr_decode(ptr %buf, i64 %len, ptr %out_img) nounwind {
 entry:
+  %r = call i32 @lml_exr_decode_with_metadata(ptr %buf, i64 %len, ptr %out_img, ptr null)
+  ret i32 %r
+}
+
+define dso_local i32 @lml_exr_decode_with_metadata(ptr %buf, i64 %len, ptr %out_img, ptr %metadata) nounwind {
+entry:
   %ch_types = alloca [64 x i32], align 4
   %ch_dst = alloca [64 x i32], align 4
   %ch_bps = alloca [64 x i32], align 4
@@ -744,7 +751,7 @@ entry:
   %out_nn = icmp ne ptr %out_img, null
   br i1 %out_nn, label %parse, label %fail
 parse:
-  %status = call i32 @exr_read_headers(ptr %buf, i64 %len, ptr %header, ptr %ch_descs)
+  %status = call i32 @exr_read_headers(ptr %buf, i64 %len, ptr %header, ptr %ch_descs, ptr %metadata)
   %valid = icmp ne i32 %status, 0
   br i1 %valid, label %after_hdr, label %fail
 after_hdr:
@@ -997,6 +1004,47 @@ entry:
 
 define dso_local i32 @lml_exr_encode_ex(ptr %img, i32 %compression, float %render_time, ptr %out_buf, ptr %out_len) nounwind {
 entry:
+  %r = call i32 @encode_metadata(ptr %img, i32 %compression, float %render_time, ptr @empty_metadata, ptr %out_buf, ptr %out_len)
+  ret i32 %r
+}
+
+@empty_metadata = private constant %struct.LmlExrMetadata zeroinitializer, align 4
+@md_chromaticities = private unnamed_addr constant [15 x i8] c"chromaticities\00", align 1
+@md_samplesPerPixel = private unnamed_addr constant [16 x i8] c"samplesPerPixel\00", align 1
+@md_MSE = private unnamed_addr constant [4 x i8] c"MSE\00", align 1
+@md_int = private unnamed_addr constant [4 x i8] c"int\00", align 1
+
+define dso_local i32 @lml_exr_encode_with_metadata(ptr %img, i32 %compression, ptr %metadata, ptr %out_buf, ptr %out_len) nounwind {
+entry:
+  %missing = icmp eq ptr %metadata, null
+  %md = select i1 %missing, ptr @empty_metadata, ptr %metadata
+  %flags = load i32, ptr %md, align 4
+  %bit = and i32 %flags, 8
+  %has = icmp ne i32 %bit, 0
+  %p = getelementptr %struct.LmlExrMetadata, ptr %md, i64 0, i32 5
+  %time = load float, ptr %p, align 4
+  %rt = select i1 %has, float %time, float -1.0
+  %r = call i32 @encode_metadata(ptr %img, i32 %compression, float %rt, ptr %md, ptr %out_buf, ptr %out_len)
+  ret i32 %r
+}
+
+; Inclusive dimensions. Widen before subtracting coordinates.
+define internal <2 x i64> @exr_extent(ptr captures(none) %box) nounwind memory(argmem: read) {
+entry:
+  %max = getelementptr i32, ptr %box, i64 2
+  %lo = load <2 x i32>, ptr %box, align 4
+  %hi = load <2 x i32>, ptr %max, align 4
+  %l = sext <2 x i32> %lo to <2 x i64>
+  %h = sext <2 x i32> %hi to <2 x i64>
+  %diff = sub <2 x i64> %h, %l
+  %size = add <2 x i64> %diff, <i64 1, i64 1>
+  ret <2 x i64> %size
+}
+
+declare i1 @llvm.vector.reduce.and.v2i1(<2 x i1>)
+
+define internal i32 @encode_metadata(ptr %img, i32 %compression, float %render_time, ptr %md, ptr %out_buf, ptr %out_len) nounwind {
+entry:
   %eb = alloca %struct.ExrBuf, align 8
   %chb = alloca %struct.ExrBuf, align 8
   %magic_ver = alloca [2 x i32], align 4
@@ -1070,6 +1118,37 @@ check_bytes:
   br i1 %fits, label %init_enc, label %ret0
 
 init_enc:
+  ; dataWindow & displayWindow
+  %wm1 = sub i32 %w, 1
+  %hm1 = sub i32 %h, 1
+  %b0 = getelementptr [4 x i32], ptr %box, i64 0, i64 0
+  %b1 = getelementptr [4 x i32], ptr %box, i64 0, i64 1
+  %b2 = getelementptr [4 x i32], ptr %box, i64 0, i64 2
+  %b3 = getelementptr [4 x i32], ptr %box, i64 0, i64 3
+  store i32 0, ptr %b0, align 4
+  store i32 0, ptr %b1, align 4
+  store i32 %wm1, ptr %b2, align 4
+  store i32 %hm1, ptr %b3, align 4
+  %flags = load i32, ptr %md, align 4
+  %dw_bit = and i32 %flags, 1
+  %bv = and i32 %flags, 2
+  %hd = icmp ne i32 %dw_bit, 0
+  %hv = icmp ne i32 %bv, 0
+  %data = getelementptr %struct.LmlExrMetadata, ptr %md, i64 0, i32 2
+  %display = getelementptr %struct.LmlExrMetadata, ptr %md, i64 0, i32 3
+  %dw = select i1 %hd, ptr %data, ptr %box
+  %vw = select i1 %hv, ptr %display, ptr %box
+  %yminp = getelementptr i32, ptr %dw, i64 1
+  %ymin = load i32, ptr %yminp, align 4
+  %ds = call <2 x i64> @exr_extent(ptr %dw)
+  %vs = call <2 x i64> @exr_extent(ptr %vw)
+  %dims = call <2 x i64> @exr_extent(ptr %box)
+  %matches = icmp eq <2 x i64> %ds, %dims
+  %ordered = icmp sgt <2 x i64> %vs, zeroinitializer
+  %valid = and <2 x i1> %matches, %ordered
+  %windows = call i1 @llvm.vector.reduce.and.v2i1(<2 x i1> %valid)
+  br i1 %windows, label %init_buffer, label %ret0
+init_buffer:
   %use_half = icmp eq i32 %fmt, 1
   %ptype = select i1 %use_half, i32 1, i32 2
   %bps = select i1 %use_half, i64 2, i64 4
@@ -1184,19 +1263,8 @@ emit_hdr:
   store i8 %comp_u8, ptr %u8v, align 1
   %ha1 = call i32 @exr_push_attr(ptr %eb, ptr @s_compression, ptr @s_compression, ptr %u8v, i32 1)
 
-  ; dataWindow & displayWindow
-  %wm1 = sub i32 %w, 1
-  %hm1 = sub i32 %h, 1
-  %b0 = getelementptr [4 x i32], ptr %box, i64 0, i64 0
-  %b1 = getelementptr [4 x i32], ptr %box, i64 0, i64 1
-  %b2 = getelementptr [4 x i32], ptr %box, i64 0, i64 2
-  %b3 = getelementptr [4 x i32], ptr %box, i64 0, i64 3
-  store i32 0, ptr %b0, align 4
-  store i32 0, ptr %b1, align 4
-  store i32 %wm1, ptr %b2, align 4
-  store i32 %hm1, ptr %b3, align 4
-  %ha2 = call i32 @exr_push_attr(ptr %eb, ptr @s_dataWindow, ptr @s_box2i, ptr %b0, i32 16)
-  %ha3 = call i32 @exr_push_attr(ptr %eb, ptr @s_displayWindow, ptr @s_box2i, ptr %b0, i32 16)
+  %ha2 = call i32 @exr_push_attr(ptr %eb, ptr @s_dataWindow, ptr @s_box2i, ptr %dw, i32 16)
+  %ha3 = call i32 @exr_push_attr(ptr %eb, ptr @s_displayWindow, ptr @s_box2i, ptr %vw, i32 16)
 
   ; lineOrder = 0 (INCREASING_Y)
   store i8 0, ptr %u8v, align 1
@@ -1230,6 +1298,33 @@ emit_rt:
   br label %hdr_end
 hdr_end:
   %h_all = phi i32 [ %h_all0, %emit_hdr ], [ %h_all_rt, %emit_rt ]
+  %bit4 = and i32 %flags, 4
+  %has4 = icmp ne i32 %bit4, 0
+  br i1 %has4, label %emit4, label %next4
+emit4:
+  %attr4 = getelementptr %struct.LmlExrMetadata, ptr %md, i64 0, i32 4
+  %wrote4 = call i32 @exr_push_attr(ptr %eb, ptr @md_chromaticities, ptr @md_chromaticities, ptr %attr4, i32 32)
+  %good4 = icmp ne i32 %wrote4, 0
+  br i1 %good4, label %next4, label %fail_eb
+next4:
+  %bit6 = and i32 %flags, 16
+  %has6 = icmp ne i32 %bit6, 0
+  br i1 %has6, label %emit6, label %next6
+emit6:
+  %attr6 = getelementptr %struct.LmlExrMetadata, ptr %md, i64 0, i32 6
+  %wrote6 = call i32 @exr_push_attr(ptr %eb, ptr @md_samplesPerPixel, ptr @md_int, ptr %attr6, i32 4)
+  %good6 = icmp ne i32 %wrote6, 0
+  br i1 %good6, label %next6, label %fail_eb
+next6:
+  %bit7 = and i32 %flags, 32
+  %has7 = icmp ne i32 %bit7, 0
+  br i1 %has7, label %emit7, label %next7
+emit7:
+  %attr7 = getelementptr %struct.LmlExrMetadata, ptr %md, i64 0, i32 7
+  %wrote7 = call i32 @exr_push_attr(ptr %eb, ptr @md_MSE, ptr @s_float, ptr %attr7, i32 4)
+  %good7 = icmp ne i32 %wrote7, 0
+  br i1 %good7, label %next7, label %fail_eb
+next7:
   %e_end = call i32 @exr_eb_push_u8(ptr %eb, i8 0)
   %h_fin = and i32 %h_all, %e_end
   %h_good = icmp ne i32 %h_fin, 0
@@ -1379,7 +1474,8 @@ chk_emit_sz:
 emit_blk:
   %bh0 = getelementptr [2 x i32], ptr %blk_hdr, i64 0, i64 0
   %bh1 = getelementptr [2 x i32], ptr %blk_hdr, i64 0, i64 1
-  store i32 %y0, ptr %bh0, align 4
+  %file_y = add i32 %y0, %ymin
+  store i32 %file_y, ptr %bh0, align 4
   %emit_sz32 = trunc i64 %emit_sz64 to i32
   store i32 %emit_sz32, ptr %bh1, align 4
   %e_bh = call i32 @exr_eb_push_bytes(ptr %eb, ptr %bh0, i64 8)

@@ -2019,6 +2019,8 @@ entry:
   call void @lml_test_record(ptr @t_mip_u8l_4ch, i32 %m4)
   %resize = call i32 @test_resize()
   call void @lml_test_record(ptr @t_resize, i32 %resize)
+  %exr_metadata = call i32 @test_exr_metadata()
+  call void @lml_test_record(ptr @t_exr_metadata, i32 %exr_metadata)
   %ms = call i32 @test_mipmap_srgb_and_n_levels()
   call void @lml_test_record(ptr @t_mip_srgb_nl, i32 %ms)
 
@@ -2459,6 +2461,70 @@ levels:
   %r = and i1 %p, %q
   %z = zext i1 %r to i32
   ret i32 %z
+fail:
+  ret i32 0
+}
+
+@t_exr_metadata = private unnamed_addr constant [29 x i8] c"exr/metadata shifted windows\00", align 1
+%struct.LmlExrMetadata = type { i32, i32, [4 x i32], [4 x i32], [8 x float], float, i32, float }
+@md_sample = private constant %struct.LmlExrMetadata {
+  i32 63, i32 2, [4 x i32] [i32 9, i32 -4, i32 9, i32 -3],
+  [4 x i32] [i32 -30, i32 -20, i32 50, i32 70],
+  [8 x float] [float 0.5, float 0.25, float 0.125, float 0.75, float 0.25, float 0.125, float 0.375, float 0.25],
+  float 1.25, i32 64, float 0.0078125
+}
+
+declare i32 @lml_exr_encode_with_metadata(ptr, i32, ptr, ptr, ptr)
+declare i32 @lml_exr_decode_with_metadata(ptr, i64, ptr, ptr)
+declare i32 @lml_exr_read_metadata(ptr, i64, ptr)
+
+define internal i32 @test_exr_metadata() nounwind {
+entry:
+  %buf = alloca ptr, align 8
+  %len = alloca i64, align 8
+  %out = alloca %struct.LmlImage, align 8
+  %raw = alloca %struct.LmlExrMetadata, align 4
+  %peek = alloca %struct.LmlExrMetadata, align 4
+  %bad = call i32 @lml_exr_encode_with_metadata(ptr @impulse_image, i32 3, ptr @md_sample, ptr %buf, ptr %len)
+  %reject = icmp eq i32 %bad, 0
+  br i1 %reject, label %encode, label %fail
+encode:
+  %a = call i32 @lml_exr_encode_with_metadata(ptr @half_image, i32 2, ptr @md_sample, ptr %buf, ptr %len)
+  %ok = icmp ne i32 %a, 0
+  br i1 %ok, label %read, label %fail
+read:
+  %p = load ptr, ptr %buf, align 8
+  %n = load i64, ptr %len, align 8
+  %trunc = call i32 @lml_exr_read_metadata(ptr %p, i64 33, ptr %peek)
+  %r = call i32 @lml_exr_read_metadata(ptr %p, i64 %n, ptr %peek)
+  %d = call i32 @lml_exr_decode_with_metadata(ptr %p, i64 %n, ptr %out, ptr %raw)
+  call void @lml_free(ptr %p)
+  %decoded = icmp ne i32 %d, 0
+  br i1 %decoded, label %check, label %fail
+check:
+  call void @lml_img_free(ptr %out)
+  %yes = icmp eq i32 %r, 1
+  %no = icmp eq i32 %trunc, 0
+  %valid = and i1 %yes, %no
+  br i1 %valid, label %compare, label %fail
+compare:
+  %i = phi i64 [ 0, %check ], [ %next, %advance ]
+  %p0 = getelementptr i32, ptr @md_sample, i64 %i
+  %p1 = getelementptr i32, ptr %raw, i64 %i
+  %p2 = getelementptr i32, ptr %peek, i64 %i
+  %x = load i32, ptr %p0, align 4
+  %y = load i32, ptr %p1, align 4
+  %z = load i32, ptr %p2, align 4
+  %eq1 = icmp eq i32 %x, %y
+  %eq2 = icmp eq i32 %x, %z
+  %both = and i1 %eq1, %eq2
+  br i1 %both, label %advance, label %fail
+advance:
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, 21
+  br i1 %more, label %compare, label %done
+done:
+  ret i32 1
 fail:
   ret i32 0
 }
