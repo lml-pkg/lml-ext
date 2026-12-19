@@ -98,7 +98,7 @@ declare i64 @lml_hash_u64(i64, i64) memory(none)
 ; Low-Discrepancy Generators (Halton RadicalInverse, Sobol, PMJ02BN, BlueNoise)
 ; ============================================================================
 
-define dso_local float @lml_radical_inverse(i32 %base_idx, i64 %a_in) nounwind memory(read) {
+define dso_local float @lml_radical_inverse_indexed(i32 %base_idx, i64 %a_in) nounwind memory(read) {
 entry:
   %bi = urem i32 %base_idx, 1000
   %is_b0 = icmp eq i32 %bi, 0
@@ -235,7 +235,7 @@ done:
 }
 
 ; Exact pbrt-v4 OwenScrambledRadicalInverse(baseIndex, a, hash)
-define dso_local float @lml_owen_scrambled_radical_inverse(i32 %base_idx, i64 %a_in, i32 %hash) nounwind memory(read) {
+define dso_local float @lml_owen_scrambled_radical_inverse_indexed(i32 %base_idx, i64 %a_in, i32 %hash) nounwind memory(read) {
 entry:
   %bi = urem i32 %base_idx, 1000
   %bi64 = zext i32 %bi to i64
@@ -1098,9 +1098,9 @@ entry:
   ret <8 x i32> %res
 }
 
-; Core 8-wide SIMD Sobol evaluation (caller supplies the prepared table)
+; Use the transposed, bit-reversed output of lml_sobol_prepare8, not raw directions.
 ; Evaluates 8 consecutive dimensions [((dim_block & 127) * 8) .. +7] in parallel.
-define dso_local <8 x float> @lml_sobol_sample_block8(ptr captures(none) %reversed, i64 %a_in, i32 %dim_block, <8 x i32> %seeds, i32 %do_scramble) nounwind memory(read) {
+define dso_local <8 x float> @lml_sobol_sample_prepared_block8(ptr captures(none) %reversed, i64 %a_in, i32 %dim_block, <8 x i32> %seeds, i32 %do_scramble) nounwind memory(read) {
 entry:
   %a0 = and i64 %a_in, 4503599627370495 ; mask to 52 bits
   %blk = and i32 %dim_block, 127        ; wrap into [0, 128) = dims [0, 1024)
@@ -1172,7 +1172,7 @@ entry:
 }
 
 ; BlueNoise lookup: raw unsigned 16-bit texel.
-define dso_local i16 @lml_bluenoise_texel(ptr captures(none) %tex, i32 %tex_idx, i32 %px, i32 %py) nounwind memory(read) {
+define dso_local i16 @lml_bluenoise_texel_u16(ptr captures(none) %tex, i32 %tex_idx, i32 %px, i32 %py) nounwind memory(read) {
 entry:
   %t = urem i32 %tex_idx, 48
   %x = and i32 %px, 127
@@ -1189,9 +1189,9 @@ entry:
   ret i16 %v16
 }
 
-define dso_local float @lml_bluenoise(ptr captures(none) %tex, i32 %t, i32 %x, i32 %y) nounwind memory(argmem: read) {
+define dso_local float @lml_bluenoise_unorm_f32(ptr captures(none) %tex, i32 %t, i32 %x, i32 %y) nounwind memory(argmem: read) {
 entry:
-  %v16 = call i16 @lml_bluenoise_texel(ptr %tex, i32 %t, i32 %x, i32 %y)
+  %v16 = call i16 @lml_bluenoise_texel_u16(ptr %tex, i32 %t, i32 %x, i32 %y)
   %v32 = zext i16 %v16 to i32
   %vf = uitofp i32 %v32 to float
   %res = fmul float %vf, 0x3EF0001000000000 ; 1/65535
@@ -1258,7 +1258,7 @@ done:
   ret float %res
 }
 
-define dso_local float @lml_owen_base3_f32(i64 %a_in, i32 %hash) nounwind memory(none) {
+define dso_local float @lml_owen_scrambled_radical_inverse_base3_f32(i64 %a_in, i32 %hash) nounwind memory(none) {
 entry:
   %h64 = zext i32 %hash to i64
   br label %loop
@@ -1310,7 +1310,7 @@ entry:
   ret float %v
 }
 
-define dso_local float @lml_owen_scrambled_radical_inverse_f32(i32 %base_idx, i64 %a_in, i32 %hash) nounwind memory(read) {
+define dso_local float @lml_owen_scrambled_radical_inverse_indexed_f32(i32 %base_idx, i64 %a_in, i32 %hash) nounwind memory(read) {
 entry:
   %bi = urem i32 %base_idx, 1000
   %bi64 = zext i32 %bi to i64

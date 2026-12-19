@@ -21,7 +21,7 @@ declare i32 @lml_hdr_decode(ptr, i64, ptr)
 declare i32 @lml_mipmap_init(ptr, ptr, i32, i32, float)
 declare void @lml_mipmap_free(ptr)
 declare { float, float, float } @lml_mipmap_lookup_rgb(ptr, float, float, float, float, float, float)
-declare float @lml_mipmap_lookup_float(ptr, float, float, float, float, float, float)
+declare float @lml_mipmap_lookup_scalar(ptr, float, float, float, float, float, float)
 declare float @lml_srgb_to_linear(float)
 declare float @llvm.fabs.f32(float)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
@@ -1017,8 +1017,8 @@ xbody:
   %rr = extractvalue { float, float, float } %c_r, 0
   %rg = extractvalue { float, float, float } %c_r, 1
   %rb = extractvalue { float, float, float } %c_r, 2
-  %fu = call float @lml_mipmap_lookup_float(ptr %mm_u8, float %u, float %v, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
-  %fr = call float @lml_mipmap_lookup_float(ptr %mm_ref, float %u, float %v, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %fu = call float @lml_mipmap_lookup_scalar(ptr %mm_u8, float %u, float %v, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
+  %fr = call float @lml_mipmap_lookup_scalar(ptr %mm_ref, float %u, float %v, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
 
   %kr = call i1 @img_near(float %ur, float %rr, float %tol)
   %kg = call i1 @img_near(float %ug, float %rg, float %tol)
@@ -1717,7 +1717,7 @@ fill:
   %ms1 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_srgb, i32 2, i32 1, float 8.0)
   %ks1 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 4, i32 0, i32 1)
   %c1 = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
-  %a1 = call float @lml_mipmap_lookup_float(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  %a1 = call float @lml_mipmap_lookup_scalar(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
   call void @lml_mipmap_free(ptr %mm)
   %r1 = extractvalue { float, float, float } %c1, 0
   %kr1 = call i1 @img_near(float %r1, float 0x3FCBA15120000000, float 0x3F70624DE0000000) ; sRGB(128/255) ~ 0.21586
@@ -1731,7 +1731,7 @@ fill:
   %ms3 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_srgb, i32 2, i32 3, float 8.0)
   %ks3 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 4, i32 0, i32 1)
   %c3 = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
-  %a3 = call float @lml_mipmap_lookup_float(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
+  %a3 = call float @lml_mipmap_lookup_scalar(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
   call void @lml_mipmap_free(ptr %mm)
   %r3 = extractvalue { float, float, float } %c3, 0
   %kr3 = call i1 @img_near(float %r3, float 0x3FCBA15120000000, float 0x3F70624DE0000000)
@@ -1951,6 +1951,14 @@ entry:
   call void @lml_test_record(ptr @t_qoi_linear, i32 %qoi_linear)
   %img_validation = call i32 @test_img_validation()
   call void @lml_test_record(ptr @t_img_validation, i32 %img_validation)
+  %hooks = call i32 @test_image_hooks()
+  call void @lml_test_record(ptr @t_hooks, i32 %hooks)
+  %order = call i32 @test_dwa_order()
+  call void @lml_test_record(ptr @t_dwa_sort, i32 %order)
+  %units = call i32 @test_decode_units()
+  call void @lml_test_record(ptr @t_decode_units, i32 %units)
+  %owned = call i32 @test_interleaved()
+  call void @lml_test_record(ptr @t_interleaved, i32 %owned)
   %exr_half = call i32 @test_exr_half()
   call void @lml_test_record(ptr @t_exr_half, i32 %exr_half)
   %imgproc_mip_edges = call i32 @test_imgproc_mip_edges()
@@ -2351,8 +2359,8 @@ entry:
   %ok = icmp eq i32 %r, 1
   br i1 %ok, label %sample, label %fail
 sample:
-  %near = call float @lml_mipmap_lookup_float(ptr %mm, float 0.125, float 0.5, float 0.125, float 0.0, float 0.0, float 1.0)
-  %far = call float @lml_mipmap_lookup_float(ptr %mm, float -2.0, float 0.5, float 2.0, float 0.0, float 0.0, float 2.0)
+  %near = call float @lml_mipmap_lookup_scalar(ptr %mm, float 0.125, float 0.5, float 0.125, float 0.0, float 0.0, float 1.0)
+  %far = call float @lml_mipmap_lookup_scalar(ptr %mm, float -2.0, float 0.5, float 2.0, float 0.0, float 0.0, float 2.0)
   call void @lml_mipmap_free(ptr %mm)
   %white = fcmp oeq float %near, 1.0
   %black = fcmp oeq float %far, 0.0
@@ -2378,7 +2386,7 @@ build:
   br i1 %built, label %ewa, label %fail
 ewa:
   ; At a black texel center the 128-wide footprint must still average stripes.
-  %v = call float @lml_mipmap_lookup_float(ptr %mm, float 0.50390625, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0078125)
+  %v = call float @lml_mipmap_lookup_scalar(ptr %mm, float 0.50390625, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0078125)
   ; +/-2^30 texel bounds have a span of 2^31. Even at 1x1 use bounded work.
   %huge = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float 0.5, float 0.5, float 1073741824.0, float 0.0, float 0.0, float 1073741824.0)
   %red = extractvalue { float, float, float } %huge, 0
@@ -2444,7 +2452,7 @@ entry:
 @u8_codes = private constant [16 x i8] c"\01\01\00\00\00\00\00\00\01\01\00\00\00\00\00\00"
 @u8_image = private constant %struct.LmlImage { i32 4, i32 4, i32 1, i32 0, i32 0, i32 1, ptr @u8_codes, i64 16 }
 
-declare i32 @lml_img_resize_pow2(ptr, i32, i32, ptr)
+declare i32 @lml_img_resize_ceil_pow2(ptr, i32, i32, ptr)
 declare i32 @lml_img_resize_lanczos(ptr, i32, i32, i32, ptr)
 declare i32 @lml_img_resize_bilinear(ptr, i32, i32, i32, ptr)
 declare i32 @lml_mipmap_init_with_flags(ptr, ptr, i32, i32, float, i32)
@@ -2453,11 +2461,11 @@ define internal i32 @test_resize() nounwind {
 entry:
   %im = alloca %struct.LmlImage, align 8
   %mm = alloca %struct.LmlMIPMap, align 8
-  %invalid = call i32 @lml_img_resize_pow2(ptr null, i32 2, i32 0, ptr %im)
+  %invalid = call i32 @lml_img_resize_ceil_pow2(ptr null, i32 2, i32 0, ptr %im)
   %shrink = call i32 @lml_img_resize_lanczos(ptr @impulse_image, i32 2, i32 2, i32 2, ptr %im)
   %bad = or i32 %invalid, %shrink
   %reject = icmp eq i32 %bad, 0
-  %a = call i32 @lml_img_resize_pow2(ptr @impulse_image, i32 2, i32 1, ptr %im)
+  %a = call i32 @lml_img_resize_ceil_pow2(ptr @impulse_image, i32 2, i32 1, ptr %im)
   %ok = icmp ne i32 %a, 0
   br i1 %ok, label %read, label %fail
 read:
@@ -2505,6 +2513,220 @@ fail:
 declare i32 @lml_exr_encode_with_metadata(ptr, i32, ptr, ptr, ptr)
 declare i32 @lml_exr_decode_with_metadata(ptr, i64, ptr, ptr)
 declare i32 @lml_exr_read_metadata(ptr, i64, ptr)
+
+@t_interleaved = private unnamed_addr constant [42 x i8] c"exr/owned float channels and default time\00"
+@t_decode_units = private unnamed_addr constant [39 x i8] c"exr/in-place transforms and u16 counts\00"
+@t_hooks = private unnamed_addr constant [43 x i8] c"image/global hook reset and channel widths\00"
+
+declare i32 @lml_exr_decode_interleaved_f32_alloc(ptr, i64, ptr, ptr, ptr, ptr, ptr)
+declare void @lml_exr_set_default_render_time_sec(float)
+declare i32 @lml_exr_encode(ptr, ptr, ptr)
+declare void @lml_exr_set_global_parallel_hooks(ptr, ptr, ptr)
+declare void @lml_exr_yield()
+declare void @lml_exr_dwa_set_global_csc_sort_mode(i32)
+declare i32 @lml_exr_huffman_decompress_u16(ptr, i64, ptr, i64)
+declare void @lml_exr_wav2d_decode_inplace(ptr, i64, i32, i32, i32, i32, i16)
+declare void @lml_exr_dwa_idct8x8_inplace(ptr, i32)
+declare void @lml_imgproc_set_global_parallel_hooks(ptr, ptr)
+declare i32 @lml_imgproc_num_threads()
+declare i64 @lml_img_bytes_per_channel(i32)
+declare float @lml_aces_filmic_fit(float)
+declare void @lml_color_rgb_conversion_matrix(ptr, ptr, ptr)
+
+@half_unit = private constant [3 x i16] [i16 15360, i16 14336, i16 13312]
+@rgb_unit = private constant %struct.LmlImage {i32 1, i32 1, i32 3, i32 1, i32 0, i32 0, ptr @half_unit, i64 6}
+
+; The format describes the source, not the width or ordering of the returned array.
+define internal i32 @test_interleaved() nounwind {
+entry:
+  %buf = alloca ptr, align 8
+  %len = alloca i64, align 8
+  %pixels = alloca ptr, align 8
+  %w = alloca i32, align 4
+  %h = alloca i32, align 4
+  %nc = alloca i32, align 4
+  %fmt = alloca i32, align 4
+  %md = alloca %struct.LmlExrMetadata, align 4
+  call void @lml_exr_set_default_render_time_sec(float 1.25)
+  %enc = call i32 @lml_exr_encode(ptr @rgb_unit, ptr %buf, ptr %len)
+  call void @lml_exr_set_default_render_time_sec(float -1.0)
+  %ok = icmp eq i32 %enc, 1
+  br i1 %ok, label %decode, label %fail
+decode:
+  %p = load ptr, ptr %buf, align 8
+  %n = load i64, ptr %len, align 8
+  %meta = call i32 @lml_exr_read_metadata(ptr %p, i64 %n, ptr %md)
+  store ptr %p, ptr %pixels, align 8
+  %short = call i32 @lml_exr_decode_interleaved_f32_alloc(ptr %p, i64 8, ptr %w, ptr %h, ptr %nc, ptr %fmt, ptr %pixels)
+  %none = load ptr, ptr %pixels, align 8
+  %cleared = icmp eq ptr %none, null
+  %reject = icmp eq i32 %short, 0
+  %truncated = and i1 %cleared, %reject
+  %rc = call i32 @lml_exr_decode_interleaved_f32_alloc(ptr %p, i64 %n, ptr %w, ptr %h, ptr %nc, ptr %fmt, ptr %pixels)
+  call void @lml_free(ptr %p)
+  %decoded = icmp eq i32 %rc, 1
+  br i1 %decoded, label %check, label %fail
+check:
+  %out = load ptr, ptr %pixels, align 8
+  %bgr = load <3 x float>, ptr %out, align 4
+  call void @lml_free(ptr %out)
+  %match = fcmp oeq <3 x float> %bgr, <float 0.25, float 0.5, float 1.0>
+  %same = call i1 @llvm.vector.reduce.and.v3i1(<3 x i1> %match)
+  %format = load i32, ptr %fmt, align 4
+  %channels = load i32, ptr %nc, align 4
+  %half = icmp eq i32 %format, 1
+  %rgb = icmp eq i32 %channels, 3
+  %shape = and i1 %half, %rgb
+  %values = and i1 %same, %truncated
+  %pass = and i1 %values, %shape
+  %got = icmp eq i32 %meta, 1
+  %ready = and i1 %pass, %got
+  br i1 %ready, label %time, label %fail
+time:
+  %tp = getelementptr %struct.LmlExrMetadata, ptr %md, i32 0, i32 5
+  %sec = load float, ptr %tp, align 4
+  %seconds = fcmp oeq float %sec, 1.25
+  %result = zext i1 %seconds to i32
+  ret i32 %result
+fail:
+  ret i32 0
+}
+
+; With only the DC coefficient, both inverse transforms give constant blocks.
+define internal i32 @test_decode_units() nounwind {
+entry:
+  %wave = alloca [4 x i16], align 8
+  %dct = alloca [64 x float], align 32
+  %empty = call i32 @lml_exr_huffman_decompress_u16(ptr null, i64 0, ptr null, i64 0)
+  %bad = call i32 @lml_exr_huffman_decompress_u16(ptr null, i64 0, ptr %wave, i64 1)
+  %empty_ok = icmp eq i32 %empty, 1
+  %rejected = icmp eq i32 %bad, 0
+  %huf = and i1 %empty_ok, %rejected
+  store [4 x i16] [i16 7, i16 0, i16 0, i16 0], ptr %wave, align 8
+  call void @lml_exr_wav2d_decode_inplace(ptr %wave, i64 0, i32 2, i32 1, i32 2, i32 2, i16 7)
+  %pixels = load <4 x i16>, ptr %wave, align 8
+  %eq = icmp eq <4 x i16> %pixels, <i16 7, i16 7, i16 7, i16 7>
+  %haar = call i1 @llvm.vector.reduce.and.v4i1(<4 x i1> %eq)
+  store [64 x float] zeroinitializer, ptr %dct, align 32
+  store float 8.0, ptr %dct, align 32
+  call void @lml_exr_dwa_idct8x8_inplace(ptr %dct, i32 7)
+  %end = getelementptr float, ptr %dct, i64 63
+  %v = load float, ptr %end, align 4
+  %dc = call i1 @img_near(float %v, float 1.0, float 0.0000019073486328125)
+  %both = and i1 %haar, %dc
+  %ok = and i1 %both, %huf
+  %rc = zext i1 %ok to i32
+  ret i32 %rc
+}
+
+@yield_calls = internal global i32 0, align 4
+
+define internal void @count_yield() nounwind {
+entry:
+  %i = load i32, ptr @yield_calls, align 4
+  %next = add i32 %i, 1
+  store i32 %next, ptr @yield_calls, align 4
+  ret void
+}
+
+define internal i32 @three_workers() nounwind memory(none) {
+entry:
+  ret i32 3
+}
+
+define internal i32 @test_image_hooks() nounwind {
+entry:
+  store i32 0, ptr @yield_calls, align 4
+  call void @lml_exr_set_global_parallel_hooks(ptr null, ptr null, ptr @count_yield)
+  call void @lml_exr_yield()
+  call void @lml_exr_set_global_parallel_hooks(ptr null, ptr null, ptr null)
+  call void @lml_exr_yield()
+  %calls = load i32, ptr @yield_calls, align 4
+  %yielded = icmp eq i32 %calls, 1
+  call void @lml_imgproc_set_global_parallel_hooks(ptr null, ptr @three_workers)
+  %custom = call i32 @lml_imgproc_num_threads()
+  call void @lml_imgproc_set_global_parallel_hooks(ptr null, ptr null)
+  %default = call i32 @lml_imgproc_num_threads()
+  %three = icmp eq i32 %custom, 3
+  %one = icmp eq i32 %default, 1
+  %workers = and i1 %three, %one
+  %global = and i1 %workers, %yielded
+  %u = call i64 @lml_img_bytes_per_channel(i32 0)
+  %h = call i64 @lml_img_bytes_per_channel(i32 1)
+  %f = call i64 @lml_img_bytes_per_channel(i32 2)
+  %u8 = icmp eq i64 %u, 1
+  %half = icmp eq i64 %h, 2
+  %full = icmp eq i64 %f, 4
+  %floats = and i1 %half, %full
+  %sizes = and i1 %u8, %floats
+  %fit = call float @lml_aces_filmic_fit(float 1.0)
+  %close = call i1 @img_near(float %fit, float 0.8037109375, float 0.000244140625)
+  %channels = and i1 %sizes, %close
+  %pass = and i1 %global, %channels
+  %rc = zext i1 %pass to i32
+  ret i32 %rc
+}
+
+declare i1 @llvm.vector.reduce.and.v3i1(<3 x i1>)
+declare i1 @llvm.vector.reduce.and.v4i1(<4 x i1>)
+
+@t_dwa_sort = private unnamed_addr constant [30 x i8] c"exr/DWA layer order and reset\00"
+
+; Single 8x8 DWAA chunk from OpenEXR 3.1.5. All channels HALF, layer A
+; white and the unprefixed RGB black. Only compressed bytes (no file header).
+%struct.LmlExrChannelDesc = type { ptr, i32, i32 }
+declare i32 @lml_exr_dwa_decompress(ptr, i64, ptr, i64, ptr, i32, i32, i32)
+@dwa_block = private constant [139 x i8] c"\02\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\17\00\00\00\00\00\00\00\0E\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\06\00\00\00\00\00\00\00\06\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0E\00\52\00\14\01\47\00\24\01\42\00\34\01\00\FF\00\00\01\FF\00\00\02\00\00\00\06\00\00\00\00\00\00\00\04\10\00\78\5E\63\68\80\82\13\16\0D\00\21\54\05\81"
+@dwa_name0 = private unnamed_addr constant [4 x i8] c"A.B\00"
+@dwa_name1 = private unnamed_addr constant [4 x i8] c"A.G\00"
+@dwa_name2 = private unnamed_addr constant [4 x i8] c"A.R\00"
+@dwa_name3 = private unnamed_addr constant [2 x i8] c"B\00"
+@dwa_name4 = private unnamed_addr constant [2 x i8] c"G\00"
+@dwa_name5 = private unnamed_addr constant [2 x i8] c"R\00"
+@dwa_rgb = private constant [6 x %struct.LmlExrChannelDesc] [
+  %struct.LmlExrChannelDesc {ptr @dwa_name0, i32 1, i32 0},
+  %struct.LmlExrChannelDesc {ptr @dwa_name1, i32 1, i32 0},
+  %struct.LmlExrChannelDesc {ptr @dwa_name2, i32 1, i32 0},
+  %struct.LmlExrChannelDesc {ptr @dwa_name3, i32 1, i32 0},
+  %struct.LmlExrChannelDesc {ptr @dwa_name4, i32 1, i32 0},
+  %struct.LmlExrChannelDesc {ptr @dwa_name5, i32 1, i32 0}
+], align 8
+
+define internal i1 @check_dwa_layer(i1 %legacy) nounwind {
+entry:
+  %row = alloca [384 x i16], align 8
+  %rc = call i32 @lml_exr_dwa_decompress(ptr @dwa_block, i64 139, ptr %row, i64 768, ptr @dwa_rgb, i32 6, i32 8, i32 8)
+  %ok = icmp eq i32 %rc, 1
+  br i1 %ok, label %check, label %fail
+check:
+  ; Each scanline contains six planes of eight samples, in channel name order.
+  %second = getelementptr i16, ptr %row, i64 24
+  %bright = select i1 %legacy, ptr %row, ptr %second
+  %dark = select i1 %legacy, ptr %second, ptr %row
+  %a = load i16, ptr %bright, align 2
+  %b = load i16, ptr %dark, align 2
+  %white = call float @lml_half_to_f32(i16 %a)
+  %black = call float @lml_half_to_f32(i16 %b)
+  %high = call i1 @img_near(float %white, float 1.0, float 0.015625)
+  %low = call i1 @img_near(float %black, float 0.0, float 0.015625)
+  %match = and i1 %high, %low
+  ret i1 %match
+fail:
+  ret i1 false
+}
+
+define internal i32 @test_dwa_order() nounwind {
+entry:
+  call void @lml_exr_dwa_set_global_csc_sort_mode(i32 1)
+  %legacy = call i1 @check_dwa_layer(i1 true)
+  call void @lml_exr_dwa_set_global_csc_sort_mode(i32 0)
+  %default = call i1 @check_dwa_layer(i1 false)
+  %both = and i1 %legacy, %default
+  %rc = zext i1 %both to i32
+  ret i32 %rc
+}
+
+declare float @lml_half_to_f32(i16)
 
 define internal i32 @test_exr_metadata() nounwind {
 entry:
@@ -2564,7 +2786,7 @@ declare i32 @lml_color_identify(ptr)
 declare i32 @lml_color_init(ptr, ptr)
 declare %struct.LmlVec3f @lml_color_rgb_to_xyz(ptr, %struct.LmlVec3f)
 declare %struct.LmlVec3f @lml_color_xyz_to_rgb(ptr, %struct.LmlVec3f)
-declare void @lml_color_white_balance(float, float, float, float, ptr)
+declare void @lml_color_white_balance_matrix(float, float, float, float, ptr)
 @degenerate = private constant [8 x float] [float 0.5, float 0.5, float 0.5, float 0.5, float 0.25, float 0.125, float 0.25, float 0.25]
 
 define internal i32 @test_color() nounwind {
@@ -2584,6 +2806,10 @@ loop:
   %both = and i1 %valid, %match
   br i1 %both, label %roundtrip, label %fail
 roundtrip:
+  call void @lml_color_rgb_conversion_matrix(ptr %cs, ptr %cs, ptr %mat)
+  %col0 = load <3 x float>, ptr %mat, align 4
+  %ident = fcmp oeq <3 x float> %col0, <float 1.0, float 0.0, float 0.0>
+  %row_ok = call i1 @llvm.vector.reduce.and.v3i1(<3 x i1> %ident)
   %v = call %struct.LmlVec3f @lml_color_rgb_to_xyz(ptr %cs, %struct.LmlVec3f {float 0.5, float -0.25, float 1.5})
   %w = call %struct.LmlVec3f @lml_color_xyz_to_rgb(ptr %cs, %struct.LmlVec3f %v)
   %r = extractvalue %struct.LmlVec3f %w, 0
@@ -2597,14 +2823,15 @@ roundtrip:
   %ab = call float @llvm.fabs.f32(float %db)
   %a = fadd float %ar, %ag
   %e = fadd float %a, %ab
-  %close = fcmp olt float %e, 0.0000152587890625
+  %roundtrip_ok = fcmp olt float %e, 0.0000152587890625
+  %close = and i1 %roundtrip_ok, %row_ok
   br i1 %close, label %advance, label %fail
 advance:
   %next = add i32 %id, 1
   %more = icmp ule i32 %next, 4
   br i1 %more, label %loop, label %adapt
 adapt:
-  call void @lml_color_white_balance(float 0.25, float 0.5, float 0.25, float 0.5, ptr %mat)
+  call void @lml_color_white_balance_matrix(float 0.25, float 0.5, float 0.25, float 0.5, ptr %mat)
   %m = load float, ptr %mat, align 4
   %d = fsub float %m, 1.0
   %abs = call float @llvm.fabs.f32(float %d)
@@ -2625,7 +2852,7 @@ fail:
     float 0.0, float 2.0, float 4.0]
 @ewa_f32_image = private constant %struct.LmlImage { i32 2, i32 2, i32 3, i32 2, i32 0, i32 1, ptr @ewa_f32_texels, i64 48 }
 declare i32 @lml_mipmap_init_f32(ptr, ptr, i32, i32, float)
-declare float @lml_mipmap_lookup_float_f32(ptr, float, float, float, float, float, float)
+declare float @lml_mipmap_lookup_scalar_f32(ptr, float, float, float, float, float, float)
 declare {float, float, float} @lml_mipmap_lookup_ewa(ptr, float, float, float, float, float, float)
 declare {float, float, float} @lml_mipmap_lookup_ewa_f32(ptr, float, float, float, float, float, float)
 
@@ -2682,8 +2909,8 @@ entry:
 read:
   %a = call {float, float, float} @lml_mipmap_lookup_ewa_f32(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
   %b = call {float, float, float} @lml_mipmap_lookup_ewa(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
-  %c = call float @lml_mipmap_lookup_float_f32(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
-  %d = call float @lml_mipmap_lookup_float_f32(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  %c = call float @lml_mipmap_lookup_scalar_f32(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
+  %d = call float @lml_mipmap_lookup_scalar_f32(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
   call void @lml_mipmap_free(ptr %mm)
   %v = extractvalue {float, float, float} %a, 0
   %g = extractvalue {float, float, float} %a, 1

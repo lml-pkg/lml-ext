@@ -1273,7 +1273,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_tray_linux_set_scroll_cb(ptr %tray, ptr %on_scroll_cb) nounwind {
+define dso_local void @lml_tray_linux_set_scroll_callback(ptr %tray, ptr %on_scroll_cb) nounwind {
 entry:
   %ok = icmp ne ptr %tray, null
   br i1 %ok, label %set, label %done

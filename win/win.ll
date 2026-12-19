@@ -133,7 +133,7 @@ entry:
   ret void
 }
 
-define dso_local float @lml_system_scale() nounwind {
+define dso_local float @lml_win_system_dpi_scale() nounwind {
 entry:
   %dpi = call i32 @GetDpiForSystem()
   %ok = icmp ugt i32 %dpi, 0
@@ -146,7 +146,7 @@ def:
   ret float 1.0
 }
 
-define dso_local void @lml_icon_sizes(ptr %out_small, ptr %out_large) nounwind {
+define dso_local void @lml_win_system_icon_sizes_px(ptr %out_small, ptr %out_large) nounwind {
 entry:
   %dpi = call i32 @GetDpiForSystem()
   %sm0 = call i32 @GetSystemMetricsForDpi(i32 49, i32 %dpi) ; SM_CXSMICON

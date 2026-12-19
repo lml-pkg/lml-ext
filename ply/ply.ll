@@ -34,17 +34,17 @@ declare ptr @lml_realloc(ptr, i64)
 declare void @lml_free(ptr)
 declare void @lml_buf_init(ptr captures(none))
 declare void @lml_buf_free(ptr captures(none))
-declare i32 @lml_buf_reserve(ptr captures(none), i32)
+declare i32 @lml_buf_reserve_additional(ptr captures(none), i32)
 declare i32 @lml_buf_push_cstr(ptr captures(none), ptr captures(address))
 declare i32 @lml_str_eq(ptr captures(address_is_null), ptr captures(address_is_null))
-declare i32 @lml_parse_i64_n(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null))
-declare i32 @lml_parse_f64_n(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null))
+declare i32 @lml_parse_i64_slice(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null))
+declare i32 @lml_parse_f64_slice(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null))
 declare void @lml_fmt_i64(ptr captures(none), i64)
 declare i64 @lml_fs_open(ptr, i32, i32)
 declare i64 @lml_fs_write(i64, ptr, i64)
 declare i32 @lml_fs_close(i64)
 declare ptr @lml_fs_read_file_alloc(ptr captures(address_is_null), ptr captures(address_is_null))
-declare i32 @lml_gzip_decompress(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null))
+declare i32 @lml_gzip_decompress_alloc(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null))
 declare double @llvm.sqrt.f64(double)
 declare double @llvm.fabs.f64(double)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
@@ -829,7 +829,7 @@ do_ascii:
 parse_a:
   %ap = getelementptr i8, ptr %buf, i64 %p1
   %rem_a = sub i64 %len, %p1
-  %ok_a = call i32 @lml_parse_f64_n(ptr %ap, i64 %rem_a, ptr %end_p, ptr %out_val)
+  %ok_a = call i32 @lml_parse_f64_slice(ptr %ap, i64 %rem_a, ptr %end_p, ptr %out_val)
   %ok_ab = icmp ne i32 %ok_a, 0
   br i1 %ok_ab, label %chk_end_a, label %fail
 chk_end_a:
@@ -935,7 +935,7 @@ do_ascii:
 parse_a:
   %ap = getelementptr i8, ptr %buf, i64 %p1
   %rem_a = sub i64 %len, %p1
-  %ok_a = call i32 @lml_parse_i64_n(ptr %ap, i64 %rem_a, ptr %end_p, ptr %out_val)
+  %ok_a = call i32 @lml_parse_i64_slice(ptr %ap, i64 %rem_a, ptr %end_p, ptr %out_val)
   %ok_ab = icmp ne i32 %ok_a, 0
   br i1 %ok_ab, label %chk_end_a, label %fail
 chk_end_a:
@@ -1119,7 +1119,7 @@ chk_gz:
 do_gz:
   store ptr null, ptr %gz_buf, align 8
   store i64 0, ptr %gz_len, align 8
-  %gok = call i32 @lml_gzip_decompress(ptr %data, i64 %in_len, ptr %gz_buf, ptr %gz_len)
+  %gok = call i32 @lml_gzip_decompress_alloc(ptr %data, i64 %in_len, ptr %gz_buf, ptr %gz_len)
   %g_good = icmp ne i32 %gok, 0
   br i1 %g_good, label %gz_ok, label %gz_fail
 gz_ok:
@@ -1258,7 +1258,7 @@ st_new_ep:
   br label %do_el_parse
 do_el_parse:
   %le2_64 = sext i32 %le2 to i64
-  %ok_cnt = call i32 @lml_parse_i64_n(ptr %t2p, i64 %le2_64, ptr %end_p, ptr %tmp_i64)
+  %ok_cnt = call i32 @lml_parse_i64_slice(ptr %t2p, i64 %le2_64, ptr %end_p, ptr %tmp_i64)
   %ok_c_b = icmp ne i32 %ok_cnt, 0
   br i1 %ok_c_b, label %do_el_chk, label %fail_all
 do_el_chk:
@@ -2178,7 +2178,7 @@ prep:
 
   ; Format ASCII header into LmlByteBuf
   call void @lml_buf_init(ptr %hdr)
-  %res_ok = call i32 @lml_buf_reserve(ptr %hdr, i32 512)
+  %res_ok = call i32 @lml_buf_reserve_additional(ptr %hdr, i32 512)
   %res_b = icmp ne i32 %res_ok, 0
   br i1 %res_b, label %build_hdr, label %fail_hdr
 
@@ -2418,7 +2418,7 @@ ret0:
 ; Quad Triangulation & Smooth Vertex Normal Computation
 ; ============================================================================
 
-define dso_local i32 @lml_ply_triquad_to_triangles(ptr captures(address_is_null) %mesh) nounwind {
+define dso_local i32 @lml_ply_triquad_triangulate_inplace(ptr captures(address_is_null) %mesh) nounwind {
 entry:
   %tmp = alloca %struct.LmlPlyTriQuadMesh, align 8
   store %struct.LmlPlyTriQuadMesh zeroinitializer, ptr %tmp, align 8
@@ -2690,8 +2690,8 @@ done:
   ret i1 true
 }
 
-; Recompute smooth vertex normals on %struct.LmlPlyTriQuadMesh (direct replacement for tq_compute_normals)
-define dso_local i32 @lml_ply_compute_smooth_normals(ptr captures(address_is_null) %mesh) nounwind {
+; Replaces normals on %struct.LmlPlyTriQuadMesh; the triangle-only layout differs.
+define dso_local i32 @lml_ply_triquad_compute_smooth_normals(ptr captures(address_is_null) %mesh) nounwind {
 entry:
   %valid = call i1 @ply_validate(ptr %mesh, i1 true)
   br i1 %valid, label %load_m, label %fail
@@ -2733,8 +2733,8 @@ fail:
   ret i32 0
 }
 
-; Recompute smooth vertex normals on %struct.LmlPlyMesh (triangle mesh)
-define dso_local i32 @lml_ply_mesh_compute_smooth_normals(ptr captures(address_is_null) %mesh) nounwind {
+; Replaces normals on %struct.LmlPlyMesh (triangle indices only).
+define dso_local i32 @lml_ply_triangle_mesh_compute_smooth_normals(ptr captures(address_is_null) %mesh) nounwind {
 entry:
   %valid = call i1 @ply_validate(ptr %mesh, i1 false)
   br i1 %valid, label %load_m, label %fail

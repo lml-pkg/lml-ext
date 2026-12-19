@@ -17,7 +17,7 @@ declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_push_bytes(ptr, ptr, i32)
 declare i32 @lml_str_eq(ptr, ptr)
-declare i32 @lml_str_eq_icase(ptr, ptr)
+declare i32 @lml_str_eq_ascii_icase(ptr, ptr)
 declare i32 @lml_str_copy(ptr, i32, ptr)
 
 ; POSIX libc
@@ -249,15 +249,15 @@ entry:
   %has_m = icmp ne ptr %mime, null
   br i1 %has_m, label %chk3, label %done
 chk3:
-  %e3 = call i32 @lml_str_eq_icase(ptr %mime, ptr @s_mime_utf8)
+  %e3 = call i32 @lml_str_eq_ascii_icase(ptr %mime, ptr @s_mime_utf8)
   %b3 = icmp ne i32 %e3, 0
   br i1 %b3, label %got_rank, label %chk2
 chk2:
-  %e2 = call i32 @lml_str_eq_icase(ptr %mime, ptr @s_mime_u8str)
+  %e2 = call i32 @lml_str_eq_ascii_icase(ptr %mime, ptr @s_mime_u8str)
   %b2 = icmp ne i32 %e2, 0
   br i1 %b2, label %got_rank, label %chk1
 chk1:
-  %e1 = call i32 @lml_str_eq_icase(ptr %mime, ptr @s_mime_plain)
+  %e1 = call i32 @lml_str_eq_ascii_icase(ptr %mime, ptr @s_mime_plain)
   %b1 = icmp ne i32 %e1, 0
   br i1 %b1, label %got_rank, label %done
 got_rank:
@@ -928,7 +928,7 @@ ret_null:
 ; Public API
 ; ============================================================================
 
-define dso_local ptr @lml_wl_clipboard_read_u8(i32 %primary, ptr %out_len) nounwind {
+define dso_local ptr @lml_wl_clipboard_read_u8_alloc(i32 %primary, ptr %out_len) nounwind {
 entry:
   %is_p = icmp ne i32 %primary, 0
   %mode = select i1 %is_p, i32 1, i32 0
@@ -936,7 +936,8 @@ entry:
   ret ptr %r
 }
 
-define dso_local ptr @lml_wl_clipboard_capture_trigger_u8(ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len) nounwind {
+; Free both results with lml_free. A snapshot can be returned even if capture fails.
+define dso_local ptr @lml_wl_clipboard_capture_trigger_u8_alloc(ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len) nounwind {
 entry:
   %r = call ptr @wl_run_session(i32 2, ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len)
   ret ptr %r

@@ -39,7 +39,7 @@
 ; Internal probe result: ptr != null => LeafData::mValues[0]; ptr == null => constant tile/bg value
 %struct.NanoLeafVals = type { ptr, float }
 
-declare ptr @lml_alloc_dense(i64)
+declare ptr @lml_alloc_zero_with_hugepage_hint(i64)
 declare void @lml_free(ptr)
 declare i32 @lml_str_len(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
@@ -214,7 +214,7 @@ p2_loop:
 
 alloc_hash:
   %hbytes = shl i64 %cap, 4 ; sizeof(NanoRootSlot) == 16
-  %htbl = call ptr @lml_alloc_dense(i64 %hbytes)
+  %htbl = call ptr @lml_alloc_zero_with_hugepage_hint(i64 %hbytes)
   %h_null = icmp eq ptr %htbl, null
   br i1 %h_null, label %fail, label %fill_hash_chk
 
@@ -482,7 +482,7 @@ chk_str:
   %cap = add i64 %want_len, 1
   %short = icmp ult i64 %nsz, %cap
   %nread = select i1 %short, i64 %nsz, i64 %cap
-  %nm_ptr = call ptr @lml_alloc_dense(i64 %cap)
+  %nm_ptr = call ptr @lml_alloc_zero_with_hugepage_hint(i64 %cap)
   %nm_ok = icmp ne ptr %nm_ptr, null
   br i1 %nm_ok, label %read_name, label %fail
 read_name:
@@ -568,7 +568,7 @@ zsize:
 
 alloc_grid:
   %zsz_v = phi i64 [ 0, %pre_raw ], [ %zsz, %zsize ]
-  %gbuf = call ptr @lml_alloc_dense(i64 %f_gsz)
+  %gbuf = call ptr @lml_alloc_zero_with_hugepage_hint(i64 %f_gsz)
   %g_null = icmp eq ptr %gbuf, null
   br i1 %g_null, label %fail, label %decode_pay
 
@@ -586,7 +586,7 @@ direct_zip:
   %direct = getelementptr i8, ptr %buf, i64 %z_off
   br label %inflate
 read_zip:
-  %zip_buf = call ptr @lml_alloc_dense(i64 %zsz_v)
+  %zip_buf = call ptr @lml_alloc_zero_with_hugepage_hint(i64 %zsz_v)
   %have_zip = icmp ne ptr %zip_buf, null
   br i1 %have_zip, label %fill_zip, label %fail_free_gbuf
 fill_zip:
@@ -734,7 +734,8 @@ ret0:
   ret i64 0
 }
 
-define dso_local void @lml_nanovdb_world_bounds(ptr %grid, ptr %out_min_f64, ptr %out_max_f64) nounwind {
+; Both output pointers must each hold three doubles, not three floats.
+define dso_local void @lml_nanovdb_world_bounds_f64(ptr %grid, ptr %out_min_f64, ptr %out_max_f64) nounwind {
 entry:
   %mn_n = icmp eq ptr %out_min_f64, null
   %mx_n = icmp eq ptr %out_max_f64, null
@@ -868,7 +869,7 @@ ret_v:
   ret void
 }
 
-define dso_local %struct.LmlVec3f @lml_nanovdb_world_to_index(ptr captures(address_is_null) %grid, %struct.LmlVec3f %p) nounwind memory(argmem: read) {
+define dso_local %struct.LmlVec3f @lml_nanovdb_world_to_index_point(ptr captures(address_is_null) %grid, %struct.LmlVec3f %p) nounwind memory(argmem: read) {
 entry:
   %gn = icmp eq ptr %grid, null
   br i1 %gn, label %ret_z, label %go
@@ -929,7 +930,7 @@ go:
 }
 
 ; Transform world-space direction vector to NanoVDB index-space vector (M_inv * v, no translation)
-define dso_local %struct.LmlVec3f @lml_nanovdb_world_to_index_vec(ptr captures(address_is_null) %grid, %struct.LmlVec3f %v) nounwind memory(argmem: read) {
+define dso_local %struct.LmlVec3f @lml_nanovdb_world_to_index_vector(ptr captures(address_is_null) %grid, %struct.LmlVec3f %v) nounwind memory(argmem: read) {
 entry:
   %gn = icmp eq ptr %grid, null
   br i1 %gn, label %ret_z, label %go
@@ -1841,7 +1842,8 @@ done:
   ret float %mx_i
 }
 
-define dso_local float @lml_nanovdb_bbox_max(ptr %grid, ptr %acc, i32 %x0, i32 %y0, i32 %z0, i32 %x1, i32 %y1, i32 %z1) nounwind {
+; Inclusive index bounds. The maximum starts at zero, even for all-negative voxels.
+define dso_local float @lml_nanovdb_max_nonnegative_in_index_box(ptr %grid, ptr %acc, i32 %x0, i32 %y0, i32 %z0, i32 %x1, i32 %y1, i32 %z1) nounwind {
 entry:
   %gn = icmp eq ptr %grid, null
   %ex = icmp sgt i32 %x0, %x1
@@ -2427,7 +2429,8 @@ boundary_slow:
   ret float %bres
 }
 
-define dso_local float @lml_nanovdb_sample_trilinear_fast(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, float %x, float %y, float %z) nounwind alwaysinline {
+; Index coordinates. The private accessor must refer to this exact grid, data and size.
+define dso_local float @lml_nanovdb_sample_trilinear_prevalidated_f32(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, float %x, float %y, float %z) nounwind alwaysinline {
 entry:
   %v0 = insertelement <4 x float> zeroinitializer, float %x, i32 0
   %v1 = insertelement <4 x float> %v0, float %y, i32 1
@@ -2436,7 +2439,7 @@ entry:
   ret float %r
 }
 
-define dso_local float @lml_nanovdb_sample_trilinear_acc(ptr captures(address_is_null) %acc, %struct.LmlVec3f %idx_xyz) nounwind {
+define dso_local float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr captures(address_is_null) %acc, %struct.LmlVec3f %idx_xyz) nounwind {
 entry:
   %an = icmp eq ptr %acc, null
   br i1 %an, label %ret_zero, label %ld_grid
@@ -2463,28 +2466,28 @@ do_fast:
   %x = extractvalue %struct.LmlVec3f %idx_xyz, 0
   %y = extractvalue %struct.LmlVec3f %idx_xyz, 1
   %z = extractvalue %struct.LmlVec3f %idx_xyz, 2
-  %res = call float @lml_nanovdb_sample_trilinear_fast(ptr %acc, ptr %grid, ptr %data, i64 %dsz, float %x, float %y, float %z)
+  %res = call float @lml_nanovdb_sample_trilinear_prevalidated_f32(ptr %acc, ptr %grid, ptr %data, i64 %dsz, float %x, float %y, float %z)
   ret float %res
 
 ret_zero:
   ret float 0.0
 }
 
-define dso_local float @lml_nanovdb_sample_trilinear(ptr %grid, %struct.LmlVec3f %idx_xyz) nounwind {
+define dso_local float @lml_nanovdb_sample_trilinear_index(ptr %grid, %struct.LmlVec3f %idx_xyz) nounwind {
 entry:
   %acc = alloca %struct.LmlNanoVDBAccessor, align 8
   call void @lml_nanovdb_accessor_init(ptr %acc, ptr %grid)
-  %v = call float @lml_nanovdb_sample_trilinear_acc(ptr %acc, %struct.LmlVec3f %idx_xyz)
+  %v = call float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr %acc, %struct.LmlVec3f %idx_xyz)
   ret float %v
 }
 
-define dso_local float @lml_nanovdb_sample_world(ptr %grid, %struct.LmlVec3f %world_p) nounwind {
+define dso_local float @lml_nanovdb_sample_trilinear_world(ptr %grid, %struct.LmlVec3f %world_p) nounwind {
 entry:
   %gn = icmp eq ptr %grid, null
   br i1 %gn, label %ret0, label %go
 go:
-  %idx = call %struct.LmlVec3f @lml_nanovdb_world_to_index(ptr %grid, %struct.LmlVec3f %world_p)
-  %v = call float @lml_nanovdb_sample_trilinear(ptr %grid, %struct.LmlVec3f %idx)
+  %idx = call %struct.LmlVec3f @lml_nanovdb_world_to_index_point(ptr %grid, %struct.LmlVec3f %world_p)
+  %v = call float @lml_nanovdb_sample_trilinear_index(ptr %grid, %struct.LmlVec3f %idx)
   ret float %v
 ret0:
   ret float 0.0

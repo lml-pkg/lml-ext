@@ -13,7 +13,7 @@ declare ptr @memset(ptr, i32, i64)
 declare ptr @memcpy(ptr, ptr, i64)
 declare ptr @memmove(ptr, ptr, i64)
 declare i32 @lml_iclamp(i32, i32, i32)
-declare i32 @lml_round_i32(float)
+declare i32 @lml_round_f32_to_i32_saturating(float)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
 declare i32 @lml_color_to_colorref(i32)
 declare void @lml_canvas_init(ptr, ptr, i32, i32, i32)
@@ -311,7 +311,7 @@ entry:
   %dpif = sitofp i32 %dpi to float
   %sc = fdiv float %dpif, 9.600000e+01
   %px = fmul float %dip_size, %sc
-  %ri0 = call i32 @lml_round_i32(float %px)
+  %ri0 = call i32 @lml_round_f32_to_i32_saturating(float %px)
   %ri = call i32 @lml_iclamp(i32 %ri0, i32 1, i32 400)
   %neg = sub i32 0, %ri
   %is_null = icmp eq ptr %family_w, null
@@ -375,7 +375,7 @@ done:
   ret void
 }
 
-define dso_local ptr @lml_font_cache_get(ptr %fc, ptr %dc, i32 %dpi_in, ptr %specs, i32 %spec_count_in, i32 %slot_idx) nounwind {
+define dso_local ptr @lml_font_cache_borrow(ptr %fc, ptr %dc, i32 %dpi_in, ptr %specs, i32 %spec_count_in, i32 %slot_idx) nounwind {
 entry:
   %tmp_set = alloca %struct.LmlFontSet, align 8
   %sc_ok = call i32 @lml_iclamp(i32 %spec_count_in, i32 0, i32 8)
@@ -486,7 +486,7 @@ ret_null:
   ret ptr null
 }
 
-define dso_local void @lml_measure_text(ptr %dc, ptr %hfont, ptr %text_w, i32 %max_w, i32 %flags, ptr %out_w, ptr %out_h) nounwind {
+define dso_local void @lml_gfx_measure_text_w(ptr %dc, ptr %hfont, ptr %text_w, i32 %max_w, i32 %flags, ptr %out_w, ptr %out_h) nounwind {
 entry:
   %rc = alloca %struct.LmlRect, align 4
   %has_txt = icmp ne ptr %text_w, null
@@ -559,7 +559,7 @@ done:
   ret void
 }
 
-define dso_local void @lml_draw_text(ptr %dc, ptr %hfont, ptr %text_w, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) nounwind {
+define dso_local void @lml_gfx_draw_text_w(ptr %dc, ptr %hfont, ptr %text_w, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) nounwind {
 entry:
   %rc = alloca %struct.LmlRect, align 4
   %ok1 = icmp ne ptr %dc, null
@@ -631,6 +631,6 @@ entry:
   %p1 = getelementptr i16, ptr %buf, i64 1
   store i16 0, ptr %p1, align 2
   ; DT_CENTER(1) | DT_VCENTER(4) | DT_SINGLELINE(32) = 37
-  call void @lml_draw_text(ptr %dc, ptr %hfont, ptr %buf, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 37)
+  call void @lml_gfx_draw_text_w(ptr %dc, ptr %hfont, ptr %buf, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 37)
   ret void
 }

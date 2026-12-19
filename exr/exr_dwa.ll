@@ -1,6 +1,6 @@
 ; lml-ext/exr (exr_dwa.ll) -- Zero-CRT pure LLVM IR OpenEXR extended decompression codecs:
-;   - OpenEXR canonical Huffman decoder (@lml_exr_huf_decompress)
-;   - OpenEXR PIZ 2D Haar wavelet + LUT + Huffman (@lml_exr_wav2d_decode, @lml_exr_piz_decompress)
+;   - OpenEXR canonical Huffman decoder (@lml_exr_huffman_decompress_u16)
+;   - OpenEXR PIZ 2D Haar wavelet + LUT + Huffman (@lml_exr_wav2d_decode_inplace, @lml_exr_piz_decompress)
 ;   - OpenEXR PXR24 24-bit float / half / uint delta+zlib (@lml_exr_pxr24_decompress)
 ;   - OpenEXR DWAA/DWAB SIMD <4xf32>/<8xf32> AVX-order iDCT, CSC709, DwaToLinear LUT,
 ;     RLE/UNKNOWN/LossyDCT block decoder (@lml_exr_dwa_decompress)
@@ -41,7 +41,7 @@ declare i32 @lml_str_eq(ptr, ptr)
 declare i32 @lml_str_cmp(ptr captures(none), ptr captures(none)) nounwind memory(read)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
-declare i32 @lml_str_eq_icase(ptr, ptr)
+declare i32 @lml_str_eq_ascii_icase(ptr, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 declare float @llvm.fabs.f32(float)
@@ -526,7 +526,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @lml_exr_huf_decompress(ptr %src, i64 %src_len, ptr %dst_u16, i64 %dst_count) nounwind {
+define dso_local i32 @lml_exr_huffman_decompress_u16(ptr %src, i64 %src_len, ptr %dst_u16, i64 %dst_count) nounwind {
 entry:
   %br = alloca %struct.HufBitReader, align 16
   %ncnt = alloca [59 x i64], align 8
@@ -1302,7 +1302,7 @@ fin:
 }
 
 ; Public ABI wrapper delegating to 64-bit stride implementation
-define dso_local void @lml_exr_wav2d_decode(ptr %buf, i64 %i0, i32 %nx, i32 %ox, i32 %ny, i32 %oy, i16 %mx) nounwind {
+define dso_local void @lml_exr_wav2d_decode_inplace(ptr %buf, i64 %i0, i32 %nx, i32 %ox, i32 %ny, i32 %oy, i16 %mx) nounwind {
 entry:
   %b_nn = icmp ne ptr %buf, null
   %ox_p = icmp sgt i32 %ox, 0
@@ -1462,7 +1462,7 @@ run_huf:
   %max_v = trunc i64 %max_v64 to i16
   %n_u16 = lshr i64 %dst_len, 1
   %huf_src = getelementptr i8, ptr %src, i64 %hb_end
-  %hok = call i32 @lml_exr_huf_decompress(ptr %huf_src, i64 %hufbytes, ptr %wavbuf, i64 %n_u16)
+  %hok = call i32 @lml_exr_huffman_decompress_u16(ptr %huf_src, i64 %hufbytes, ptr %wavbuf, i64 %n_u16)
   %h_good = icmp ne i32 %hok, 0
   br i1 %h_good, label %wav_init, label %fail_free
 
@@ -1973,7 +1973,7 @@ entry:
 }
 
 ; SIMD <8 x float> 8x8 inverse DCT matching OpenEXR dctInverse8x8_avx_<zeroedRows> bit-for-bit.
-define dso_local void @lml_exr_dwa_idct8x8(ptr captures(none) %data, i32 %zeroed_rows) nounwind {
+define dso_local void @lml_exr_dwa_idct8x8_inplace(ptr captures(none) %data, i32 %zeroed_rows) nounwind {
 entry:
   %is7 = icmp eq i32 %zeroed_rows, 7
   br i1 %is7, label %fast7, label %full_rows
@@ -2423,7 +2423,7 @@ run_idct:
   %zr4 = select i1 %l_lt9, i32 5, i32 %zr3
   %zr5 = select i1 %l_lt3, i32 6, i32 %zr4
   %zrows = select i1 %l_lt2, i32 7, i32 %zr5
-  call void @lml_exr_dwa_idct8x8(ptr %dct_c, i32 %zrows)
+  call void @lml_exr_dwa_idct8x8_inplace(ptr %dct_c, i32 %zrows)
   br label %comp_next
 
 comp_next:
@@ -2724,7 +2724,8 @@ fail:
 ; a sorted map instead. Configure once before decoding a file.
 @exr_csc_sort_mode = internal global i32 0, align 4
 
-define dso_local void @lml_exr_dwa_set_csc_sort_mode(i32 %mode) nounwind {
+; Set before any concurrent decode. Mode 0 follows Core, 1 legacy C++ layer order.
+define dso_local void @lml_exr_dwa_set_global_csc_sort_mode(i32 %mode) nounwind {
 entry:
   store atomic i32 %mode, ptr @exr_csc_sort_mode release, align 4
   ret void
@@ -3167,7 +3168,7 @@ rm_str:
   %use_ic = icmp ne i32 %r_ci, 0
   br i1 %use_ic, label %rm_ic, label %rm_cs
 rm_ic:
-  %m_ic = call i32 @lml_str_eq_icase(ptr %suf_ptr, ptr %r_suf)
+  %m_ic = call i32 @lml_str_eq_ascii_icase(ptr %suf_ptr, ptr %r_suf)
   br label %rm_res
 rm_cs:
   %m_cs = call i32 @lml_str_eq(ptr %suf_ptr, ptr %r_suf)
@@ -3351,7 +3352,7 @@ chk_ac_mode:
   br i1 %is_huf, label %ac_huf, label %chk_ac_def
 
 ac_huf:
-  %ah_ok = call i32 @lml_exr_huf_decompress(ptr %ac_src, i64 %ac_comp, ptr %packed_ac, i64 %tot_ac)
+  %ah_ok = call i32 @lml_exr_huffman_decompress_u16(ptr %ac_src, i64 %ac_comp, ptr %packed_ac, i64 %tot_ac)
   %ah_g = icmp ne i32 %ah_ok, 0
   br i1 %ah_g, label %prep_dc, label %fail_s2
 
@@ -4430,7 +4431,7 @@ fail:
 ; NONE, RLE, ZIPS, ZIP, PIZ, PXR24, DWAA, DWAB.
 ; Allocates *out_pixels_f32 (w * h * n_ch floats, channel-interleaved in sorted channel order).
 ; Caller frees *out_pixels_f32 via @lml_free. Returns 1 on success, 0 on error.
-define dso_local i32 @lml_exr_decode_raw(ptr %buf, i64 %len, ptr %out_w, ptr %out_h, ptr %out_nch, ptr %out_fmt, ptr %out_pixels_f32) nounwind {
+define dso_local i32 @lml_exr_decode_interleaved_f32_alloc(ptr %buf, i64 %len, ptr %out_w, ptr %out_h, ptr %out_nch, ptr %out_fmt, ptr %out_pixels_f32) nounwind {
 entry:
   %header = alloca %struct.ExrHeader, align 8
   %chs = alloca [64 x %struct.LmlExrChannelDesc], align 8

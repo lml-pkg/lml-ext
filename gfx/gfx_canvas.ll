@@ -11,7 +11,7 @@ declare float @lml_fmin(float, float)
 declare float @lml_fmax(float, float)
 declare float @lml_fclamp(float, float, float)
 declare i32 @lml_iclamp(i32, i32, i32)
-declare i32 @lml_round_i32(float)
+declare i32 @lml_round_f32_to_i32_saturating(float)
 
 ; LLVM intrinsics
 declare float @llvm.sqrt.f32(float)
@@ -206,9 +206,9 @@ entry:
   %rc = call float @f32_clamp_safe(float %rm, float 0.0, float 2.550000e+02)
   %gc = call float @f32_clamp_safe(float %gm, float 0.0, float 2.550000e+02)
   %bc = call float @f32_clamp_safe(float %bm, float 0.0, float 2.550000e+02)
-  %ri0 = call i32 @lml_round_i32(float %rc)
-  %gi0 = call i32 @lml_round_i32(float %gc)
-  %bi0 = call i32 @lml_round_i32(float %bc)
+  %ri0 = call i32 @lml_round_f32_to_i32_saturating(float %rc)
+  %gi0 = call i32 @lml_round_f32_to_i32_saturating(float %gc)
+  %bi0 = call i32 @lml_round_f32_to_i32_saturating(float %bc)
   %ri = call i32 @lml_iclamp(i32 %ri0, i32 0, i32 255)
   %gi = call i32 @lml_iclamp(i32 %gi0, i32 0, i32 255)
   %bi = call i32 @lml_iclamp(i32 %bi0, i32 0, i32 255)
@@ -403,7 +403,7 @@ entry:
   ret float %linear
 }
 
-define dso_local float @lml_relative_luminance(i32 %rgb) nounwind memory(none) {
+define dso_local float @lml_gfx_srgb24_relative_luminance(i32 %rgb) nounwind memory(none) {
 entry:
   %r0 = lshr i32 %rgb, 16
   %r = and i32 %r0, 255

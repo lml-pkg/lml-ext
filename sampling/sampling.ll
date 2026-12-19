@@ -258,7 +258,7 @@ ok:
 }
 
 ; Exact pbrt-v4 low-distortion SampleUniformTriangle
-define dso_local %struct.LmlVec3f @lml_sample_uniform_triangle(%struct.LmlVec2f %u) nounwind memory(none) {
+define dso_local %struct.LmlVec3f @lml_sample_uniform_triangle_barycentric(%struct.LmlVec2f %u) nounwind memory(none) {
 entry:
   %u0 = extractvalue %struct.LmlVec2f %u, 0
   %u1 = extractvalue %struct.LmlVec2f %u, 1
@@ -283,8 +283,8 @@ done:
 
 declare float @lml_logf(float) nounwind memory(none)
 
-; VolPath, NanoVDB and wavefront share the full FP32 uniform range.
-define dso_local float @lml_sample_exponential_inv(float %u_in, float %inv_sigma) nounwind memory(none) alwaysinline {
+; Pass 1/rate, not rate. Clamp u to [0, 1 - 2^-24] before computing -log(1-u).
+define dso_local float @lml_sample_exponential_with_inv_rate(float %u_in, float %inv_sigma) nounwind memory(none) alwaysinline {
 entry:
   %u = call float @lml_fclamp(float %u_in, float 0.0, float 0x3FEFFFFFE0000000)
   %omu = fsub float 1.0, %u

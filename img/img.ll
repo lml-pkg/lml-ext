@@ -102,7 +102,8 @@ entry:
   ret float %v
 }
 
-define dso_local i64 @lml_img_format_bytes(i32 %fmt) nounwind memory(none) {
+; Returns a component width, not a pixel stride or a format validity check.
+define dso_local i64 @lml_img_bytes_per_channel(i32 %fmt) nounwind memory(none) {
 entry:
   %is_f = icmp eq i32 %fmt, 2
   %is_h = icmp eq i32 %fmt, 1
@@ -132,7 +133,7 @@ chk_ovf:
   %w64 = zext i32 %w to i64
   %h64 = zext i32 %h to i64
   %c64 = zext i32 %ch to i64
-  %bps = call i64 @lml_img_format_bytes(i32 %fmt)
+  %bps = call i64 @lml_img_bytes_per_channel(i32 %fmt)
   %wh_r = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %w64, i64 %h64)
   %wh = extractvalue { i64, i1 } %wh_r, 0
   %ov1 = extractvalue { i64, i1 } %wh_r, 1

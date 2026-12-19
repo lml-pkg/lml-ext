@@ -2,6 +2,8 @@
 
 `lml-ext` targets **LLVM/Clang 23+** exclusively and follows the target triples, zero-CRT/zero-libc guarantees, and LLVM 23+ IR/lint rules defined in [`lml-std/docs/ABI.md`](https://github.com/lml-pkg/lml-std/blob/main/docs/ABI.md) (modern `memory(...)`, `captures(none)`, `poison`, exact `float` literals, entry-block `alloca` only).
 
+See [API calling contracts](API.md) for ownership, units, failure modes and examples for the renamed functions.
+
 ## Runtime Guarantees by Package
 
 | Package | Windows (`x64`/`arm64`) | Linux (`x86_64`/`aarch64`) | macOS (`arm64`) |
@@ -66,7 +68,7 @@ Callers supplying storage must keep the buffer live and accurately report its ca
 
 ### OpenEXR DWA channel ordering
 
-The additive API `void @lml_exr_dwa_set_csc_sort_mode(i32 %mode)` selects how the DWAA and DWAB decoder assigns color transform groups to AC and DC streams. Mode 0 (default) follows OpenEXRCore, visiting layer prefixes in order of first appearance in the alphabetically sorted channel list. Mode 1 follows legacy OpenEXR C++ writers, sorting prefixes lexicographically with the empty prefix first.
+`void @lml_exr_dwa_set_global_csc_sort_mode(i32 %mode)` selects how DWAA and DWAB decoders assign color transform groups to AC and DC streams. Mode 0 (default) follows OpenEXRCore, visiting layer prefixes in order of first appearance in the alphabetically sorted channel list. Mode 1 follows legacy OpenEXR C++ writers, sorting prefixes lexicographically with the empty prefix first.
 
 The stream version does not identify the ordering. A mismatch can silently swap layers. Set this process-wide option before decoding, keep it unchanged while any decode is active, and pass 0 to restore the default.
 
@@ -87,22 +89,22 @@ Dynamic Linux executables linked via `clang` (`"allowCrt": true`, including any 
 ## Thread Safety & Reentrancy
 
 - **Single-threaded UI/main-thread initialization**: The following modules perform non-atomic lazy global initialization or maintain process-wide global state and MUST be invoked from a single UI/main thread (or externally synchronized):
-  - `lml-ext/gfx` (`gfx_win.ll`): `@g_lml_icon_checked`, `@g_lml_icon_fluent` (`@lml_icon_font_family`, `@lml_font_cache_get`).
+  - `lml-ext/gfx` (`gfx_win.ll`): `@g_lml_icon_checked`, `@g_lml_icon_fluent` (`@lml_icon_font_family`, `@lml_font_cache_borrow`).
   - `lml-ext/win` (`win.ll`): `@g_lml_ux_loaded`, `@g_lml_ux_set_mode`, `@g_lml_ux_flush`, `@g_lml_ux_applied` (`@lml_theme_set_menu_dark`).
   - `lml-ext/cairo` (`cairo.ll`): `@g_cairo_meas_surf`, `@g_cairo_meas_cr` (`@lml_cairo_measure_text_*` with `cr == null`, `@lml_cairo_shutdown`).
   - `lml-ext/portal` (`portal.ll`): shared GDBus session connection `@g_conn` and Settings (`color-scheme`, `accent-color`), GlobalShortcuts, and RemoteDesktop v2 state.
-- **Wayland synchronous clipboard reads (`lml-ext/wayland`)**: `@lml_wl_clipboard_read_u8` and `@lml_wl_clipboard_capture_trigger_u8` open a temporary `wl_display_connect(NULL)` connection and block on the offer pipe (up to 300 ms idle / 1000 ms overall deadline). If the calling process itself owns the Wayland selection on the same thread's event loop, the event loop cannot service the compositor's `send` request synchronously and the read will time out and return `null`; check local ownership first or run capture off the UI thread.
+- **Wayland synchronous clipboard reads (`lml-ext/wayland`)**: `@lml_wl_clipboard_read_u8_alloc` and `@lml_wl_clipboard_capture_trigger_u8_alloc` open a temporary `wl_display_connect(NULL)` connection and block on the offer pipe (up to 300 ms idle / 1000 ms overall deadline). If the calling process itself owns the Wayland selection on the same thread's event loop, the event loop cannot service the compositor's `send` request synchronously and the read will time out and return `null`; check local ownership first or run capture off the UI thread.
 - **Pure value / stateless packages**: `lml-ext/gfx` (`gfx_canvas.ll`, `gfx_place.ll`) and `lml-ext/img` (`img.ll`, `png.ll`, `pfm_qoi_hdr.ll`) hold no mutable global state and are safe to call concurrently on distinct `%struct.LmlCanvas` / `%struct.LmlImage` instances.
 
 ## Public API Coverage Notes
 
-- **`lml-ext/img`**: `@lml_img_format_bytes`, `@lml_img_init`, `@lml_img_free`, `@lml_img_remap_coords`, `@lml_img_get_channel`, `@lml_img_set_channel`, `@lml_img_decode`, `@lml_img_encode`, plus direct codecs `@lml_png_{decode,encode}` (Gray+Alpha `ct=4`, 8-bit & 16-bit, expands to 4-channel RGBA `(Y, Y, Y, A)` with linear alpha), `@lml_qoi_{decode,encode}`, `@lml_pfm_{decode,encode}`, `@lml_hdr_{decode,encode}`.
+- **`lml-ext/img`**: `@lml_img_bytes_per_channel`, `@lml_img_init`, `@lml_img_free`, `@lml_img_remap_coords`, `@lml_img_get_channel`, `@lml_img_set_channel`, `@lml_img_decode`, `@lml_img_encode`, plus direct codecs `@lml_png_{decode,encode}` (Gray+Alpha `ct=4`, 8-bit & 16-bit, expands to 4-channel RGBA `(Y, Y, Y, A)` with linear alpha), `@lml_qoi_{decode,encode}`, `@lml_pfm_{decode,encode}`, `@lml_hdr_{decode,encode}`.
 - **`lml-ext/portal`**: Settings (`@lml_portal_color_scheme_dark`, `@lml_portal_watch_color_scheme`, `@lml_portal_accent_color_rgb`, `@lml_portal_watch_accent_color`), GlobalShortcuts (`@lml_portal_shortcuts_start`), RemoteDesktop v2 (`@lml_portal_rd_start`, `@lml_portal_rd_is_ready`, `@lml_portal_rd_send_key`, `@lml_portal_rd_send_ctrl_key`, `@lml_portal_rd_release_modifiers`), and lifecycle teardown (`@lml_portal_stop`).
 - **`lml-ext/secret`**: `@lml_secret_load` (supports 0-length secrets; returns `0` if secret length `>= cap` to prevent silent truncation), `@lml_secret_save`, `@lml_secret_delete` (returns `1` only when absent or deleted without an interactive prompt; `0` on D-Bus error or prompt required).
 
 ### Resizing and precise reductions
 
-`i32 lml_img_resize_bilinear(src,w,h,wrap,dst)` and `lml_img_resize_lanczos` with the same arguments produce an owned linear FP32 image preserving channel count and color-space tag. Use a fresh, distinct destination; free successful outputs with `lml_img_free`. The latter is for enlargement (or equal dimensions): four taps per axis, radius and tau 2, signed intermediate values, nonnegative final samples. `lml_img_resize_pow2(src,wrap,filter,dst)` rounds each dimension up, using 0 for bilinear or 1 for Lanczos. All use the existing synchronous imgproc parallel hook.
+`i32 lml_img_resize_bilinear(src,w,h,wrap,dst)` and `lml_img_resize_lanczos` with the same arguments produce an owned linear FP32 image preserving channel count and color-space tag. Use a fresh, distinct destination; free successful outputs with `lml_img_free`. The latter is for enlargement (or equal dimensions): four taps per axis, radius and tau 2, signed intermediate values, nonnegative final samples. `lml_img_resize_ceil_pow2(src,wrap,filter,dst)` rounds each dimension up, using 0 for bilinear or 1 for Lanczos. All use the existing synchronous imgproc parallel hook.
 
 `i32 lml_mipmap_init_with_flags(mm,src,wrap,filter_mode,max_aniso,flags)` adds one i32 to `lml_mipmap_init`. Bit 0 selects Lanczos enlargement of NPOT images; bit 1 builds U8 reductions in linear FP32 before encoding finished levels (including linear alpha). Use 3 for both; 0 preserves the legacy path. Other bits are invalid. With Lanczos, a resized Half source is reduced in FP32 and the finished levels are stored as Half; an unresized Half source retains the original builder’s FP32 storage. Storage ownership, lookup/LOD semantics and `lml_mipmap_free` are unchanged. All return 1 on success, 0 on failure.
 
@@ -157,7 +159,7 @@ formulas in `imgproc`, `linalg` and `sampling` are based on its `util/image.h`,
 Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
 
 * **imgproc:** pair `lml_mipmap_init_f32` with `lml_mipmap_lookup_rgb_f32`,
-  `lml_mipmap_lookup_float_f32`, or `lml_mipmap_lookup_ewa_f32` (force EWA).
+  `lml_mipmap_lookup_scalar_f32`, or `lml_mipmap_lookup_ewa_f32` (force EWA).
   Pass UV coordinates and derivatives in normalized units, **without** an
   external LOD bias or aspect correction. The `_f32` path uses sequential
   FP32 reduction, v4's EWA table, FP32 weighted sums and level interpolation.
@@ -171,11 +173,11 @@ Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
   `lml_{diff,sum}_of_products` and `lml_quadratic` use compensated FP32
   operations. A portable fused multiply-add emulates the single binary32
   rounding with wider temporaries; it is not a double-precision accumulator.
-  `lml_vec3_{len,normalize}_f32`, `lml_angle_between_f32`,
-  `lml_octahedral_decode_f32` and `lml_xform_{rotate,perspective}_f32` use
+  `lml_vec3_{len,normalize}_f32`, `lml_angle_between_unit_vectors_rad_f32`,
+  `lml_octahedral_decode_f32` and `lml_xform_rotate_deg_f32` and `lml_xform_perspective_fov_deg_f32` use
   FP32 intermediates. Use the existing wider variants when squared lengths
   or determinants are outside the binary32 range.
 * **sampling:** `lml_pc1d_init_f32_sequential` accumulates `(abs(value) * span) / n` in
   FP32 and shares the existing sample, PDF and release operations.
-  `lml_radical_inverse_indexed_f32` and `lml_owen_scrambled_radical_inverse_f32`
+  `lml_radical_inverse_indexed_f32` and `lml_owen_scrambled_radical_inverse_indexed_f32`
   use a binary32 scale with the unsigned 64-bit digit-reversal limit.

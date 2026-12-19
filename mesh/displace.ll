@@ -31,8 +31,8 @@ declare i32 @lml_img_validate(ptr) nounwind memory(argmem: read)
 declare void @lml_imgproc_parallel_for(i64, i64, i64, ptr, ptr)
 declare float @lml_img_bilerp_channel(ptr, float, float, i32, i32)
 
-declare i32 @lml_ply_triquad_to_triangles(ptr)
-declare i32 @lml_ply_compute_smooth_normals(ptr)
+declare i32 @lml_ply_triquad_triangulate_inplace(ptr)
+declare i32 @lml_ply_triquad_compute_smooth_normals(ptr)
 
 ; Keep face IDs in the same triangle-first order as LmlPlyTriQuadMesh.
 define internal i32 @tq_push_tri_fi(ptr %m, i32 %fi) nounwind {
@@ -731,11 +731,11 @@ done:
 
 ; Triangulate and bisect in place, sharing a midpoint between adjacent faces.
 ; Optional UVs and face IDs survive every split. Missing normals are generated.
-define dso_local i32 @lml_mesh_refine(ptr %m, float %edge_len) nounwind {
+define dso_local i32 @lml_mesh_refine_triquad_inplace(ptr %m, float %edge_len) nounwind {
 entry:
   %em = alloca %struct.EdgeMap, align 8
   %ref_err = alloca i32, align 4
-  %conv_ok = call i32 @lml_ply_triquad_to_triangles(ptr %m)
+  %conv_ok = call i32 @lml_ply_triquad_triangulate_inplace(ptr %m)
   %conv_bad = icmp eq i32 %conv_ok, 0
   br i1 %conv_bad, label %ret_fail, label %chk_n
 chk_n:
@@ -744,7 +744,7 @@ chk_n:
   %no_n = icmp eq ptr %n_cur, null
   br i1 %no_n, label %comp_n, label %save_tris
 comp_n:
-  %cn_ok = call i32 @lml_ply_compute_smooth_normals(ptr %m)
+  %cn_ok = call i32 @lml_ply_triquad_compute_smooth_normals(ptr %m)
   %cn_bad = icmp eq i32 %cn_ok, 0
   br i1 %cn_bad, label %ret_fail, label %save_tris
 
@@ -845,7 +845,7 @@ ret_fail:
 }
 
 ; Borrow the image until the synchronous parallel hook has completed.
-define dso_local i32 @lml_mesh_displace_image(ptr %m, ptr %img, float %scale, float %uv_scale, float %edge_len) nounwind {
+define dso_local i32 @lml_mesh_displace_triquad_from_image_inplace(ptr %m, ptr %img, float %scale, float %uv_scale, float %edge_len) nounwind {
 entry:
   %ctx = alloca %struct.DispCtx, align 8
   %no_mesh = icmp eq ptr %m, null
@@ -859,7 +859,7 @@ check:
   %ready = and i1 %has_uv, %has_img
   br i1 %ready, label %refine, label %ret_fail
 refine:
-  %rc = call i32 @lml_mesh_refine(ptr %m, float %edge_len)
+  %rc = call i32 @lml_mesh_refine_triquad_inplace(ptr %m, float %edge_len)
   %ok = icmp ne i32 %rc, 0
   br i1 %ok, label %do_disp, label %ret_fail
 
@@ -879,7 +879,7 @@ do_disp:
   call void @lml_imgproc_parallel_for(i64 0, i64 %nv64, i64 64, ptr @displace_worker, ptr %ctx)
 
   ; Recompute smooth normals
-  %cn2_ok = call i32 @lml_ply_compute_smooth_normals(ptr %m)
+  %cn2_ok = call i32 @lml_ply_triquad_compute_smooth_normals(ptr %m)
   ret i32 %cn2_ok
 ret_fail:
   ret i32 0

@@ -31,7 +31,7 @@ declare i32 @lml_str_find(ptr, ptr)
 declare i32 @lml_fs_exists(ptr)
 declare i32 @lml_fs_mkdir_p(ptr, i32)
 declare i32 @lml_fs_remove(ptr)
-declare i32 @lml_fs_read_file(ptr, ptr, i32, ptr)
+declare i32 @lml_fs_read_file_append_to_buf(ptr, ptr, i32, ptr)
 declare i32 @lml_fs_write_file_atomic(ptr, ptr, i32, i32, ptr)
 declare i32 @lml_fs_exe_path(ptr, i32)
 declare void @lml_test_reset()
@@ -110,7 +110,7 @@ declare void @lml_cairo_shutdown()
 declare void @lml_tray_linux_set_icon_argb_be(ptr, i32, i32, ptr)
 declare void @lml_tray_linux_set_tooltip(ptr, ptr)
 declare void @lml_tray_linux_set_menu(ptr, i32, ptr)
-declare void @lml_tray_linux_set_scroll_cb(ptr, ptr)
+declare void @lml_tray_linux_set_scroll_callback(ptr, ptr)
 declare void @lml_tray_linux_destroy(ptr)
 declare i32 @lml_portal_accent_color_rgb(i32)
 declare void @lml_portal_watch_accent_color(ptr, ptr)
@@ -119,8 +119,8 @@ declare void @lml_portal_stop()
 declare i32 @lml_secret_load(ptr, ptr, ptr, i32)
 declare i32 @lml_secret_save(ptr, ptr, ptr, ptr, i32)
 declare i32 @lml_secret_delete(ptr, ptr)
-declare ptr @lml_wl_clipboard_read_u8(i32, ptr)
-declare ptr @lml_wl_clipboard_capture_trigger_u8(ptr, ptr, i32, ptr, ptr)
+declare ptr @lml_wl_clipboard_read_u8_alloc(i32, ptr)
+declare ptr @lml_wl_clipboard_capture_trigger_u8_alloc(ptr, ptr, i32, ptr, ptr)
 
 @g_dyn_tmp_dir = internal global [256 x i8] zeroinitializer, align 1
 
@@ -368,7 +368,7 @@ probe:
   call void @lml_linux_ipc_close(i32 %other, ptr %path)
   %refused = icmp eq i32 %other, -1
   call void @lml_buf_init(ptr %contents)
-  %rd = call i32 @lml_fs_read_file(ptr %path, ptr %contents, i32 64, ptr null)
+  %rd = call i32 @lml_fs_read_file_append_to_buf(ptr %path, ptr %contents, i32 64, ptr null)
   %data = load ptr, ptr %contents, align 8
   %same = call i32 @lml_str_eq(ptr %data, ptr @s_cmd_tog)
   call void @lml_buf_free(ptr %contents)
@@ -554,7 +554,7 @@ entry:
   %c1 = call i32 @lml_str_copy(ptr %fpath, i32 512, ptr %tmp_dir)
   %c2 = call i32 @lml_str_append(ptr %fpath, i32 512, ptr @s_auto_file)
   call void @lml_buf_init(ptr %fbuf)
-  %rok = call i32 @lml_fs_read_file(ptr %fpath, ptr %fbuf, i32 8192, ptr %ferr)
+  %rok = call i32 @lml_fs_read_file_append_to_buf(ptr %fpath, ptr %fbuf, i32 8192, ptr %ferr)
   %fdp = getelementptr %struct.LmlByteBuf, ptr %fbuf, i64 0, i32 0
   %flp = getelementptr %struct.LmlByteBuf, ptr %fbuf, i64 0, i32 1
   %dp = load ptr, ptr %fdp, align 8
@@ -664,7 +664,7 @@ entry:
 
 read_self:
   call void @lml_buf_init(ptr %ebuf)
-  %rself = call i32 @lml_fs_read_file(ptr %self_exe, ptr %ebuf, i32 16777216, ptr %ferr)
+  %rself = call i32 @lml_fs_read_file_append_to_buf(ptr %self_exe, ptr %ebuf, i32 16777216, ptr %ferr)
   %rs_ok = icmp ne i32 %rself, 0
   br i1 %rs_ok, label %write_pct, label %fail_ebuf
 
@@ -712,7 +712,7 @@ do_wait:
   %f1 = call i32 @lml_str_copy(ptr %pct_desk, i32 512, ptr %tmp_dir)
   %f2 = call i32 @lml_str_append(ptr %pct_desk, i32 512, ptr @s_pct_desk)
   call void @lml_buf_init(ptr %dbuf)
-  %rdesk = call i32 @lml_fs_read_file(ptr %pct_desk, ptr %dbuf, i32 8192, ptr %ferr)
+  %rdesk = call i32 @lml_fs_read_file_append_to_buf(ptr %pct_desk, ptr %dbuf, i32 8192, ptr %ferr)
   %ddp = getelementptr %struct.LmlByteBuf, ptr %dbuf, i64 0, i32 0
   %dd = load ptr, ptr %ddp, align 8
   %rd_ok = icmp ne i32 %rdesk, 0
@@ -1262,7 +1262,7 @@ entry:
   %len = alloca i32, align 4
   %prev = alloca ptr, align 8
   call void @lml_tray_linux_set_icon_argb_be(ptr null, i32 0, i32 0, ptr null)
-  call void @lml_tray_linux_set_scroll_cb(ptr null, ptr null)
+  call void @lml_tray_linux_set_scroll_callback(ptr null, ptr null)
   call void @lml_tray_linux_destroy(ptr null)
   %rd0 = call i32 @lml_portal_rd_is_ready()
   call void @lml_portal_stop()
@@ -1286,11 +1286,11 @@ entry:
   br i1 %isolated, label %offline, label %fail
 offline:
   store i32 -1, ptr %len
-  %read = call ptr @lml_wl_clipboard_read_u8(i32 0, ptr %len)
+  %read = call ptr @lml_wl_clipboard_read_u8_alloc(i32 0, ptr %len)
   %n = load i32, ptr %len
   store i32 -1, ptr %len
   store ptr @s_empty, ptr %prev
-  %capture = call ptr @lml_wl_clipboard_capture_trigger_u8(ptr null, ptr null, i32 1, ptr %prev, ptr %len)
+  %capture = call ptr @lml_wl_clipboard_capture_trigger_u8_alloc(ptr null, ptr null, i32 1, ptr %prev, ptr %len)
   %old = load ptr, ptr %prev
   %m = load i32, ptr %len
   %accent = call i32 @lml_portal_accent_color_rgb(i32 0)

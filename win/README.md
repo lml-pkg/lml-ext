@@ -11,7 +11,7 @@ Windows desktop helpers for single-instance locking, DPI/monitors, theme/accent 
 
 - **Types**: `%struct.LmlRect`, `%struct.LmlPoint`, `%struct.LmlWorkArea`
 - **Process**: `@lml_single_instance_acquire`, `@lml_single_instance_release`, `@lml_trim_working_set`, `@lml_bring_to_foreground`
-- **DPI & Monitors**: `@lml_enable_per_monitor_dpi`, `@lml_system_scale`, `@lml_icon_sizes`, `@lml_work_area_for_point`, `@lml_work_area_near_cursor`
+- **DPI & Monitors**: `@lml_enable_per_monitor_dpi`, `@lml_win_system_dpi_scale`, `@lml_win_system_icon_sizes_px`, `@lml_work_area_for_point`, `@lml_work_area_near_cursor`
 - **Theme & DWM**: `@lml_theme_apps_dark`, `@lml_theme_system_dark`, `@lml_theme_accent_rgb`, `@lml_theme_set_menu_dark`, `@lml_dwm_apply_window`
 - **Startup & Input**: `@lml_startup_is_enabled`, `@lml_startup_set_enabled`, `@lml_key_is_down`, `@lml_cursor_in_rect`
 

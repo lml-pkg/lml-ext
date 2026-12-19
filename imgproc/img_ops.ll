@@ -75,7 +75,7 @@ declare void @lml_free(ptr)
 declare float @lml_fclamp(float, float, float)
 declare double @lml_exp(double) nounwind memory(none)
 
-declare i64 @lml_img_format_bytes(i32)
+declare i64 @lml_img_bytes_per_channel(i32)
 declare i32 @lml_img_init(ptr, i32, i32, i32, i32, i32)
 declare void @lml_img_free(ptr)
 declare float @lml_img_get_channel(ptr, i32, i32, i32, i32) nounwind memory(read)
@@ -98,7 +98,7 @@ declare float @llvm.fmuladd.f32(float, float, float)
 @g_imgproc_parallel_for = internal global ptr null, align 8
 @g_imgproc_num_threads = internal global ptr null, align 8
 
-define dso_local void @lml_imgproc_set_parallel_hooks(ptr %parallel_for_fn, ptr %num_threads_fn) nounwind {
+define dso_local void @lml_imgproc_set_global_parallel_hooks(ptr %parallel_for_fn, ptr %num_threads_fn) nounwind {
 entry:
   store atomic ptr %parallel_for_fn, ptr @g_imgproc_parallel_for release, align 8
   store atomic ptr %num_threads_fn, ptr @g_imgproc_num_threads release, align 8
@@ -314,7 +314,7 @@ prep_cpy:
   %dp6 = getelementptr %struct.LmlImage, ptr %dst, i64 0, i32 6
   store i32 %cs, ptr %dp5, align 4
   %dpix = load ptr, ptr %dp6, align 8
-  %bps = call i64 @lml_img_format_bytes(i32 %fmt)
+  %bps = call i64 @lml_img_bytes_per_channel(i32 %fmt)
   %ch64 = zext i32 %ch to i64
   %px_bytes = mul i64 %ch64, %bps
   %sw64 = zext i32 %sw to i64
@@ -450,7 +450,7 @@ load_meta:
   %h_ok = icmp sgt i32 %h, 1
   br i1 %h_ok, label %prep, label %done
 prep:
-  %bps = call i64 @lml_img_format_bytes(i32 %fmt)
+  %bps = call i64 @lml_img_bytes_per_channel(i32 %fmt)
   %w64 = zext i32 %w to i64
   %h64 = zext i32 %h to i64
   %ch64 = zext i32 %ch to i64
@@ -1100,7 +1100,7 @@ ret_fail:
 ; ACES Filmic Tone Mapping (Narkowicz 2015)
 ; ============================================================================
 
-define dso_local float @lml_aces_film(float %x) nounwind memory(none) {
+define dso_local float @lml_aces_filmic_fit(float %x) nounwind memory(none) {
 entry:
   %le0 = fcmp ule float %x, 0.0
   br i1 %le0, label %ret0, label %chk_hi

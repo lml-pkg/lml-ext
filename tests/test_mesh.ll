@@ -19,9 +19,9 @@ entry:
 %struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }
 
 declare void @lml_mesh_loop_subdivide(ptr, i32, ptr, i32, i32, ptr, ptr, ptr, ptr)
-declare ptr @lml_mesh_smooth_normals(ptr, i32, ptr, i32)
-declare i32 @lml_mesh_refine(ptr, float)
-declare i32 @lml_mesh_displace_image(ptr, ptr, float, float, float)
+declare ptr @lml_mesh_smooth_normals_alloc(ptr, i32, ptr, i32)
+declare i32 @lml_mesh_refine_triquad_inplace(ptr, float)
+declare i32 @lml_mesh_displace_triquad_from_image_inplace(ptr, ptr, float, float, float)
 declare i32 @lml_ply_triquad_read_buf(ptr, i64, ptr)
 declare void @lml_ply_triquad_free(ptr)
 declare void @lml_free(ptr)
@@ -54,7 +54,7 @@ check:
   %lo = fcmp ogt float %x, 0.1748046875
   %hi = fcmp olt float %x, 0.17578125
   %on_limit = and i1 %lo, %hi
-  %n = call ptr @lml_mesh_smooth_normals(ptr %p, i32 %vc, ptr %idx, i32 %ic)
+  %n = call ptr @lml_mesh_smooth_normals_alloc(ptr %p, i32 %vc, ptr %idx, i32 %ic)
   %has_n = icmp ne ptr %n, null
   br i1 %has_n, label %normal, label %fail
 normal:
@@ -86,14 +86,14 @@ entry:
   %read = icmp eq i32 %ok, 1
   br i1 %read, label %loaded, label %fail
 loaded:
-  %disp = call i32 @lml_mesh_displace_image(ptr %m, ptr @img, float 2.0, float 1.0, float 1.25)
+  %disp = call i32 @lml_mesh_displace_triquad_from_image_inplace(ptr %m, ptr @img, float 2.0, float 1.0, float 1.25)
   %did = icmp ne i32 %disp, 0
   %expected = icmp eq i1 %did, %uv
   br i1 %expected, label %choose, label %fail
 choose:
   br i1 %uv, label %check, label %plain
 plain:
-  %ref = call i32 @lml_mesh_refine(ptr %m, float 1.25)
+  %ref = call i32 @lml_mesh_refine_triquad_inplace(ptr %m, float 1.25)
   %refined = icmp eq i32 %ref, 1
   br i1 %refined, label %check, label %fail
 check:

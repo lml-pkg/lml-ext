@@ -214,7 +214,7 @@ fail:
 }
 
 ; Registers "TaskbarCreated" and allows it through UIPI on hwnd (if non-null).
-define dso_local i32 @lml_tray_register_taskbar_msg(ptr %hwnd) nounwind {
+define dso_local i32 @lml_tray_register_taskbar_created_message(ptr %hwnd) nounwind {
 entry:
   %msg = call i32 @RegisterWindowMessageW(ptr @w_lml_taskbar_created)
   %ok1 = icmp ne i32 %msg, 0

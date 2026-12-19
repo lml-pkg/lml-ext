@@ -742,7 +742,7 @@ finish:
 }
 
 ; Compute smooth area-weighted vertex normals for a triangle mesh (caller owns buffer)
-define dso_local ptr @lml_mesh_smooth_normals(ptr %verts, i32 %nv, ptr %idx, i32 %ni) nounwind {
+define dso_local ptr @lml_mesh_smooth_normals_alloc(ptr %verts, i32 %nv, ptr %idx, i32 %ni) nounwind {
 entry:
   %nv_bad = icmp sle i32 %nv, 0
   %vp_bad = icmp eq ptr %verts, null

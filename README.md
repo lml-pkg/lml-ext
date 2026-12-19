@@ -4,6 +4,8 @@ Non-standard ecosystem extension packages for [`lml`](https://github.com/lml-pkg
 
 Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `lml/test`) live in [`lml-pkg/lml-std`](https://github.com/lml-pkg/lml-std).
 
+See [API calling contracts](docs/API.md) for ownership, units, failure modes and examples for the renamed functions.
+
 ## Packages
 
 | Package | Platforms | Description |

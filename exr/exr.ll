@@ -54,12 +54,12 @@ declare hidden i32 @exr_scatter_chunks(ptr, i64, ptr, ptr, ptr, ptr, i1)
 @s_sww = private unnamed_addr constant [18 x i8] c"screenWindowWidth\00", align 1
 @s_rts = private unnamed_addr constant [18 x i8] c"renderTimeSeconds\00", align 1
 
-; Optional parallel execution hooks (set via @lml_exr_set_parallel_hooks; null = sequential)
+; Optional parallel execution hooks (set via @lml_exr_set_global_parallel_hooks; null = sequential)
 @g_exr_parallel_for = internal global ptr null, align 8
 @g_exr_num_threads = internal global ptr null, align 8
 @g_exr_yield = internal global ptr null, align 8
 
-define dso_local void @lml_exr_set_parallel_hooks(ptr %parallel_for_fn, ptr %num_threads_fn, ptr %yield_fn) nounwind {
+define dso_local void @lml_exr_set_global_parallel_hooks(ptr %parallel_for_fn, ptr %num_threads_fn, ptr %yield_fn) nounwind {
 entry:
   store atomic ptr %parallel_for_fn, ptr @g_exr_parallel_for release, align 8
   store atomic ptr %num_threads_fn, ptr @g_exr_num_threads release, align 8
@@ -83,7 +83,8 @@ do_spin:
 ; Atomic bit-pattern of float renderTimeSeconds (-1.0f = 0xBF800000 = -1082130432)
 @g_exr_render_time = internal global i32 -1082130432, align 4
 
-define dso_local void @lml_exr_set_render_time(float %sec) nounwind {
+; Persistent process default for lml_exr_encode. Pass -1 to omit the attribute.
+define dso_local void @lml_exr_set_default_render_time_sec(float %sec) nounwind {
 entry:
   %bits = bitcast float %sec to i32
   store atomic i32 %bits, ptr @g_exr_render_time monotonic, align 4

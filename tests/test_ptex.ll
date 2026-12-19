@@ -28,6 +28,10 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 declare i32 @lml_ptex_open_mem(ptr, i64, ptr)
 declare void @lml_ptex_free(ptr)
 declare i32 @lml_ptex_num_faces(ptr)
+declare void @lml_ptex_set_global_yield_hook(ptr)
+declare i32 @lml_ptex_face_resolution(ptr, i32, ptr, ptr)
+declare i32 @lml_ptex_get_face_constant(ptr, i32, i32, i32, ptr)
+declare float @lml_ptex_eval_scalar(ptr, i32, float, float, float, float, float, float)
 declare i32 @lml_ptex_get_pixel(ptr, i32, i32, i32, i32, i32, ptr)
 declare i32 @lml_ptex_eval_point(ptr, i32, float, float, i32, i32, ptr)
 declare i32 @lml_ptex_eval_bilinear(ptr, i32, float, float, i32, i32, ptr)
@@ -61,7 +65,16 @@ read:
   %u = call i32 @lml_ptex_eval_filtered(ptr %h, i32 0, float 0.5, float 0.5, float 1.0, float 0.0, float 0.0, float 1.0, i32 0, i32 1, ptr %p)
   %y = load float, ptr %p, align 4
   %average = fmul float 128.0, 0x3F70101020000000
-  %full = fcmp oeq float %y, %average
+  %avg_ok = fcmp oeq float %y, %average
+  %face = call i32 @lml_ptex_get_face_constant(ptr %h, i32 0, i32 0, i32 1, ptr %p)
+  %value = load float, ptr %p, align 4
+  %has_channel = icmp eq i32 %face, 1
+  %expected = fcmp oeq float %value, %average
+  %chan = and i1 %has_channel, %expected
+  %scalar = call float @lml_ptex_eval_scalar(ptr %h, i32 0, float 0.5, float 0.5, float 1.0, float 0.0, float 0.0, float 1.0)
+  %range = fcmp ogt float %scalar, 0.0
+  %sampled = and i1 %range, %avg_ok
+  %full = and i1 %sampled, %chan
   call void @lml_ptex_free(ptr %h)
   %a = and i1 %two, %edited
   %b = and i1 %tile, %periodic
@@ -80,6 +93,9 @@ define internal i32 @test_tri() nounwind {
 entry:
   %h = alloca [112 x i8], align 8
   %p = alloca float, align 4
+  %ru = alloca i32, align 4
+  %rv = alloca i32, align 4
+  call void @lml_ptex_set_global_yield_hook(ptr null)
   %open = call i32 @lml_ptex_open_mem(ptr @c_ptex_tri, i64 169, ptr %h)
   %ok = icmp eq i32 %open, 1
   br i1 %ok, label %read, label %fail
@@ -90,8 +106,17 @@ read:
   %s = call i32 @lml_ptex_eval_point(ptr %h, i32 0, float 0.1875, float 0.1875, i32 0, i32 1, ptr %p)
   %w = load float, ptr %p, align 4
   %odd = fcmp oeq float %w, 0.75
+  %res = call i32 @lml_ptex_face_resolution(ptr %h, i32 0, ptr %ru, ptr %rv)
+  %width = load i32, ptr %ru, align 4
+  %height = load i32, ptr %rv, align 4
+  %uok = icmp eq i32 %width, 4
+  %vok = icmp eq i32 %height, 4
+  %dims = and i1 %uok, %vok
+  %valid = icmp eq i32 %res, 1
+  %sizeok = and i1 %valid, %dims
   call void @lml_ptex_free(ptr %h)
-  %both = and i1 %even, %odd
+  %points = and i1 %even, %odd
+  %both = and i1 %points, %sizeok
   %rc = and i32 %r, %s
   %result = select i1 %both, i32 %rc, i32 0
   ret i32 %result

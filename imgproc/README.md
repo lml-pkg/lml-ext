@@ -10,7 +10,7 @@ Cross-platform zero-CRT / zero-libc image processing in pure LLVM IR: **NVIDIA F
 
 All heavy loops (`@lml_flip_compute`, `@lml_mipmap_init`, `@lml_img_gaussian_filter`) default to a portable single-threaded fallback across all 5 targets. To enable multi-core execution (e.g. with `lml/thread`), register hooks once at startup:
 
-- `@lml_imgproc_set_parallel_hooks(ptr %parallel_for_fn, ptr %num_threads_fn)`
+- `@lml_imgproc_set_global_parallel_hooks(ptr %parallel_for_fn, ptr %num_threads_fn)`
   - `parallel_for_fn`: `void(i64 start, i64 end, i64 chunk, ptr fn, ptr ctx)` (matching `@lml_parallel_for`)
   - `num_threads_fn`: `i32()` (matching `@lml_parallel_num_threads`)
   - Passing `null` restores sequential execution.
@@ -42,7 +42,7 @@ Use a separate, empty MIPMap for `@lml_mipmap_init`. The pyramid owns its levels
   - `@lml_mipmap_free(ptr %mm)`
   - `@lml_mipmap_lookup_ewa(ptr %mm, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) -> { float, float, float }`
   - `@lml_mipmap_lookup_rgb(ptr %mm, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) -> { float, float, float }`
-  - `@lml_mipmap_lookup_float(ptr %mm, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1) -> float`
+  - `@lml_mipmap_lookup_scalar(ptr %mm, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1) -> float`
 
 - **Image Operations & Tone Mapping** (`img_ops.ll`):
   - `@lml_img_clone(ptr %src, ptr %dst) -> i32`
@@ -53,12 +53,12 @@ Use a separate, empty MIPMap for `@lml_mipmap_init`. The pyramid owns its levels
   - `@lml_img_gaussian_filter(ptr %src, i32 %radius, float %sigma, ptr %dst) -> i32`
   - `@lml_img_average(ptr %img, ptr %out_avg) -> float`
   - `@lml_img_diff_metric(ptr %img, ptr %ref, i32 %metric, ptr %out_err_img, ptr %out_val) -> i32` (`0`=MAE, `1`=MSE, `2`=MRSE)
-  - `@lml_aces_film(float %x) -> float`
+  - `@lml_aces_filmic_fit(float %x) -> float`
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
 
 ### Resizing and precise reductions
 
-`i32 lml_img_resize_bilinear(src,w,h,wrap,dst)` and `lml_img_resize_lanczos` with the same arguments produce an owned linear FP32 image preserving channel count and color-space tag. Use a fresh, distinct destination; free successful outputs with `lml_img_free`. The latter is for enlargement (or equal dimensions): four taps per axis, radius and tau 2, signed intermediate values, nonnegative final samples. `lml_img_resize_pow2(src,wrap,filter,dst)` rounds each dimension up, using 0 for bilinear or 1 for Lanczos. All use the existing synchronous imgproc parallel hook.
+`i32 lml_img_resize_bilinear(src,w,h,wrap,dst)` and `lml_img_resize_lanczos` with the same arguments produce an owned linear FP32 image preserving channel count and color-space tag. Use a fresh, distinct destination; free successful outputs with `lml_img_free`. The latter is for enlargement (or equal dimensions): four taps per axis, radius and tau 2, signed intermediate values, nonnegative final samples. `lml_img_resize_ceil_pow2(src,wrap,filter,dst)` rounds each dimension up, using 0 for bilinear or 1 for Lanczos. All use the existing synchronous imgproc parallel hook.
 
 `i32 lml_mipmap_init_with_flags(mm,src,wrap,filter_mode,max_aniso,flags)` adds one i32 to `lml_mipmap_init`. Bit 0 selects Lanczos enlargement of NPOT images; bit 1 builds U8 reductions in linear FP32 before encoding finished levels (including linear alpha). Use 3 for both; 0 preserves the legacy path. Other bits are invalid. With Lanczos, a resized Half source is reduced in FP32 and the finished levels are stored as Half; an unresized Half source retains the original builder’s FP32 storage. Storage ownership, lookup/LOD semantics and `lml_mipmap_free` are unchanged. All return 1 on success, 0 on failure.

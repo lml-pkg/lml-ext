@@ -374,7 +374,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @lml_img_resize_pow2(ptr %src, i32 %wrap, i32 %filter, ptr %dst) nounwind {
+define dso_local i32 @lml_img_resize_ceil_pow2(ptr %src, i32 %wrap, i32 %filter, ptr %dst) nounwind {
 entry:
   %v = call i32 @lml_img_validate(ptr %src)
   %ok = icmp ne i32 %v, 0
@@ -468,7 +468,7 @@ init:
   ; reduction. Force the FP32 path, then encode only the finished levels.
   br i1 %use_sinc, label %resize, label %decode
 resize:
-  %resized = call i32 @lml_img_resize_pow2(ptr %src, i32 %wrap, i32 1, ptr %linear)
+  %resized = call i32 @lml_img_resize_ceil_pow2(ptr %src, i32 %wrap, i32 1, ptr %linear)
   br label %check
 decode:
   %converted_src = call i32 @lml_img_convert_format(ptr %src, i32 2, i32 0, ptr %linear)

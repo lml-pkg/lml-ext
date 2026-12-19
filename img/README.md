@@ -9,7 +9,7 @@ Cross-platform zero-CRT / zero-libc image buffer and memory-based codecs for **P
 ## Key Types & APIs
 
 - **Image buffer** (`%struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }` — `width`, `height`, `nchannels`, `format` [0=U8, 1=Half, 2=Float], `encoding` [0=Linear, 1=sRGB], `colorspace`, `pixels`, `byte_len`):
-  - `@lml_img_format_bytes(i32 %fmt) -> i64`
+  - `@lml_img_bytes_per_channel(i32 %fmt) -> i64`
   - `@lml_img_init(ptr %img, i32 %w, i32 %h, i32 %ch, i32 %fmt, i32 %enc) -> i32`
   - `@lml_img_validate(ptr %img) -> i32`
   - `@lml_img_free(ptr %img)`

@@ -23,8 +23,8 @@ declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 declare float @lml_fclamp(float, float, float)
 declare float @lml_linear_to_srgb(float)
 declare float @lml_srgb_to_linear(float)
-declare i32 @lml_parse_i64_n(ptr, i64, ptr, ptr)
-declare i32 @lml_parse_f64_n(ptr, i64, ptr, ptr)
+declare i32 @lml_parse_i64_slice(ptr, i64, ptr, ptr)
+declare i32 @lml_parse_f64_slice(ptr, i64, ptr, ptr)
 declare void @lml_fmt_i64(ptr, i64)
 declare i32 @lml_img_validate(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare i32 @lml_img_init(ptr, i32, i32, i32, i32, i32)
@@ -130,7 +130,7 @@ parse_hdr:
 parse_w:
   %rem1 = sub i64 %len, %pos1
   %wp = getelementptr i8, ptr %buf, i64 %pos1
-  %wok = call i32 @lml_parse_i64_n(ptr %wp, i64 %rem1, ptr %end_p, ptr %w_val)
+  %wok = call i32 @lml_parse_i64_slice(ptr %wp, i64 %rem1, ptr %end_p, ptr %w_val)
   %w_ok = icmp ne i32 %wok, 0
   br i1 %w_ok, label %parse_h, label %fail
 
@@ -147,7 +147,7 @@ parse_h:
 parse_h2:
   %rem2 = sub i64 %len, %pos2
   %hp = getelementptr i8, ptr %buf, i64 %pos2
-  %hok = call i32 @lml_parse_i64_n(ptr %hp, i64 %rem2, ptr %end_p, ptr %h_val)
+  %hok = call i32 @lml_parse_i64_slice(ptr %hp, i64 %rem2, ptr %end_p, ptr %h_val)
   %h_ok = icmp ne i32 %hok, 0
   br i1 %h_ok, label %parse_sc, label %fail
 
@@ -164,7 +164,7 @@ parse_sc:
 parse_sc2:
   %rem3 = sub i64 %len, %pos3
   %sp = getelementptr i8, ptr %buf, i64 %pos3
-  %sok = call i32 @lml_parse_f64_n(ptr %sp, i64 %rem3, ptr %end_p, ptr %sc_val)
+  %sok = call i32 @lml_parse_f64_slice(ptr %sp, i64 %rem3, ptr %end_p, ptr %sc_val)
   %s_ok = icmp ne i32 %sok, 0
   br i1 %s_ok, label %chk_term, label %fail
 
@@ -1191,7 +1191,7 @@ exp_ltrim_adv:
 parse_exp_num:
   %erem = sub i64 %lce, %es
   %evp = getelementptr i8, ptr %buf, i64 %es
-  %eok = call i32 @lml_parse_f64_n(ptr %evp, i64 %erem, ptr %end_p, ptr %exp_val)
+  %eok = call i32 @lml_parse_f64_slice(ptr %evp, i64 %erem, ptr %end_p, ptr %exp_val)
   %e_ok = icmp ne i32 %eok, 0
   br i1 %e_ok, label %exp_tail_init, label %fail
 exp_tail_init:
@@ -1268,7 +1268,7 @@ chk_major:
 do_parse_h:
   %rem_h = sub i64 %len, %pos_h0
   %hp = getelementptr i8, ptr %buf, i64 %pos_h0
-  %hok = call i32 @lml_parse_i64_n(ptr %hp, i64 %rem_h, ptr %end_p, ptr %h_val)
+  %hok = call i32 @lml_parse_i64_slice(ptr %hp, i64 %rem_h, ptr %end_p, ptr %h_val)
   %h_ok = icmp ne i32 %hok, 0
   br i1 %h_ok, label %chk_mid_sp, label %fail
 
@@ -1321,7 +1321,7 @@ chk_minor2:
 do_parse_w2:
   %rem_w = sub i64 %len, %pos_w0
   %wp = getelementptr i8, ptr %buf, i64 %pos_w0
-  %wok = call i32 @lml_parse_i64_n(ptr %wp, i64 %rem_w, ptr %end_p, ptr %w_val)
+  %wok = call i32 @lml_parse_i64_slice(ptr %wp, i64 %rem_w, ptr %end_p, ptr %w_val)
   %w_ok = icmp ne i32 %wok, 0
   br i1 %w_ok, label %chk_res_eol, label %fail
 

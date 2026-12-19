@@ -258,7 +258,7 @@ entry:
   %yc0 = call <8 x float> @vmax8(<8 x float> %y, <8 x float> %vlo)
   %yc = call <8 x float> @vmin8(<8 x float> %yc0, <8 x float> %vhi)
 
-  ; Inline exact floor on [-126.0, 127.0]: ki0 = floor_i32(yc), k = (float)ki0
+  ; Inline exact floor on [-126.0, 127.0]: ki0 = floor_f32_to_i32_saturating(yc), k = (float)ki0
   %ki_raw = fptosi <8 x float> %yc to <8 x i32>
   %kf_raw = sitofp <8 x i32> %ki_raw to <8 x float>
   %k_gt = fcmp ogt <8 x float> %kf_raw, %yc

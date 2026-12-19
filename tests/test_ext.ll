@@ -13,7 +13,7 @@ declare i32 @lml_test_finish()
 declare i32 @lml_color_to_colorref(i32)
 declare i32 @lml_color_scaled(i32, float)
 declare i32 @lml_color_over(i32, float, i32)
-declare float @lml_relative_luminance(i32)
+declare float @lml_gfx_srgb24_relative_luminance(i32)
 declare float @lml_gfx_srgb_u8_to_linear_clamped(i32) nounwind memory(none)
 declare void @lml_canvas_init(ptr, ptr, i32, i32, i32)
 declare void @lml_canvas_set_clip(ptr, i32, i32, i32, i32)
@@ -57,8 +57,8 @@ entry:
   %cr = call i32 @lml_color_to_colorref(i32 1122867)
   %sc = call i32 @lml_color_scaled(i32 8405024, float 5.000000e-01)
   %ov = call i32 @lml_color_over(i32 16777215, float 5.000000e-01, i32 0)
-  %l0 = call float @lml_relative_luminance(i32 0)
-  %l1 = call float @lml_relative_luminance(i32 16777215)
+  %l0 = call float @lml_gfx_srgb24_relative_luminance(i32 0)
+  %l1 = call float @lml_gfx_srgb24_relative_luminance(i32 16777215)
   %k1 = icmp eq i32 %cr, 3351057
   %k2 = icmp eq i32 %sc, 4202512
   %k3 = icmp eq i32 %ov, 8421504
@@ -190,7 +190,7 @@ entry:
   call void @lml_test_record(ptr @t_thin, i32 %qi)
 
   ; #747474 against black has relative luminance ~0.174647.
-  %lum = call float @lml_relative_luminance(i32 7631988)
+  %lum = call float @lml_gfx_srgb24_relative_luminance(i32 7631988)
   %bias = fadd float %lum, 0x3FA99999A0000000
   %contrast = fmul float %bias, 20.0
   %below = fcmp olt float %contrast, 4.5
@@ -206,6 +206,10 @@ entry:
   call void @lml_test_reset()
   call void @test_gfx()
   call void @test_linalg()
+  %axes = call i32 @test_axes()
+  call void @lml_test_record(ptr @t_axes, i32 %axes)
+  %normals = call i32 @test_normal_layouts()
+  call void @lml_test_record(ptr @t_normals, i32 %normals)
   %mixed = call i32 @test_mixed_mesh()
   call void @lml_test_record(ptr @t_mixed, i32 %mixed)
   %ears = call i32 @test_pentagon()
@@ -245,7 +249,7 @@ declare i32 @lml_bounds3_intersects_ray(ptr captures(none), %struct.LmlVec3f, %s
 declare %struct.LmlBounds3f @lml_bounds3_empty() memory(none)
 declare %struct.LmlBounds3f @lml_bounds3_union_box(%struct.LmlBounds3f, %struct.LmlBounds3f) memory(none)
 declare float @lml_bounds3_surface_area(%struct.LmlBounds3f) memory(none)
-declare void @lml_xform_perspective(float, float, float, ptr captures(none))
+declare void @lml_xform_perspective_fov_deg(float, float, float, ptr captures(none))
 declare %struct.LmlBounds3f @lml_xform_apply_bounds(ptr captures(none), %struct.LmlBounds3f) memory(read)
 declare %struct.LmlVec3f @lml_eval_cubic_bezier(ptr captures(none), float, ptr)
 
@@ -326,7 +330,7 @@ entry:
   %ray_ok = select i1 %miss, i32 %in, i32 0
   call void @lml_test_record(ptr @t_ray_box, i32 %ray_ok)
 
-  call void @lml_xform_perspective(float 90.0, float 0.5, float 10.0, ptr %xf)
+  call void @lml_xform_perspective_fov_deg(float 90.0, float 0.5, float 10.0, ptr %xf)
   %project = call %struct.LmlBounds3f @lml_xform_apply_bounds(ptr %xf, %struct.LmlBounds3f %box)
   %full = call i1 @is_cube(%struct.LmlBounds3f %project, float 0xFFF0000000000000, float 0x7FF0000000000000)
   %fi = zext i1 %full to i32
@@ -356,7 +360,7 @@ entry:
 declare i32 @lml_ply_triquad_read_buf(ptr, i64, ptr)
 declare i32 @lml_ply_triquad_read_file(ptr, ptr)
 declare i32 @lml_ply_triquad_write_file(ptr, ptr)
-declare i32 @lml_ply_triquad_to_triangles(ptr)
+declare i32 @lml_ply_triquad_triangulate_inplace(ptr)
 declare void @lml_ply_triquad_free(ptr)
 declare i32 @lml_ply_read_buf(ptr, i64, ptr)
 declare void @lml_ply_free(ptr)
@@ -408,6 +412,65 @@ fail:
   ret i1 false
 }
 
+@t_normals = private unnamed_addr constant [36 x i8] c"ply/replace normals in both layouts\00"
+
+declare i32 @lml_ply_triquad_compute_smooth_normals(ptr)
+declare i32 @lml_ply_triangle_mesh_compute_smooth_normals(ptr)
+
+define internal i1 @check_normal(ptr captures(none) %slot) nounwind memory(argmem: read) {
+entry:
+  %normals = load ptr, ptr %slot, align 8
+  %empty = icmp eq ptr %normals, null
+  br i1 %empty, label %fail, label %read
+read:
+  %v = load <3 x float>, ptr %normals, align 4
+  %match = fcmp oeq <3 x float> %v, <float 0.0, float 0.0, float 1.0>
+  %ok = call i1 @llvm.vector.reduce.and.v3i1(<3 x i1> %match)
+  ret i1 %ok
+fail:
+  ret i1 false
+}
+
+; Both entry points are i32(ptr) but their count and index fields differ.
+define internal i32 @test_normal_layouts() nounwind {
+entry:
+  %mixed_mesh = alloca %struct.LmlPlyTriQuadMesh, align 8
+  %tri_mesh = alloca %struct.LmlPlyMesh, align 8
+  store %struct.LmlPlyTriQuadMesh zeroinitializer, ptr %mixed_mesh, align 8
+  store %struct.LmlPlyMesh zeroinitializer, ptr %tri_mesh, align 8
+  %read_m = call i32 @lml_ply_triquad_read_buf(ptr @mixed, i64 228, ptr %mixed_mesh)
+  %read_t = call i32 @lml_ply_read_buf(ptr @concave, i64 196, ptr %tri_mesh)
+  %read = and i32 %read_m, %read_t
+  %ok = icmp eq i32 %read, 1
+  br i1 %ok, label %compute, label %done
+compute:
+  %m = call i32 @lml_ply_triquad_compute_smooth_normals(ptr %mixed_mesh)
+  %t = call i32 @lml_ply_triangle_mesh_compute_smooth_normals(ptr %tri_mesh)
+  %a = and i32 %m, %t
+  %ready = icmp eq i32 %a, 1
+  br i1 %ready, label %replace, label %done
+replace:
+  %mn = getelementptr %struct.LmlPlyTriQuadMesh, ptr %mixed_mesh, i32 0, i32 3
+  %tn = getelementptr %struct.LmlPlyMesh, ptr %tri_mesh, i32 0, i32 3
+  %mp = load ptr, ptr %mn, align 8
+  %tp = load ptr, ptr %tn, align 8
+  store float 1.0, ptr %mp, align 4
+  store float 1.0, ptr %tp, align 4
+  %mr = call i32 @lml_ply_triquad_compute_smooth_normals(ptr %mixed_mesh)
+  %tr = call i32 @lml_ply_triangle_mesh_compute_smooth_normals(ptr %tri_mesh)
+  %b = and i32 %mr, %tr
+  %m_ok = call i1 @check_normal(ptr %mn)
+  %t_ok = call i1 @check_normal(ptr %tn)
+  %both = and i1 %m_ok, %t_ok
+  %result = select i1 %both, i32 %b, i32 0
+  br label %done
+done:
+  %rc = phi i32 [ 0, %entry ], [ 0, %compute ], [ %result, %replace ]
+  call void @lml_ply_triquad_free(ptr %mixed_mesh)
+  call void @lml_ply_free(ptr %tri_mesh)
+  ret i32 %rc
+}
+
 define internal i32 @test_mixed_mesh() nounwind {
 entry:
   %mesh = alloca %struct.LmlPlyTriQuadMesh, align 8
@@ -443,7 +506,7 @@ write:
   %valid = and i1 %roundtrip, %again
   br i1 %valid, label %split, label %fail
 split:
-  %converted = call i32 @lml_ply_triquad_to_triangles(ptr %mesh)
+  %converted = call i32 @lml_ply_triquad_triangulate_inplace(ptr %mesh)
   %m = load %struct.LmlPlyTriQuadMesh, ptr %mesh, align 8
   %n = extractvalue %struct.LmlPlyTriQuadMesh %m, 11
   %ids = extractvalue %struct.LmlPlyTriQuadMesh %m, 13
@@ -578,8 +641,67 @@ declare float @lml_vec3_len_f32(%struct.LmlVec3f)
 declare %struct.LmlVec3f @lml_vec3_normalize_f32(%struct.LmlVec3f)
 declare %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f, %struct.LmlVec3f)
 declare i32 @lml_quadratic_compensated(float, float, float, ptr, ptr)
-declare void @lml_xform_perspective_f32(float, float, float, ptr)
+declare void @lml_xform_perspective_fov_deg_f32(float, float, float, ptr)
 declare i32 @lml_mat4_swaps_handedness_compensated(ptr)
+
+@t_axes = private unnamed_addr constant [33 x i8] c"linalg/degrees, radians and axes\00"
+
+%struct.LmlFrame = type { %struct.LmlVec3f, %struct.LmlVec3f, %struct.LmlVec3f }
+declare float @lml_angle_between_unit_vectors_rad(%struct.LmlVec3f, %struct.LmlVec3f)
+declare float @lml_angle_between_unit_vectors_rad_f32(%struct.LmlVec3f, %struct.LmlVec3f)
+declare void @lml_xform_rotate_deg(float, %struct.LmlVec3f, ptr)
+declare void @lml_xform_rotate_deg_f32(float, %struct.LmlVec3f, ptr)
+declare void @lml_orthonormal_basis_from_unit_vector(%struct.LmlVec3f, ptr, ptr)
+declare %struct.LmlFrame @lml_frame_from_unit_z(%struct.LmlVec3f)
+declare i32 @lml_bounds3_longest_axis(%struct.LmlBounds3f)
+declare float @lml_perlin_noise3(float, float, float)
+
+define internal i32 @test_axes() nounwind {
+entry:
+  %u = alloca %struct.LmlVec3f, align 4
+  %v = alloca %struct.LmlVec3f, align 4
+  %a = alloca %struct.LmlTransform, align 16
+  %b = alloca %struct.LmlTransform, align 16
+  %z = insertvalue %struct.LmlVec3f zeroinitializer, float 1.0, 2
+  call void @lml_orthonormal_basis_from_unit_vector(%struct.LmlVec3f %z, ptr %u, ptr %v)
+  %x = load %struct.LmlVec3f, ptr %u, align 4
+  %y = load %struct.LmlVec3f, ptr %v, align 4
+  %fr = call %struct.LmlFrame @lml_frame_from_unit_z(%struct.LmlVec3f %z)
+  %fx = extractvalue %struct.LmlFrame %fr, 0, 0
+  %fy = extractvalue %struct.LmlFrame %fr, 1, 1
+  %xx = fcmp oeq float %fx, 1.0
+  %yy = fcmp oeq float %fy, 1.0
+  %basis = and i1 %xx, %yy
+  %rad = call float @lml_angle_between_unit_vectors_rad(%struct.LmlVec3f %x, %struct.LmlVec3f %y)
+  %rad32 = call float @lml_angle_between_unit_vectors_rad_f32(%struct.LmlVec3f %x, %struct.LmlVec3f %y)
+  %lo = fcmp ogt float %rad, 1.5703125
+  %hi = fcmp olt float %rad, 1.5712890625
+  %lo32 = fcmp ogt float %rad32, 1.5703125
+  %hi32 = fcmp olt float %rad32, 1.5712890625
+  %p = and i1 %lo, %hi
+  %q = and i1 %lo32, %hi32
+  %angles = and i1 %p, %q
+  call void @lml_xform_rotate_deg(float 90.0, %struct.LmlVec3f %z, ptr %a)
+  call void @lml_xform_rotate_deg_f32(float 90.0, %struct.LmlVec3f %z, ptr %b)
+  %ay = getelementptr float, ptr %a, i32 4
+  %by = getelementptr float, ptr %b, i32 4
+  %s = load float, ptr %ay, align 4
+  %t = load float, ptr %by, align 4
+  %sok = fcmp ogt float %s, 0.9999847412109375
+  %tok = fcmp ogt float %t, 0.9999847412109375
+  %rotate = and i1 %sok, %tok
+  %box = insertvalue %struct.LmlBounds3f zeroinitializer, %struct.LmlVec3f %y, 1
+  %axis = call i32 @lml_bounds3_longest_axis(%struct.LmlBounds3f %box)
+  %longest = icmp eq i32 %axis, 1
+  %noise = call float @lml_perlin_noise3(float -1.0, float 1.0, float 2.0)
+  %lattice = fcmp oeq float %noise, 0.0
+  %checks = and i1 %lattice, %longest
+  %r = and i1 %basis, %angles
+  %w = and i1 %rotate, %checks
+  %ok = and i1 %r, %w
+  %rc = zext i1 %ok to i32
+  ret i32 %rc
+}
 
 define internal i32 @test_geom32() nounwind {
 entry:
@@ -603,7 +725,7 @@ entry:
   %sorted1 = fcmp oeq float %b, -2.0
   %success = icmp eq i32 %r, 1
   %fail = icmp eq i32 %bad, 0
-  call void @lml_xform_perspective_f32(float 90.0, float 1.0, float 2.0, ptr %proj)
+  call void @lml_xform_perspective_fov_deg_f32(float 90.0, float 1.0, float 2.0, ptr %proj)
   %m23 = getelementptr float, ptr %proj, i64 11
   %z = load float, ptr %m23, align 4
   %depth = fcmp oeq float %z, -2.0

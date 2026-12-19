@@ -59,7 +59,7 @@ declare float @lml_half_to_f32(i16) nounwind memory(none)
 ; Optional scheduler integration. The callback must stay live while in use.
 @ptex_yield = internal global ptr null, align 8
 
-define dso_local void @lml_ptex_set_yield_hook(ptr %yield_fn) nounwind {
+define dso_local void @lml_ptex_set_global_yield_hook(ptr %yield_fn) nounwind {
 entry:
   store atomic ptr %yield_fn, ptr @ptex_yield release, align 8
   ret void
@@ -1007,7 +1007,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @lml_ptex_face_res(ptr %ptex, i32 %faceid, ptr %out_u, ptr %out_v) nounwind {
+define dso_local i32 @lml_ptex_face_resolution(ptr %ptex, i32 %faceid, ptr %out_u, ptr %out_v) nounwind {
 entry:
   %pn = icmp eq ptr %ptex, null
   %un = icmp eq ptr %out_u, null
@@ -1503,7 +1503,7 @@ ret_null:
 ; Pixel & Constant Lookups
 ; ============================================================================
 
-define dso_local i32 @lml_ptex_get_const(ptr %ptex, i32 %faceid, i32 %first_chan, i32 %n_chans, ptr %out_floats) nounwind {
+define dso_local i32 @lml_ptex_get_face_constant(ptr %ptex, i32 %faceid, i32 %first_chan, i32 %n_chans, ptr %out_floats) nounwind {
 entry:
   %pn = icmp eq ptr %ptex, null
   %on = icmp eq ptr %out_floats, null
@@ -1630,7 +1630,7 @@ chk_fin:
   %uvfin = and i1 %ufin, %vfin
   br i1 %uvfin, label %chk_res, label %fail_zero
 chk_res:
-  %ok_r = call i32 @lml_ptex_face_res(ptr %ptex, i32 %faceid, ptr %ru_a, ptr %rv_a)
+  %ok_r = call i32 @lml_ptex_face_resolution(ptr %ptex, i32 %faceid, ptr %ru_a, ptr %rv_a)
   %rok = icmp ne i32 %ok_r, 0
   br i1 %rok, label %do_eval, label %fail_zero
 
@@ -1724,7 +1724,7 @@ entry:
   %tmp_px = alloca [64 x float], align 4
   %acc_px = alloca [64 x float], align 4
 
-  %ok_af = call i32 @lml_ptex_face_res(ptr %ptex, i32 %afid, ptr %af_ru_a, ptr %af_rv_a)
+  %ok_af = call i32 @lml_ptex_face_resolution(ptr %ptex, i32 %afid, ptr %af_ru_a, ptr %af_rv_a)
   %af_ok = icmp ne i32 %ok_af, 0
   br i1 %af_ok, label %chk_const, label %fail
 
@@ -1734,7 +1734,7 @@ chk_const:
   br i1 %b_isc, label %do_const, label %do_rot
 
 do_const:
-  %rc0 = call i32 @lml_ptex_get_const(ptr %ptex, i32 %afid, i32 %first_chan, i32 %n_chans, ptr %out_floats)
+  %rc0 = call i32 @lml_ptex_get_face_constant(ptr %ptex, i32 %afid, i32 %first_chan, i32 %n_chans, ptr %out_floats)
   ret i32 %rc0
 
 do_rot:
@@ -2236,7 +2236,7 @@ chk_fin:
   br i1 %uvfin, label %chk_face, label %fail_zero
 
 chk_face:
-  %ok_r = call i32 @lml_ptex_face_res(ptr %ptex, i32 %faceid, ptr %ru_a, ptr %rv_a)
+  %ok_r = call i32 @lml_ptex_face_resolution(ptr %ptex, i32 %faceid, ptr %ru_a, ptr %rv_a)
   %rok = icmp ne i32 %ok_r, 0
   br i1 %rok, label %apply_border, label %fail_zero
 
@@ -2304,7 +2304,7 @@ chk_const:
   br i1 %use_nbc, label %ret_const, label %chk_mt
 
 ret_const:
-  %rc = call i32 @lml_ptex_get_const(ptr %ptex, i32 %faceid, i32 %first_chan, i32 %n_chans, ptr %out_floats)
+  %rc = call i32 @lml_ptex_get_face_constant(ptr %ptex, i32 %faceid, i32 %first_chan, i32 %n_chans, ptr %out_floats)
   ret i32 %rc
 
 chk_mt:
@@ -2543,7 +2543,7 @@ entry:
   br i1 %bad_in, label %fail, label %chk_res
 
 chk_res:
-  %ok_r = call i32 @lml_ptex_face_res(ptr %ptex, i32 %faceid, ptr %ru_a, ptr %rv_a)
+  %ok_r = call i32 @lml_ptex_face_resolution(ptr %ptex, i32 %faceid, ptr %ru_a, ptr %rv_a)
   %rok = icmp ne i32 %ok_r, 0
   br i1 %rok, label %chk_width, label %fail_zero
 
@@ -2569,7 +2569,7 @@ calc_width:
   br i1 %full, label %ret_const, label %chk_small
 
 ret_const:
-  %rc = call i32 @lml_ptex_get_const(ptr %ptex, i32 %faceid, i32 %first_chan, i32 %n_chans, ptr %out_floats)
+  %rc = call i32 @lml_ptex_get_face_constant(ptr %ptex, i32 %faceid, i32 %first_chan, i32 %n_chans, ptr %out_floats)
   ret i32 %rc
 
 chk_small:
@@ -2898,7 +2898,7 @@ ret_z:
 
 ; Dedicated scalar Ptex evaluator: 1-channel Ptex evaluates channel 0 directly
 ; without RGB broadcast or /3.0 averaging; multi-channel averages RGB.
-define dso_local float @lml_ptex_eval_float(ptr captures(address_is_null) %ptex, i32 %faceid, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2) nounwind {
+define dso_local float @lml_ptex_eval_scalar(ptr captures(address_is_null) %ptex, i32 %faceid, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2) nounwind {
 entry:
   %val_a = alloca float, align 4
   %pn = icmp eq ptr %ptex, null

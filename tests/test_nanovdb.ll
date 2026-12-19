@@ -28,8 +28,8 @@ declare void @lml_nanovdb_free(ptr)
 declare void @lml_nanovdb_accessor_init(ptr, ptr)
 declare float @lml_nanovdb_accessor_get(ptr, i32, i32, i32)
 declare i32 @lml_nanovdb_accessor_error(ptr)
-declare float @lml_nanovdb_sample_trilinear_acc(ptr, %struct.LmlVec3f)
-declare float @lml_nanovdb_bbox_max(ptr, ptr, i32, i32, i32, i32, i32, i32)
+declare float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr, %struct.LmlVec3f)
+declare float @lml_nanovdb_max_nonnegative_in_index_box(ptr, ptr, i32, i32, i32, i32, i32, i32)
 
 define internal i32 @check_grid(ptr %src, i64 %len, i1 %corrupt) nounwind {
 entry:
@@ -56,8 +56,8 @@ probe:
 more:
   br i1 %corrupt, label %success, label %interp
 interp:
-  %i = call float @lml_nanovdb_sample_trilinear_acc(ptr %acc, %struct.LmlVec3f {float -0.5, float 0.0, float 0.0})
-  %m = call float @lml_nanovdb_bbox_max(ptr %g, ptr %acc, i32 0, i32 0, i32 0, i32 1, i32 1, i32 1)
+  %i = call float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr %acc, %struct.LmlVec3f {float -0.5, float 0.0, float 0.0})
+  %m = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %g, ptr %acc, i32 0, i32 0, i32 0, i32 1, i32 1, i32 1)
   %a = fcmp oeq float %i, 0.5
   %b = fcmp oeq float %m, 0.75
   %pass = and i1 %a, %b
@@ -96,6 +96,55 @@ entry:
 @leaf_file = private constant [628 x i8] c"\4E\61\6E\6F\56\44\42\30\00\00\00\04\01\00\01\00\20\B0\04\00\00\00\00\00\AC\01\00\00\00\00\00\00\18\02\08\6C\5A\08\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\08\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\64\65\6E\73\69\74\79\00\A4\01\00\00\00\00\00\00\78\DA\ED\DA\BB\0D\C2\30\10\00\D0\0B\A1\60\8C\8C\C0\04\89\85\A8\29\A9\61\01\B2\42\0A\06\62\44\5C\50\04\C4\C7\20\3A\BF\27\5D\61\59\BA\93\EE\AE\B2\BC\3B\9E\C6\FD\76\B3\8E\27\9A\1C\DD\65\19\94\9A\86\EF\CE\F5\5A\DC\F6\EB\57\E9\C3\FD\EA\C5\3E\CF\23\CF\A3\2F\AD\77\98\E5\C8\D5\CD\11\00\00\00\88\B8\7B\2F\00\00\00\00\6A\96\3A\FF\6B\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\28\D7\68\01\6F\A4\B3\1E\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\C0\A3\F6\EF\19\A7\3E\22\0D\3A\0B\00\F5\B8\02\16\58\0A\02"
 declare float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr, ptr, ptr, i64, <4 x float>)
 
+declare void @lml_nanovdb_world_bounds_f64(ptr, ptr, ptr)
+declare %struct.LmlVec3f @lml_nanovdb_world_to_index_point(ptr, %struct.LmlVec3f)
+declare %struct.LmlVec3f @lml_nanovdb_world_to_index_vector(ptr, %struct.LmlVec3f)
+declare float @lml_nanovdb_sample_trilinear_index(ptr, %struct.LmlVec3f)
+declare float @lml_nanovdb_sample_trilinear_world(ptr, %struct.LmlVec3f)
+declare float @lml_nanovdb_sample_trilinear_prevalidated_f32(ptr, ptr, ptr, i64, float, float, float)
+
+; Give the synthetic grid a world-space offset without changing the index values.
+%struct.LmlNanoVDBGrid = type { ptr, i64, i64, i32, i32, i32, float, [9 x float], [3 x float], i64, ptr, i32, i32 }
+
+define internal i1 @test_volume_spaces(ptr %g, ptr %acc, ptr %data, i64 %len) nounwind {
+entry:
+  %lo = alloca [3 x double], align 8
+  %hi = alloca [3 x double], align 8
+  ; The world bounds are six packed doubles, starting at byte 560.
+  %min = getelementptr i8, ptr %data, i64 560
+  %max = getelementptr i8, ptr %data, i64 600
+  store double -2.000000000931322574615478515625, ptr %min, align 1
+  store double 5.125, ptr %max, align 1
+  call void @lml_nanovdb_world_bounds_f64(ptr %g, ptr %lo, ptr %hi)
+  %end = getelementptr double, ptr %hi, i64 2
+  %first = load double, ptr %lo, align 8
+  %last = load double, ptr %end, align 8
+  %left = fcmp oeq double %first, -2.000000000931322574615478515625
+  %right = fcmp oeq double %last, 5.125
+  %bounds = and i1 %left, %right
+  %tz = getelementptr %struct.LmlNanoVDBGrid, ptr %g, i32 0, i32 8, i32 2
+  store float 4.0, ptr %tz, align 4
+  %world = insertvalue %struct.LmlVec3f zeroinitializer, float 4.5, 2
+  %p = call %struct.LmlVec3f @lml_nanovdb_world_to_index_point(ptr %g, %struct.LmlVec3f %world)
+  %v = call %struct.LmlVec3f @lml_nanovdb_world_to_index_vector(ptr %g, %struct.LmlVec3f %world)
+  %pz = extractvalue %struct.LmlVec3f %p, 2
+  %vz = extractvalue %struct.LmlVec3f %v, 2
+  %point = fcmp oeq float %pz, 0.5
+  %vector = fcmp oeq float %vz, 4.5
+  %coords = and i1 %point, %vector
+  %idx = call float @lml_nanovdb_sample_trilinear_index(ptr %g, %struct.LmlVec3f %p)
+  %w = call float @lml_nanovdb_sample_trilinear_world(ptr %g, %struct.LmlVec3f %world)
+  %s = call float @lml_nanovdb_sample_trilinear_prevalidated_f32(ptr %acc, ptr %g, ptr %data, i64 %len, float 0.0, float 0.0, float 0.5)
+  %iok = fcmp oeq float %idx, 0.5
+  %wok = fcmp oeq float %w, 0.5
+  %sok = fcmp oeq float %s, 0.5
+  %match = and i1 %iok, %wok
+  %samples = and i1 %match, %sok
+  %transform = and i1 %coords, %bounds
+  %result = and i1 %transform, %samples
+  ret i1 %result
+}
+
 define internal i32 @test_cache() nounwind {
 entry:
   %grid = alloca [14 x i64], align 8
@@ -110,7 +159,8 @@ sample:
   %len = load i64, ptr %len_p, align 8
   %a = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 0.0, float 0.0, float 0.5, float 0x7FF8000000000000>)
   %b = call float @lml_nanovdb_accessor_get(ptr %acc, i32 0, i32 0, i32 1)
-  %c = call float @lml_nanovdb_sample_trilinear_acc(ptr %acc, %struct.LmlVec3f {float 0.0, float 0.0, float 0.25})
+  %c = call float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr %acc, %struct.LmlVec3f {float 0.0, float 0.0, float 0.25})
+  %spaces = call i1 @test_volume_spaces(ptr %grid, ptr %acc, ptr %data, i64 %len)
   %err = call i32 @lml_nanovdb_accessor_error(ptr %acc)
   %aok = fcmp oeq float %a, 0.5
   %bok = fcmp oeq float %b, 0.75
@@ -118,7 +168,8 @@ sample:
   %clean = icmp eq i32 %err, 0
   %ab = and i1 %aok, %bok
   %cc = and i1 %cok, %clean
-  %good = and i1 %ab, %cc
+  %cache_ok = and i1 %ab, %cc
+  %good = and i1 %cache_ok, %spaces
   %status = zext i1 %good to i32
   call void @lml_nanovdb_free(ptr %grid)
   ret i32 %status

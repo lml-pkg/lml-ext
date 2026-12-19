@@ -116,7 +116,7 @@ calc:
   ret %struct.LmlVec3f %r
 }
 
-define dso_local void @lml_color_white_balance(float %sx, float %sy, float %tx, float %ty, ptr %out_m) nounwind {
+define dso_local void @lml_color_white_balance_matrix(float %sx, float %sy, float %tx, float %ty, ptr %out_m) nounwind {
 entry:
   %diag = alloca %struct.LmlMat3, align 4
   %tmp = alloca %struct.LmlMat3, align 4
@@ -151,7 +151,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_color_conversion(ptr %src_cs, ptr %dst_cs, ptr %out_m) nounwind {
+define dso_local void @lml_color_rgb_conversion_matrix(ptr %src_cs, ptr %dst_cs, ptr %out_m) nounwind {
 entry:
   %same = icmp eq ptr %src_cs, %dst_cs
   br i1 %same, label %ident, label %mul

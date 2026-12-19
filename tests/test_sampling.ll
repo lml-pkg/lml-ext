@@ -12,6 +12,8 @@ entry:
   call void @lml_test_record(ptr @t_sequences, i32 %sequences)
   %sampling_f32 = call i32 @test_sampling_f32()
   call void @lml_test_record(ptr @t_sampling_f32, i32 %sampling_f32)
+  %units = call i32 @test_sample_units()
+  call void @lml_test_record(ptr @t_sample_units, i32 %units)
   %sobol = call i32 @test_sobol()
   call void @lml_test_record(ptr @t_sobol, i32 %sobol)
   ret void
@@ -28,7 +30,7 @@ declare float @lml_pc1d_sample(ptr, float, ptr, ptr)
 declare void @lml_pc1d_free(ptr)
 declare float @lml_sample_exponential(float, float)
 declare %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f)
-declare float @lml_radical_inverse(i32, i64)
+declare float @lml_radical_inverse_indexed(i32, i64)
 declare float @lml_radical_inverse_with_base_f32(i64, i64, float, i64) nounwind memory(none)
 declare void @lml_halton_lut_init() nounwind
 declare float @lml_halton_scrambled_radical_inverse_preinitialized(i32, i64, i32) nounwind
@@ -36,7 +38,48 @@ declare float @lml_halton_scrambled_radical_inverse(i32, i64, i32)
 declare i64 @lml_encode_morton2(i32, i32)
 declare float @lml_sobol_sample(ptr, i64, i32, i32, i32)
 declare void @lml_sobol_prepare8(ptr, ptr, ptr)
-declare <8 x float> @lml_sobol_sample_block8(ptr, i64, i32, <8 x i32>, i32)
+declare <8 x float> @lml_sobol_sample_prepared_block8(ptr, i64, i32, <8 x i32>, i32)
+
+@t_sample_units = private unnamed_addr constant [46 x i8] c"sampling/inverse rate, barycentrics and unorm\00"
+
+%struct.LmlVec3f = type { float, float, float }
+declare float @lml_sample_exponential_with_inv_rate(float, float)
+declare %struct.LmlVec3f @lml_sample_uniform_triangle_barycentric(%struct.LmlVec2f)
+declare i16 @lml_bluenoise_texel_u16(ptr, i32, i32, i32)
+declare float @lml_bluenoise_unorm_f32(ptr, i32, i32, i32)
+declare float @lml_owen_scrambled_radical_inverse_indexed(i32, i64, i32)
+
+; All three texture indices wrap to zero. Raw 0xffff is unsigned, not -1.0.
+@blue_first = private constant i16 -1, align 2
+
+define internal i32 @test_sample_units() nounwind {
+entry:
+  %e = call float @lml_sample_exponential(float 0.5, float 4.0)
+  %inv = call float @lml_sample_exponential_with_inv_rate(float 0.5, float 0.25)
+  %same = fcmp oeq float %inv, %e
+  %tri = call %struct.LmlVec3f @lml_sample_uniform_triangle_barycentric(%struct.LmlVec2f {float 0.25, float 0.75})
+  %a = extractvalue %struct.LmlVec3f %tri, 0
+  %b = extractvalue %struct.LmlVec3f %tri, 1
+  %c = extractvalue %struct.LmlVec3f %tri, 2
+  %aok = fcmp oeq float %a, 0.125
+  %bok = fcmp oeq float %b, 0.625
+  %cok = fcmp oeq float %c, 0.25
+  %ab = and i1 %aok, %bok
+  %abc = and i1 %ab, %cok
+  %word = call i16 @lml_bluenoise_texel_u16(ptr @blue_first, i32 48, i32 128, i32 128)
+  %full = call float @lml_bluenoise_unorm_f32(ptr @blue_first, i32 48, i32 128, i32 128)
+  %raw = icmp eq i16 %word, -1
+  %norm = fcmp oeq float %full, 1.0
+  %blue = and i1 %norm, %raw
+  %first = call float @lml_owen_scrambled_radical_inverse_indexed(i32 1, i64 31, i32 17)
+  %wrap = call float @lml_owen_scrambled_radical_inverse_indexed(i32 1001, i64 31, i32 17)
+  %match = fcmp oeq float %first, %wrap
+  %discrete = and i1 %match, %blue
+  %cont = and i1 %same, %abc
+  %ok = and i1 %discrete, %cont
+  %rc = zext i1 %ok to i32
+  ret i32 %rc
+}
 
 define internal i32 @test_distributions() nounwind {
 entry:
@@ -73,7 +116,7 @@ fail:
 
 define internal i32 @test_sequences() nounwind {
 entry:
-  %r = call float @lml_radical_inverse(i32 0, i64 3)
+  %r = call float @lml_radical_inverse_indexed(i32 0, i64 3)
   %h = call float @lml_halton_scrambled_radical_inverse(i32 3, i64 1111, i32 0)
   call void @lml_halton_lut_init()
   %prepared = call float @lml_halton_scrambled_radical_inverse_preinitialized(i32 3, i64 1111, i32 0)
@@ -102,8 +145,8 @@ entry:
   store i32 -2147483648, ptr %cell, align 4
   call void @lml_sobol_prepare8(ptr @dirs, ptr @reverse, ptr @seeds)
   %seed = insertelement <8 x i32> zeroinitializer, i32 31, i32 2
-  %raw = call <8 x float> @lml_sobol_sample_block8(ptr @reverse, i64 2251799813685248, i32 1, <8 x i32> %seed, i32 0)
-  %scr = call <8 x float> @lml_sobol_sample_block8(ptr @reverse, i64 2251799813685248, i32 1, <8 x i32> %seed, i32 1)
+  %raw = call <8 x float> @lml_sobol_sample_prepared_block8(ptr @reverse, i64 2251799813685248, i32 1, <8 x i32> %seed, i32 0)
+  %scr = call <8 x float> @lml_sobol_sample_prepared_block8(ptr @reverse, i64 2251799813685248, i32 1, <8 x i32> %seed, i32 1)
   %v = call float @lml_sobol_sample(ptr @dirs, i64 2251799813685248, i32 10, i32 31, i32 2)
   %x = extractelement <8 x float> %raw, i32 2
   %y = extractelement <8 x float> %scr, i32 2
@@ -119,8 +162,8 @@ entry:
 @cdf_f32_weights = private constant [3 x float] [float 7.0, float 0.0, float 0.0]
 declare i32 @lml_pc1d_init_f32_sequential(ptr, ptr, i32, float, float)
 declare float @lml_radical_inverse_indexed_f32(i32, i64)
-declare float @lml_owen_scrambled_radical_inverse_f32(i32, i64, i32)
-declare float @lml_owen_base3_f32(i64, i32)
+declare float @lml_owen_scrambled_radical_inverse_indexed_f32(i32, i64, i32)
+declare float @lml_owen_scrambled_radical_inverse_base3_f32(i64, i32)
 
 define internal i32 @test_sampling_f32() nounwind {
 entry:
@@ -135,8 +178,8 @@ check:
   %div = fcmp oeq float %integral, 0x4002AAAAA0000000
   %r = call float @lml_radical_inverse_indexed_f32(i32 1, i64 9)
   %digits = fcmp oeq float %r, 0x3FA2F684E0000000
-  %a = call float @lml_owen_scrambled_radical_inverse_f32(i32 1, i64 -1, i32 42)
-  %b = call float @lml_owen_base3_f32(i64 -1, i32 42)
+  %a = call float @lml_owen_scrambled_radical_inverse_indexed_f32(i32 1, i64 -1, i32 42)
+  %b = call float @lml_owen_scrambled_radical_inverse_base3_f32(i64 -1, i32 42)
   %owen = fcmp oeq float %a, %b
   %ab = and i1 %div, %digits
   %all = and i1 %ab, %owen

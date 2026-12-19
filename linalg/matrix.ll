@@ -776,13 +776,13 @@ rotate:
   ret void
 }
 
-define dso_local void @lml_xform_rotate(float %theta_deg, %struct.LmlVec3f %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+define dso_local void @lml_xform_rotate_deg(float %theta_deg, %struct.LmlVec3f %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   call void @xform_rotate_impl(i1 false, float %theta_deg, %struct.LmlVec3f %axis, ptr %out)
   ret void
 }
 
-define dso_local void @lml_xform_rotate_f32(float %theta_deg, %struct.LmlVec3f %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+define dso_local void @lml_xform_rotate_deg_f32(float %theta_deg, %struct.LmlVec3f %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   call void @xform_rotate_impl(i1 true, float %theta_deg, %struct.LmlVec3f %axis, ptr %out)
   ret void
@@ -983,7 +983,7 @@ entry:
   ret void
 }
 
-define dso_local void @lml_xform_perspective(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+define dso_local void @lml_xform_perspective_fov_deg(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %persp = alloca %struct.LmlMat4, align 16
   call void @lml_mat4_identity(ptr %persp)
@@ -1571,7 +1571,7 @@ fail:
 }
 
 ; Build the projective block before composing the field-of-view scale.
-define dso_local void @lml_xform_perspective_f32(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+define dso_local void @lml_xform_perspective_fov_deg_f32(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %proj = alloca %struct.LmlTransform, align 16
   %scale = alloca %struct.LmlTransform, align 16

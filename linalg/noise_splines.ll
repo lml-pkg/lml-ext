@@ -97,7 +97,7 @@ entry:
   ret float %res
 }
 
-define dso_local float @lml_noise3(float %x, float %y, float %z) nounwind memory(read) {
+define dso_local float @lml_perlin_noise3(float %x, float %y, float %z) nounwind memory(read) {
 entry:
   %ax = call float @llvm.fabs.f32(float %x)
   %ay = call float @llvm.fabs.f32(float %y)

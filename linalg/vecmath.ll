@@ -238,7 +238,7 @@ keep:
 }
 
 ; Duff et al. 2017 branchless orthonormal basis from unit vector v1
-define dso_local void @lml_coordinate_system(%struct.LmlVec3f %v1, ptr captures(none) %out_v2, ptr captures(none) %out_v3) nounwind memory(argmem: write) {
+define dso_local void @lml_orthonormal_basis_from_unit_vector(%struct.LmlVec3f %v1, ptr captures(none) %out_v2, ptr captures(none) %out_v3) nounwind memory(argmem: write) {
 entry:
   %x = extractvalue %struct.LmlVec3f %v1, 0
   %y = extractvalue %struct.LmlVec3f %v1, 1
@@ -290,13 +290,13 @@ acute:
   ret float %r2
 }
 
-define dso_local float @lml_angle_between(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2) nounwind memory(none) {
+define dso_local float @lml_angle_between_unit_vectors_rad(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2) nounwind memory(none) {
 entry:
   %result = call float @angle_between_impl(i1 false, %struct.LmlVec3f %v1, %struct.LmlVec3f %v2)
   ret float %result
 }
 
-define dso_local float @lml_angle_between_f32(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2) nounwind memory(none) {
+define dso_local float @lml_angle_between_unit_vectors_rad_f32(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2) nounwind memory(none) {
 entry:
   %result = call float @angle_between_impl(i1 true, %struct.LmlVec3f %v1, %struct.LmlVec3f %v2)
   ret float %result
@@ -306,11 +306,11 @@ entry:
 ; Frame (local <-> world orthonormal transform)
 ; ============================================================================
 
-define dso_local %struct.LmlFrame @lml_frame_from_z(%struct.LmlVec3f %z) nounwind memory(none) {
+define dso_local %struct.LmlFrame @lml_frame_from_unit_z(%struct.LmlVec3f %z) nounwind memory(none) {
 entry:
   %x = alloca %struct.LmlVec3f, align 4
   %y = alloca %struct.LmlVec3f, align 4
-  call void @lml_coordinate_system(%struct.LmlVec3f %z, ptr %x, ptr %y)
+  call void @lml_orthonormal_basis_from_unit_vector(%struct.LmlVec3f %z, ptr %x, ptr %y)
   %xv = load %struct.LmlVec3f, ptr %x, align 4
   %yv = load %struct.LmlVec3f, ptr %y, align 4
   %f0 = insertvalue %struct.LmlFrame poison, %struct.LmlVec3f %xv, 0
@@ -541,7 +541,7 @@ area:
   ret float %res
 }
 
-define dso_local i32 @lml_bounds3_max_dim(%struct.LmlBounds3f %b) nounwind memory(none) {
+define dso_local i32 @lml_bounds3_longest_axis(%struct.LmlBounds3f %b) nounwind memory(none) {
 entry:
   %p0 = extractvalue %struct.LmlBounds3f %b, 0
   %p1 = extractvalue %struct.LmlBounds3f %b, 1

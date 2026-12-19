@@ -3904,7 +3904,7 @@ ewa_blend:
   ret float %eres
 }
 
-define dso_local float @lml_mipmap_lookup_float(ptr %mm, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1) nounwind memory(read) {
+define dso_local float @lml_mipmap_lookup_scalar(ptr %mm, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1) nounwind memory(read) {
 entry:
   %mm_null = icmp eq ptr %mm, null
   %uv_uno = fcmp uno float %u, %v
@@ -4458,7 +4458,7 @@ entry:
   ret { float, float, float } %v0
 }
 
-define dso_local float @lml_mipmap_lookup_float_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
+define dso_local float @lml_mipmap_lookup_scalar_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
 entry:
   %p = call <4 x float> @mipmap_filter_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 true, i1 false)
   %v0 = extractelement <4 x float> %p, i32 0
