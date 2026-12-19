@@ -410,6 +410,21 @@ fail:
 ; Flags: 1 Lanczos NPOT enlargement, 2 linear FP32 reductions.
 define dso_local i32 @lml_mipmap_init_ex(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 %flags) nounwind {
 entry:
+  %r = call i32 @mipmap_init_impl(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 %flags, i1 false)
+  ret i32 %r
+}
+
+; Opt in to Lanczos enlargement and v4's sequential FP32 box reduction.
+define dso_local i32 @lml_mipmap_init_v4(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso) nounwind {
+entry:
+  %r = call i32 @mipmap_init_impl(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 3, i1 true)
+  ret i32 %r
+}
+
+declare hidden i32 @lml_mipmap_build_linear(ptr, ptr, i32, i32, float, i1)
+
+define internal i32 @mipmap_init_impl(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 %flags, i1 %sequential) nounwind {
+entry:
   %linear = alloca %struct.LmlImage, align 8
   %encoded = alloca %struct.LmlImage, align 8
   %none = icmp eq ptr %mm, null
@@ -445,7 +460,7 @@ format:
   br i1 %prepare, label %init, label %direct
 direct:
   ; The library already builds Half and Float pyramids in linear FP32.
-  %r = call i32 @lml_mipmap_init(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso)
+  %r = call i32 @lml_mipmap_build_linear(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i1 %sequential)
   ret i32 %r
 
 init:
@@ -478,7 +493,7 @@ build_u8:
   call void @lml_img_free(ptr %encoded)
   ret i32 %u
 build:
-  %built = call i32 @lml_mipmap_init(ptr %mm, ptr %linear, i32 %wrap, i32 %filter_mode, float %max_aniso)
+  %built = call i32 @lml_mipmap_build_linear(ptr %mm, ptr %linear, i32 %wrap, i32 %filter_mode, float %max_aniso, i1 %sequential)
   call void @lml_img_free(ptr %linear)
   %ok = icmp ne i32 %built, 0
   br i1 %ok, label %storage, label %fail

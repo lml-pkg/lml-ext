@@ -10,6 +10,8 @@ entry:
   call void @lml_test_record(ptr @t_distributions, i32 %distributions)
   %sequences = call i32 @test_sequences()
   call void @lml_test_record(ptr @t_sequences, i32 %sequences)
+  %v4_numbers = call i32 @test_v4_numbers()
+  call void @lml_test_record(ptr @t_v4_numbers, i32 %v4_numbers)
   %sobol = call i32 @test_sobol()
   call void @lml_test_record(ptr @t_sobol, i32 %sobol)
   ret void
@@ -99,4 +101,36 @@ entry:
   %pass = and i1 %a, %b
   %res = zext i1 %pass to i32
   ret i32 %res
+}
+
+@t_v4_numbers = private unnamed_addr constant [21 x i8] c"sampling/v4 binary32\00"
+
+@v4_weights = private constant [3 x float] [float 7.0, float 0.0, float 0.0]
+declare i32 @lml_pc1d_init_v4(ptr, ptr, i32, float, float)
+declare float @lml_radical_inverse_indexed_f32(i32, i64)
+declare float @lml_owen_scrambled_radical_inverse_f32(i32, i64, i32)
+declare float @lml_owen_base3_f32(i64, i32)
+
+define internal i32 @test_v4_numbers() nounwind {
+entry:
+  %pc = alloca {ptr, ptr, float, float, float, i32}, align 8
+  %init = call i32 @lml_pc1d_init_v4(ptr %pc, ptr @v4_weights, i32 3, float 0.0, float 1.0)
+  %ok = icmp eq i32 %init, 1
+  br i1 %ok, label %check, label %fail
+check:
+  %ip = getelementptr {ptr, ptr, float, float, float, i32}, ptr %pc, i64 0, i32 4
+  %integral = load float, ptr %ip, align 4
+  call void @lml_pc1d_free(ptr %pc)
+  %div = fcmp oeq float %integral, 0x4002AAAAA0000000
+  %r = call float @lml_radical_inverse_indexed_f32(i32 1, i64 9)
+  %digits = fcmp oeq float %r, 0x3FA2F684E0000000
+  %a = call float @lml_owen_scrambled_radical_inverse_f32(i32 1, i64 -1, i32 42)
+  %b = call float @lml_owen_base3_f32(i64 -1, i32 42)
+  %owen = fcmp oeq float %a, %b
+  %ab = and i1 %div, %digits
+  %all = and i1 %ab, %owen
+  %res = zext i1 %all to i32
+  ret i32 %res
+fail:
+  ret i32 0
 }

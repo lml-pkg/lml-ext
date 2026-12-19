@@ -509,6 +509,19 @@ calc:
 
 define dso_local i32 @lml_pc1d_init(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v) nounwind {
 entry:
+  %r = call i32 @pc1d_init(ptr %pc, ptr %values, i32 %n, float %min_v, float %max_v, i1 false)
+  ret i32 %r
+}
+
+; v4 integrates each (value * span) / n, not value * (span / n).
+define dso_local i32 @lml_pc1d_init_v4(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v) nounwind {
+entry:
+  %r = call i32 @pc1d_init(ptr %pc, ptr %values, i32 %n, float %min_v, float %max_v, i1 true)
+  ret i32 %r
+}
+
+define internal i32 @pc1d_init(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v, i1 %v4) nounwind {
+entry:
   %pc_null = icmp eq ptr %pc, null
   br i1 %pc_null, label %ret_zero, label %chk_args
 ret_zero:
@@ -550,7 +563,10 @@ sum_loop:
   %av = call float @llvm.fabs.f32(float %v0)
   %fp = getelementptr float, ptr %func, i64 %i
   store float %av, ptr %fp, align 4
-  %term = fmul float %av, %dx
+  %old = fmul float %av, %dx
+  %scaled = fmul float %av, %span
+  %area = fdiv float %scaled, %nf
+  %term = select i1 %v4, float %area, float %old
   %acc1 = fadd float %acc, %term
   %i1 = add i64 %i, 1
   %cp = getelementptr float, ptr %cdf, i64 %i1

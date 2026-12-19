@@ -121,6 +121,53 @@ entry:
   ret %struct.LmlVec3f %r
 }
 
+; Opt-in binary32 operations. The default functions retain their large
+; dynamic range. Zero/nonfinite lengths still give the zero vector.
+declare float @lml_diff_of_products_compensated(float, float, float, float) memory(none)
+declare float @llvm.sqrt.f32(float)
+
+define dso_local %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f %a, %struct.LmlVec3f %b) nounwind memory(none) {
+entry:
+  %ax = extractvalue %struct.LmlVec3f %a, 0
+  %ay = extractvalue %struct.LmlVec3f %a, 1
+  %az = extractvalue %struct.LmlVec3f %a, 2
+  %bx = extractvalue %struct.LmlVec3f %b, 0
+  %by = extractvalue %struct.LmlVec3f %b, 1
+  %bz = extractvalue %struct.LmlVec3f %b, 2
+  %cx = call float @lml_diff_of_products_compensated(float %ay, float %bz, float %az, float %by)
+  %cy = call float @lml_diff_of_products_compensated(float %az, float %bx, float %ax, float %bz)
+  %cz = call float @lml_diff_of_products_compensated(float %ax, float %by, float %ay, float %bx)
+  %r = call %struct.LmlVec3f @lml_vec3_make(float %cx, float %cy, float %cz)
+  ret %struct.LmlVec3f %r
+}
+
+define dso_local float @lml_vec3_len_f32(%struct.LmlVec3f %a) nounwind memory(none) {
+entry:
+  %sq = call float @lml_vec3_len_sq(%struct.LmlVec3f %a)
+  %len = call float @llvm.sqrt.f32(float %sq)
+  ret float %len
+}
+
+define dso_local %struct.LmlVec3f @lml_vec3_normalize_f32(%struct.LmlVec3f %a) nounwind memory(none) {
+entry:
+  %l = call float @lml_vec3_len_f32(%struct.LmlVec3f %a)
+  %positive = fcmp ogt float %l, 0.0
+  %finite = fcmp olt float %l, 0x7FF0000000000000
+  %ok = and i1 %positive, %finite
+  br i1 %ok, label %norm, label %zero
+norm:
+  %x = extractvalue %struct.LmlVec3f %a, 0
+  %y = extractvalue %struct.LmlVec3f %a, 1
+  %z = extractvalue %struct.LmlVec3f %a, 2
+  %rx = fdiv float %x, %l
+  %ry = fdiv float %y, %l
+  %rz = fdiv float %z, %l
+  %r = call %struct.LmlVec3f @lml_vec3_make(float %rx, float %ry, float %rz)
+  ret %struct.LmlVec3f %r
+zero:
+  ret %struct.LmlVec3f zeroinitializer
+}
+
 define dso_local float @lml_vec3_len_sq(%struct.LmlVec3f %a) nounwind memory(none) {
 entry:
   %r = call float @lml_vec3_dot(%struct.LmlVec3f %a, %struct.LmlVec3f %a)
@@ -220,14 +267,15 @@ entry:
 }
 
 ; Numerically stable angle between unit vectors v1 and v2
-define dso_local float @lml_angle_between(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2) nounwind memory(none) {
+define internal float @angle_between_impl(i1 %single, %struct.LmlVec3f %v1, %struct.LmlVec3f %v2) nounwind memory(none) {
 entry:
+  %vec3_len_fn = select i1 %single, ptr @lml_vec3_len_f32, ptr @lml_vec3_len
   %d = call float @lml_vec3_dot(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2)
   %lt0 = fcmp olt float %d, 0.0
   br i1 %lt0, label %obtuse, label %acute
 obtuse:
   %sum = call %struct.LmlVec3f @lml_vec3_add(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2)
-  %ls = call float @lml_vec3_len(%struct.LmlVec3f %sum)
+  %ls = call float %vec3_len_fn(%struct.LmlVec3f %sum)
   %h = fmul float 0.5, %ls
   %as = call float @lml_safe_asinf(float %h)
   %as2 = fmul float 2.0, %as
@@ -235,11 +283,23 @@ obtuse:
   ret float %r1
 acute:
   %diff = call %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2)
-  %ld = call float @lml_vec3_len(%struct.LmlVec3f %diff)
+  %ld = call float %vec3_len_fn(%struct.LmlVec3f %diff)
   %h2 = fmul float 0.5, %ld
   %as_a = call float @lml_safe_asinf(float %h2)
   %r2 = fmul float 2.0, %as_a
   ret float %r2
+}
+
+define dso_local float @lml_angle_between(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2) nounwind memory(none) {
+entry:
+  %result = call float @angle_between_impl(i1 false, %struct.LmlVec3f %v1, %struct.LmlVec3f %v2)
+  ret float %result
+}
+
+define dso_local float @lml_angle_between_f32(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2) nounwind memory(none) {
+entry:
+  %result = call float @angle_between_impl(i1 true, %struct.LmlVec3f %v1, %struct.LmlVec3f %v2)
+  ret float %result
 }
 
 ; ============================================================================
@@ -338,8 +398,9 @@ pack:
   ret i32 %res
 }
 
-define dso_local %struct.LmlVec3f @lml_octahedral_decode(i32 %packed) nounwind memory(none) {
+define internal %struct.LmlVec3f @octahedral_decode_impl(i1 %single, i32 %packed) nounwind memory(none) {
 entry:
+  %vec3_normalize_fn = select i1 %single, ptr @lml_vec3_normalize_f32, ptr @lml_vec3_normalize
   %xi = and i32 %packed, 65535
   %yi = lshr i32 %packed, 16
   %xf = uitofp i32 %xi to float
@@ -366,8 +427,20 @@ norm:
   %rx = phi float [ %vx, %entry ], [ %ux, %unfold ]
   %ry = phi float [ %vy, %entry ], [ %uy, %unfold ]
   %raw = call %struct.LmlVec3f @lml_vec3_make(float %rx, float %ry, float %vz)
-  %res = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f %raw)
+  %res = call %struct.LmlVec3f %vec3_normalize_fn(%struct.LmlVec3f %raw)
   ret %struct.LmlVec3f %res
+}
+
+define dso_local %struct.LmlVec3f @lml_octahedral_decode(i32 %packed) nounwind memory(none) {
+entry:
+  %result = call %struct.LmlVec3f @octahedral_decode_impl(i1 false, i32 %packed)
+  ret %struct.LmlVec3f %result
+}
+
+define dso_local %struct.LmlVec3f @lml_octahedral_decode_f32(i32 %packed) nounwind memory(none) {
+entry:
+  %result = call %struct.LmlVec3f @octahedral_decode_impl(i1 true, i32 %packed)
+  ret %struct.LmlVec3f %result
 }
 
 ; ============================================================================

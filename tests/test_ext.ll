@@ -286,6 +286,10 @@ entry:
   %reject = icmp eq i32 %either, 0
   %ri = zext i1 %reject to i32
   call void @lml_test_record(ptr @t_singular, i32 %ri)
+  %comp = call i32 @test_comp()
+  call void @lml_test_record(ptr @t_comp, i32 %comp)
+  %geom32 = call i32 @test_geom32()
+  call void @lml_test_record(ptr @t_geom, i32 %geom32)
 
   %empty = call %struct.LmlBounds3f @lml_bounds3_empty()
   %area = call float @lml_bounds3_surface_area(%struct.LmlBounds3f %empty)
@@ -498,6 +502,100 @@ cleanup:
   %area2 = phi i32 [ 0, %fail ], [ %total, %advance ]
   call void @lml_ply_free(ptr %mesh)
   %ok = icmp eq i32 %area2, 12
+  %rc = zext i1 %ok to i32
+  ret i32 %rc
+}
+
+@t_comp = private unnamed_addr constant [28 x i8] c"linalg/compensated binary32\00"
+
+declare void @lml_mat3_mul_compensated(ptr, ptr, ptr)
+declare i32 @lml_mat3_invert_compensated(ptr, ptr)
+declare i32 @lml_mat4_invert_compensated(ptr, ptr)
+; This dot product loses its middle term in an ordinary binary32 sum.
+@lhs3 = private constant [9 x float] [float 67108864.0, float 1.0, float -67108864.0,
+                                    float 0.0, float 1.0, float 0.0, float 0.0, float 0.0, float 1.0]
+@rhs3 = private constant [9 x float] [float 1.0, float 0.0, float 0.0,
+                                    float 1.0, float 1.0, float 0.0, float 1.0, float 0.0, float 1.0]
+
+define internal i32 @test_comp() nounwind {
+entry:
+  %a = alloca [9 x float], align 4
+  %b = alloca [16 x float], align 4
+  %r = call i32 @lml_mat3_invert_compensated(ptr @rhs3, ptr %a)
+  %ok = icmp eq i32 %r, 1
+  br i1 %ok, label %check, label %fail
+check:
+  %q = getelementptr float, ptr %a, i64 6
+  %f = load float, ptr %q, align 4
+  %cofactor = fcmp oeq float %f, -1.0
+  call void @lml_mat3_mul_compensated(ptr @rhs3, ptr %a, ptr %a)
+  %z = load float, ptr %q, align 4
+  %alias = fcmp oeq float %z, 0.0
+  call void @lml_mat3_mul_compensated(ptr @lhs3, ptr @rhs3, ptr %a)
+  %v = load float, ptr %a, align 4
+  %one = fcmp oeq float %v, 1.0
+  store [16 x float] zeroinitializer, ptr %b, align 4
+  %p = getelementptr float, ptr %b, i64 3
+  store float 8.0, ptr %p, align 4
+  %r4 = call i32 @lml_mat4_invert_compensated(ptr %b, ptr %b)
+  %singular = icmp eq i32 %r4, 0
+  %keep = load float, ptr %p, align 4
+  %unchanged = fcmp oeq float %keep, 8.0
+  %a1 = and i1 %cofactor, %alias
+  %a2 = and i1 %singular, %unchanged
+  %a3 = and i1 %a1, %a2
+  %a4 = and i1 %a3, %one
+  %res = zext i1 %a4 to i32
+  ret i32 %res
+fail:
+  ret i32 0
+}
+
+@t_geom = private unnamed_addr constant [25 x i8] c"linalg/binary32 geometry\00"
+declare float @lml_vec3_len_f32(%struct.LmlVec3f)
+declare %struct.LmlVec3f @lml_vec3_normalize_f32(%struct.LmlVec3f)
+declare %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f, %struct.LmlVec3f)
+declare i32 @lml_quadratic_compensated(float, float, float, ptr, ptr)
+declare void @lml_xform_perspective_f32(float, float, float, ptr)
+declare i32 @lml_mat4_swaps_handedness_compensated(ptr)
+
+define internal i32 @test_geom32() nounwind {
+entry:
+  %lo = alloca float, align 4
+  %hi = alloca float, align 4
+  %proj = alloca [32 x float], align 16
+  ; The dot product rounds 2^24 + 1 + 1 down twice, before sqrt.
+  %l = call float @lml_vec3_len_f32(%struct.LmlVec3f {float 4096.0, float 1.0, float 1.0})
+  %exact = fcmp oeq float %l, 4096.0
+  %n = call %struct.LmlVec3f @lml_vec3_normalize_f32(%struct.LmlVec3f {float 3.0, float 4.0, float 0.0})
+  %ny = extractvalue %struct.LmlVec3f %n, 1
+  %unit = fcmp oeq float %ny, 0x3FE99999A0000000
+  %v = call %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f {float 4097.0, float 4096.0, float 0.0}, %struct.LmlVec3f {float 4098.0, float 4097.0, float 0.0})
+  %vz = extractvalue %struct.LmlVec3f %v, 2
+  %resid = fcmp oeq float %vz, 1.0
+  %r = call i32 @lml_quadratic_compensated(float 1.0, float 5.0, float 6.0, ptr %lo, ptr %hi)
+  %bad = call i32 @lml_quadratic_compensated(float 1.0, float 0.0, float 1.0, ptr %lo, ptr %hi)
+  %a = load float, ptr %lo, align 4
+  %b = load float, ptr %hi, align 4
+  %sorted0 = fcmp oeq float %a, -3.0
+  %sorted1 = fcmp oeq float %b, -2.0
+  %success = icmp eq i32 %r, 1
+  %fail = icmp eq i32 %bad, 0
+  call void @lml_xform_perspective_f32(float 90.0, float 1.0, float 2.0, ptr %proj)
+  %m23 = getelementptr float, ptr %proj, i64 11
+  %z = load float, ptr %m23, align 4
+  %depth = fcmp oeq float %z, -2.0
+  store float -1.0, ptr %proj, align 4
+  %swaps = call i32 @lml_mat4_swaps_handedness_compensated(ptr %proj)
+  %left = icmp eq i32 %swaps, 1
+  %c0 = and i1 %exact, %unit
+  %c1 = and i1 %c0, %resid
+  %c2 = and i1 %sorted0, %sorted1
+  %c3 = and i1 %success, %fail
+  %c4 = and i1 %c2, %c3
+  %c5 = and i1 %c1, %c4
+  %c6 = and i1 %depth, %left
+  %ok = and i1 %c5, %c6
   %rc = zext i1 %ok to i32
   ret i32 %rc
 }

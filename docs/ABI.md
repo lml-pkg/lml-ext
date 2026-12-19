@@ -135,3 +135,37 @@ Ptex v1 quad/triangle textures, lazy tile decoding and UV filters. See the [pack
 ### `lml-ext/mesh`
 
 Loop subdivision, smooth normals, longest-edge refinement and image displacement. See the [package ABI and usage](../mesh/README.md).
+
+## Opt-in pbrt-v4 arithmetic
+
+These are separate symbols; they do not change a process-wide setting, the
+shared layouts above, or the arithmetic of existing callers. The reference is
+[pbrt-v4](https://github.com/mmp/pbrt-v4) with `Float = float`. The adapted
+formulas in `imgproc`, `linalg` and `sampling` are based on its `util/image.h`,
+`mipmap.cpp`, `math.h`, `vecmath.h`, `transform.cpp`, `sampling.h` and
+`lowdiscrepancy.h` (Copyright 1998–2020 Matt Pharr, Wenzel Jakob and Greg
+Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
+
+* **imgproc:** pair `lml_mipmap_init_v4` with `lml_mipmap_lookup_rgb_v4`,
+  `lml_mipmap_lookup_float_v4`, or `lml_mipmap_lookup_ewa_v4` (force EWA).
+  Pass UV coordinates and derivatives in normalized units, **without** an
+  external LOD bias or aspect correction. The `_v4` path uses sequential
+  FP32 reduction, v4's EWA table, FP32 weighted sums and level interpolation.
+  For a scalar lookup, texel fetches read channel 0; bilerp averages RGB or
+  reads RGBA alpha. `lml_img_bilerp_rgb_v4` and `lml_img_bilerp_channel_v4`
+  operate on a single image. Storage and release functions are unchanged.
+  For extreme HDR data prefer the original API: a finite normalized value
+  need not imply a finite FP32 numerator.
+* **linalg:** the `_compensated` variants of `lml_mat{3,4}_{mul,invert}`,
+  `lml_xform_{mul,look_at}`, `lml_mat4_swaps_handedness`, `lml_vec3_cross`,
+  `lml_{diff,sum}_of_products` and `lml_quadratic` use compensated FP32
+  operations. A portable fused multiply-add emulates the single binary32
+  rounding with wider temporaries; it is not a double-precision accumulator.
+  `lml_vec3_{len,normalize}_f32`, `lml_angle_between_f32`,
+  `lml_octahedral_decode_f32` and `lml_xform_{rotate,perspective}_f32` use
+  FP32 intermediates. Use the existing wider variants when squared lengths
+  or determinants are outside the binary32 range.
+* **sampling:** `lml_pc1d_init_v4` accumulates `(abs(value) * span) / n` in
+  FP32 and shares the existing sample, PDF and release operations.
+  `lml_radical_inverse_indexed_f32` and `lml_owen_scrambled_radical_inverse_f32`
+  use a binary32 scale with the unsigned 64-bit digit-reversal limit.

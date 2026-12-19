@@ -1292,3 +1292,64 @@ done:
   %res = select i1 %over, float 0x3FEFFFFFE0000000, float %v
   ret float %res
 }
+
+; Opt-in binary32 scales and the full unsigned reversal limit used by
+; pbrt-v4 (util/lowdiscrepancy.h). Keep legacy double-scale entry points.
+define dso_local float @lml_radical_inverse_indexed_f32(i32 %base_idx, i64 %a_in) nounwind memory(read) {
+entry:
+  %bi = urem i32 %base_idx, 1000
+  %bi64 = zext i32 %bi to i64
+  %pp = getelementptr [1000 x i32], ptr @g_primes, i64 0, i64 %bi64
+  %base32 = load i32, ptr %pp, align 4
+  %base = zext i32 %base32 to i64
+  %lim_div = udiv i64 -1, %base
+  %limit = sub i64 %lim_div, %base
+  %bd = sitofp i64 %base to float
+  %inv_base = fdiv float 1.0, %bd
+  %v = call float @lml_radical_inverse_f32(i64 %base, i64 %limit, float %inv_base, i64 %a_in)
+  ret float %v
+}
+
+define dso_local float @lml_owen_scrambled_radical_inverse_f32(i32 %base_idx, i64 %a_in, i32 %hash) nounwind memory(read) {
+entry:
+  %bi = urem i32 %base_idx, 1000
+  %bi64 = zext i32 %bi to i64
+  %pp = getelementptr [1000 x i32], ptr @g_primes, i64 0, i64 %bi64
+  %base32 = load i32, ptr %pp, align 4
+  %base = zext i32 %base32 to i64
+  %lim_div = udiv i64 -1, %base
+  %limit = sub i64 %lim_div, %base
+  %bd = sitofp i64 %base to float
+  %inv_base = fdiv float 1.0, %bd
+  %hash64 = zext i32 %hash to i64
+  br label %loop
+loop:
+  %a = phi i64 [ %a_in, %entry ], [ %next, %step ]
+  %rev = phi i64 [ 0, %entry ], [ %rev1, %step ]
+  %inv_n = phi float [ 1.0, %entry ], [ %inv_n1, %step ]
+  %remaining = fsub float 1.0, %inv_n
+  %prec_ok = fcmp olt float %remaining, 1.0
+  %not_ov = icmp ult i64 %rev, %limit
+  %more = and i1 %prec_ok, %not_ov
+  br i1 %more, label %step, label %done
+step:
+  %next = udiv i64 %a, %base
+  %mul_n = mul i64 %next, %base
+  %dig64 = sub i64 %a, %mul_n
+  %dig32 = trunc i64 %dig64 to i32
+  %hx = xor i64 %hash64, %rev
+  %dh64 = call i64 @lml_mix_bits(i64 %hx)
+  %dh32 = trunc i64 %dh64 to i32
+  %pdig32 = call i32 @lml_permutation_element(i32 %dig32, i32 %base32, i32 %dh32)
+  %pdig64 = zext i32 %pdig32 to i64
+  %rev0 = mul i64 %rev, %base
+  %rev1 = add i64 %rev0, %pdig64
+  %inv_n1 = fmul float %inv_n, %inv_base
+  br label %loop
+done:
+  %rf = uitofp i64 %rev to float
+  %v = fmul float %rf, %inv_n
+  %over = fcmp ogt float %v, 0x3FEFFFFFE0000000
+  %res = select i1 %over, float 0x3FEFFFFFE0000000, float %v
+  ret float %res
+}

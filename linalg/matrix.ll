@@ -17,6 +17,8 @@ declare float @lml_tanf(float)
 declare %struct.LmlVec3f @lml_vec3_make(float, float, float)
 declare %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f, %struct.LmlVec3f)
 declare %struct.LmlVec3f @lml_vec3_cross(%struct.LmlVec3f, %struct.LmlVec3f)
+declare %struct.LmlVec3f @lml_vec3_normalize_f32(%struct.LmlVec3f) memory(none)
+declare %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f, %struct.LmlVec3f) memory(none)
 declare %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f)
 declare %struct.LmlBounds3f @lml_bounds3_empty()
 declare %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f, %struct.LmlVec3f)
@@ -699,11 +701,12 @@ done:
   ret void
 }
 
-define dso_local void @lml_xform_rotate(float %theta_deg, %struct.LmlVec3f %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+define internal void @xform_rotate_impl(i1 %single, float %theta_deg, %struct.LmlVec3f %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
+  %vec3_normalize_fn = select i1 %single, ptr @lml_vec3_normalize_f32, ptr @lml_vec3_normalize
   %s_p = alloca float, align 4
   %c_p = alloca float, align 4
-  %a = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f %axis)
+  %a = call %struct.LmlVec3f %vec3_normalize_fn(%struct.LmlVec3f %axis)
   %ax = extractvalue %struct.LmlVec3f %a, 0
   %ay = extractvalue %struct.LmlVec3f %a, 1
   %az = extractvalue %struct.LmlVec3f %a, 2
@@ -770,6 +773,18 @@ rotate:
   store float %r21, ptr %p9, align 4
   store float %e22, ptr %p10, align 4
   call void @lml_mat4_transpose(ptr %m, ptr %mi)
+  ret void
+}
+
+define dso_local void @lml_xform_rotate(float %theta_deg, %struct.LmlVec3f %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  call void @xform_rotate_impl(i1 false, float %theta_deg, %struct.LmlVec3f %axis, ptr %out)
+  ret void
+}
+
+define dso_local void @lml_xform_rotate_f32(float %theta_deg, %struct.LmlVec3f %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  call void @xform_rotate_impl(i1 true, float %theta_deg, %struct.LmlVec3f %axis, ptr %out)
   ret void
 }
 
@@ -891,15 +906,17 @@ done:
   ret %struct.LmlBounds3f %updated
 }
 
-define dso_local void @lml_xform_look_at(%struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr captures(none) %out) nounwind memory(argmem: write) {
+define internal void @xform_look_at_impl(i1 %comp, %struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
+  %vec3_normalize_fn = select i1 %comp, ptr @lml_vec3_normalize_f32, ptr @lml_vec3_normalize
+  %vec3_cross_fn = select i1 %comp, ptr @lml_vec3_cross_compensated, ptr @lml_vec3_cross
   %c2w = alloca %struct.LmlMat4, align 16
   %dir0 = call %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %look, %struct.LmlVec3f %pos)
-  %dir = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f %dir0)
-  %upn = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f %up)
-  %r0 = call %struct.LmlVec3f @lml_vec3_cross(%struct.LmlVec3f %upn, %struct.LmlVec3f %dir)
-  %right = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f %r0)
-  %newup = call %struct.LmlVec3f @lml_vec3_cross(%struct.LmlVec3f %dir, %struct.LmlVec3f %right)
+  %dir = call %struct.LmlVec3f %vec3_normalize_fn(%struct.LmlVec3f %dir0)
+  %upn = call %struct.LmlVec3f %vec3_normalize_fn(%struct.LmlVec3f %up)
+  %r0 = call %struct.LmlVec3f %vec3_cross_fn(%struct.LmlVec3f %upn, %struct.LmlVec3f %dir)
+  %right = call %struct.LmlVec3f %vec3_normalize_fn(%struct.LmlVec3f %r0)
+  %newup = call %struct.LmlVec3f %vec3_cross_fn(%struct.LmlVec3f %dir, %struct.LmlVec3f %right)
   %rx = extractvalue %struct.LmlVec3f %right, 0
   %ry = extractvalue %struct.LmlVec3f %right, 1
   %rz = extractvalue %struct.LmlVec3f %right, 2
@@ -934,7 +951,15 @@ entry:
   store <4 x float> <float 0.0, float 0.0, float 0.0, float 1.0>, ptr %p3, align 16
   %m = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 0
   %mi = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 1
-  %ok = call i32 @lml_mat4_invert(ptr %c2w, ptr %m)
+  br i1 %comp, label %accurate, label %pivot
+accurate:
+  %ac = call i32 @lml_mat4_invert_compensated(ptr %c2w, ptr %m)
+  br label %check
+pivot:
+  %pv = call i32 @lml_mat4_invert(ptr %c2w, ptr %m)
+  br label %check
+check:
+  %ok = phi i32 [ %ac, %accurate ], [ %pv, %pivot ]
   %ok_b = icmp ne i32 %ok, 0
   br i1 %ok_b, label %la_ok, label %la_fail
 la_ok:
@@ -943,6 +968,18 @@ la_ok:
   ret void
 la_fail:
   call void @lml_xform_identity(ptr %out)
+  ret void
+}
+
+define dso_local void @lml_xform_look_at(%struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr captures(none) %out) nounwind memory(argmem: write) {
+entry:
+  call void @xform_look_at_impl(i1 false, %struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr %out)
+  ret void
+}
+
+define dso_local void @lml_xform_look_at_compensated(%struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr captures(none) %out) nounwind memory(argmem: write) {
+entry:
+  call void @xform_look_at_impl(i1 true, %struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr %out)
   ret void
 }
 
@@ -1017,4 +1054,594 @@ persp_ok:
 persp_fail:
   call void @lml_xform_identity(ptr %out)
   ret void
+}
+
+; Opt-in compensated binary32 matrices. Adapted from pbrt-v4 util/math.h
+; (Copyright 1998-2020 Matt Pharr, Wenzel Jakob and Greg Humphreys;
+; 4x4 expansion via Google Ion). SPDX-License-Identifier: Apache-2.0
+;
+; Baseline x86_64 lacks FMA. llvm.fma would require a CRT symbol. Emulate
+; only that primitive: binary64 holds a binary32 product exactly. TwoSum
+; recovers the lost addend, then round-to-odd before narrowing prevents a
+; double rounding at binary32 midpoints. No wider matrix accumulator.
+define internal float @matrix_fma32(float %a, float %b, float %c) nounwind memory(none) {
+entry:
+  %x = fpext float %a to double
+  %y = fpext float %b to double
+  %z = fpext float %c to double
+  %ab = fmul double %x, %y
+  %s = fadd double %ab, %z
+  %d = fsub double %s, %ab
+  %back = fsub double %s, %d
+  %e1 = fsub double %ab, %back
+  %e2 = fsub double %z, %d
+  %err = fadd double %e1, %e2
+  %bits = bitcast double %s to i64
+  %lsb = and i64 %bits, 1
+  %even = icmp eq i64 %lsb, 0
+  %lost = fcmp one double %err, 0.0
+  %adjust = and i1 %even, %lost
+  %eb = bitcast double %err to i64
+  %sign = xor i64 %bits, %eb
+  %closer = icmp slt i64 %sign, 0
+  %dir = select i1 %closer, i64 -1, i64 1
+  %offset = select i1 %adjust, i64 %dir, i64 0
+  %rounded = add i64 %bits, %offset
+  %odd = bitcast i64 %rounded to double
+  %r = fptrunc double %odd to float
+  ret float %r
+}
+
+define dso_local float @lml_diff_of_products_compensated(float %a, float %b, float %c, float %d) nounwind memory(none) {
+entry:
+  %cd = fmul float %c, %d
+  %neg = fneg float %cd
+  %v = call float @matrix_fma32(float %a, float %b, float %neg)
+  %nc = fneg float %c
+  %e = call float @matrix_fma32(float %nc, float %d, float %cd)
+  %r = fadd float %v, %e
+  ret float %r
+}
+
+%Product32 = type { float, float }
+
+define internal %Product32 @matrix_product(float %a, float %b) nounwind memory(none) alwaysinline {
+entry:
+  %p = fmul float %a, %b
+  %neg = fneg float %p
+  %err = call float @matrix_fma32(float %a, float %b, float %neg)
+  %v = insertvalue %Product32 poison, float %p, 0
+  %r = insertvalue %Product32 %v, float %err, 1
+  ret %Product32 %r
+}
+
+define internal %Product32 @matrix_prepend(float %a, float %b, %Product32 %tail) nounwind memory(none) alwaysinline {
+entry:
+  %p = call %Product32 @matrix_product(float %a, float %b)
+  %x = extractvalue %Product32 %p, 0
+  %y = extractvalue %Product32 %tail, 0
+  %ex = extractvalue %Product32 %p, 1
+  %ey = extractvalue %Product32 %tail, 1
+  %s = fadd float %x, %y
+  %d = fsub float %s, %x
+  %back = fsub float %s, %d
+  %e0 = fsub float %x, %back
+  %e1 = fsub float %y, %d
+  %e = fadd float %e0, %e1
+  %et = fadd float %ey, %e
+  %err = fadd float %ex, %et
+  %v = insertvalue %Product32 poison, float %s, 0
+  %r = insertvalue %Product32 %v, float %err, 1
+  ret %Product32 %r
+}
+
+define internal float @matrix_dot3(float %a0, float %b0, float %a1, float %b1, float %a2, float %b2) nounwind memory(none) {
+entry:
+  %p2 = call %Product32 @matrix_product(float %a2, float %b2)
+  %p1 = call %Product32 @matrix_prepend(float %a1, float %b1, %Product32 %p2)
+  %p0 = call %Product32 @matrix_prepend(float %a0, float %b0, %Product32 %p1)
+  %s = extractvalue %Product32 %p0, 0
+  %err = extractvalue %Product32 %p0, 1
+  %result = fadd float %s, %err
+  ret float %result
+}
+
+define internal float @matrix_dot4(float %a0, float %b0, float %a1, float %b1, float %a2, float %b2, float %a3, float %b3) nounwind memory(none) {
+entry:
+  %p3 = call %Product32 @matrix_product(float %a3, float %b3)
+  %p2 = call %Product32 @matrix_prepend(float %a2, float %b2, %Product32 %p3)
+  %p1 = call %Product32 @matrix_prepend(float %a1, float %b1, %Product32 %p2)
+  %p0 = call %Product32 @matrix_prepend(float %a0, float %b0, %Product32 %p1)
+  %s = extractvalue %Product32 %p0, 0
+  %err = extractvalue %Product32 %p0, 1
+  %result = fadd float %s, %err
+  ret float %result
+}
+
+define internal float @matrix_dot6(float %a0, float %b0, float %a1, float %b1, float %a2, float %b2, float %a3, float %b3, float %a4, float %b4, float %a5, float %b5) nounwind memory(none) {
+entry:
+  %p5 = call %Product32 @matrix_product(float %a5, float %b5)
+  %p4 = call %Product32 @matrix_prepend(float %a4, float %b4, %Product32 %p5)
+  %p3 = call %Product32 @matrix_prepend(float %a3, float %b3, %Product32 %p4)
+  %p2 = call %Product32 @matrix_prepend(float %a2, float %b2, %Product32 %p3)
+  %p1 = call %Product32 @matrix_prepend(float %a1, float %b1, %Product32 %p2)
+  %p0 = call %Product32 @matrix_prepend(float %a0, float %b0, %Product32 %p1)
+  %s = extractvalue %Product32 %p0, 0
+  %err = extractvalue %Product32 %p0, 1
+  %result = fadd float %s, %err
+  ret float %result
+}
+
+; Stage the product: out may also be either input.
+define dso_local void @lml_mat3_mul_compensated(ptr captures(none) %a, ptr captures(none) %b, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  %tmp = alloca [9 x float], align 16
+  br label %row
+row:
+  %i = phi i64 [ 0, %entry ], [ %inext, %advance ]
+  %offset = mul i64 %i, 3
+  %left = getelementptr float, ptr %a, i64 %offset
+  br label %col
+col:
+  %j = phi i64 [ 0, %row ], [ %jnext, %col ]
+  %right = getelementptr float, ptr %b, i64 %j
+  %pa0 = getelementptr float, ptr %left, i64 0
+  %pb0 = getelementptr float, ptr %right, i64 0
+  %a0 = load float, ptr %pa0, align 4
+  %b0 = load float, ptr %pb0, align 4
+  %pa1 = getelementptr float, ptr %left, i64 1
+  %pb1 = getelementptr float, ptr %right, i64 3
+  %a1 = load float, ptr %pa1, align 4
+  %b1 = load float, ptr %pb1, align 4
+  %pa2 = getelementptr float, ptr %left, i64 2
+  %pb2 = getelementptr float, ptr %right, i64 6
+  %a2 = load float, ptr %pa2, align 4
+  %b2 = load float, ptr %pb2, align 4
+  %v = call float @matrix_dot3(float %a0, float %b0, float %a1, float %b1, float %a2, float %b2)
+  %index = add i64 %offset, %j
+  %slot = getelementptr float, ptr %tmp, i64 %index
+  store float %v, ptr %slot, align 4
+  %jnext = add i64 %j, 1
+  %more = icmp ult i64 %jnext, 3
+  br i1 %more, label %col, label %advance
+advance:
+  %inext = add i64 %i, 1
+  %again = icmp ult i64 %inext, 3
+  br i1 %again, label %row, label %done
+done:
+  call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %tmp, i64 36, i1 false)
+  ret void
+}
+
+define dso_local i32 @lml_mat3_invert_compensated(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  %a = load [9 x float], ptr %m, align 4
+  %m00 = extractvalue [9 x float] %a, 0
+  %m01 = extractvalue [9 x float] %a, 1
+  %m02 = extractvalue [9 x float] %a, 2
+  %m10 = extractvalue [9 x float] %a, 3
+  %m11 = extractvalue [9 x float] %a, 4
+  %m12 = extractvalue [9 x float] %a, 5
+  %m20 = extractvalue [9 x float] %a, 6
+  %m21 = extractvalue [9 x float] %a, 7
+  %m22 = extractvalue [9 x float] %a, 8
+  %det = call float @mat3_det32(float %m00, float %m01, float %m02, float %m10, float %m11, float %m12, float %m20, float %m21, float %m22)
+  %nz = fcmp one float %det, 0.0
+  %finite = call i1 @finite_float(float %det)
+  %ok = and i1 %nz, %finite
+  br i1 %ok, label %solve, label %fail
+solve:
+  %scale = fdiv float 1.0, %det
+  %v0 = call float @lml_diff_of_products_compensated(float %m11, float %m22, float %m12, float %m21)
+  %r0 = fmul float %scale, %v0
+  %f0 = call i1 @finite_float(float %r0)
+  %v1 = call float @lml_diff_of_products_compensated(float %m21, float %m02, float %m22, float %m01)
+  %r1 = fmul float %scale, %v1
+  %f1 = call i1 @finite_float(float %r1)
+  %ok1 = and i1 %f0, %f1
+  %v2 = call float @lml_diff_of_products_compensated(float %m01, float %m12, float %m02, float %m11)
+  %r2 = fmul float %scale, %v2
+  %f2 = call i1 @finite_float(float %r2)
+  %ok2 = and i1 %ok1, %f2
+  %v3 = call float @lml_diff_of_products_compensated(float %m12, float %m20, float %m10, float %m22)
+  %r3 = fmul float %scale, %v3
+  %f3 = call i1 @finite_float(float %r3)
+  %ok3 = and i1 %ok2, %f3
+  %v4 = call float @lml_diff_of_products_compensated(float %m22, float %m00, float %m20, float %m02)
+  %r4 = fmul float %scale, %v4
+  %f4 = call i1 @finite_float(float %r4)
+  %ok4 = and i1 %ok3, %f4
+  %v5 = call float @lml_diff_of_products_compensated(float %m02, float %m10, float %m00, float %m12)
+  %r5 = fmul float %scale, %v5
+  %f5 = call i1 @finite_float(float %r5)
+  %ok5 = and i1 %ok4, %f5
+  %v6 = call float @lml_diff_of_products_compensated(float %m10, float %m21, float %m11, float %m20)
+  %r6 = fmul float %scale, %v6
+  %f6 = call i1 @finite_float(float %r6)
+  %ok6 = and i1 %ok5, %f6
+  %v7 = call float @lml_diff_of_products_compensated(float %m20, float %m01, float %m21, float %m00)
+  %r7 = fmul float %scale, %v7
+  %f7 = call i1 @finite_float(float %r7)
+  %ok7 = and i1 %ok6, %f7
+  %v8 = call float @lml_diff_of_products_compensated(float %m00, float %m11, float %m01, float %m10)
+  %r8 = fmul float %scale, %v8
+  %f8 = call i1 @finite_float(float %r8)
+  %ok8 = and i1 %ok7, %f8
+  br i1 %ok8, label %commit, label %fail
+commit:
+  %dst0 = getelementptr float, ptr %out, i64 0
+  store float %r0, ptr %dst0, align 4
+  %dst1 = getelementptr float, ptr %out, i64 1
+  store float %r1, ptr %dst1, align 4
+  %dst2 = getelementptr float, ptr %out, i64 2
+  store float %r2, ptr %dst2, align 4
+  %dst3 = getelementptr float, ptr %out, i64 3
+  store float %r3, ptr %dst3, align 4
+  %dst4 = getelementptr float, ptr %out, i64 4
+  store float %r4, ptr %dst4, align 4
+  %dst5 = getelementptr float, ptr %out, i64 5
+  store float %r5, ptr %dst5, align 4
+  %dst6 = getelementptr float, ptr %out, i64 6
+  store float %r6, ptr %dst6, align 4
+  %dst7 = getelementptr float, ptr %out, i64 7
+  store float %r7, ptr %dst7, align 4
+  %dst8 = getelementptr float, ptr %out, i64 8
+  store float %r8, ptr %dst8, align 4
+  ret i32 1
+fail:
+  ret i32 0
+}
+
+; Stage the product: out may also be either input.
+define dso_local void @lml_mat4_mul_compensated(ptr captures(none) %a, ptr captures(none) %b, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  %tmp = alloca [16 x float], align 16
+  br label %row
+row:
+  %i = phi i64 [ 0, %entry ], [ %inext, %advance ]
+  %offset = mul i64 %i, 4
+  %left = getelementptr float, ptr %a, i64 %offset
+  br label %col
+col:
+  %j = phi i64 [ 0, %row ], [ %jnext, %col ]
+  %right = getelementptr float, ptr %b, i64 %j
+  %pa0 = getelementptr float, ptr %left, i64 0
+  %pb0 = getelementptr float, ptr %right, i64 0
+  %a0 = load float, ptr %pa0, align 4
+  %b0 = load float, ptr %pb0, align 4
+  %pa1 = getelementptr float, ptr %left, i64 1
+  %pb1 = getelementptr float, ptr %right, i64 4
+  %a1 = load float, ptr %pa1, align 4
+  %b1 = load float, ptr %pb1, align 4
+  %pa2 = getelementptr float, ptr %left, i64 2
+  %pb2 = getelementptr float, ptr %right, i64 8
+  %a2 = load float, ptr %pa2, align 4
+  %b2 = load float, ptr %pb2, align 4
+  %pa3 = getelementptr float, ptr %left, i64 3
+  %pb3 = getelementptr float, ptr %right, i64 12
+  %a3 = load float, ptr %pa3, align 4
+  %b3 = load float, ptr %pb3, align 4
+  %v = call float @matrix_dot4(float %a0, float %b0, float %a1, float %b1, float %a2, float %b2, float %a3, float %b3)
+  %index = add i64 %offset, %j
+  %slot = getelementptr float, ptr %tmp, i64 %index
+  store float %v, ptr %slot, align 4
+  %jnext = add i64 %j, 1
+  %more = icmp ult i64 %jnext, 4
+  br i1 %more, label %col, label %advance
+advance:
+  %inext = add i64 %i, 1
+  %again = icmp ult i64 %inext, 4
+  br i1 %again, label %row, label %done
+done:
+  call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %tmp, i64 64, i1 false)
+  ret void
+}
+
+define dso_local i32 @lml_mat4_invert_compensated(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  %a = load [16 x float], ptr %m, align 4
+  %m00 = extractvalue [16 x float] %a, 0
+  %m01 = extractvalue [16 x float] %a, 1
+  %m02 = extractvalue [16 x float] %a, 2
+  %m03 = extractvalue [16 x float] %a, 3
+  %m10 = extractvalue [16 x float] %a, 4
+  %m11 = extractvalue [16 x float] %a, 5
+  %m12 = extractvalue [16 x float] %a, 6
+  %m13 = extractvalue [16 x float] %a, 7
+  %m20 = extractvalue [16 x float] %a, 8
+  %m21 = extractvalue [16 x float] %a, 9
+  %m22 = extractvalue [16 x float] %a, 10
+  %m23 = extractvalue [16 x float] %a, 11
+  %m30 = extractvalue [16 x float] %a, 12
+  %m31 = extractvalue [16 x float] %a, 13
+  %m32 = extractvalue [16 x float] %a, 14
+  %m33 = extractvalue [16 x float] %a, 15
+  %s0 = call float @lml_diff_of_products_compensated(float %m00, float %m11, float %m10, float %m01)
+  %s1 = call float @lml_diff_of_products_compensated(float %m00, float %m12, float %m10, float %m02)
+  %s2 = call float @lml_diff_of_products_compensated(float %m00, float %m13, float %m10, float %m03)
+  %s3 = call float @lml_diff_of_products_compensated(float %m01, float %m12, float %m11, float %m02)
+  %s4 = call float @lml_diff_of_products_compensated(float %m01, float %m13, float %m11, float %m03)
+  %s5 = call float @lml_diff_of_products_compensated(float %m02, float %m13, float %m12, float %m03)
+  %c0 = call float @lml_diff_of_products_compensated(float %m20, float %m31, float %m30, float %m21)
+  %c1 = call float @lml_diff_of_products_compensated(float %m20, float %m32, float %m30, float %m22)
+  %c2 = call float @lml_diff_of_products_compensated(float %m20, float %m33, float %m30, float %m23)
+  %c3 = call float @lml_diff_of_products_compensated(float %m21, float %m32, float %m31, float %m22)
+  %c4 = call float @lml_diff_of_products_compensated(float %m21, float %m33, float %m31, float %m23)
+  %c5 = call float @lml_diff_of_products_compensated(float %m22, float %m33, float %m32, float %m23)
+  %negs1 = fneg float %s1
+  %negs4 = fneg float %s4
+  %det = call float @matrix_dot6(float %s0, float %c5, float %negs1, float %c4, float %s2, float %c3, float %s3, float %c2, float %s5, float %c0, float %negs4, float %c1)
+  %nz = fcmp one float %det, 0.0
+  %finite = call i1 @finite_float(float %det)
+  %ok = and i1 %nz, %finite
+  br i1 %ok, label %solve, label %fail
+solve:
+  %scale = fdiv float 1.0, %det
+  %negm12 = fneg float %m12
+  %v0 = call float @matrix_dot3(float %m11, float %c5, float %m13, float %c3, float %negm12, float %c4)
+  %r0 = fmul float %scale, %v0
+  %f0 = call i1 @finite_float(float %r0)
+  %negm01 = fneg float %m01
+  %negm03 = fneg float %m03
+  %v1 = call float @matrix_dot3(float %negm01, float %c5, float %m02, float %c4, float %negm03, float %c3)
+  %r1 = fmul float %scale, %v1
+  %f1 = call i1 @finite_float(float %r1)
+  %ok1 = and i1 %f0, %f1
+  %negm32 = fneg float %m32
+  %v2 = call float @matrix_dot3(float %m31, float %s5, float %m33, float %s3, float %negm32, float %s4)
+  %r2 = fmul float %scale, %v2
+  %f2 = call i1 @finite_float(float %r2)
+  %ok2 = and i1 %ok1, %f2
+  %negm21 = fneg float %m21
+  %negm23 = fneg float %m23
+  %v3 = call float @matrix_dot3(float %negm21, float %s5, float %m22, float %s4, float %negm23, float %s3)
+  %r3 = fmul float %scale, %v3
+  %f3 = call i1 @finite_float(float %r3)
+  %ok3 = and i1 %ok2, %f3
+  %negm10 = fneg float %m10
+  %negm13 = fneg float %m13
+  %v4 = call float @matrix_dot3(float %negm10, float %c5, float %m12, float %c2, float %negm13, float %c1)
+  %r4 = fmul float %scale, %v4
+  %f4 = call i1 @finite_float(float %r4)
+  %ok4 = and i1 %ok3, %f4
+  %negm02 = fneg float %m02
+  %v5 = call float @matrix_dot3(float %m00, float %c5, float %m03, float %c1, float %negm02, float %c2)
+  %r5 = fmul float %scale, %v5
+  %f5 = call i1 @finite_float(float %r5)
+  %ok5 = and i1 %ok4, %f5
+  %negm30 = fneg float %m30
+  %negm33 = fneg float %m33
+  %v6 = call float @matrix_dot3(float %negm30, float %s5, float %m32, float %s2, float %negm33, float %s1)
+  %r6 = fmul float %scale, %v6
+  %f6 = call i1 @finite_float(float %r6)
+  %ok6 = and i1 %ok5, %f6
+  %negm22 = fneg float %m22
+  %v7 = call float @matrix_dot3(float %m20, float %s5, float %m23, float %s1, float %negm22, float %s2)
+  %r7 = fmul float %scale, %v7
+  %f7 = call i1 @finite_float(float %r7)
+  %ok7 = and i1 %ok6, %f7
+  %negm11 = fneg float %m11
+  %v8 = call float @matrix_dot3(float %m10, float %c4, float %m13, float %c0, float %negm11, float %c2)
+  %r8 = fmul float %scale, %v8
+  %f8 = call i1 @finite_float(float %r8)
+  %ok8 = and i1 %ok7, %f8
+  %negm00 = fneg float %m00
+  %v9 = call float @matrix_dot3(float %negm00, float %c4, float %m01, float %c2, float %negm03, float %c0)
+  %r9 = fmul float %scale, %v9
+  %f9 = call i1 @finite_float(float %r9)
+  %ok9 = and i1 %ok8, %f9
+  %negm31 = fneg float %m31
+  %v10 = call float @matrix_dot3(float %m30, float %s4, float %m33, float %s0, float %negm31, float %s2)
+  %r10 = fmul float %scale, %v10
+  %f10 = call i1 @finite_float(float %r10)
+  %ok10 = and i1 %ok9, %f10
+  %negm20 = fneg float %m20
+  %v11 = call float @matrix_dot3(float %negm20, float %s4, float %m21, float %s2, float %negm23, float %s0)
+  %r11 = fmul float %scale, %v11
+  %f11 = call i1 @finite_float(float %r11)
+  %ok11 = and i1 %ok10, %f11
+  %v12 = call float @matrix_dot3(float %negm10, float %c3, float %m11, float %c1, float %negm12, float %c0)
+  %r12 = fmul float %scale, %v12
+  %f12 = call i1 @finite_float(float %r12)
+  %ok12 = and i1 %ok11, %f12
+  %v13 = call float @matrix_dot3(float %m00, float %c3, float %m02, float %c0, float %negm01, float %c1)
+  %r13 = fmul float %scale, %v13
+  %f13 = call i1 @finite_float(float %r13)
+  %ok13 = and i1 %ok12, %f13
+  %v14 = call float @matrix_dot3(float %negm30, float %s3, float %m31, float %s1, float %negm32, float %s0)
+  %r14 = fmul float %scale, %v14
+  %f14 = call i1 @finite_float(float %r14)
+  %ok14 = and i1 %ok13, %f14
+  %v15 = call float @matrix_dot3(float %m20, float %s3, float %m22, float %s0, float %negm21, float %s1)
+  %r15 = fmul float %scale, %v15
+  %f15 = call i1 @finite_float(float %r15)
+  %ok15 = and i1 %ok14, %f15
+  br i1 %ok15, label %commit, label %fail
+commit:
+  %dst0 = getelementptr float, ptr %out, i64 0
+  store float %r0, ptr %dst0, align 4
+  %dst1 = getelementptr float, ptr %out, i64 1
+  store float %r1, ptr %dst1, align 4
+  %dst2 = getelementptr float, ptr %out, i64 2
+  store float %r2, ptr %dst2, align 4
+  %dst3 = getelementptr float, ptr %out, i64 3
+  store float %r3, ptr %dst3, align 4
+  %dst4 = getelementptr float, ptr %out, i64 4
+  store float %r4, ptr %dst4, align 4
+  %dst5 = getelementptr float, ptr %out, i64 5
+  store float %r5, ptr %dst5, align 4
+  %dst6 = getelementptr float, ptr %out, i64 6
+  store float %r6, ptr %dst6, align 4
+  %dst7 = getelementptr float, ptr %out, i64 7
+  store float %r7, ptr %dst7, align 4
+  %dst8 = getelementptr float, ptr %out, i64 8
+  store float %r8, ptr %dst8, align 4
+  %dst9 = getelementptr float, ptr %out, i64 9
+  store float %r9, ptr %dst9, align 4
+  %dst10 = getelementptr float, ptr %out, i64 10
+  store float %r10, ptr %dst10, align 4
+  %dst11 = getelementptr float, ptr %out, i64 11
+  store float %r11, ptr %dst11, align 4
+  %dst12 = getelementptr float, ptr %out, i64 12
+  store float %r12, ptr %dst12, align 4
+  %dst13 = getelementptr float, ptr %out, i64 13
+  store float %r13, ptr %dst13, align 4
+  %dst14 = getelementptr float, ptr %out, i64 14
+  store float %r14, ptr %dst14, align 4
+  %dst15 = getelementptr float, ptr %out, i64 15
+  store float %r15, ptr %dst15, align 4
+  ret i32 1
+fail:
+  ret i32 0
+}
+
+define dso_local void @lml_xform_mul_compensated(ptr captures(none) %t1, ptr captures(none) %t2, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  %m1 = getelementptr %struct.LmlTransform, ptr %t1, i64 0, i32 0
+  %i1 = getelementptr %struct.LmlTransform, ptr %t1, i64 0, i32 1
+  %m2 = getelementptr %struct.LmlTransform, ptr %t2, i64 0, i32 0
+  %i2 = getelementptr %struct.LmlTransform, ptr %t2, i64 0, i32 1
+  %mo = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 0
+  %io = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 1
+  call void @lml_mat4_mul_compensated(ptr %m1, ptr %m2, ptr %mo)
+  call void @lml_mat4_mul_compensated(ptr %i2, ptr %i1, ptr %io)
+  ret void
+}
+
+; Binary32 SumOfProducts and stable quadratic roots. The compensated
+; discriminant uses two rounded FMAs, not a single exact dot product.
+declare float @llvm.sqrt.f32(float)
+declare float @llvm.copysign.f32(float, float)
+
+define dso_local float @lml_sum_of_products_compensated(float %a, float %b, float %c, float %d) nounwind memory(none) {
+entry:
+  %nc = fneg float %c
+  %sum = call float @lml_diff_of_products_compensated(float %a, float %b, float %nc, float %d)
+  ret float %sum
+}
+
+define dso_local i32 @lml_quadratic_compensated(float %a, float %b, float %c, ptr captures(none) %lo, ptr captures(none) %hi) nounwind memory(argmem: write) {
+entry:
+  %fa = call i1 @finite_float(float %a)
+  %fb = call i1 @finite_float(float %b)
+  %fc = call i1 @finite_float(float %c)
+  %fab = and i1 %fa, %fb
+  %valid = and i1 %fab, %fc
+  br i1 %valid, label %solve, label %fail
+solve:
+  %linear = fcmp oeq float %a, 0.0
+  br i1 %linear, label %line, label %quad
+line:
+  %nc = fneg float %c
+  %t = fdiv float %nc, %b
+  br label %validate
+quad:
+  %a4 = fmul float 4.0, %a
+  %disc = call float @lml_diff_of_products_compensated(float %b, float %b, float %a4, float %c)
+  %real = fcmp oge float %disc, 0.0
+  br i1 %real, label %roots, label %fail
+roots:
+  %r = call float @llvm.sqrt.f32(float %disc)
+  %rs = call float @llvm.copysign.f32(float %r, float %b)
+  %br = fadd float %b, %rs
+  %q = fmul float -0.5, %br
+  %t0 = fdiv float %q, %a
+  %t1 = fdiv float %c, %q
+  %zero = fcmp oeq float %q, 0.0
+  %zero_c = fcmp oeq float %c, 0.0
+  %repeat = and i1 %zero, %zero_c
+  %other = select i1 %repeat, float %t0, float %t1
+  %swap = fcmp ogt float %t0, %other
+  %x = select i1 %swap, float %other, float %t0
+  %y = select i1 %swap, float %t0, float %other
+  br label %validate
+validate:
+  %u = phi float [ %t, %line ], [ %x, %roots ]
+  %v = phi float [ %t, %line ], [ %y, %roots ]
+  %fu = call i1 @finite_float(float %u)
+  %fv = call i1 @finite_float(float %v)
+  %ok = and i1 %fu, %fv
+  br i1 %ok, label %commit, label %fail
+commit:
+  store float %u, ptr %lo, align 4
+  store float %v, ptr %hi, align 4
+  ret i32 1
+fail:
+  ret i32 0
+}
+
+; Build the projective block before composing the field-of-view scale.
+define dso_local void @lml_xform_perspective_f32(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+entry:
+  %proj = alloca %struct.LmlTransform, align 16
+  %scale = alloca %struct.LmlTransform, align 16
+  %near_ok = fcmp ogt float %n, 0.0
+  %far_ok = fcmp ogt float %f, %n
+  %lo = fcmp ogt float %fov_deg, 0.0
+  %hi = fcmp olt float %fov_deg, 180.0
+  %fov_ok = and i1 %lo, %hi
+  %range = and i1 %near_ok, %far_ok
+  %valid = and i1 %range, %fov_ok
+  br i1 %valid, label %build, label %fail
+build:
+  %d = fsub float %f, %n
+  %m22 = fdiv float %f, %d
+  %minus_f = fneg float %f
+  %fn = fmul float %minus_f, %n
+  %m23 = fdiv float %fn, %d
+  call void @lml_mat4_identity(ptr %proj)
+  %p10 = getelementptr float, ptr %proj, i64 10
+  %p11 = getelementptr float, ptr %proj, i64 11
+  %p14 = getelementptr float, ptr %proj, i64 14
+  %p15 = getelementptr float, ptr %proj, i64 15
+  store float %m22, ptr %p10, align 4
+  store float %m23, ptr %p11, align 4
+  store float 1.0, ptr %p14, align 4
+  store float 0.0, ptr %p15, align 4
+  %ip = getelementptr %struct.LmlTransform, ptr %proj, i64 0, i32 1
+  %success = call i32 @lml_mat4_invert_compensated(ptr %proj, ptr %ip)
+  %ok = icmp eq i32 %success, 1
+  %rad = fmul float %fov_deg, 0x3F81DF46A0000000
+  %t = call float @lml_tanf(float %rad)
+  %s = fdiv float 1.0, %t
+  %pos = fcmp ogt float %s, 0.0
+  %finite = call i1 @finite_float(float %s)
+  %scale_ok = and i1 %pos, %finite
+  %usable = and i1 %scale_ok, %ok
+  br i1 %usable, label %compose, label %fail
+compose:
+  call void @lml_xform_scale(float %s, float %s, float 1.0, ptr %scale)
+  call void @lml_xform_mul_compensated(ptr %scale, ptr %proj, ptr %out)
+  ret void
+fail:
+  call void @lml_xform_identity(ptr %out)
+  ret void
+}
+
+define internal float @mat3_det32(float %m00, float %m01, float %m02, float %m10, float %m11, float %m12, float %m20, float %m21, float %m22) nounwind memory(none) {
+entry:
+  %minor12 = call float @lml_diff_of_products_compensated(float %m11, float %m22, float %m12, float %m21)
+  %minor02 = call float @lml_diff_of_products_compensated(float %m10, float %m22, float %m12, float %m20)
+  %minor01 = call float @lml_diff_of_products_compensated(float %m10, float %m21, float %m11, float %m20)
+  %partial = call float @lml_diff_of_products_compensated(float %m00, float %minor12, float %m01, float %minor02)
+  %det = call float @matrix_fma32(float %m02, float %minor01, float %partial)
+  ret float %det
+}
+
+define dso_local i32 @lml_mat4_swaps_handedness_compensated(ptr captures(none) %m) nounwind memory(argmem: read) {
+entry:
+  %a = load [16 x float], ptr %m, align 4
+  %m00 = extractvalue [16 x float] %a, 0
+  %m01 = extractvalue [16 x float] %a, 1
+  %m02 = extractvalue [16 x float] %a, 2
+  %m10 = extractvalue [16 x float] %a, 4
+  %m11 = extractvalue [16 x float] %a, 5
+  %m12 = extractvalue [16 x float] %a, 6
+  %m20 = extractvalue [16 x float] %a, 8
+  %m21 = extractvalue [16 x float] %a, 9
+  %m22 = extractvalue [16 x float] %a, 10
+  %det = call float @mat3_det32(float %m00, float %m01, float %m02, float %m10, float %m11, float %m12, float %m20, float %m21, float %m22)
+  %swaps = fcmp olt float %det, 0.0
+  %r = zext i1 %swaps to i32
+  ret i32 %r
 }
