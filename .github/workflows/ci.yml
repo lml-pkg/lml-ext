@@ -85,9 +85,9 @@ jobs:
             $srcs = @(
               "_lml-std\core\core.ll", "_lml-std\core\fmt.ll", "_lml-std\core\arena.ll", "_lml-std\core\hash.ll", "_lml-std\core\rng.ll",
               "_lml-std\core\core_win.ll", $CoreArch,
-              "_lml-std\math\libm_f64.ll", "_lml-std\math\libm_f32.ll", "_lml-std\math\float_bits.ll",
+              "_lml-std\math\libm_f64.ll", "_lml-std\math\libm_f32.ll", "_lml-std\math\float_bits.ll", "_lml-std\math\interval.ll",
               "_lml-std\compress\deflate.ll",
-              "_lml-std\fs\path.ll", "_lml-std\fs\fs_win.ll",
+              "_lml-std\fs\path.ll", "_lml-std\fs\fs_win.ll", "_lml-std\fs\path_win.ll",
               "_lml-std\test\test.ll",
               "gfx\gfx_canvas.ll", "gfx\gfx_place.ll", "gfx\gfx_win.ll",
               "img\img.ll", "img\png.ll", "img\pfm_qoi_hdr.ll",
@@ -257,7 +257,7 @@ jobs:
             mkdir -p "build/obj-${arch}-${opt_tag}"
             local objs=""
             local idx=0
-            for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_linux.ll "$core_arch" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/compress/deflate.ll _lml-std/fs/path.ll _lml-std/fs/fs_linux.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll exr/exr.ll exr/exr_dwa.ll linalg/vecmath.ll linalg/matrix.ll linalg/noise_splines.ll ply/ply.ll imgproc/flip.ll imgproc/mipmap.ll imgproc/img_ops.ll imgproc/resize.ll color/color.ll sampling/sampling.ll sampling/sequences.ll tests/test_sampling.ll nanovdb/nanovdb.ll tests/test_nanovdb.ll ptex/ptex.ll tests/test_ptex.ll mesh/loop.ll mesh/displace.ll tests/test_mesh.ll tests/test_ext.ll tests/test_img.ll tests/test_linux.ll "$test_arch"; do
+            for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_linux.ll "$core_arch" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/math/interval.ll _lml-std/compress/deflate.ll _lml-std/fs/path.ll _lml-std/fs/fs_linux.ll _lml-std/fs/path_posix.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll exr/exr.ll exr/exr_dwa.ll linalg/vecmath.ll linalg/matrix.ll linalg/noise_splines.ll ply/ply.ll imgproc/flip.ll imgproc/mipmap.ll imgproc/img_ops.ll imgproc/resize.ll color/color.ll sampling/sampling.ll sampling/sequences.ll tests/test_sampling.ll nanovdb/nanovdb.ll tests/test_nanovdb.ll ptex/ptex.ll tests/test_ptex.ll mesh/loop.ll mesh/displace.ll tests/test_mesh.ll tests/test_ext.ll tests/test_img.ll tests/test_linux.ll "$test_arch"; do
               if [ "$opt_flag" = "-O0" ]; then
                 local obj="build/obj-${arch}-${opt_tag}/${idx}_$(basename "$src" .ll).o"
                 clang -Werror -target "$triple" "$opt_flag" -fno-stack-protector -Wno-override-module -c "$src" -o "$obj"
@@ -302,7 +302,7 @@ jobs:
             for src in \
               _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll \
               _lml-std/core/core_linux.ll _lml-std/core/core_linux_x64.ll \
-              _lml-std/fs/path.ll _lml-std/fs/fs_linux.ll _lml-std/test/test.ll \
+              _lml-std/fs/path.ll _lml-std/fs/fs_linux.ll _lml-std/fs/path_posix.ll _lml-std/test/test.ll \
               gfx/gfx_canvas.ll gfx/gfx_place.ll \
               linux/linux_app.ll cairo/cairo.ll tray/tray_linux.ll \
               portal/portal.ll secret/secret_linux.ll wayland/wayland_datacontrol.ll \
@@ -396,7 +396,7 @@ jobs:
             mkdir -p "build/obj-macos-${arch}-${opt_tag}"
             local objs=""
             local idx=0
-            for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_macos.ll "$core_arch" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/compress/deflate.ll _lml-std/fs/path.ll _lml-std/fs/fs_macos.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll exr/exr.ll exr/exr_dwa.ll linalg/vecmath.ll linalg/matrix.ll linalg/noise_splines.ll ply/ply.ll imgproc/flip.ll imgproc/mipmap.ll imgproc/img_ops.ll imgproc/resize.ll color/color.ll sampling/sampling.ll sampling/sequences.ll tests/test_sampling.ll nanovdb/nanovdb.ll tests/test_nanovdb.ll ptex/ptex.ll tests/test_ptex.ll mesh/loop.ll mesh/displace.ll tests/test_mesh.ll tests/test_ext.ll tests/test_img.ll tests/test_macos.ll; do
+            for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_macos.ll "$core_arch" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/math/interval.ll _lml-std/compress/deflate.ll _lml-std/fs/path.ll _lml-std/fs/fs_macos.ll _lml-std/fs/path_posix.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll exr/exr.ll exr/exr_dwa.ll linalg/vecmath.ll linalg/matrix.ll linalg/noise_splines.ll ply/ply.ll imgproc/flip.ll imgproc/mipmap.ll imgproc/img_ops.ll imgproc/resize.ll color/color.ll sampling/sampling.ll sampling/sequences.ll tests/test_sampling.ll nanovdb/nanovdb.ll tests/test_nanovdb.ll ptex/ptex.ll tests/test_ptex.ll mesh/loop.ll mesh/displace.ll tests/test_mesh.ll tests/test_ext.ll tests/test_img.ll tests/test_macos.ll; do
               if [ "$opt_flag" = "-O0" ]; then
                 local obj="build/obj-macos-${arch}-${opt_tag}/${idx}_$(basename "$src" .ll).o"
                 clang -Werror -target "$triple" "$opt_flag" -fno-stack-protector -Wno-override-module -c "$src" -o "$obj"
