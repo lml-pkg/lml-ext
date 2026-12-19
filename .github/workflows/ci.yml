@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+# Bootstrap with this compiler's own lml.lock, never the library under test.
+env:
+  LML_BOOTSTRAP: 2217337d2f502cc3083d5fed075ebf7171aa5766
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -37,6 +41,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: lml-pkg/lml
+          ref: ${{ env.LML_BOOTSTRAP }}
           path: _lml
 
       - name: Cache LLVM 23.1.7
@@ -170,7 +175,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          & .\_lml\bootstrap.ps1 -StdDir "$PWD\_lml-std"
+          & .\_lml\bootstrap.ps1
           if ($LASTEXITCODE -ne 0) { throw "lml bootstrap failed" }
           & .\_lml\build\lml.exe test
           if ($LASTEXITCODE -ne 0) { throw "lml test failed" }
@@ -200,6 +205,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: lml-pkg/lml
+          ref: ${{ env.LML_BOOTSTRAP }}
           path: _lml
 
       - name: Cache LLVM 23.1.7
@@ -237,7 +243,7 @@ jobs:
               opt -passes=verify -disable-output "$f"
             done
           done
-          LML_STD_DIR="$PWD/_lml-std" sh _lml/bootstrap.sh
+          sh _lml/bootstrap.sh
           for dir in cairo mesh ptex nanovdb sampling color exr gfx img imgproc linalg linux ply portal secret tests tray wayland win; do
             ./_lml/build/lml lint "$dir"
           done
@@ -373,6 +379,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: lml-pkg/lml
+          ref: ${{ env.LML_BOOTSTRAP }}
           path: _lml
 
       - name: Install Homebrew LLVM (23+)
@@ -440,5 +447,5 @@ jobs:
         run: |
           set -euo pipefail
           export SDKROOT="$(xcrun --show-sdk-path)"
-          LML_STD_DIR="$PWD/_lml-std" sh _lml/bootstrap.sh
+          sh _lml/bootstrap.sh
           ./_lml/build/lml test
