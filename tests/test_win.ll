@@ -48,6 +48,7 @@ declare i32 @lml_tray_register_taskbar_created_message(ptr)
 
 define dso_local void @test_ext_platform_extra() nounwind {
 entry:
+  call void @win_contract()
   %name = alloca [31 x i16], align 2
   %dib = alloca %struct.LmlDib, align 8
   %fc = alloca %struct.LmlFontCache, align 8
@@ -92,7 +93,13 @@ entry:
   %ht = load i32, ptr %th, align 4
   %width_ok = icmp sgt i32 %wt, 0
   %height_ok = icmp sgt i32 %ht, 0
-  %text_ok = and i1 %width_ok, %height_ok
+  %family = call ptr @lml_icon_font_family(ptr %dc)
+  %owned = call ptr @lml_font_create(ptr %family, float 14.0, i32 400, i32 96)
+  call void @lml_draw_glyph(ptr %dc, ptr %owned, i16 65, i32 0, i32 0, i32 16, i32 16, i32 16777215)
+  %released = call i32 @DeleteObject(ptr %owned)
+  %deleted = icmp ne i32 %released, 0
+  %measure_ok = and i1 %width_ok, %height_ok
+  %text_ok = and i1 %measure_ok, %deleted
   call void @lml_dib_destroy(ptr %dib)
   %hf_s1 = call ptr @lml_font_cache_borrow(ptr %fc, ptr null, i32 96, ptr %specs, i32 2, i32 1)
   %hf3 = call ptr @lml_font_cache_borrow(ptr %fc, ptr null, i32 144, ptr %specs, i32 2, i32 1)
@@ -186,3 +193,87 @@ entry:
   call void @lml_exit(i32 %rc)
   unreachable
 }
+
+declare i32 @lml_bring_to_foreground(ptr)
+declare i32 @lml_cursor_in_rect(ptr)
+declare void @lml_dib_begin_canvas(ptr, ptr, i32, i32)
+declare i32 @lml_dib_present(ptr, ptr, i32, i32)
+declare i32 @lml_dwm_apply_window(ptr, i32, i32, i32)
+declare void @lml_enable_per_monitor_dpi()
+declare i32 @lml_key_is_down(i32)
+declare i32 @lml_startup_is_enabled(ptr)
+declare i32 @lml_startup_set_enabled(ptr, i32)
+declare i32 @lml_theme_apps_dark()
+declare void @lml_theme_set_menu_dark(i32)
+declare i32 @lml_theme_system_dark()
+declare i32 @lml_tray_add(ptr, ptr, ptr)
+declare i32 @lml_tray_get_rect(ptr, ptr)
+declare i32 @lml_tray_remove(ptr)
+declare i32 @lml_tray_set_icon(ptr, ptr)
+declare i32 @lml_tray_set_tooltip(ptr, ptr)
+declare void @lml_trim_working_set()
+declare void @lml_work_area_for_point(i32, i32, ptr)
+declare void @lml_work_area_near_cursor(ptr)
+@t_win = private unnamed_addr constant [23 x i8] c"win/platform contracts\00"
+@empty_name = private constant i16 0
+define internal void @win_contract() nounwind {
+entry:
+  %area = alloca {i32, i32, i32, i32, float, i32}, align 8
+  %rect = alloca [4 x i32], align 4
+  %tray = alloca %struct.LmlTray, align 8
+  %dib = alloca %struct.LmlDib, align 8
+  %canvas = alloca {ptr, i32, i32, i32, i32, i32, i32, i32}, align 8
+  ; Process-local options. Empty names fail before any registry write.
+  call void @lml_enable_per_monitor_dpi()
+  call void @lml_trim_working_set()
+  %startup = call i32 @lml_startup_is_enabled(ptr @empty_name)
+  %write = call i32 @lml_startup_set_enabled(ptr @empty_name, i32 1)
+  %reg = or i32 %startup, %write
+  %dwm = call i32 @lml_dwm_apply_window(ptr null, i32 0, i32 0, i32 0)
+  %front = call i32 @lml_bring_to_foreground(ptr null)
+  %window = or i32 %dwm, %front
+  %invalid = or i32 %reg, %window
+  %apps = call i32 @lml_theme_apps_dark()
+  %sys = call i32 @lml_theme_system_dark()
+  call void @lml_theme_set_menu_dark(i32 %apps)
+  %dark = or i32 %apps, %sys
+  call void @lml_work_area_for_point(i32 0, i32 0, ptr %area)
+  call void @lml_work_area_near_cursor(ptr %area)
+  %state = call i32 @lml_key_is_down(i32 0)
+  %bits = or i32 %dark, %state
+  %boolean = icmp ule i32 %bits, 1
+  store [4 x i32] zeroinitializer, ptr %rect, align 4
+  %inside = call i32 @lml_cursor_in_rect(ptr %rect)
+  ; No HWND: never add or remove an actual tray icon.
+  call void @lml_tray_init(ptr %tray, ptr null, i32 1, i32 32769)
+  %added = call i32 @lml_tray_add(ptr %tray, ptr null, ptr @empty_name)
+  %icon = call i32 @lml_tray_set_icon(ptr %tray, ptr null)
+  %tip = call i32 @lml_tray_set_tooltip(ptr %tray, ptr @empty_name)
+  %del = call i32 @lml_tray_remove(ptr %tray)
+  %place = call i32 @lml_tray_get_rect(ptr %tray, ptr %rect)
+  %cache = and i32 %icon, %tip
+  %updated = icmp eq i32 %cache, 1
+  %actions = or i32 %added, %del
+  %points = or i32 %place, %inside
+  %tray_fail = or i32 %actions, %points
+  %fail = or i32 %tray_fail, %invalid
+  ; Empty DIB must not draw into a desktop DC.
+  store %struct.LmlDib zeroinitializer, ptr %dib, align 8
+  call void @lml_dib_begin_canvas(ptr %dib, ptr %canvas, i32 1, i32 1)
+  %data = load ptr, ptr %canvas, align 8
+  %empty = icmp eq ptr %data, null
+  %show = call i32 @lml_dib_present(ptr %dib, ptr null, i32 1, i32 1)
+  %all = or i32 %fail, %show
+  %rejected = icmp eq i32 %all, 0
+  %valid = and i1 %boolean, %updated
+  %safe = and i1 %empty, %rejected
+  %passed = and i1 %safe, %valid
+  %result = zext i1 %passed to i32
+  call void @lml_test_record(ptr @t_win, i32 %result)
+  ret void
+}
+
+declare void @lml_draw_glyph(ptr, ptr, i16, i32, i32, i32, i32, i32)
+declare ptr @lml_font_create(ptr, float, i32, i32)
+declare ptr @lml_icon_font_family(ptr)
+declare dllimport i32 @DeleteObject(ptr)

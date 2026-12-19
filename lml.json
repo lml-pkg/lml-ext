@@ -4,6 +4,8 @@
   "platforms": ["windows", "linux", "macos"],
   "testSources": [
     "tests/test_ext.ll",
+    "tests/test_image_contracts.ll",
+    "tests/test_sample_geometry.ll",
     "tests/test_sampling.ll",
     "tests/test_nanovdb.ll",
     "tests/test_ptex.ll",

@@ -112,6 +112,8 @@ declare void @lml_tray_linux_set_tooltip(ptr, ptr)
 declare void @lml_tray_linux_set_menu(ptr, i32, ptr)
 declare void @lml_tray_linux_set_scroll_callback(ptr, ptr)
 declare void @lml_tray_linux_destroy(ptr)
+declare i32 @lml_portal_color_scheme_dark()
+declare void @lml_portal_watch_color_scheme(ptr, ptr)
 declare i32 @lml_portal_accent_color_rgb(i32)
 declare void @lml_portal_watch_accent_color(ptr, ptr)
 declare i32 @lml_portal_rd_is_ready()
@@ -1293,6 +1295,26 @@ offline:
   %capture = call ptr @lml_wl_clipboard_capture_trigger_u8_alloc(ptr null, ptr null, i32 1, ptr %prev, ptr %len)
   %old = load ptr, ptr %prev
   %m = load i32, ptr %len
+  ; The process bus address is deliberately invalid. No session, input
+  ; device or shell tray can be reached here.
+  %tray_off = call ptr @lml_tray_linux_create(ptr @offline, ptr @offline, ptr null, ptr null, ptr null)
+  %no_tray = icmp eq ptr %tray_off, null
+  call void @lml_tray_linux_destroy(ptr %tray_off)
+  call void @lml_portal_shortcuts_start(ptr null, ptr null, ptr null, ptr null, ptr null)
+  call void @lml_portal_rd_start(ptr null, ptr null, ptr null)
+  %key = call i32 @lml_portal_rd_send_key(i32 0, i32 0)
+  %combo = call i32 @lml_portal_rd_send_ctrl_key(i32 0)
+  call void @lml_portal_rd_release_modifiers()
+  %ready_off = call i32 @lml_portal_rd_is_ready()
+  %keys = or i32 %key, %combo
+  %scheme = call i32 @lml_portal_color_scheme_dark()
+  call void @lml_portal_watch_color_scheme(ptr null, ptr null)
+  %unavailable = or i32 %scheme, %ready_off
+  %sent = or i32 %keys, %unavailable
+  %disconnected = icmp eq i32 %sent, 0
+  %off = and i1 %no_tray, %disconnected
+  %off_rc = zext i1 %off to i32
+  call void @lml_test_record(ptr @t_offline, i32 %off_rc)
   %accent = call i32 @lml_portal_accent_color_rgb(i32 0)
   call void @lml_portal_watch_accent_color(ptr null, ptr null)
   call void @lml_portal_stop()
@@ -1633,3 +1655,11 @@ finish:
   %exit = select i1 %removed, i32 %rc, i32 1
   ret i32 %exit
 }
+
+declare void @lml_portal_rd_release_modifiers()
+declare i32 @lml_portal_rd_send_ctrl_key(i32)
+declare i32 @lml_portal_rd_send_key(i32, i32)
+declare void @lml_portal_rd_start(ptr, ptr, ptr)
+declare void @lml_portal_shortcuts_start(ptr, ptr, ptr, ptr, ptr)
+declare ptr @lml_tray_linux_create(ptr, ptr, ptr, ptr, ptr)
+@t_offline = private unnamed_addr constant [32 x i8] c"desktop/offline portal and tray\00"

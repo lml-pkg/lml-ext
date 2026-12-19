@@ -1,3 +1,12 @@
+%struct.LmlBounds3f = type { %struct.LmlVec3f, %struct.LmlVec3f }
+declare i64 @lml_nanovdb_active_voxel_count(ptr)
+declare void @lml_nanovdb_extrema(ptr, ptr, ptr)
+declare float @lml_nanovdb_get_value(ptr, i32, i32, i32)
+declare i32 @lml_nanovdb_grid_class(ptr)
+declare i32 @lml_nanovdb_grid_type(ptr)
+declare void @lml_nanovdb_index_bounds(ptr, ptr, ptr)
+declare %struct.LmlBounds3f @lml_nanovdb_world_bounds_f32(ptr)
+
 declare void @lml_test_record(ptr, i32)
 
 @t_raw = private unnamed_addr constant [45 x i8] c"nanovdb/raw tile, negative boundary and bbox\00", align 1
@@ -35,6 +44,8 @@ define internal i32 @check_grid(ptr %src, i64 %len, i1 %corrupt) nounwind {
 entry:
   %g = alloca [14 x i64], align 8
   %acc = alloca [9 x i64], align 8
+  %lo = alloca [3 x i32], align 4
+  %hi = alloca [3 x i32], align 4
   %short = sub i64 %len, 1
   %truncated = call i32 @lml_nanovdb_read_mem(ptr %src, i64 %short, ptr @density, ptr %g)
   call void @lml_nanovdb_free(ptr %g)
@@ -56,11 +67,39 @@ probe:
 more:
   br i1 %corrupt, label %success, label %interp
 interp:
+  ; Grid header and root metadata are independent of the active tile value.
+  %type = call i32 @lml_nanovdb_grid_type(ptr %g)
+  %class = call i32 @lml_nanovdb_grid_class(ptr %g)
+  %active = call i64 @lml_nanovdb_active_voxel_count(ptr %g)
+  %world = call %struct.LmlBounds3f @lml_nanovdb_world_bounds_f32(ptr %g)
+  %x0 = extractvalue %struct.LmlBounds3f %world, 0, 0
+  %origin = fcmp oeq float %x0, 0.0
+  %voxel = call float @lml_nanovdb_get_value(ptr %g, i32 0, i32 0, i32 0)
+  %tile = fcmp oeq float %voxel, 0.75
+  call void @lml_nanovdb_index_bounds(ptr %g, ptr %lo, ptr %hi)
+  %lx = load i32, ptr %lo, align 4
+  %hx = load i32, ptr %hi, align 4
+  %first = icmp eq i32 %lx, 0
+  %last = icmp eq i32 %hx, 1
+  call void @lml_nanovdb_extrema(ptr %g, ptr %lo, ptr %hi)
+  %max = load float, ptr %hi, align 4
+  %stats = fcmp oeq float %max, 0.0
+  %is_float = icmp eq i32 %type, 1
+  %fog = icmp eq i32 %class, 2
+  %count = icmp eq i64 %active, 8
+  %format = and i1 %is_float, %fog
+  %header = and i1 %format, %count
+  %extent = and i1 %first, %last
+  %bbox = and i1 %origin, %extent
+  %meta = and i1 %header, %bbox
+  %content = and i1 %tile, %stats
+  %fields = and i1 %meta, %content
   %i = call float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr %acc, %struct.LmlVec3f {float -0.5, float 0.0, float 0.0})
   %m = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %g, ptr %acc, i32 0, i32 0, i32 0, i32 1, i32 1, i32 1)
   %a = fcmp oeq float %i, 0.5
   %b = fcmp oeq float %m, 0.75
-  %pass = and i1 %a, %b
+  %sample_ok = and i1 %a, %b
+  %pass = and i1 %sample_ok, %fields
   br i1 %pass, label %success, label %fail
 success:
   call void @lml_nanovdb_free(ptr %g)

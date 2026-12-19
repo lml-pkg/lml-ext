@@ -1,3 +1,10 @@
+%struct.LmlVec3f = type {float, float, float}
+declare i32 @lml_ptex_data_type(ptr)
+declare %struct.LmlVec3f @lml_ptex_eval_rgb(ptr, i32, float, float, float, float, float, float)
+declare i32 @lml_ptex_face_is_constant(ptr, i32)
+declare i32 @lml_ptex_mesh_type(ptr)
+declare i32 @lml_ptex_num_channels(ptr)
+
 declare void @lml_test_record(ptr, i32)
 
 @t_tiles = private unnamed_addr constant [50 x i8] c"ptex/edited and tiled faces, lifetime and borders\00", align 1
@@ -73,8 +80,24 @@ read:
   %chan = and i1 %has_channel, %expected
   %scalar = call float @lml_ptex_eval_scalar(ptr %h, i32 0, float 0.5, float 0.5, float 1.0, float 0.0, float 0.0, float 1.0)
   %range = fcmp ogt float %scalar, 0.0
+  %channels = call i32 @lml_ptex_num_channels(ptr %h)
+  %mesh = call i32 @lml_ptex_mesh_type(ptr %h)
+  %dtype = call i32 @lml_ptex_data_type(ptr %h)
+  %flag = call i32 @lml_ptex_face_is_constant(ptr %h, i32 1)
+  %rgb = call %struct.LmlVec3f @lml_ptex_eval_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 1.0, float 0.0, float 0.0, float 1.0)
+  %red = extractvalue %struct.LmlVec3f %rgb, 0
+  %color = fcmp oeq float %red, %average
+  %tiled = icmp eq i32 %flag, 0
+  %byte = icmp eq i32 %dtype, 0
+  %quad = icmp eq i32 %mesh, 1
+  %paired = icmp eq i32 %channels, 2
+  %props = and i1 %byte, %quad
+  %face_ok = and i1 %tiled, %paired
+  %meta = and i1 %props, %face_ok
+  %rgb_ok = and i1 %meta, %color
   %sampled = and i1 %range, %avg_ok
-  %full = and i1 %sampled, %chan
+  %read_ok = and i1 %sampled, %chan
+  %full = and i1 %read_ok, %rgb_ok
   call void @lml_ptex_free(ptr %h)
   %a = and i1 %two, %edited
   %b = and i1 %tile, %periodic
