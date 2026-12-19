@@ -513,14 +513,14 @@ entry:
   ret i32 %r
 }
 
-; v4 integrates each (value * span) / n, not value * (span / n).
-define dso_local i32 @lml_pc1d_init_v4(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v) nounwind {
+; Sequential FP32 integral: (value * span) / n, not value * (span / n).
+define dso_local i32 @lml_pc1d_init_f32_sequential(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v) nounwind {
 entry:
   %r = call i32 @pc1d_init(ptr %pc, ptr %values, i32 %n, float %min_v, float %max_v, i1 true)
   ret i32 %r
 }
 
-define internal i32 @pc1d_init(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v, i1 %v4) nounwind {
+define internal i32 @pc1d_init(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v, i1 %divide_last) nounwind {
 entry:
   %pc_null = icmp eq ptr %pc, null
   br i1 %pc_null, label %ret_zero, label %chk_args
@@ -563,10 +563,10 @@ sum_loop:
   %av = call float @llvm.fabs.f32(float %v0)
   %fp = getelementptr float, ptr %func, i64 %i
   store float %av, ptr %fp, align 4
-  %old = fmul float %av, %dx
+  %precomputed = fmul float %av, %dx
   %scaled = fmul float %av, %span
   %area = fdiv float %scaled, %nf
-  %term = select i1 %v4, float %area, float %old
+  %term = select i1 %divide_last, float %area, float %precomputed
   %acc1 = fadd float %acc, %term
   %i1 = add i64 %i, 1
   %cp = getelementptr float, ptr %cdf, i64 %i1
@@ -692,3 +692,6 @@ ret_val:
   %res = fadd float %r0, %r1
   ret float %res
 }
+
+; ABI compatibility only. New code should use the precision-based names.
+@lml_pc1d_init_v4 = dso_local alias i32 (ptr, ptr, i32, float, float), ptr @lml_pc1d_init_f32_sequential

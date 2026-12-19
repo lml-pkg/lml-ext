@@ -136,7 +136,11 @@ Ptex v1 quad/triangle textures, lazy tile decoding and UV filters. See the [pack
 
 Loop subdivision, smooth normals, longest-edge refinement and image displacement. See the [package ABI and usage](../mesh/README.md).
 
-## Opt-in pbrt-v4 arithmetic
+## Opt-in FP32 arithmetic
+
+Use the precision-based names below in new code. The seven earlier image,
+mipmap and 1D distribution symbols ending in `_v4` remain link aliases for
+existing callers. They have the same signatures and no separate implementations.
 
 These are separate symbols; they do not change a process-wide setting, the
 shared layouts above, or the arithmetic of existing callers. The reference is
@@ -146,13 +150,13 @@ formulas in `imgproc`, `linalg` and `sampling` are based on its `util/image.h`,
 `lowdiscrepancy.h` (Copyright 1998–2020 Matt Pharr, Wenzel Jakob and Greg
 Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
 
-* **imgproc:** pair `lml_mipmap_init_v4` with `lml_mipmap_lookup_rgb_v4`,
-  `lml_mipmap_lookup_float_v4`, or `lml_mipmap_lookup_ewa_v4` (force EWA).
+* **imgproc:** pair `lml_mipmap_init_f32` with `lml_mipmap_lookup_rgb_f32`,
+  `lml_mipmap_lookup_float_f32`, or `lml_mipmap_lookup_ewa_f32` (force EWA).
   Pass UV coordinates and derivatives in normalized units, **without** an
-  external LOD bias or aspect correction. The `_v4` path uses sequential
+  external LOD bias or aspect correction. The `_f32` path uses sequential
   FP32 reduction, v4's EWA table, FP32 weighted sums and level interpolation.
   For a scalar lookup, texel fetches read channel 0; bilerp averages RGB or
-  reads RGBA alpha. `lml_img_bilerp_rgb_v4` and `lml_img_bilerp_channel_v4`
+  reads RGBA alpha. `lml_img_bilerp_rgb_f32` and `lml_img_bilerp_channel_f32`
   operate on a single image. Storage and release functions are unchanged.
   For extreme HDR data prefer the original API: a finite normalized value
   need not imply a finite FP32 numerator.
@@ -165,7 +169,7 @@ Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
   `lml_octahedral_decode_f32` and `lml_xform_{rotate,perspective}_f32` use
   FP32 intermediates. Use the existing wider variants when squared lengths
   or determinants are outside the binary32 range.
-* **sampling:** `lml_pc1d_init_v4` accumulates `(abs(value) * span) / n` in
+* **sampling:** `lml_pc1d_init_f32_sequential` accumulates `(abs(value) * span) / n` in
   FP32 and shares the existing sample, PDF and release operations.
   `lml_radical_inverse_indexed_f32` and `lml_owen_scrambled_radical_inverse_f32`
   use a binary32 scale with the unsigned 64-bit digit-reversal limit.

@@ -2019,6 +2019,8 @@ entry:
   call void @lml_test_record(ptr @t_mip_u8l_4ch, i32 %m4)
   %resize = call i32 @test_resize()
   call void @lml_test_record(ptr @t_resize, i32 %resize)
+  %f32_bilerp = call i32 @test_bilerp_f32()
+  call void @lml_test_record(ptr @t_bilerp_f32, i32 %f32_bilerp)
   %fp32_ewa = call i32 @test_fp32_ewa()
   call void @lml_test_record(ptr @t_fp32_ewa, i32 %fp32_ewa)
   %exr_metadata = call i32 @test_exr_metadata()
@@ -2591,31 +2593,75 @@ fail:
   ret i32 0
 }
 
-@t_fp32_ewa = private unnamed_addr constant [24 x i8] c"imgproc/v4 binary32 EWA\00"
+@t_fp32_ewa = private unnamed_addr constant [17 x i8] c"imgproc/FP32 EWA\00"
 
 ; Equal-radius taps: the second red contribution disappears in FP32 but
 ; survives in the general HDR path. Green and blue distinguish channel 0
 ; (Texel) from RGB average (Bilerp at a degenerate footprint).
-@v4_texels = private constant [12 x float] [float 67108864.0, float 2.0, float 4.0,
+@ewa_f32_texels = private constant [12 x float] [float 67108864.0, float 2.0, float 4.0,
     float 1.0, float 2.0, float 4.0, float -67108864.0, float 2.0, float 4.0,
     float 0.0, float 2.0, float 4.0]
-@v4_image = private constant %struct.LmlImage { i32 2, i32 2, i32 3, i32 2, i32 0, i32 1, ptr @v4_texels, i64 48 }
-declare i32 @lml_mipmap_init_v4(ptr, ptr, i32, i32, float)
-declare float @lml_mipmap_lookup_float_v4(ptr, float, float, float, float, float, float)
+@ewa_f32_image = private constant %struct.LmlImage { i32 2, i32 2, i32 3, i32 2, i32 0, i32 1, ptr @ewa_f32_texels, i64 48 }
+declare i32 @lml_mipmap_init_f32(ptr, ptr, i32, i32, float)
+declare float @lml_mipmap_lookup_float_f32(ptr, float, float, float, float, float, float)
 declare {float, float, float} @lml_mipmap_lookup_ewa(ptr, float, float, float, float, float, float)
-declare {float, float, float} @lml_mipmap_lookup_ewa_v4(ptr, float, float, float, float, float, float)
+declare {float, float, float} @lml_mipmap_lookup_ewa_f32(ptr, float, float, float, float, float, float)
+
+declare {float, float, float} @lml_img_bilerp_rgb_f32(ptr, float, float, i32)
+declare float @lml_img_bilerp_channel_f32(ptr, float, float, i32, i32)
+declare {float, float, float} @lml_mipmap_lookup_rgb_f32(ptr, float, float, float, float, float, float)
+
+@t_bilerp_f32 = private unnamed_addr constant [32 x i8] c"imgproc/FP32 bilerp and mip RGB\00"
+
+; At (3/4, 1/2) the two right-hand texels have equal weights. The
+; zero-footprint mip lookup should select the same bilinear result.
+define internal i32 @test_bilerp_f32() nounwind {
+entry:
+  %mm = alloca %struct.LmlMIPMap, align 8
+  %rc = call i32 @lml_mipmap_init_f32(ptr %mm, ptr @ewa_f32_image, i32 1, i32 3, float 8.0)
+  %ok = icmp eq i32 %rc, 1
+  br i1 %ok, label %read, label %fail
+read:
+  %rgb = call {float, float, float} @lml_img_bilerp_rgb_f32(ptr @ewa_f32_image, float 0.75, float 0.5, i32 1)
+  %ch = call float @lml_img_bilerp_channel_f32(ptr @ewa_f32_image, float 0.75, float 0.5, i32 2, i32 1)
+  %mip = call {float, float, float} @lml_mipmap_lookup_rgb_f32(ptr %mm, float 0.75, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  call void @lml_mipmap_free(ptr %mm)
+  %r = extractvalue {float, float, float} %rgb, 0
+  %g = extractvalue {float, float, float} %rgb, 1
+  %b = extractvalue {float, float, float} %rgb, 2
+  %mr = extractvalue {float, float, float} %mip, 0
+  %mg = extractvalue {float, float, float} %mip, 1
+  %mb = extractvalue {float, float, float} %mip, 2
+  %r_ok = fcmp oeq float %r, 0.5
+  %g_ok = fcmp oeq float %g, 2.0
+  %b_ok = fcmp oeq float %b, 4.0
+  %ch_ok = fcmp oeq float %ch, %b
+  %mr_ok = fcmp oeq float %mr, %r
+  %mg_ok = fcmp oeq float %mg, %g
+  %mb_ok = fcmp oeq float %mb, %b
+  %rg = and i1 %r_ok, %g_ok
+  %bc = and i1 %b_ok, %ch_ok
+  %image = and i1 %rg, %bc
+  %mrg = and i1 %mr_ok, %mg_ok
+  %all_mip = and i1 %mrg, %mb_ok
+  %match = and i1 %image, %all_mip
+  %res = zext i1 %match to i32
+  ret i32 %res
+fail:
+  ret i32 0
+}
 
 define internal i32 @test_fp32_ewa() nounwind {
 entry:
   %mm = alloca %struct.LmlMIPMap, align 8
-  %rc = call i32 @lml_mipmap_init_v4(ptr %mm, ptr @v4_image, i32 1, i32 3, float 8.0)
+  %rc = call i32 @lml_mipmap_init_f32(ptr %mm, ptr @ewa_f32_image, i32 1, i32 3, float 8.0)
   %ok = icmp eq i32 %rc, 1
   br i1 %ok, label %read, label %fail
 read:
-  %a = call {float, float, float} @lml_mipmap_lookup_ewa_v4(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
+  %a = call {float, float, float} @lml_mipmap_lookup_ewa_f32(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
   %b = call {float, float, float} @lml_mipmap_lookup_ewa(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
-  %c = call float @lml_mipmap_lookup_float_v4(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
-  %d = call float @lml_mipmap_lookup_float_v4(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  %c = call float @lml_mipmap_lookup_float_f32(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
+  %d = call float @lml_mipmap_lookup_float_f32(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
   call void @lml_mipmap_free(ptr %mm)
   %v = extractvalue {float, float, float} %a, 0
   %g = extractvalue {float, float, float} %a, 1

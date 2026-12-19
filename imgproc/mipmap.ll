@@ -3965,12 +3965,12 @@ ret0:
   ret float 0.0
 }
 
-; Opt-in pbrt-v4 filtering (util/image.h and util/mipmap.cpp, Apache-2.0;
+; FP32 filtering adapted from pbrt-v4 (util/image.h and util/mipmap.cpp, Apache-2.0;
 ; Copyright 1998-2020 Matt Pharr, Wenzel Jakob and Greg Humphreys).
 ; The ordinary entry points above deliberately retain their wider HDR sums.
-; The v4 table was rounded to binary32 when generated, not after evaluating
+; The EWA table was rounded to binary32 when generated, not after evaluating
 ; the analytic expression in binary64.
-@g_ewa_v4 = private unnamed_addr constant [128 x float] [
+@g_ewa_weights_f32 = private unnamed_addr constant [128 x float] [
   float 0x3FEBAB5560000000, float 0x3FEB2B5600000000, float 0x3FEAAD56C0000000, float 0x3FEA314F60000000,
   float 0x3FE9B73820000000, float 0x3FE93F0920000000, float 0x3FE8C8BB00000000, float 0x3FE8544600000000,
   float 0x3FE7E1A2E0000000, float 0x3FE770CA40000000, float 0x3FE701B500000000, float 0x3FE6945C00000000,
@@ -4013,7 +4013,7 @@ declare float @llvm.maxnum.f32(float, float)
 declare float @llvm.sqrt.f32(float)
 declare <4 x float> @lml_img_get_channels_rgba(ptr, i32, i32, i32) nounwind memory(read)
 
-define internal <4 x float> @v4_weight(<4 x float> %v, float %w) nounwind memory(none) alwaysinline {
+define internal <4 x float> @scale_rgba_f32(<4 x float> %v, float %w) nounwind memory(none) alwaysinline {
 entry:
   %s = insertelement <4 x float> poison, float %w, i32 0
   %scale = shufflevector <4 x float> %s, <4 x float> poison, <4 x i32> zeroinitializer
@@ -4023,14 +4023,14 @@ entry:
 
 ; Match floor on negative coordinates and keep all four weights independent.
 ; The guard makes conversions and the following one-texel offsets defined.
-define internal i1 @v4_index_ok(float %x) nounwind memory(none) alwaysinline {
+define internal i1 @texel_index_in_range(float %x) nounwind memory(none) alwaysinline {
 entry:
   %a = call float @llvm.fabs.f32(float %x)
   %ok = fcmp olt float %a, 2147483648.0
   ret i1 %ok
 }
 
-define internal <4 x float> @v4_bilerp(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
+define internal <4 x float> @bilerp_rgba_f32(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
 entry:
   %valid = call i1 @image_valid(ptr %img)
   br i1 %valid, label %coords, label %zero
@@ -4044,8 +4044,8 @@ coords:
   %sv = fmul float %v, %hf
   %x = fsub float %su, 0.5
   %y = fsub float %sv, 0.5
-  %xok = call i1 @v4_index_ok(float %x)
-  %yok = call i1 @v4_index_ok(float %y)
+  %xok = call i1 @texel_index_in_range(float %x)
+  %yok = call i1 @texel_index_in_range(float %y)
   %ok = and i1 %xok, %yok
   br i1 %ok, label %read, label %zero
 read:
@@ -4061,16 +4061,16 @@ read:
   %my = fsub float 1.0, %dy
   %p0 = call <4 x float> @lml_img_get_channels_rgba(ptr %img, i32 %x0, i32 %y0, i32 %wrap)
   %w0 = fmul float %mx, %my
-  %v0 = call <4 x float> @v4_weight(<4 x float> %p0, float %w0)
+  %v0 = call <4 x float> @scale_rgba_f32(<4 x float> %p0, float %w0)
   %p1 = call <4 x float> @lml_img_get_channels_rgba(ptr %img, i32 %x1, i32 %y0, i32 %wrap)
   %w1 = fmul float %dx, %my
-  %v1 = call <4 x float> @v4_weight(<4 x float> %p1, float %w1)
+  %v1 = call <4 x float> @scale_rgba_f32(<4 x float> %p1, float %w1)
   %p2 = call <4 x float> @lml_img_get_channels_rgba(ptr %img, i32 %x0, i32 %y1, i32 %wrap)
   %w2 = fmul float %mx, %dy
-  %v2 = call <4 x float> @v4_weight(<4 x float> %p2, float %w2)
+  %v2 = call <4 x float> @scale_rgba_f32(<4 x float> %p2, float %w2)
   %p3 = call <4 x float> @lml_img_get_channels_rgba(ptr %img, i32 %x1, i32 %y1, i32 %wrap)
   %w3 = fmul float %dx, %dy
-  %v3 = call <4 x float> @v4_weight(<4 x float> %p3, float %w3)
+  %v3 = call <4 x float> @scale_rgba_f32(<4 x float> %p3, float %w3)
   %ab = fadd <4 x float> %v0, %v1
   %abc = fadd <4 x float> %ab, %v2
   %abcd = fadd <4 x float> %abc, %v3
@@ -4079,7 +4079,7 @@ zero:
   ret <4 x float> zeroinitializer
 }
 
-define internal { float, float, float } @v4_rgb(<4 x float> %v) nounwind memory(none) alwaysinline {
+define internal { float, float, float } @rgb_from_rgba_f32(<4 x float> %v) nounwind memory(none) alwaysinline {
 entry:
   %r = extractelement <4 x float> %v, i32 0
   %g = extractelement <4 x float> %v, i32 1
@@ -4088,14 +4088,14 @@ entry:
   ret { float, float, float } %rgb
 }
 
-define dso_local { float, float, float } @lml_img_bilerp_rgb_v4(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
+define dso_local { float, float, float } @lml_img_bilerp_rgb_f32(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
 entry:
-  %p = call <4 x float> @v4_bilerp(ptr %img, float %u, float %v, i32 %wrap)
-  %rgb = call { float, float, float } @v4_rgb(<4 x float> %p)
+  %p = call <4 x float> @bilerp_rgba_f32(ptr %img, float %u, float %v, i32 %wrap)
+  %rgb = call { float, float, float } @rgb_from_rgba_f32(<4 x float> %p)
   ret { float, float, float } %rgb
 }
 
-define dso_local float @lml_img_bilerp_channel_v4(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind memory(read) {
+define dso_local float @lml_img_bilerp_channel_f32(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind memory(read) {
 entry:
   %bad = icmp eq ptr %img, null
   br i1 %bad, label %zero, label %check
@@ -4107,7 +4107,7 @@ check:
   %ok = and i1 %exists, %supported
   br i1 %ok, label %lookup, label %zero
 lookup:
-  %p = call <4 x float> @v4_bilerp(ptr %img, float %u, float %v, i32 %wrap)
+  %p = call <4 x float> @bilerp_rgba_f32(ptr %img, float %u, float %v, i32 %wrap)
   %s = extractelement <4 x float> %p, i32 %c
   ret float %s
 zero:
@@ -4116,9 +4116,9 @@ zero:
 
 ; Only Bilerp<Float> uses RGB average / RGBA alpha. Texel<Float> (point,
 ; including the terminal level, and EWA) reads channel zero.
-define internal <4 x float> @v4_mip_bilerp(ptr %img, float %u, float %v, i32 %wrap, i1 %scalar) nounwind memory(read) {
+define internal <4 x float> @mip_bilerp_f32(ptr %img, float %u, float %v, i32 %wrap, i1 %scalar) nounwind memory(read) {
 entry:
-  %p = call <4 x float> @v4_bilerp(ptr %img, float %u, float %v, i32 %wrap)
+  %p = call <4 x float> @bilerp_rgba_f32(ptr %img, float %u, float %v, i32 %wrap)
   br i1 %scalar, label %select, label %rgb
 rgb:
   ret <4 x float> %p
@@ -4144,7 +4144,7 @@ select:
 }
 
 ; EWA at one level. Never take integer bounds from a non-finite ellipse.
-define internal <4 x float> @v4_ewa(ptr %img, i32 %wrap, float %u, float %v, float %ux, float %vx, float %uy, float %vy) nounwind memory(read) {
+define internal <4 x float> @ewa_level_f32(ptr %img, i32 %wrap, float %u, float %v, float %ux, float %vx, float %uy, float %vy) nounwind memory(read) {
 entry:
   %w = load i32, ptr %img, align 4
   %hp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
@@ -4195,10 +4195,10 @@ entry:
   %sh = fadd float %s, %ds
   %tl = fsub float %t, %dt
   %th = fadd float %t, %dt
-  %ok0 = call i1 @v4_index_ok(float %sl)
-  %ok1 = call i1 @v4_index_ok(float %sh)
-  %ok2 = call i1 @v4_index_ok(float %tl)
-  %ok3 = call i1 @v4_index_ok(float %th)
+  %ok0 = call i1 @texel_index_in_range(float %sl)
+  %ok1 = call i1 @texel_index_in_range(float %sh)
+  %ok2 = call i1 @texel_index_in_range(float %tl)
+  %ok3 = call i1 @texel_index_in_range(float %th)
   %oks = and i1 %ok0, %ok1
   %okt = and i1 %ok2, %ok3
   %ok = and i1 %oks, %okt
@@ -4243,10 +4243,10 @@ sample:
   %safe = call float @llvm.maxnum.f32(float %r2, float 0.0)
   %index = fmul float %safe, 128.0
   %ix = fptoui float %index to i32
-  %addr = getelementptr [128 x float], ptr @g_ewa_v4, i64 0, i32 %ix
+  %addr = getelementptr [128 x float], ptr @g_ewa_weights_f32, i64 0, i32 %ix
   %weight = load float, ptr %addr, align 4
   %rgba = call <4 x float> @lml_img_get_channels_rgba(ptr %img, i32 %i, i32 %j, i32 %wrap)
-  %term = call <4 x float> @v4_weight(<4 x float> %rgba, float %weight)
+  %term = call <4 x float> @scale_rgba_f32(<4 x float> %rgba, float %weight)
   %added = fadd <4 x float> %sum, %term
   %wadd = fadd float %wt, %weight
   br label %advance
@@ -4269,13 +4269,13 @@ normalize:
   %r = fdiv <4 x float> %sum1, %all
   ret <4 x float> %r
 fallback:
-  %linear = call <4 x float> @v4_bilerp(ptr %img, float %u, float %v, i32 %wrap)
+  %linear = call <4 x float> @bilerp_rgba_f32(ptr %img, float %u, float %v, i32 %wrap)
   ret <4 x float> %linear
 }
 
 ; round(x), ties away from zero, without a libm symbol or first adding 0.5f
 ; to a value that is just short of a tie.
-define internal i32 @v4_round(float %x) nounwind memory(none) alwaysinline {
+define internal i32 @round_texel_index(float %x) nounwind memory(none) alwaysinline {
 entry:
   %i = fptosi float %x to i32
   %f = sitofp i32 %i to float
@@ -4289,17 +4289,17 @@ entry:
   ret i32 %r
 }
 
-define internal <4 x float> @v4_lerp(float %t, <4 x float> %a, <4 x float> %b) nounwind memory(none) alwaysinline {
+define internal <4 x float> @lerp_rgba_f32(float %t, <4 x float> %a, <4 x float> %b) nounwind memory(none) alwaysinline {
 entry:
   %s = fsub float 1.0, %t
-  %p = call <4 x float> @v4_weight(<4 x float> %a, float %s)
-  %q = call <4 x float> @v4_weight(<4 x float> %b, float %t)
+  %p = call <4 x float> @scale_rgba_f32(<4 x float> %a, float %s)
+  %q = call <4 x float> @scale_rgba_f32(<4 x float> %b, float %t)
   %r = fadd <4 x float> %p, %q
   ret <4 x float> %r
 }
 
 ; All derivatives are in UV units here. Convert to texels only inside EWA.
-define internal <4 x float> @v4_filter(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 %scalar, i1 %force_ewa) nounwind memory(read) {
+define internal <4 x float> @mipmap_filter_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 %scalar, i1 %force_ewa) nounwind memory(read) {
 entry:
   %null = icmp eq ptr %mm, null
   %uvbad = fcmp uno float %u, %v
@@ -4356,17 +4356,17 @@ nearest:
   %sv = fmul float %v, %hf
   %stx = fsub float %su, 0.5
   %sty = fsub float %sv, 0.5
-  %xok = call i1 @v4_index_ok(float %stx)
-  %yok = call i1 @v4_index_ok(float %sty)
+  %xok = call i1 @texel_index_in_range(float %stx)
+  %yok = call i1 @texel_index_in_range(float %sty)
   %ok = and i1 %xok, %yok
   br i1 %ok, label %texel, label %zero
 texel:
-  %xi = call i32 @v4_round(float %stx)
-  %yi = call i32 @v4_round(float %sty)
+  %xi = call i32 @round_texel_index(float %stx)
+  %yi = call i32 @round_texel_index(float %sty)
   %px = call <4 x float> @lml_img_get_channels_rgba(ptr %img, i32 %xi, i32 %yi, i32 %wrap)
   ret <4 x float> %px
 bilerp:
-  %a = call <4 x float> @v4_mip_bilerp(ptr %img, float %u, float %v, i32 %wrap, i1 %scalar)
+  %a = call <4 x float> @mip_bilerp_f32(ptr %img, float %u, float %v, i32 %wrap, i1 %scalar)
   %tri = icmp eq i32 %mode, 2
   %higher = icmp ne i32 %i, 0
   %blend = and i1 %tri, %higher
@@ -4375,10 +4375,10 @@ single:
   ret <4 x float> %a
 trilinear:
   %next = getelementptr %struct.LmlImage, ptr %img, i64 1
-  %b = call <4 x float> @v4_mip_bilerp(ptr %next, float %u, float %v, i32 %wrap, i1 %scalar)
+  %b = call <4 x float> @mip_bilerp_f32(ptr %next, float %u, float %v, i32 %wrap, i1 %scalar)
   %base = sitofp i32 %i to float
   %delta = fsub float %lod, %base
-  %result = call <4 x float> @v4_lerp(float %delta, <4 x float> %a, <4 x float> %b)
+  %result = call <4 x float> @lerp_rgba_f32(float %delta, <4 x float> %a, <4 x float> %b)
   ret <4 x float> %result
 axes:
   %xx = fmul float %sx, %sx
@@ -4418,7 +4418,7 @@ aniso:
 lower:
   %lo = fptosi float %lod_ewa to i32
   %level0 = getelementptr %struct.LmlImage, ptr %levels, i32 %lo
-  %e0 = call <4 x float> @v4_ewa(ptr %level0, i32 %wrap, float %u, float %v, float %sx0, float %tx0, float %sx2, float %tx2)
+  %e0 = call <4 x float> @ewa_level_f32(ptr %level0, i32 %wrap, float %u, float %v, float %sx0, float %tx0, float %sx2, float %tx2)
   %at_last = icmp eq i32 %lo, %last
   br i1 %at_last, label %terminal_ewa, label %upper
 terminal_ewa:
@@ -4426,16 +4426,16 @@ terminal_ewa:
   br label %weighted
 upper:
   %level1 = getelementptr %struct.LmlImage, ptr %level0, i64 1
-  %e_hi = call <4 x float> @v4_ewa(ptr %level1, i32 %wrap, float %u, float %v, float %sx0, float %tx0, float %sx2, float %tx2)
+  %e_hi = call <4 x float> @ewa_level_f32(ptr %level1, i32 %wrap, float %u, float %v, float %sx0, float %tx0, float %sx2, float %tx2)
   br label %weighted
 weighted:
   %e1 = phi <4 x float> [ %e_top, %terminal_ewa ], [ %e_hi, %upper ]
   %lof = sitofp i32 %lo to float
   %t = fsub float %lod_ewa, %lof
-  %filtered = call <4 x float> @v4_lerp(float %t, <4 x float> %e0, <4 x float> %e1)
+  %filtered = call <4 x float> @lerp_rgba_f32(float %t, <4 x float> %e0, <4 x float> %e1)
   ret <4 x float> %filtered
 fine:
-  %first = call <4 x float> @v4_mip_bilerp(ptr %levels, float %u, float %v, i32 %wrap, i1 %scalar)
+  %first = call <4 x float> @mip_bilerp_f32(ptr %levels, float %u, float %v, i32 %wrap, i1 %scalar)
   ret <4 x float> %first
 coarse:
   %last_px = call <4 x float> @lml_img_get_channels_rgba(ptr %top, i32 0, i32 0, i32 %wrap)
@@ -4444,23 +4444,30 @@ zero:
   ret <4 x float> zeroinitializer
 }
 
-define dso_local { float, float, float } @lml_mipmap_lookup_rgb_v4(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
+define dso_local { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
 entry:
-  %p = call <4 x float> @v4_filter(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 false, i1 false)
-  %v0 = call { float, float, float } @v4_rgb(<4 x float> %p)
+  %p = call <4 x float> @mipmap_filter_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 false, i1 false)
+  %v0 = call { float, float, float } @rgb_from_rgba_f32(<4 x float> %p)
   ret { float, float, float } %v0
 }
 
-define dso_local { float, float, float } @lml_mipmap_lookup_ewa_v4(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
+define dso_local { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
 entry:
-  %p = call <4 x float> @v4_filter(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 false, i1 true)
-  %v0 = call { float, float, float } @v4_rgb(<4 x float> %p)
+  %p = call <4 x float> @mipmap_filter_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 false, i1 true)
+  %v0 = call { float, float, float } @rgb_from_rgba_f32(<4 x float> %p)
   ret { float, float, float } %v0
 }
 
-define dso_local float @lml_mipmap_lookup_float_v4(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
+define dso_local float @lml_mipmap_lookup_float_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
 entry:
-  %p = call <4 x float> @v4_filter(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 true, i1 false)
+  %p = call <4 x float> @mipmap_filter_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 true, i1 false)
   %v0 = extractelement <4 x float> %p, i32 0
   ret float %v0
 }
+
+; ABI compatibility only. New code should use the precision-based names.
+@lml_img_bilerp_rgb_v4 = dso_local alias { float, float, float } (ptr, float, float, i32), ptr @lml_img_bilerp_rgb_f32
+@lml_img_bilerp_channel_v4 = dso_local alias float (ptr, float, float, i32, i32), ptr @lml_img_bilerp_channel_f32
+@lml_mipmap_lookup_rgb_v4 = dso_local alias { float, float, float } (ptr, float, float, float, float, float, float), ptr @lml_mipmap_lookup_rgb_f32
+@lml_mipmap_lookup_ewa_v4 = dso_local alias { float, float, float } (ptr, float, float, float, float, float, float), ptr @lml_mipmap_lookup_ewa_f32
+@lml_mipmap_lookup_float_v4 = dso_local alias float (ptr, float, float, float, float, float, float), ptr @lml_mipmap_lookup_float_f32

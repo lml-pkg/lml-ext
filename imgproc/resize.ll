@@ -414,8 +414,8 @@ entry:
   ret i32 %r
 }
 
-; Opt in to Lanczos enlargement and v4's sequential FP32 box reduction.
-define dso_local i32 @lml_mipmap_init_v4(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso) nounwind {
+; Opt in to Lanczos enlargement and sequential FP32 box reduction.
+define dso_local i32 @lml_mipmap_init_f32(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso) nounwind {
 entry:
   %r = call i32 @mipmap_init_impl(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 3, i1 true)
   ret i32 %r
@@ -538,3 +538,6 @@ cleanup:
 fail:
   ret i32 0
 }
+
+; ABI compatibility only. New code should use the precision-based names.
+@lml_mipmap_init_v4 = dso_local alias i32 (ptr, ptr, i32, i32, float), ptr @lml_mipmap_init_f32
