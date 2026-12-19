@@ -6,7 +6,11 @@ Non-standard ecosystem extension packages for [`lml`](https://github.com/lml-pkg
 
 Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `lml/test`) live in [`lml-pkg/lml-std`](https://github.com/lml-pkg/lml-std).
 
-See [API calling contracts](docs/API.md) for ownership, units, failure modes and examples for the renamed functions.
+[Full API reference](docs/api/README.md) · [Contract notes](docs/API.md) · [ABI](docs/ABI.md)
+
+To refresh the module pages after editing an `; API:` comment or signature,
+run `python3 ../lml/tools/api.py . --write` with the sibling `lml` checkout.
+Omit `--write` to check for drift and missing direct tests.
 
 ## Packages
 
@@ -74,3 +78,20 @@ revision. Its **own** `lml.lock` supplies the bootstrap standard library in
 its normal test dependencies. Update the compiler SHA only after verifying
 that pair. [Upstream integration](https://github.com/lml-pkg/lml/actions/workflows/integration.yml)
 checks all three branch tips independently.
+
+## Optional Linux microbenchmarks
+
+With Clang/LLVM 23 and a sibling `lml` checkout (or set `LML_DIR`)
+plus `lml-std` (`LML_STD_DIR` defaults to `../lml-std`), run:
+
+```sh
+tools/build-bench.sh
+build/microbench --check
+```
+
+The kernels cover balance/power MIS weights with varying PDFs, radical inverse
+across 32 prime indices, clamped sRGB decoding and compensated 4×4 products.
+`--check` verifies results without timing. To measure, replace `--check` with
+separate verified physical performance-core IDs, one per worker, on an idle host.
+See the [common runner](https://github.com/lml-pkg/lml/blob/main/tools/README.md#optional-linux-microbenchmarks)
+for warm-up, units and interpretation. These host tools are not library dependencies.

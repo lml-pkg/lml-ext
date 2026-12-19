@@ -11,7 +11,7 @@ permissions:
 
 # Bootstrap with this compiler's own lml.lock, never the library under test.
 env:
-  LML_BOOTSTRAP: 2217337d2f502cc3083d5fed075ebf7171aa5766
+  LML_BOOTSTRAP: 025cfbf16270b57785abbbab73efe449d51e32cf
 
 jobs:
   windows:
@@ -231,6 +231,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-user \
             libcairo2-dev libpango1.0-dev libglib2.0-dev libwayland-dev
+
+      - name: Check generated API references and benchmark answers (no timing)
+        run: |
+          set -euo pipefail
+          python3 _lml/tools/api.py .
+          LML_DIR="$PWD/_lml" LML_STD_DIR="$PWD/_lml-std" tools/build-bench.sh
+          build/microbench --check
 
       - name: Verify IR (LLVM 23), bootstrap lml & run lml lint
         run: |
