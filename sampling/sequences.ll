@@ -98,6 +98,7 @@ declare i64 @lml_hash_u64(i64, i64) memory(none)
 ; Low-Discrepancy Generators (Halton RadicalInverse, Sobol, PMJ02BN, BlueNoise)
 ; ============================================================================
 
+; API: Pass a prime-table index, not the base. Map the integer's reversed digits to [0,1).
 define dso_local float @lml_radical_inverse_indexed(i32 %base_idx, i64 %a_in) nounwind memory(read) {
 entry:
   %bi = urem i32 %base_idx, 1000
@@ -170,6 +171,7 @@ done:
   ret float %res
 }
 
+; API: Permute an unsigned index i below a positive length l with a fixed seed. The result stays below l.
 define dso_local i32 @lml_permutation_element(i32 %i_in, i32 %l, i32 %p) nounwind memory(none) alwaysinline {
 entry:
   %le1 = icmp ule i32 %l, 1
@@ -235,6 +237,7 @@ done:
 }
 
 ; Exact pbrt-v4 OwenScrambledRadicalInverse(baseIndex, a, hash)
+; API: Supply a prime-table index and a scramble hash. Reusing both gives a deterministic reversed-digit sequence.
 define dso_local float @lml_owen_scrambled_radical_inverse_indexed(i32 %base_idx, i64 %a_in, i32 %hash) nounwind memory(read) {
 entry:
   %bi = urem i32 %base_idx, 1000
@@ -596,6 +599,7 @@ ret_ok:
 }
 
 ; Public one-shot initializer called from pbrt_sampler_init (Halton) to eliminate per-draw atomic load
+; API: Finish one-time digit table initialization before using the preinitialized sampling entry point.
 define dso_local void @lml_halton_lut_init() nounwind {
 entry:
   %r = load atomic i32, ptr @g_halton_lut_ready acquire, align 4
@@ -837,6 +841,7 @@ finish:
 }
 
 ; Fast Halton PermuteDigits ScrambledRadicalInverse (caller guarantees lml_halton_lut_init() already ran)
+; API: Call halton_lut_init first. This variant takes a prime index and skips the per-call initialization check.
 define dso_local float @lml_halton_scrambled_radical_inverse_preinitialized(i32 %base_idx, i64 %a_in, i32 %seed) nounwind {
 entry:
   %bi = urem i32 %base_idx, 1000
@@ -851,6 +856,7 @@ fallback:
 }
 
 ; Standalone-safe Halton PermuteDigits ScrambledRadicalInverse (keeps lazy init guard for direct unit test calls)
+; API: Use a prime index and a seed. This variant retains the lazy table initialization guard.
 define dso_local float @lml_halton_scrambled_radical_inverse(i32 %base_idx, i64 %a_in, i32 %seed) nounwind {
 entry:
   %bi = urem i32 %base_idx, 1000
@@ -889,6 +895,7 @@ entry:
 }
 
 ; FastOwenScrambler matching pbrt-v4 (Laine & Karras 2011)
+; API: Apply the FastOwen integer permutation with the supplied seed. Not bit-equivalent to the full Owen algorithm.
 define dso_local i32 @lml_fast_owen_scramble(i32 %v_in, i32 %seed) nounwind memory(none) {
 entry:
   %r0 = call i32 @llvm.bitreverse.i32(i32 %v_in)
@@ -896,6 +903,7 @@ entry:
   ret i32 %res
 }
 
+; API: Scramble a 32-bit pattern recursively using its prefix and seed. Returns bits, not a normalized float.
 define dso_local i32 @lml_owen_scramble(i32 %v_in, i32 %seed) nounwind memory(none) {
 entry:
   %s0 = and i32 %seed, 1
@@ -930,6 +938,7 @@ done:
 ; mode: 0 raw, 1 XOR, 2 FastOwen, 3 Owen.
 ; O(1) fast paths for dim == 0 and dim == 1 (cancelling double bitreverse with FastOwen!)
 ; + hardware cttz sparse loop for dim >= 2.
+; API: Supply a direction table, 52-bit index, dimension modulo 1024 and seed. Mode: 0 raw, 1 XOR, 2 FastOwen, 3 Owen.
 define dso_local float @lml_sobol_sample(ptr captures(none) %directions, i64 %a_in, i32 %dim, i32 %seed, i32 %mode) nounwind memory(read) {
 entry:
   %a0 = and i64 %a_in, 4503599627370495 ; mask to 52 bits
@@ -1028,6 +1037,7 @@ finish:
 ; 8-Wide Transposed SIMD Sobol (Section 3.1: bit-exact <8 x i32> XOR + FastOwen8)
 ; ============================================================================
 
+; API: Transpose and reverse direction data for eight-wide evaluation. Supply distinct table buffers; do not pass raw tables to the prepared lookup.
 define dso_local void @lml_sobol_prepare8(ptr noalias captures(none) %directions, ptr noalias captures(none) %reversed, ptr noalias captures(none) %seed0) nounwind noinline cold {
 entry:
   br label %blk_loop
@@ -1100,6 +1110,7 @@ entry:
 
 ; Use the transposed, bit-reversed output of lml_sobol_prepare8, not raw directions.
 ; Evaluates 8 consecutive dimensions [((dim_block & 127) * 8) .. +7] in parallel.
+; API: Use reversed data from sobol_prepare8. The block index selects eight consecutive dimensions, with one seed per lane.
 define dso_local <8 x float> @lml_sobol_sample_prepared_block8(ptr captures(none) %reversed, i64 %a_in, i32 %dim_block, <8 x i32> %seeds, i32 %do_scramble) nounwind memory(read) {
 entry:
   %a0 = and i64 %a_in, 4503599627370495 ; mask to 52 bits
@@ -1144,6 +1155,7 @@ to_float:
 }
 
 ; PMJ02BN lookup: returns (x, y) in [0, 1)^2
+; API: Read a normalized pair from the borrowed PMJ02BN table. Set and sample indices wrap at 5 and 65536.
 define dso_local %struct.LmlVec2f @lml_get_pmj02bn_sample(ptr captures(none) %points, i32 %set_idx, i32 %sample_idx) nounwind memory(read) {
 entry:
   %s = urem i32 %set_idx, 5
@@ -1172,6 +1184,7 @@ entry:
 }
 
 ; BlueNoise lookup: raw unsigned 16-bit texel.
+; API: Fetch a raw blue-noise texel. Interpret the i16 as unsigned and keep the table alive.
 define dso_local i16 @lml_bluenoise_texel_u16(ptr captures(none) %tex, i32 %tex_idx, i32 %px, i32 %py) nounwind memory(read) {
 entry:
   %t = urem i32 %tex_idx, 48
@@ -1189,6 +1202,7 @@ entry:
   ret i16 %v16
 }
 
+; API: Return a normalized FP32 blue-noise texel rather than the raw 16-bit pattern.
 define dso_local float @lml_bluenoise_unorm_f32(ptr captures(none) %tex, i32 %t, i32 %x, i32 %y) nounwind memory(argmem: read) {
 entry:
   %v16 = call i16 @lml_bluenoise_texel_u16(ptr %tex, i32 %t, i32 %x, i32 %y)
@@ -1219,6 +1233,7 @@ entry:
   ret i64 %res
 }
 
+; API: Interleave two unsigned 32-bit coordinates into a 64-bit Morton code; not a row-major offset.
 define dso_local i64 @lml_encode_morton2(i32 %x, i32 %y) nounwind memory(none) {
 entry:
   %x64 = zext i32 %x to i64
@@ -1231,6 +1246,7 @@ entry:
 }
 
 ; Single-precision digit weights: rounding differs from the double accumulator.
+; API: Supply the actual integer base, matching overflow limit and FP32 reciprocal. Do not substitute a prime-table index.
 define dso_local float @lml_radical_inverse_with_base_f32(i64 %base, i64 %limit, float %inv_base, i64 %a_in) nounwind memory(none) {
 entry:
   br label %loop
@@ -1258,6 +1274,7 @@ done:
   ret float %res
 }
 
+; API: Reverse and scramble base-three digits with the supplied hash and FP32 scaling.
 define dso_local float @lml_owen_scrambled_radical_inverse_base3_f32(i64 %a_in, i32 %hash) nounwind memory(none) {
 entry:
   %h64 = zext i32 %hash to i64
@@ -1295,6 +1312,7 @@ done:
 
 ; Opt-in binary32 scales and the full unsigned reversal limit used by
 ; pbrt-v4 (util/lowdiscrepancy.h). Keep legacy double-scale entry points.
+; API: Reverse digits using a prime index with FP32 scaling. The index is not the base itself.
 define dso_local float @lml_radical_inverse_indexed_f32(i32 %base_idx, i64 %a_in) nounwind memory(read) {
 entry:
   %bi = urem i32 %base_idx, 1000
@@ -1310,6 +1328,7 @@ entry:
   ret float %v
 }
 
+; API: Scramble reversed digits with a hash and FP32 scaling. Pass the prime-table index, not the numeric base.
 define dso_local float @lml_owen_scrambled_radical_inverse_indexed_f32(i32 %base_idx, i64 %a_in, i32 %hash) nounwind memory(read) {
 entry:
   %bi = urem i32 %base_idx, 1000

@@ -858,6 +858,7 @@ pack:
   ret i16 %half
 }
 
+; API: Decode PNG bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 define dso_local i32 @lml_png_decode(ptr %buf, i64 %len, ptr %out_img) nounwind {
 entry:
   %interlace = alloca i8, align 1
@@ -1900,6 +1901,7 @@ done:
   ret void
 }
 
+; API: Encode a borrowed image as PNG. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 define dso_local i32 @lml_png_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %ihdr = alloca [13 x i8], align 1

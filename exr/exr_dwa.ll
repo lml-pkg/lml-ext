@@ -158,6 +158,7 @@ not_found:
 ; Shared OpenEXR Utilities: LinesPerBlock, Exact FloatToHalf, RLE, Predictor
 ; ============================================================================
 
+; API: Return scanlines per compression block (DWAB: 256). Zero marks an unsupported compression code.
 define dso_local i32 @lml_exr_lines_per_block(i32 %comp) nounwind memory(none) {
 entry:
   switch i32 %comp, label %ret0 [
@@ -526,6 +527,7 @@ fail:
   ret i32 0
 }
 
+; API: Unpack Huffman data into caller storage. The destination count is in u16 elements, the source length in bytes. Check status before use.
 define dso_local i32 @lml_exr_huffman_decompress_u16(ptr %src, i64 %src_len, ptr %dst_u16, i64 %dst_count) nounwind {
 entry:
   %br = alloca %struct.HufBitReader, align 16
@@ -1302,6 +1304,7 @@ fin:
 }
 
 ; Public ABI wrapper delegating to 64-bit stride implementation
+; API: Overwrite the strided wavelet buffer with reconstructed values. Supply element offsets and strides, not byte counts.
 define dso_local void @lml_exr_wav2d_decode_inplace(ptr %buf, i64 %i0, i32 %nx, i32 %ox, i32 %ny, i32 %oy, i16 %mx) nounwind {
 entry:
   %b_nn = icmp ne ptr %buf, null
@@ -1319,6 +1322,7 @@ ret_v:
   ret void
 }
 
+; API: Decode PIZ with channel types. Supply the exact output byte size and block dimensions. Use output only on success.
 define dso_local i32 @lml_exr_piz_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_len, ptr %ch_types, i32 %n_ch, i32 %width, i32 %height) nounwind {
 entry:
   %bitmap = alloca [8192 x i8], align 16
@@ -1579,6 +1583,7 @@ fail:
 ; OpenEXR PXR24 Decompressor (internal_pxr24.c)
 ; ============================================================================
 
+; API: Decode PXR24 with channel types. Supply the exact output byte size and block dimensions. Use output only on success.
 define dso_local i32 @lml_exr_pxr24_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_len, ptr %ch_types, i32 %n_ch, i32 %width, i32 %height) nounwind {
 entry:
   %zlen = alloca i64, align 8
@@ -1899,6 +1904,7 @@ ret_ok:
   ret void
 }
 
+; API: Convert DWA nonlinear half bits to linear half bits. The i16 result is not an integer intensity.
 define dso_local i16 @lml_exr_dwa_to_linear(i16 %h) nounwind {
 entry:
   call void @dwa_lut_init()
@@ -1973,6 +1979,7 @@ entry:
 }
 
 ; SIMD <8 x float> 8x8 inverse DCT matching OpenEXR dctInverse8x8_avx_<zeroedRows> bit-for-bit.
+; API: Overwrite one 8×8 coefficient block with its inverse transform. Only mark rows zeroed if they contain no data.
 define dso_local void @lml_exr_dwa_idct8x8_inplace(ptr captures(none) %data, i32 %zeroed_rows) nounwind {
 entry:
   %is7 = icmp eq i32 %zeroed_rows, 7
@@ -2725,6 +2732,7 @@ fail:
 @exr_csc_sort_mode = internal global i32 0, align 4
 
 ; Set before any concurrent decode. Mode 0 follows Core, 1 legacy C++ layer order.
+; API: Select Core default (0) or legacy C++ ordering (1) while idle. A mismatch can swap layers.
 define dso_local void @lml_exr_dwa_set_global_csc_sort_mode(i32 %mode) nounwind {
 entry:
   store atomic i32 %mode, ptr @exr_csc_sort_mode release, align 4
@@ -2764,6 +2772,7 @@ equal:
 }
 
 ; Full OpenEXR DWAA / DWAB chunk decompressor (DwaCompressor_uncompress).
+; API: Decode DWA with channel descriptors. Supply the exact output byte size and block dimensions. Use output only on success.
 define dso_local i32 @lml_exr_dwa_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_len, ptr %channels, i32 %n_ch, i32 %width, i32 %height) nounwind {
 entry:
   %zlen = alloca i64, align 8
@@ -3763,6 +3772,7 @@ fail:
 ; ============================================================================
 
 ; Unified OpenEXR block decompressor exported for exr.ll (NONE/RLE/ZIPS/ZIP/PIZ/PXR24/DWAA/DWAB).
+; API: Decode one block using compression code and channel descriptors. Supply the exact output byte size and block dimensions. Use output only on success.
 define dso_local i32 @lml_exr_decompress_block(i32 %comp, ptr %src, i64 %src_len, ptr %dst, i64 %dst_len, ptr %channels, i32 %n_ch, i32 %width, i32 %height) nounwind {
 entry:
   %zlen = alloca i64, align 8
@@ -4431,6 +4441,7 @@ fail:
 ; NONE, RLE, ZIPS, ZIP, PIZ, PXR24, DWAA, DWAB.
 ; Allocates *out_pixels_f32 (w * h * n_ch floats, channel-interleaved in sorted channel order).
 ; Caller frees *out_pixels_f32 via @lml_free. Returns 1 on success, 0 on error.
+; API: Decode to allocated interleaved floats, even for HALF input, in sorted channel order (plain RGB: B,G,R). On 1 free pixels with `lml_free`.
 define dso_local i32 @lml_exr_decode_interleaved_f32_alloc(ptr %buf, i64 %len, ptr %out_w, ptr %out_h, ptr %out_nch, ptr %out_fmt, ptr %out_pixels_f32) nounwind {
 entry:
   %header = alloca %struct.ExrHeader, align 8
@@ -4856,6 +4867,7 @@ next7:
 }
 
 ; Part zero, complete header only: no offset table or pixel payload needed.
+; API: Inspect part-zero metadata in borrowed EXR bytes. Supply a writable LmlExrMetadata and check success before use.
 define dso_local i32 @lml_exr_read_metadata(ptr %buf, i64 %len, ptr %out) nounwind {
 entry:
   %values = alloca [16 x ptr], align 8

@@ -59,6 +59,7 @@ declare hidden i32 @exr_scatter_chunks(ptr, i64, ptr, ptr, ptr, ptr, i1)
 @g_exr_num_threads = internal global ptr null, align 8
 @g_exr_yield = internal global ptr null, align 8
 
+; API: Install process-wide parallel, thread-count and yield callbacks while idle. Pass three nulls to reset; keep callbacks live during use.
 define dso_local void @lml_exr_set_global_parallel_hooks(ptr %parallel_for_fn, ptr %num_threads_fn, ptr %yield_fn) nounwind {
 entry:
   store atomic ptr %parallel_for_fn, ptr @g_exr_parallel_for release, align 8
@@ -67,6 +68,7 @@ entry:
   ret void
 }
 
+; API: Invoke the configured EXR yield policy during a wait. Does not synchronize access to data.
 define dso_local void @lml_exr_yield() nounwind {
 entry:
   %yfn = load atomic ptr, ptr @g_exr_yield acquire, align 8
@@ -84,6 +86,7 @@ do_spin:
 @g_exr_render_time = internal global i32 -1082130432, align 4
 
 ; Persistent process default for lml_exr_encode. Pass -1 to omit the attribute.
+; API: Change the persistent default for exr_encode while idle. Use seconds, or -1 to omit the attribute.
 define dso_local void @lml_exr_set_default_render_time_sec(float %sec) nounwind {
 entry:
   %bits = bitcast float %sec to i32
@@ -734,12 +737,14 @@ done:
   ret void
 }
 
+; API: Decode EXR bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 define dso_local i32 @lml_exr_decode(ptr %buf, i64 %len, ptr %out_img) nounwind {
 entry:
   %r = call i32 @lml_exr_decode_with_metadata(ptr %buf, i64 %len, ptr %out_img, ptr null)
   ret i32 %r
 }
 
+; API: Decode bytes into a fresh image plus EXR metadata. On success release the pixels with `lml_img_free`.
 define dso_local i32 @lml_exr_decode_with_metadata(ptr %buf, i64 %len, ptr %out_img, ptr %metadata) nounwind {
 entry:
   %ch_types = alloca [64 x i32], align 4
@@ -1003,6 +1008,7 @@ entry:
   ret i32 %ok
 }
 
+; API: Select compression and seconds for this call only. On success free the allocated bytes with `lml_free`.
 define dso_local i32 @lml_exr_encode_with_compression_and_time(ptr %img, i32 %compression, float %render_time, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %r = call i32 @encode_metadata(ptr %img, i32 %compression, float %render_time, ptr @empty_metadata, ptr %out_buf, ptr %out_len)
@@ -1015,6 +1021,7 @@ entry:
 @md_MSE = private unnamed_addr constant [4 x i8] c"MSE\00", align 1
 @md_int = private unnamed_addr constant [4 x i8] c"int\00", align 1
 
+; API: Borrow the image and initialized metadata with explicit compression. Check success and free the encoded allocation with `lml_free`.
 define dso_local i32 @lml_exr_encode_with_metadata(ptr %img, i32 %compression, ptr %metadata, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %missing = icmp eq ptr %metadata, null
@@ -1536,6 +1543,7 @@ ret0:
   ret i32 0
 }
 
+; API: Encode a borrowed image as EXR. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 define dso_local i32 @lml_exr_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %rt_bits = load atomic i32, ptr @g_exr_render_time monotonic, align 4

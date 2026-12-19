@@ -928,6 +928,7 @@ ret_null:
 ; Public API
 ; ============================================================================
 
+; API: Read primary selection for nonzero primary, otherwise clipboard. On success free the terminated UTF-8 allocation with `lml_free`.
 define dso_local ptr @lml_wl_clipboard_read_u8_alloc(i32 %primary, ptr %out_len) nounwind {
 entry:
   %is_p = icmp ne i32 %primary, 0
@@ -937,6 +938,7 @@ entry:
 }
 
 ; Free both results with lml_free. A snapshot can be returned even if capture fails.
+; API: Capture text around a trigger callback with timeout in milliseconds. Free returned and previous UTF-8 allocations with `lml_free` when present.
 define dso_local ptr @lml_wl_clipboard_capture_trigger_u8_alloc(ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len) nounwind {
 entry:
   %r = call ptr @wl_run_session(i32 2, ptr %trigger_cb, ptr %userdata, i32 %timeout_ms, ptr %out_prev_u8, ptr %out_len)

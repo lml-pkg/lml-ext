@@ -538,6 +538,7 @@ ret_res:
   ret i32 %res
 }
 
+; API: Query the desktop preference. Unavailable portal falls back to a non-dark result.
 define dso_local i32 @lml_portal_color_scheme_dark() nounwind {
 entry:
   %args = alloca [2 x ptr], align 8
@@ -674,6 +675,7 @@ ret_res:
   ret i32 %res
 }
 
+; API: Query a packed RGB accent. Pass the current dark-mode preference for fallback selection.
 define dso_local i32 @lml_portal_accent_color_rgb(i32 %dark_mode) nounwind {
 entry:
   %args = alloca [2 x ptr], align 8
@@ -806,6 +808,7 @@ done:
   ret void
 }
 
+; API: Register a callback receiving the dark flag and borrowed user data. Keep them live until portal_stop.
 define dso_local void @lml_portal_watch_color_scheme(ptr %on_dark_cb, ptr %userdata) nounwind {
 entry:
   store ptr %on_dark_cb, ptr @g_theme_cb, align 8
@@ -814,6 +817,7 @@ entry:
   ret void
 }
 
+; API: Register a callback receiving packed RGB and borrowed user data. Keep both live through portal shutdown.
 define dso_local void @lml_portal_watch_accent_color(ptr %on_accent_cb, ptr %userdata) nounwind {
 entry:
   store ptr %on_accent_cb, ptr @g_accent_cb, align 8
@@ -1119,6 +1123,7 @@ done:
   ret void
 }
 
+; API: Begin a portal shortcut request with UTF-8 arguments. Retain callback and context; completion and triggers are asynchronous.
 define dso_local void @lml_portal_shortcuts_start(ptr %id_u8, ptr %desc_u8, ptr %trigger_u8, ptr %on_trigger_cb, ptr %userdata) nounwind {
 entry:
   %b_opts = alloca [128 x i8], align 8
@@ -1487,6 +1492,7 @@ done:
   ret void
 }
 
+; API: Request a remote-desktop session through the portal. An optional restore token does not guarantee readiness; retain callback and context.
 define dso_local void @lml_portal_rd_start(ptr %restore_token_opt, ptr %on_token_cb, ptr %userdata) nounwind {
 entry:
   %has_t = icmp ne ptr %restore_token_opt, null
@@ -1529,12 +1535,14 @@ done:
   ret void
 }
 
+; API: Return whether the portal input session is ready now. State can change before the next call.
 define dso_local i32 @lml_portal_rd_is_ready() nounwind memory(read) {
 entry:
   %r = load i32, ptr @g_rd_ready, align 4
   ret i32 %r
 }
 
+; API: Submit an evdev key code and press/release flag to the authorized session. Check status; no event without a ready session.
 define dso_local i32 @lml_portal_rd_send_key(i32 %keycode, i32 %state) nounwind {
 entry:
   %b_opts = alloca [128 x i8], align 8
@@ -1578,6 +1586,7 @@ ret0:
   ret i32 0
 }
 
+; API: Request modifier releases for an active portal session. No-op while disconnected.
 define dso_local void @lml_portal_rd_release_modifiers() nounwind {
 entry:
   %k0 = call i32 @lml_portal_rd_send_key(i32 42, i32 0)  ; KEY_LEFTSHIFT
@@ -1591,6 +1600,7 @@ entry:
   ret void
 }
 
+; API: Submit a Control chord for an evdev key through the active session. Returns 0 when unavailable.
 define dso_local i32 @lml_portal_rd_send_ctrl_key(i32 %keycode) nounwind {
 entry:
   %r1 = call i32 @lml_portal_rd_send_key(i32 29, i32 1) ; KEY_LEFTCTRL down
@@ -1612,6 +1622,7 @@ release:
   ret i32 %all
 }
 
+; API: Stop shared portal activity before releasing callback storage. Do not race new registrations.
 define dso_local void @lml_portal_stop() nounwind {
 entry:
   %conn = load ptr, ptr @g_conn, align 8

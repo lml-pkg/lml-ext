@@ -48,12 +48,14 @@ declare dllimport i32 @DrawTextW(ptr, ptr, i32, ptr, i32)
 ; 32-bit Top-Down DIB Double-Buffer Lifecycle
 ; ============================================================================
 
+; API: Initialize a fresh Win32 DIB descriptor. Call dib_ensure before drawing and dib_destroy at shutdown.
 define dso_local void @lml_dib_init(ptr captures(none) %dib) nounwind {
 entry:
   %z = call ptr @memset(ptr %dib, i32 0, i64 40)
   ret void
 }
 
+; API: Release owned drawing resources; stop using the borrowed pixel buffer and DC first.
 define dso_local void @lml_dib_destroy(ptr captures(none) %dib) nounwind {
 entry:
   %released = call i1 @dib_release(ptr %dib)
@@ -110,6 +112,7 @@ failed:
   ret i1 false
 }
 
+; API: Ensure the requested backing dimensions; grow_only permits reuse of larger storage. Reload borrowed views after a resize.
 define dso_local i32 @lml_dib_ensure(ptr captures(none) %dib, i32 %w, i32 %h, i32 %grow_only) nounwind {
 entry:
   %bmi = alloca [44 x i8], align 4
@@ -215,6 +218,7 @@ entry:
   ret i1 %valid
 }
 
+; API: Borrow the live bitmap in a canvas. Use dimensions within its allocation and stop drawing before resizing or destroying it.
 define dso_local void @lml_dib_begin_canvas(ptr captures(none) %dib, ptr captures(none) %canvas, i32 %w, i32 %h) nounwind {
 entry:
   %fits = call i1 @dib_fits(ptr %dib, i32 %w, i32 %h)
@@ -235,6 +239,7 @@ begin:
   ret void
 }
 
+; API: Copy the requested pixel dimensions to a borrowed destination DC. Check status; no ownership transfer.
 define dso_local i32 @lml_dib_present(ptr captures(none) %dib, ptr %dst_dc, i32 %w, i32 %h) nounwind {
 entry:
   %p0 = getelementptr %struct.LmlDib, ptr %dib, i64 0, i32 0
@@ -268,6 +273,7 @@ entry:
   ret i32 0
 }
 
+; API: Borrow the selected UTF-16 family name for the supplied DC. Do not release it as a font object.
 define dso_local ptr @lml_icon_font_family(ptr %dc) nounwind {
 entry:
   %lf = alloca [92 x i8], align 4
@@ -306,6 +312,7 @@ pick:
   ret ptr %fam
 }
 
+; API: Create a font from a UTF-16 family name, size in DIPs and DPI. On success release with DeleteObject after deselection.
 define dso_local ptr @lml_font_create(ptr %family_w, float %dip_size, i32 %weight, i32 %dpi) nounwind {
 entry:
   %dpif = sitofp i32 %dpi to float
@@ -321,6 +328,7 @@ entry:
   ret ptr %f
 }
 
+; API: Initialize a new cache before obtaining fonts. Destroy the cache when all borrowers have finished.
 define dso_local void @lml_font_cache_init(ptr captures(none) %fc) nounwind {
 entry:
   ; sizeof(LmlFontCache): i32(4) + i32(4) + 4 * (i32(4)+pad(4)+8*8(64) = 72) = 296 bytes
@@ -358,6 +366,7 @@ done:
   ret i1 %clean
 }
 
+; API: Release cache-owned fonts. Borrowed handles must no longer be selected into a DC.
 define dso_local void @lml_font_cache_destroy(ptr captures(none) %fc) nounwind {
 entry:
   br label %loop
@@ -375,6 +384,7 @@ done:
   ret void
 }
 
+; API: Borrow a cached font by slot. Keep immutable specs and strings alive. Do not DeleteObject or use the font across cache invalidation.
 define dso_local ptr @lml_font_cache_borrow(ptr %fc, ptr %dc, i32 %dpi_in, ptr %specs, i32 %spec_count_in, i32 %slot_idx) nounwind {
 entry:
   %tmp_set = alloca %struct.LmlFontSet, align 8
@@ -486,6 +496,7 @@ ret_null:
   ret ptr null
 }
 
+; API: Measure terminated UTF-16 text with a borrowed DC and font, constrained by pixel width. Supply width and height slots.
 define dso_local void @lml_gfx_measure_text_w(ptr %dc, ptr %hfont, ptr %text_w, i32 %max_w, i32 %flags, ptr %out_w, ptr %out_h) nounwind {
 entry:
   %rc = alloca %struct.LmlRect, align 4
@@ -559,6 +570,7 @@ done:
   ret void
 }
 
+; API: Draw terminated UTF-16 text in the destination pixel rectangle with borrowed DC and font. Does not release either handle.
 define dso_local void @lml_gfx_draw_text_w(ptr %dc, ptr %hfont, ptr %text_w, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) nounwind {
 entry:
   %rc = alloca %struct.LmlRect, align 4
@@ -624,6 +636,7 @@ done:
   ret void
 }
 
+; API: Draw one i16 character in the pixel rectangle, not an arbitrary Unicode string. Borrow the DC and font.
 define dso_local void @lml_draw_glyph(ptr %dc, ptr %hfont, i16 %codepoint, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb) nounwind {
 entry:
   %buf = alloca [2 x i16], align 2

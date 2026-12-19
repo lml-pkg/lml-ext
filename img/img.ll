@@ -94,6 +94,7 @@ declare i32 @lml_hdr_encode(ptr, ptr, ptr)
   float 0x3FEF2676C0000000, float 0x3FEF6E98C0000000, float 0x3FEFB71BC0000000, float 1.0
 ], align 16
 
+; API: Decode an unsigned sRGB byte to a normalized linear float. Alpha is not color encoded.
 define dso_local float @lml_img_srgb_u8_to_linear(i8 %b) nounwind memory(none) {
 entry:
   %idx = zext i8 %b to i64
@@ -103,6 +104,7 @@ entry:
 }
 
 ; Returns a component width, not a pixel stride or a format validity check.
+; API: Return bytes per channel (U8:1, HALF:2, FLOAT:4). Multiply by channel count for a packed pixel.
 define dso_local i64 @lml_img_bytes_per_channel(i32 %fmt) nounwind memory(none) {
 entry:
   %is_f = icmp eq i32 %fmt, 2
@@ -152,6 +154,7 @@ fail:
   ret i64 0
 }
 
+; API: Check consistency of dimensions, format, storage and encoding. Does not take ownership or inspect pixel finiteness.
 define dso_local i32 @lml_img_validate(ptr captures(address_is_null) %img) nounwind memory(argmem: read) {
 entry:
   %missing = icmp eq ptr %img, null
@@ -185,6 +188,7 @@ fail:
   ret i32 0
 }
 
+; API: Allocate storage for a fresh image descriptor. Fill before reading. On success (1) release with `lml_img_free`.
 define dso_local i32 @lml_img_init(ptr %img, i32 %w, i32 %h, i32 %ch, i32 %fmt, i32 %enc) nounwind {
 entry:
   %img_null = icmp eq ptr %img, null
@@ -226,6 +230,7 @@ fail_null:
   ret i32 0
 }
 
+; API: Release owned image storage, not the caller's descriptor. Existing pixel views become invalid.
 define dso_local void @lml_img_free(ptr %img) nounwind {
 entry:
   %is_null = icmp eq ptr %img, null
@@ -247,6 +252,7 @@ ret_done:
 
 ; Remap integer pixel coordinate with WrapMode (0=Black, 1=Clamp, 2=Repeat, 3=OctahedralSphere)
 ; Returns 1 if valid (writes *out_x, *out_y), 0 if Black out-of-bounds or invalid args.
+; API: Rewrite pixel coordinates according to wrap mode. Check the result before accessing storage at the remapped location.
 define dso_local i32 @lml_img_remap_coords(i32 %x_in, i32 %y_in, i32 %w, i32 %h, i32 %wrap, ptr %out_x, ptr %out_y) nounwind {
 entry:
   %bad_w = icmp sle i32 %w, 0
@@ -393,6 +399,7 @@ rep_done:
   ret i32 1
 }
 
+; API: Read one channel at integer pixel coordinates under the requested wrap mode. Channel indices start at zero.
 define dso_local float @lml_img_get_channel(ptr %img, i32 %x_in, i32 %y_in, i32 %c, i32 %wrap) nounwind memory(read) {
 entry:
   %rx = alloca i32, align 4
@@ -477,6 +484,7 @@ ret_lin:
 }
 
 ; Bulk RGB texel fetch: 1 coordinate remap + 1 format/encoding dispatch per texel.
+; API: Read a wrapped pixel into three caller-provided floats in RGB order. Supply room for all three components.
 define dso_local void @lml_img_get_channels_rgb(ptr %img, i32 %x_in, i32 %y_in, i32 %wrap, ptr %out_rgb3) nounwind {
 entry:
   %rx = alloca i32, align 4
@@ -615,6 +623,7 @@ ret_done:
 }
 
 ; Bulk RGBA texel fetch: returns <4 x float> {r, g, b, a}, with a=1.0 if ch < 4 and r=g=b=c0 if ch == 1.
+; API: Read one pixel as four float lanes under the selected wrap policy. No allocation or ownership transfer.
 define dso_local <4 x float> @lml_img_get_channels_rgba(ptr %img, i32 %x_in, i32 %y_in, i32 %wrap) nounwind memory(read) {
 entry:
   %rx = alloca i32, align 4
@@ -763,6 +772,7 @@ pack_res:
   ret <4 x float> %v3
 }
 
+; API: Store a float at integer pixel coordinates. Use a valid channel; destination format and encoding control quantization.
 define dso_local void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 %c, float %val) nounwind {
 entry:
   %valid = call i32 @lml_img_validate(ptr %img)
@@ -845,6 +855,7 @@ ret_done:
 
 ; Magic-byte format detection & decode (PNG, QOI, PFM, Radiance HDR).
 ; Returns 1 on success, 0 on unsupported/invalid input.
+; API: Decode the selected image format bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 define dso_local i32 @lml_img_decode(ptr %data, i64 %len, ptr %out_img) nounwind {
 entry:
   %null_d = icmp eq ptr %data, null
@@ -919,6 +930,7 @@ fail:
 
 ; Encode LmlImage into memory buffer (caller frees *out_buf with @lml_free).
 ; fmt_id: 0=PNG, 1=QOI, 2=PFM, 3=HDR.
+; API: Encode a borrowed image as the selected image format. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 define dso_local i32 @lml_img_encode(ptr %img, i32 %fmt_id, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %n0 = icmp eq ptr %img, null

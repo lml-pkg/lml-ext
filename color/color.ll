@@ -38,6 +38,7 @@ declare %struct.LmlVec3f @lml_vec3_make(float, float, float)
   float 0xBF81777960000000, float 0x3FA4807D60000000, float 0x3FEEFDD880000000
 ], align 4
 
+; API: Compare two chromaticity components with the library tolerance, not bit equality.
 define dso_local i1 @lml_color_chroma_close(float %a, float %b) nounwind memory(none) {
 entry:
   %eq = fcmp oeq float %a, %b
@@ -59,6 +60,7 @@ rel_cmp:
   ret i1 %ok
 }
 
+; API: Borrow eight static xy floats for color space IDs 1 through 4. Invalid IDs return null. Do not free the array.
 define dso_local ptr @lml_color_chromaticities(i32 %id) nounwind memory(none) {
 entry:
   %i = sub i32 %id, 1
@@ -68,6 +70,7 @@ entry:
   ret ptr %r
 }
 
+; API: Compare eight chromaticity floats to the standard spaces and return their ID, or 0 if unknown.
 define dso_local i32 @lml_color_identify(ptr captures(none) %vp) nounwind memory(read) {
 match_init:
   br label %match_row
@@ -100,6 +103,7 @@ ret0:
   ret i32 0
 }
 
+; API: Reconstruct XYZ from xy with unit Y. Supply nonzero y for a defined chromaticity.
 define dso_local %struct.LmlVec3f @lml_color_xy_to_xyz(float %x, float %y) nounwind memory(none) {
 entry:
   %yz = fcmp oeq float %y, 0.0
@@ -116,6 +120,7 @@ calc:
   ret %struct.LmlVec3f %r
 }
 
+; API: Write a 3×3 adaptation matrix from source xy white to target xy white, not transformed color samples.
 define dso_local void @lml_color_white_balance_matrix(float %sx, float %sy, float %tx, float %ty, ptr %out_m) nounwind {
 entry:
   %diag = alloca %struct.LmlMat3, align 4
@@ -151,6 +156,7 @@ entry:
   ret void
 }
 
+; API: Write the 3×3 linear RGB conversion between two initialized color spaces. Does not apply a transfer curve.
 define dso_local void @lml_color_rgb_conversion_matrix(ptr %src_cs, ptr %dst_cs, ptr %out_m) nounwind {
 entry:
   %same = icmp eq ptr %src_cs, %dst_cs
@@ -166,6 +172,7 @@ mul:
 }
 
 ; Accept a measured XYZ white directly; do not renormalize its luminance.
+; API: Use primary XYZ vectors and white XYZ to write two inverse 3×3 matrices. Check for 1 before reading outputs.
 define dso_local i32 @lml_color_matrices(%struct.LmlVec3f %R, %struct.LmlVec3f %G, %struct.LmlVec3f %B, %struct.LmlVec3f %W, ptr %xyz_from_rgb, ptr %rgb_from_xyz) nounwind {
 entry:
   %rgb_m = alloca %struct.LmlMat3, align 4
@@ -224,6 +231,7 @@ fail:
 }
 
 ; Build into temporaries so singular inputs never partially change a space.
+; API: Construct a color space from chromaticities; use fresh output and check success before applying matrices.
 define dso_local i32 @lml_color_init(ptr %input, ptr %out) nounwind {
 entry:
   %xyz_from_rgb = alloca %struct.LmlMat3, align 4
@@ -305,6 +313,7 @@ fail:
   ret i32 0
 }
 
+; API: Transform linear RGB using the initialized color space. No sRGB decoding or clamping.
 define dso_local %struct.LmlVec3f @lml_color_rgb_to_xyz(ptr captures(none) %cs, %struct.LmlVec3f %v) nounwind memory(argmem: read) {
 entry:
   %m = getelementptr %struct.LmlColorSpace, ptr %cs, i64 0, i32 4
@@ -312,6 +321,7 @@ entry:
   ret %struct.LmlVec3f %r
 }
 
+; API: Transform XYZ into linear RGB. Values can be out of gamut; no transfer function is applied.
 define dso_local %struct.LmlVec3f @lml_color_xyz_to_rgb(ptr captures(none) %cs, %struct.LmlVec3f %v) nounwind memory(argmem: read) {
 entry:
   %m = getelementptr %struct.LmlColorSpace, ptr %cs, i64 0, i32 5

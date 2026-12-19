@@ -298,6 +298,7 @@ ret_err:
   ret i32 -1
 }
 
+; API: Look up service and account into cap bytes. Returns 1 even for an empty stored value, 0 for missing, unavailable or too large.
 define dso_local i32 @lml_secret_load(ptr %service_u8, ptr %account_u8, ptr %out_u8, i32 %cap) nounwind {
 entry:
   %sess = alloca [256 x i8], align 1
@@ -420,6 +421,7 @@ entry:
   ret void
 }
 
+; API: Store the specified byte length under service and account. Returns 1 on success. Input memory remains caller-owned.
 define dso_local i32 @lml_secret_save(ptr %service_u8, ptr %account_u8, ptr %label_u8, ptr %secret_u8, i32 %secret_len) nounwind {
 entry:
   %sess = alloca [256 x i8], align 1
@@ -551,6 +553,7 @@ ret0:
   ret i32 0
 }
 
+; API: Delete the named entry. Returns 1 for deletion or absence, 0 when unavailable or prompting is required.
 define dso_local i32 @lml_secret_delete(ptr %service_u8, ptr %account_u8) nounwind {
 entry:
   %item = alloca [256 x i8], align 1

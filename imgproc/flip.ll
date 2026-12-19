@@ -1353,6 +1353,7 @@ ret_r:
 ; out_mean: optional float* mean FLIP score (may be null).
 ; Returns 1 on success, 0 on invalid arguments or OOM.
 
+; API: Compare equally sized interleaved RGB arrays using pixels per degree, not DPI. Supply error-map and scalar mean storage; check status.
 define dso_local i32 @lml_flip_compute(ptr %ref_rgb, ptr %tst_rgb, i32 %w, i32 %h, float %ppd, ptr %out_map, ptr %out_mean) nounwind {
 entry:
   %ctx = alloca %struct.FlipCtx, align 8

@@ -106,6 +106,7 @@ add_new:
   ret i32 %ne
 }
 
+; API: Borrow manifold triangle data with ni indices, not faces. Inspect output pointers and counts, then free new vertex and index arrays with `lml_free`.
 define dso_local void @lml_mesh_loop_subdivide(ptr %verts_in, i32 %nv_in, ptr %idx_in, i32 %ni_in, i32 %levels, ptr %out_v_p, ptr %out_nv_p, ptr %out_i_p, ptr %out_ni_p) nounwind {
 entry:
   %n_edges_a = alloca i32, align 4
@@ -742,6 +743,7 @@ finish:
 }
 
 ; Compute smooth area-weighted vertex normals for a triangle mesh (caller owns buffer)
+; API: Compute packed normals from borrowed positions and triangle indices; ni counts indices. Check null and free results with `lml_free`.
 define dso_local ptr @lml_mesh_smooth_normals_alloc(ptr %verts, i32 %nv, ptr %idx, i32 %ni) nounwind {
 entry:
   %nv_bad = icmp sle i32 %nv, 0

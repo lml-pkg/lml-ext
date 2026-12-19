@@ -59,6 +59,7 @@ declare float @lml_half_to_f32(i16) nounwind memory(none)
 ; Optional scheduler integration. The callback must stay live while in use.
 @ptex_yield = internal global ptr null, align 8
 
+; API: Register a shared non-reentrant callback for lazy face waits while idle. Pass null to reset.
 define dso_local void @lml_ptex_set_global_yield_hook(ptr %yield_fn) nounwind {
 entry:
   store atomic ptr %yield_fn, ptr @ptex_yield release, align 8
@@ -401,6 +402,7 @@ b_f32:
 ; Open & Close Ptex File / Memory Buffer
 ; ============================================================================
 
+; API: Copy borrowed bytes into a fresh 112-byte, 8-aligned handle. On success (1) close with `lml_ptex_free`.
 define dso_local i32 @lml_ptex_open_mem(ptr %buf, i64 %len, ptr %out_ptex) nounwind {
 entry:
   %zlen = alloca i64, align 8
@@ -833,6 +835,7 @@ fail:
   ret i32 0
 }
 
+; API: Open a terminated UTF-8 path into a fresh 112-byte, 8-aligned handle. On success (1) close with `lml_ptex_free`.
 define dso_local i32 @lml_ptex_open(ptr %path, ptr %out_ptex) nounwind {
 entry:
   %flen = alloca i64, align 8
@@ -854,6 +857,7 @@ ret0_raw:
   ret i32 0
 }
 
+; API: Close the handle after all sampling threads finish. Cached face data becomes invalid.
 define dso_local void @lml_ptex_free(ptr %ptex) nounwind {
 entry:
   %pt_null = icmp eq ptr %ptex, null
@@ -959,6 +963,7 @@ ret_void:
 ; Accessors
 ; ============================================================================
 
+; API: Return the number of faces in the open handle. Valid indices start at zero and exclude this count.
 define dso_local i32 @lml_ptex_num_faces(ptr captures(address_is_null) %ptex) nounwind memory(read) {
 entry:
   %pn = icmp eq ptr %ptex, null
@@ -971,6 +976,7 @@ ret0:
   ret i32 0
 }
 
+; API: Read the channel count (1–64) before choosing a channel range for lookup.
 define dso_local i32 @lml_ptex_num_channels(ptr captures(address_is_null) %ptex) nounwind memory(read) {
 entry:
   %pn = icmp eq ptr %ptex, null
@@ -983,6 +989,7 @@ ret0:
   ret i32 0
 }
 
+; API: Identify triangle (0) versus quad (1) face layout; affects interpolation at boundaries.
 define dso_local i32 @lml_ptex_mesh_type(ptr captures(address_is_null) %ptex) nounwind memory(read) {
 entry:
   %pn = icmp eq ptr %ptex, null
@@ -995,6 +1002,7 @@ ret0:
   ret i32 0
 }
 
+; API: Return stored scalar encoding: 0=u8, 1=u16, 2=binary16, 3=float. Evaluation outputs floats.
 define dso_local i32 @lml_ptex_data_type(ptr captures(address_is_null) %ptex) nounwind memory(read) {
 entry:
   %pn = icmp eq ptr %ptex, null
@@ -1007,6 +1015,7 @@ ret0:
   ret i32 0
 }
 
+; API: Write U and V resolution to two i32 slots for the specified face. Pass a valid face index.
 define dso_local i32 @lml_ptex_face_resolution(ptr %ptex, i32 %faceid, ptr %out_u, ptr %out_v) nounwind {
 entry:
   %pn = icmp eq ptr %ptex, null
@@ -1053,6 +1062,7 @@ fail_raw:
   ret i32 0
 }
 
+; API: Test whether this face is encoded as constant data; this is not a content comparison.
 define dso_local i32 @lml_ptex_face_is_constant(ptr %ptex, i32 %faceid) nounwind memory(read) {
 entry:
   %pn = icmp eq ptr %ptex, null
@@ -1503,6 +1513,7 @@ ret_null:
 ; Pixel & Constant Lookups
 ; ============================================================================
 
+; API: Read a channel range of face-average data into count floats. Check status before reading output.
 define dso_local i32 @lml_ptex_get_face_constant(ptr %ptex, i32 %faceid, i32 %first_chan, i32 %n_chans, ptr %out_floats) nounwind {
 entry:
   %pn = icmp eq ptr %ptex, null
@@ -1539,6 +1550,7 @@ fail:
   ret i32 0
 }
 
+; API: Read a channel range at integer texel coordinates. Supply count floats and check status before use.
 define dso_local i32 @lml_ptex_get_pixel(ptr %ptex, i32 %faceid, i32 %u, i32 %v, i32 %first_chan, i32 %n_chans, ptr %out_floats) nounwind {
 entry:
   %pn = icmp eq ptr %ptex, null
@@ -1611,6 +1623,7 @@ fail:
 ; Point, Bilinear (with Cross-Edge Adjacent Face Lookup), and Filtered UV Eval
 ; ============================================================================
 
+; API: Read at normalized face-local UV, not integer coordinates. Supply count floats for the chosen channel range.
 define dso_local i32 @lml_ptex_eval_point(ptr %ptex, i32 %faceid, float %u, float %v, i32 %first_chan, i32 %n_chans, ptr %out_floats) nounwind {
 entry:
   %ru_a = alloca i32, align 4
@@ -2210,6 +2223,7 @@ ret_valid:
   ret i32 1
 }
 
+; API: Interpolate normalized face UVs into caller channel storage. Triangle faces use point lookup rather than quad adjacency.
 define dso_local i32 @lml_ptex_eval_bilinear(ptr %ptex, i32 %faceid, float %u_in, float %v_in, i32 %first_chan, i32 %n_chans, ptr %out_floats) nounwind {
 entry:
   %ru_a = alloca i32, align 4
@@ -2528,6 +2542,7 @@ fail:
 }
 
 ; Filtered Ptex evaluation with ray differential footprint (du1,dv1,du2,dv2).
+; API: Filter normalized UV and its footprint into the selected channel range. Supply count floats and check success.
 define dso_local i32 @lml_ptex_eval_filtered(ptr %ptex, i32 %faceid, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2, i32 %first_chan, i32 %n_chans, ptr %out_floats) nounwind {
 entry:
   %ru_a = alloca i32, align 4
@@ -2683,6 +2698,7 @@ fail:
 ; Convenience RGB evaluator.
 ; Interior (non-border, quad, small-footprint, cached-face) fast path avoids
 ; 4x memset, 4x atomic acquire, and filtered/bilinear stack buffers.
+; API: Return three filtered floats for normalized face coordinates and derivatives. No caller array needed.
 define dso_local %struct.LmlVec3f @lml_ptex_eval_rgb(ptr captures(address_is_null) %ptex, i32 %faceid, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2) nounwind {
 entry:
   %rgb = alloca [3 x float], align 4
@@ -2898,6 +2914,7 @@ ret_z:
 
 ; Dedicated scalar Ptex evaluator: 1-channel Ptex evaluates channel 0 directly
 ; without RGB broadcast or /3.0 averaging; multi-channel averages RGB.
+; API: Return one filtered channel for normalized face UV and derivatives, not an RGB tuple.
 define dso_local float @lml_ptex_eval_scalar(ptr captures(address_is_null) %ptex, i32 %faceid, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2) nounwind {
 entry:
   %val_a = alloca float, align 4

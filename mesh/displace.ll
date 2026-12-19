@@ -731,6 +731,7 @@ done:
 
 ; Triangulate and bisect in place, sharing a midpoint between adjacent faces.
 ; Optional UVs and face IDs survive every split. Missing normals are generated.
+; API: Refine an exclusively owned LmlPlyTriQuadMesh to the edge length. Buffers may move; use `lml_ply_triquad_free` after use.
 define dso_local i32 @lml_mesh_refine_triquad_inplace(ptr %m, float %edge_len) nounwind {
 entry:
   %em = alloca %struct.EdgeMap, align 8
@@ -845,6 +846,7 @@ ret_fail:
 }
 
 ; Borrow the image until the synchronous parallel hook has completed.
+; API: Refine and displace an exclusively owned LmlPlyTriQuadMesh using UVs. The image is borrowed; mesh buffers may move.
 define dso_local i32 @lml_mesh_displace_triquad_from_image_inplace(ptr %m, ptr %img, float %scale, float %uv_scale, float %edge_len) nounwind {
 entry:
   %ctx = alloca %struct.DispCtx, align 8

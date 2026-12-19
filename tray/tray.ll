@@ -38,6 +38,7 @@ entry:
   ret void
 }
 
+; API: Bind a new descriptor to HWND, icon ID and callback message. This does not register an icon.
 define dso_local void @lml_tray_init(ptr captures(none) %tray, ptr %hwnd, i32 %uid, i32 %cb_msg) nounwind {
 entry:
   ; sizeof(LmlTray): 8 + 4 + 4 + 4 + 4 + 8 + 256 = 288 bytes
@@ -51,6 +52,7 @@ entry:
   ret void
 }
 
+; API: Add the icon for the bound window with UTF-16 tooltip. Keep the icon handle valid and remove before destroying the window.
 define dso_local i32 @lml_tray_add(ptr %tray, ptr %hicon, ptr %tip_w) nounwind {
 entry:
   %nid = alloca [976 x i8], align 8
@@ -97,6 +99,7 @@ fail:
   ret i32 0
 }
 
+; API: Update the cached borrowed HICON. An update before registration need not result in a visible icon.
 define dso_local i32 @lml_tray_set_icon(ptr captures(none) %tray, ptr %hicon) nounwind {
 entry:
   %nid = alloca [976 x i8], align 8
@@ -128,6 +131,7 @@ ret1:
   ret i32 1
 }
 
+; API: Update the cached UTF-16 tooltip. An unregistered icon can accept text without a shell notification.
 define dso_local i32 @lml_tray_set_tooltip(ptr %tray, ptr %tip_w) nounwind {
 entry:
   %nid = alloca [976 x i8], align 8
@@ -166,6 +170,7 @@ ret1:
   ret i32 1
 }
 
+; API: Remove the shell icon if registered. The caller retains ownership of the window and icon handle.
 define dso_local i32 @lml_tray_remove(ptr captures(none) %tray) nounwind {
 entry:
   %nid = alloca [976 x i8], align 8
@@ -189,6 +194,7 @@ ret0:
   ret i32 0
 }
 
+; API: Query a registered icon's screen rectangle. Ignore the output on failure (0).
 define dso_local i32 @lml_tray_get_rect(ptr captures(none) %tray, ptr %out_rect) nounwind {
 entry:
   %id = alloca [40 x i8], align 8
@@ -214,6 +220,7 @@ fail:
 }
 
 ; Registers "TaskbarCreated" and allows it through UIPI on hwnd (if non-null).
+; API: Register the shell restart notification for this window. Use its message ID to re-add the icon.
 define dso_local i32 @lml_tray_register_taskbar_created_message(ptr %hwnd) nounwind {
 entry:
   %msg = call i32 @RegisterWindowMessageW(ptr @w_lml_taskbar_created)

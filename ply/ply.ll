@@ -123,6 +123,7 @@ declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
 ; Memory Management (LmlPlyMesh & LmlPlyTriQuadMesh)
 ; ============================================================================
 
+; API: Release fields in a triangle-only LmlPlyMesh. Not for mixed meshes or the descriptor itself.
 define dso_local void @lml_ply_free(ptr captures(address_is_null) %mesh) nounwind {
 entry:
   %is_null = icmp eq ptr %mesh, null
@@ -146,6 +147,7 @@ ret_void:
   ret void
 }
 
+; API: Release fields in a mixed LmlPlyTriQuadMesh. Do not substitute the triangle-only destructor.
 define dso_local void @lml_ply_triquad_free(ptr captures(address_is_null) %mesh) nounwind {
 entry:
   %is_null = icmp eq ptr %mesh, null
@@ -1891,12 +1893,14 @@ ret0:
 ; and transfer the new one on success. Readers never free caller-owned data.
 ; ============================================================================
 
+; API: Parse borrowed PLY bytes into a triangle-only LmlPlyMesh. Check status before use, then release with `lml_ply_free`.
 define dso_local i32 @lml_ply_read_buf(ptr %data, i64 %len, ptr captures(address_is_null) %out_mesh) nounwind {
 entry:
   %r = call i32 @ply_parse_core(ptr %data, i64 %len, i32 0, ptr %out_mesh)
   ret i32 %r
 }
 
+; API: Parse a PLY path into a triangle-only LmlPlyMesh. Check status before use, then release with `lml_ply_free`.
 define dso_local i32 @lml_ply_read_file(ptr %path, ptr captures(address_is_null) %out_mesh) nounwind {
 entry:
   %flen = alloca i64, align 8
@@ -1919,12 +1923,14 @@ ret0:
   ret i32 0
 }
 
+; API: Parse borrowed PLY bytes into a mixed LmlPlyTriQuadMesh. Check status before use, then release with `lml_ply_triquad_free`.
 define dso_local i32 @lml_ply_triquad_read_buf(ptr %data, i64 %len, ptr captures(address_is_null) %out_mesh) nounwind {
 entry:
   %r = call i32 @ply_parse_core(ptr %data, i64 %len, i32 1, ptr %out_mesh)
   ret i32 %r
 }
 
+; API: Parse a PLY path into a mixed LmlPlyTriQuadMesh. Check status before use, then release with `lml_ply_triquad_free`.
 define dso_local i32 @lml_ply_triquad_read_file(ptr %path, ptr captures(address_is_null) %out_mesh) nounwind {
 entry:
   %flen = alloca i64, align 8
@@ -2358,6 +2364,7 @@ ret0:
 ; Public Writer APIs (Triangle & TriQuad)
 ; ============================================================================
 
+; API: Serialize a triangle-only LmlPlyMesh to the specified path. The caller retains ownership of the mesh and its buffers.
 define dso_local i32 @lml_ply_write_file(ptr %path, ptr captures(address_is_null) %mesh) nounwind {
 entry:
   %valid = call i1 @ply_validate(ptr %mesh, i1 false)
@@ -2381,6 +2388,7 @@ ret0:
   ret i32 0
 }
 
+; API: Serialize a mixed LmlPlyTriQuadMesh to the specified path. The caller retains ownership of the mesh and its buffers.
 define dso_local i32 @lml_ply_triquad_write_file(ptr %path, ptr captures(address_is_null) %mesh) nounwind {
 entry:
   %valid = call i1 @ply_validate(ptr %mesh, i1 true)
@@ -2418,6 +2426,7 @@ ret0:
 ; Quad Triangulation & Smooth Vertex Normal Computation
 ; ============================================================================
 
+; API: Replace mixed index arrays with triangles. Retain the LmlPlyTriQuadMesh layout; reload pointers and use its destructor.
 define dso_local i32 @lml_ply_triquad_triangulate_inplace(ptr captures(address_is_null) %mesh) nounwind {
 entry:
   %tmp = alloca %struct.LmlPlyTriQuadMesh, align 8
@@ -2691,6 +2700,7 @@ done:
 }
 
 ; Replaces normals on %struct.LmlPlyTriQuadMesh; the triangle-only layout differs.
+; API: Update normals in a writable LmlPlyTriQuadMesh with separate triangle and quad fields. Not a triangle-only descriptor.
 define dso_local i32 @lml_ply_triquad_compute_smooth_normals(ptr captures(address_is_null) %mesh) nounwind {
 entry:
   %valid = call i1 @ply_validate(ptr %mesh, i1 true)
@@ -2734,6 +2744,7 @@ fail:
 }
 
 ; Replaces normals on %struct.LmlPlyMesh (triangle indices only).
+; API: Update normals in a writable triangle-only LmlPlyMesh. Do not pass the mixed layout even though both use ptr.
 define dso_local i32 @lml_ply_triangle_mesh_compute_smooth_normals(ptr captures(address_is_null) %mesh) nounwind {
 entry:
   %valid = call i1 @ply_validate(ptr %mesh, i1 false)

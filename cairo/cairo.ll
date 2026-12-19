@@ -113,6 +113,7 @@ ret_c:
   ret ptr %c
 }
 
+; API: Initialize fresh surface state. Pair with cairo_surface_destroy after the last use.
 define dso_local void @lml_cairo_surface_init(ptr captures(none) %cs) nounwind {
 entry:
   %p0 = getelementptr %struct.LmlCairoSurface, ptr %cs, i64 0, i32 0
@@ -128,6 +129,7 @@ entry:
   ret void
 }
 
+; API: Release owned surface resources after drawing. Previously borrowed contexts and canvases become invalid.
 define dso_local void @lml_cairo_surface_destroy(ptr %cs) nounwind {
 entry:
   %ok = icmp ne ptr %cs, null
@@ -162,6 +164,7 @@ done:
   ret void
 }
 
+; API: Release shared drawing resources only after all rendering has stopped. Do not race active drawing or measurement.
 define dso_local void @lml_cairo_shutdown() nounwind {
 entry:
   %mc = load ptr, ptr @g_cairo_meas_cr, align 8
@@ -183,6 +186,7 @@ done:
   ret void
 }
 
+; API: Prepare width and height in pixels at the requested DPI. Borrow the returned context and canvas only while the backing surface remains live.
 define dso_local ptr @lml_cairo_surface_begin(ptr %cs, i32 %w, i32 %h, i32 %dpi, ptr %out_canvas) nounwind {
 entry:
   %ok0 = icmp ne ptr %cs, null
@@ -301,6 +305,7 @@ from_scale:
   ret double %inv_s
 }
 
+; API: Copy the current surface to the borrowed destination Cairo context, without transferring its ownership.
 define dso_local void @lml_cairo_surface_blit(ptr %cs, ptr %dst_cr) nounwind {
 entry:
   %ok0 = icmp ne ptr %cs, null
@@ -402,6 +407,7 @@ entry:
   ret void
 }
 
+; API: Copy to an explicit pixel origin with rounded clipping. Set has_border to request a packed RGB outline.
 define dso_local void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dst_cr, double %dx, double %dy, i32 %w, i32 %h, double %rad, i32 %has_border, i32 %border_rgb) nounwind {
 entry:
   call void @blit_rounded(ptr %cs, ptr %dst_cr, double %dx, double %dy, i32 %w, i32 %h, double %rad, i32 %has_border, i32 %border_rgb, i1 false)
@@ -493,12 +499,14 @@ done:
   ret void
 }
 
+; API: Copy with rounded clipping at the default origin, using width, height and radius in pixels.
 define dso_local void @lml_cairo_surface_blit_rounded(ptr %cs, ptr %dst_cr, i32 %w, i32 %h, double %rad, i32 %border_rgb) nounwind {
 entry:
   call void @blit_rounded(ptr %cs, ptr %dst_cr, double 0.0, double 0.0, i32 %w, i32 %h, double %rad, i32 1, i32 %border_rgb, i1 true)
   ret void
 }
 
+; API: Save drawing state and apply the rectangular clip. Pair with cairo_clip_pop on the same context.
 define dso_local void @lml_cairo_clip_push(ptr %cr, i32 %l, i32 %t, i32 %r, i32 %b) nounwind {
 entry:
   call void @cairo_save(ptr %cr)
@@ -529,6 +537,7 @@ clip:
   ret void
 }
 
+; API: Restore the most recently pushed clip and drawing state. Only call after a matching push.
 define dso_local void @lml_cairo_clip_pop(ptr %cr) nounwind {
 entry:
   call void @cairo_restore(ptr %cr)
@@ -560,6 +569,7 @@ create:
   ret ptr %fd
 }
 
+; API: Measure a UTF-8 byte span up to max_w pixels. Family is UTF-8. Supply separate width and height slots.
 define dso_local void @lml_cairo_measure_text_u8(ptr %cr_in, ptr %family_u8, double %px_size, i32 %weight, ptr %u8, i32 %u8len, i32 %max_w, ptr %out_w, ptr %out_h) nounwind {
 entry:
   %ok1 = icmp ne ptr %u8, null
@@ -614,6 +624,7 @@ meas:
   ret void
 }
 
+; API: Measure terminated UTF-16 text up to max_w pixels. Family is UTF-8. Supply separate width and height slots.
 define dso_local void @lml_cairo_measure_text_w(ptr %cr_in, ptr %family_u8, double %px_size, i32 %weight, ptr %wstr, i32 %max_w, ptr %out_w, ptr %out_h) nounwind {
 entry:
   %u8_stk = alloca [2048 x i8], align 1
@@ -658,6 +669,7 @@ do_m_heap_call:
   ret void
 }
 
+; API: Draw a UTF-8 byte span inside pixel bounds. Font family is UTF-8, size is pixels. The drawing context is borrowed.
 define dso_local void @lml_cairo_draw_text_u8(ptr %cr, ptr %family_u8, double %px_size, i32 %weight, ptr %u8, i32 %u8len, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) nounwind {
 entry:
   %pw = alloca i32, align 4
@@ -791,6 +803,7 @@ done:
   ret void
 }
 
+; API: Draw terminated UTF-16 text inside pixel bounds. Font family is UTF-8, size is pixels. The drawing context is borrowed.
 define dso_local void @lml_cairo_draw_text_w(ptr %cr, ptr %family_u8, double %px_size, i32 %weight, ptr %wstr, i32 %l, i32 %t, i32 %r, i32 %b, i32 %rgb, i32 %flags) nounwind {
 entry:
   %u8_stk = alloca [2048 x i8], align 1

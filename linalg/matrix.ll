@@ -27,12 +27,14 @@ declare %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f, %struct.L
 ; LmlMat3 (3x3 row-major)
 ; ============================================================================
 
+; API: Write the 3×3 identity to caller-owned row-major float storage.
 define dso_local void @lml_mat3_identity(ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
   store [9 x float] [float 1.0, float 0.0, float 0.0, float 0.0, float 1.0, float 0.0, float 0.0, float 0.0, float 1.0], ptr %out, align 4
   ret void
 }
 
+; API: Multiply row-major 3×3 matrices in argument order using default arithmetic. Supply separate output storage.
 define dso_local void @lml_mat3_mul(ptr captures(none) %a, ptr captures(none) %b, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %tmp = alloca [9 x float], align 4
@@ -78,6 +80,7 @@ copy_out:
   ret void
 }
 
+; API: Apply a 3×3 matrix to a three-component column vector. No translation is added.
 define dso_local %struct.LmlVec3f @lml_mat3_mul_vec3(ptr captures(none) %m, %struct.LmlVec3f %v) nounwind memory(argmem: read) {
 entry:
   %vx = extractvalue %struct.LmlVec3f %v, 0
@@ -340,6 +343,7 @@ commit:
   ret i32 1
 }
 
+; API: Invert a 3×3 matrix with default arithmetic. Supply distinct output storage and check success before using the inverse.
 define dso_local i32 @lml_mat3_invert(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %ok = call i32 @mat_invert(ptr %m, ptr %out, i64 3)
@@ -350,6 +354,7 @@ entry:
 ; SIMD LmlMat4 ([4 x <4 x float>], 64B align 16)
 ; ============================================================================
 
+; API: Write the 4×4 identity to caller-owned row-major float storage.
 define dso_local void @lml_mat4_identity(ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
   %r0 = getelementptr %struct.LmlMat4, ptr %out, i64 0, i32 0, i64 0
@@ -363,6 +368,7 @@ entry:
   ret void
 }
 
+; API: Write the transpose of a row-major 4×4 matrix into separate caller storage.
 define dso_local void @lml_mat4_transpose(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %p0 = getelementptr %struct.LmlMat4, ptr %m, i64 0, i32 0, i64 0
@@ -392,6 +398,7 @@ entry:
   ret void
 }
 
+; API: Multiply row-major 4×4 matrices in argument order using default arithmetic. Supply separate output storage.
 define dso_local void @lml_mat4_mul(ptr captures(none) %a, ptr captures(none) %b, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %bp0 = getelementptr %struct.LmlMat4, ptr %b, i64 0, i32 0, i64 0
@@ -457,12 +464,14 @@ entry:
   ret void
 }
 
+; API: Invert a 4×4 matrix with default arithmetic. Supply distinct output storage and check success before using the inverse.
 define dso_local i32 @lml_mat4_invert(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %ok = call i32 @mat_invert(ptr %m, ptr %out, i64 4)
   ret i32 %ok
 }
 
+; API: Apply a 4×4 matrix with homogeneous w=1, including translation and the perspective divide. Avoid zero output w.
 define dso_local %struct.LmlVec3f @lml_mat4_apply_point(ptr captures(none) %m, %struct.LmlVec3f %p) nounwind memory(argmem: read) {
 entry:
   %px = extractvalue %struct.LmlVec3f %p, 0
@@ -530,6 +539,7 @@ do_div:
   ret %struct.LmlVec3f %r
 }
 
+; API: Transform a direction with w=0. Translation does not affect the result.
 define dso_local %struct.LmlVec3f @lml_mat4_apply_vec(ptr captures(none) %m, %struct.LmlVec3f %v) nounwind memory(argmem: read) {
 entry:
   %vx = extractvalue %struct.LmlVec3f %v, 0
@@ -570,6 +580,7 @@ entry:
 }
 
 ; Returns 1 if upper-left 3x3 determinant of Mat4 is negative (swaps handedness), else 0
+; API: Test for a negative determinant of the linear 3×3 block. Does not test matrix invertibility.
 define dso_local i32 @lml_mat4_swaps_handedness(ptr captures(none) %m) nounwind memory(argmem: read) {
 entry:
   %r0p = getelementptr %struct.LmlMat4, ptr %m, i64 0, i32 0, i64 0
@@ -613,6 +624,7 @@ entry:
 ; Transform Helpers (Builders, Composition, ApplyNormal, ApplyBounds)
 ; ============================================================================
 
+; API: Write the identity and its inverse to a caller-supplied transform, not just one matrix.
 define dso_local void @lml_xform_identity(ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
   %m = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 0
@@ -622,6 +634,7 @@ entry:
   ret void
 }
 
+; API: Build forward and inverse translations from a displacement, in caller transform storage.
 define dso_local void @lml_xform_translate(%struct.LmlVec3f %d, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
   %dx = extractvalue %struct.LmlVec3f %d, 0
@@ -669,6 +682,7 @@ entry:
 
 ; Constructors fall back to identity for singular scales, invalid rotation
 ; axes or invalid perspective parameters.
+; API: Build a scale and its inverse. Use nonzero components to keep both matrices invertible.
 define dso_local void @lml_xform_scale(float %sx, float %sy, float %sz, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
   call void @lml_xform_identity(ptr %out)
@@ -776,18 +790,21 @@ rotate:
   ret void
 }
 
+; API: Build a rotation about the supplied nonzero axis. The angle is degrees, not radians.
 define dso_local void @lml_xform_rotate_deg(float %theta_deg, %struct.LmlVec3f %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   call void @xform_rotate_impl(i1 false, float %theta_deg, %struct.LmlVec3f %axis, ptr %out)
   ret void
 }
 
+; API: Use FP32 intermediates for an axis rotation. Supply degrees and a nonzero axis.
 define dso_local void @lml_xform_rotate_deg_f32(float %theta_deg, %struct.LmlVec3f %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   call void @xform_rotate_impl(i1 true, float %theta_deg, %struct.LmlVec3f %axis, ptr %out)
   ret void
 }
 
+; API: Compose t1 with t2 (t2 acts first on points). Supply separate transform storage for the product and its inverse.
 define dso_local void @lml_xform_mul(ptr captures(none) %t1, ptr captures(none) %t2, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %m1 = getelementptr %struct.LmlTransform, ptr %t1, i64 0, i32 0
@@ -801,6 +818,7 @@ entry:
   ret void
 }
 
+; API: Apply the inverse transpose to a normal, ignoring translation. Normalize separately when a unit normal is required.
 define dso_local %struct.LmlVec3f @lml_xform_apply_normal(ptr captures(none) %xf, %struct.LmlVec3f %n) nounwind memory(argmem: read) {
 entry:
   ; Apply transpose of mInv to normal
@@ -831,6 +849,7 @@ entry:
 }
 
 ; Transform an object-space Bounds3f by Mat4 (union of 8 transformed corners; accepts Mat4* or Transform*)
+; API: Enclose the transformed box in axis-aligned bounds. Rotations may enlarge the enclosure.
 define dso_local %struct.LmlBounds3f @lml_xform_apply_bounds(ptr captures(none) %m, %struct.LmlBounds3f %b) nounwind memory(argmem: read) {
 entry:
   %p0 = extractvalue %struct.LmlBounds3f %b, 0
@@ -971,18 +990,21 @@ la_fail:
   ret void
 }
 
+; API: Build a view transform from position, target and nonparallel up direction. Supply separate transform storage.
 define dso_local void @lml_xform_look_at(%struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
   call void @xform_look_at_impl(i1 false, %struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr %out)
   ret void
 }
 
+; API: Use compensated geometry for a view transform. Keep target distinct from origin and up independent of the sight line.
 define dso_local void @lml_xform_look_at_compensated(%struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
   call void @xform_look_at_impl(i1 true, %struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr %out)
   ret void
 }
 
+; API: Construct a perspective transform with field of view in degrees and distinct positive near/far distances.
 define dso_local void @lml_xform_perspective_fov_deg(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %persp = alloca %struct.LmlMat4, align 16
@@ -1092,6 +1114,7 @@ entry:
   ret float %r
 }
 
+; API: Compute a*b - c*d with a correction for rounding in the second product. Returns FP32.
 define dso_local float @lml_diff_of_products_compensated(float %a, float %b, float %c, float %d) nounwind memory(none) {
 entry:
   %cd = fmul float %c, %d
@@ -1173,6 +1196,7 @@ entry:
 }
 
 ; Stage the product: out may also be either input.
+; API: Multiply row-major 3×3 matrices in argument order using compensated FP32 arithmetic. Supply separate output storage.
 define dso_local void @lml_mat3_mul_compensated(ptr captures(none) %a, ptr captures(none) %b, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %tmp = alloca [9 x float], align 16
@@ -1213,6 +1237,7 @@ done:
   ret void
 }
 
+; API: Invert a 3×3 matrix with compensated FP32 arithmetic. Supply distinct output storage and check success before using the inverse.
 define dso_local i32 @lml_mat3_invert_compensated(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %a = load [9 x float], ptr %m, align 4
@@ -1293,6 +1318,7 @@ fail:
 }
 
 ; Stage the product: out may also be either input.
+; API: Multiply row-major 4×4 matrices in argument order using compensated FP32 arithmetic. Supply separate output storage.
 define dso_local void @lml_mat4_mul_compensated(ptr captures(none) %a, ptr captures(none) %b, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %tmp = alloca [16 x float], align 16
@@ -1337,6 +1363,7 @@ done:
   ret void
 }
 
+; API: Invert a 4×4 matrix with compensated FP32 arithmetic. Supply distinct output storage and check success before using the inverse.
 define dso_local i32 @lml_mat4_invert_compensated(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %a = load [16 x float], ptr %m, align 4
@@ -1495,6 +1522,7 @@ fail:
   ret i32 0
 }
 
+; API: Compose transforms using compensated dot products and the reversed inverse order. Use a distinct output transform.
 define dso_local void @lml_xform_mul_compensated(ptr captures(none) %t1, ptr captures(none) %t2, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %m1 = getelementptr %struct.LmlTransform, ptr %t1, i64 0, i32 0
@@ -1513,6 +1541,7 @@ entry:
 declare float @llvm.sqrt.f32(float)
 declare float @llvm.copysign.f32(float, float)
 
+; API: Compute a*b + c*d with a correction for rounding in the second product. Returns FP32.
 define dso_local float @lml_sum_of_products_compensated(float %a, float %b, float %c, float %d) nounwind memory(none) {
 entry:
   %nc = fneg float %c
@@ -1520,6 +1549,7 @@ entry:
   ret float %sum
 }
 
+; API: Solve the real quadratic with a compensated discriminant. Use two float result slots only on success.
 define dso_local i32 @lml_quadratic_compensated(float %a, float %b, float %c, ptr captures(none) %lo, ptr captures(none) %hi) nounwind memory(argmem: write) {
 entry:
   %fa = call i1 @finite_float(float %a)
@@ -1571,6 +1601,7 @@ fail:
 }
 
 ; Build the projective block before composing the field-of-view scale.
+; API: Construct the projection using FP32 intermediates. Pass degrees, not radians, and separate positive near and far planes.
 define dso_local void @lml_xform_perspective_fov_deg_f32(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %proj = alloca %struct.LmlTransform, align 16
@@ -1628,6 +1659,7 @@ entry:
   ret float %det
 }
 
+; API: Test orientation using a compensated 3×3 determinant. Zero does not imply an invertible transform.
 define dso_local i32 @lml_mat4_swaps_handedness_compensated(ptr captures(none) %m) nounwind memory(argmem: read) {
 entry:
   %a = load [16 x float], ptr %m, align 4

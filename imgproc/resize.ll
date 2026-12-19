@@ -270,6 +270,7 @@ done:
   ret void
 }
 
+; API: Resample to the requested pixel dimensions with bilinear filtering. Borrow src; use fresh dst and on success release with `lml_img_free`.
 define dso_local i32 @lml_img_resize_bilinear(ptr %src, i32 %w, i32 %h, i32 %wrap, ptr %dst) nounwind {
 entry:
   %r = call i32 @resize(ptr %src, i32 %w, i32 %h, i32 %wrap, i32 2, ptr %dst)
@@ -277,6 +278,7 @@ entry:
 }
 
 ; Windowed sinc with fixed radius: enlargement only, not a decimator.
+; API: Resample to the requested pixel dimensions with Lanczos filtering. Borrow src; use fresh dst and on success release with `lml_img_free`.
 define dso_local i32 @lml_img_resize_lanczos(ptr %src, i32 %w, i32 %h, i32 %wrap, ptr %dst) nounwind {
 entry:
   %r = call i32 @resize(ptr %src, i32 %w, i32 %h, i32 %wrap, i32 4, ptr %dst)
@@ -374,6 +376,7 @@ fail:
   ret i32 0
 }
 
+; API: Round each dimension up to a power of two without increasing existing powers of two. Borrow src; use fresh dst and on success release with `lml_img_free`.
 define dso_local i32 @lml_img_resize_ceil_pow2(ptr %src, i32 %wrap, i32 %filter, ptr %dst) nounwind {
 entry:
   %v = call i32 @lml_img_validate(ptr %src)
@@ -408,6 +411,7 @@ fail:
 }
 
 ; Flags: 1 Lanczos NPOT enlargement, 2 linear FP32 reductions.
+; API: Build an owned chain with explicit storage flags. Check success; free the chain with `lml_mipmap_free`, never the borrowed source.
 define dso_local i32 @lml_mipmap_init_with_flags(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 %flags) nounwind {
 entry:
   %r = call i32 @mipmap_init_impl(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 %flags, i1 false)
@@ -415,6 +419,7 @@ entry:
 }
 
 ; Opt in to Lanczos enlargement and sequential FP32 box reduction.
+; API: Build the opt-in FP32 chain with sequential rounding. Check success, use matching f32 lookups and release with `lml_mipmap_free`.
 define dso_local i32 @lml_mipmap_init_f32(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso) nounwind {
 entry:
   %r = call i32 @mipmap_init_impl(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 3, i1 true)

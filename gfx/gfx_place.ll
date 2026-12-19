@@ -8,6 +8,7 @@
 declare i64 @llvm.smin.i64(i64, i64)
 declare i64 @llvm.smax.i64(i64, i64)
 
+; API: Test a point against the supplied integer rectangle. Use coordinates in the same space as the rectangle.
 define dso_local i32 @lml_point_in_rect(i32 %x, i32 %y, ptr captures(none) %rect) nounwind memory(read) {
 entry:
   %pl = getelementptr %struct.LmlRect, ptr %rect, i64 0, i32 0
@@ -47,6 +48,7 @@ entry:
   ret i32 %value
 }
 
+; API: Adjust requested window origin against a work area and margin. Writes two coordinates and does not move the OS window.
 define dso_local void @lml_place_shift_into(ptr captures(none) %wa, i32 %x, i32 %y, i32 %w, i32 %h, i32 %margin, ptr captures(none) %out_x, ptr captures(none) %out_y) nounwind {
 entry:
   %x64 = sext i32 %x to i64
@@ -81,6 +83,7 @@ entry:
   ret void
 }
 
+; API: Compute the centered window origin for the work area. Write x and y to separate slots; no OS operation.
 define dso_local void @lml_place_center(ptr captures(none) %wa, i32 %w, i32 %h, ptr captures(none) %out_x, ptr captures(none) %out_y) nounwind {
 entry:
   %pl = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 0
@@ -110,6 +113,7 @@ entry:
   ret void
 }
 
+; API: Compute a window origin near an anchor with gap and margins. Output slots receive coordinates, not dimensions.
 define dso_local void @lml_place_near_point(ptr captures(none) %wa, i32 %ax, i32 %ay, i32 %w, i32 %h, i32 %gap, i32 %margin, ptr captures(none) %out_x, ptr captures(none) %out_y) nounwind {
 entry:
   %pt = getelementptr %struct.LmlWorkArea, ptr %wa, i64 0, i32 1

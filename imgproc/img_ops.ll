@@ -98,6 +98,7 @@ declare float @llvm.fmuladd.f32(float, float, float)
 @g_imgproc_parallel_for = internal global ptr null, align 8
 @g_imgproc_num_threads = internal global ptr null, align 8
 
+; API: Install shared dispatch and worker-count functions while idle. Pass two nulls to restore serial execution.
 define dso_local void @lml_imgproc_set_global_parallel_hooks(ptr %parallel_for_fn, ptr %num_threads_fn) nounwind {
 entry:
   store atomic ptr %parallel_for_fn, ptr @g_imgproc_parallel_for release, align 8
@@ -105,6 +106,7 @@ entry:
   ret void
 }
 
+; API: Query the installed worker-count policy; defaults to one for serial processing.
 define dso_local i32 @lml_imgproc_num_threads() nounwind {
 entry:
   %nt_fn = load atomic ptr, ptr @g_imgproc_num_threads acquire, align 8
@@ -122,6 +124,7 @@ chk_pfor:
   ret i32 %fb
 }
 
+; API: Run callbacks over [start,end). The caller owns the context through completion; jobs need not execute in order.
 define dso_local void @lml_imgproc_parallel_for(i64 %start, i64 %end, i64 %chunk, ptr %fn, ptr %ctx) nounwind {
 entry:
   %empty = icmp sge i64 %start, %end
@@ -146,6 +149,7 @@ done:
 ; Image Clone, Format Conversion, Crop, Channel Select, FlipY
 ; ============================================================================
 
+; API: Deep copy with independent pixels. Borrow src; use fresh dst and on success release with `lml_img_free`.
 define dso_local i32 @lml_img_clone(ptr %src, ptr %dst) nounwind {
 entry:
   %dst_null = icmp eq ptr %dst, null
@@ -189,6 +193,7 @@ fail_ret:
   ret i32 0
 }
 
+; API: Requantize and convert encoding. Borrow src; use fresh dst and on success release with `lml_img_free`.
 define dso_local i32 @lml_img_convert_format(ptr %src, i32 %new_fmt, i32 %new_enc, ptr %dst) nounwind {
 entry:
   %dst_null = icmp eq ptr %dst, null
@@ -267,6 +272,7 @@ fail_ret:
   ret i32 0
 }
 
+; API: Crop the half-open integer rectangle. Borrow src; use fresh dst and on success release with `lml_img_free`.
 define dso_local i32 @lml_img_crop(ptr %src, i32 %x0, i32 %y0, i32 %x1, i32 %y1, ptr %dst) nounwind {
 entry:
   %dst_null = icmp eq ptr %dst, null
@@ -347,6 +353,7 @@ fail_ret:
   ret i32 0
 }
 
+; API: Gather n_ch zero-based indices in requested order. Borrow src; use fresh dst and on success release with `lml_img_free`.
 define dso_local i32 @lml_img_select_channels(ptr %src, ptr %ch_idx, i32 %n_ch, ptr %dst) nounwind {
 entry:
   %dst_null = icmp eq ptr %dst, null
@@ -431,6 +438,7 @@ fail_ret:
   ret i32 0
 }
 
+; API: Reverse the rows of a writable image. A middle row in an odd-height image remains in place.
 define dso_local void @lml_img_flip_y_inplace(ptr %img) nounwind {
 entry:
   %tmp = alloca [256 x i8], align 16
@@ -711,6 +719,7 @@ done:
   ret void
 }
 
+; API: Smooth using radius and positive sigma in pixels. Borrow src; use fresh dst and on success release with `lml_img_free`.
 define dso_local i32 @lml_img_gaussian_filter(ptr %src, i32 %radius, float %sigma, ptr %dst) nounwind {
 entry:
   %blurx = alloca %struct.LmlImage, align 8
@@ -853,6 +862,7 @@ fail_ret:
 
 ; Computes per-channel average (written to out_avg[0..ch-1] if non-null) and
 ; returns the overall average across all channels.
+; API: Return the overall mean and write channel means. Supply one float per image channel when requesting the vector.
 define dso_local float @lml_img_average(ptr %img, ptr %out_avg) nounwind {
 entry:
   %sums = alloca [64 x double], align 8
@@ -937,6 +947,7 @@ ret_avg:
 ; metric: 0=MAE, 1=MSE, 2=MRSE.
 ; Writes optional per-pixel error image to *out_err_img (Float Linear) and
 ; overall mean error to *out_val (if non-null). Returns 1 on success, 0 on error.
+; API: Compare matching images. Metric 0 is mean absolute error. Supply a float result; free any requested error image with `lml_img_free` after success.
 define dso_local i32 @lml_img_diff_metric(ptr %img, ptr %ref, i32 %metric, ptr %out_err_img, ptr %out_val) nounwind {
 entry:
   %sums = alloca [64 x double], align 8
@@ -1100,6 +1111,7 @@ ret_fail:
 ; ACES Filmic Tone Mapping (Narkowicz 2015)
 ; ============================================================================
 
+; API: Apply the fitted filmic scalar curve, not a complete ACES color transform.
 define dso_local float @lml_aces_filmic_fit(float %x) nounwind memory(none) {
 entry:
   %le0 = fcmp ule float %x, 0.0

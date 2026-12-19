@@ -18,6 +18,7 @@ declare i32 @lml_find_interval_f32(i32, ptr, float) memory(read)
 declare %struct.LmlVec3f @lml_vec3_make(float, float, float) memory(none)
 
 ; Angle in radians (sampling azimuths, not arbitrary range reduction).
+; API: Return the sine and cosine of the same angle in radians, in that order.
 define dso_local { float, float } @lml_sampling_sincosf(float %x) alwaysinline nounwind memory(none) {
 entry:
   %ax = call float @llvm.fabs.f32(float %x)
@@ -64,6 +65,7 @@ entry:
 ; MIS Heuristics
 ; ============================================================================
 
+; API: Return the first technique's MIS weight using count times nonnegative density. Both weights zero give zero.
 define dso_local float @lml_balance_heuristic(i32 %nf, float %fpdf, i32 %ng, float %gpdf) nounwind memory(none) {
 entry:
   %nff = sitofp i32 %nf to float
@@ -83,6 +85,7 @@ entry:
   ret float %res
 }
 
+; API: Square each count-weighted density for MIS. Supply nonnegative counts and densities in the same measure.
 define dso_local float @lml_power_heuristic(i32 %nf, float %fpdf, i32 %ng, float %gpdf) nounwind memory(none) {
 entry:
   %nfd = sitofp i32 %nf to double
@@ -111,6 +114,7 @@ entry:
 ; Geometric Distributions (Disk, Hemisphere, Sphere, Cone, Triangle, Exponential)
 ; ============================================================================
 
+; API: Map a uniform unit-square pair to a uniform unit disk by radius square root and polar angle.
 define dso_local %struct.LmlVec2f @lml_sample_uniform_disk_polar(%struct.LmlVec2f %u) nounwind memory(none) {
 entry:
   %u0 = extractvalue %struct.LmlVec2f %u, 0
@@ -127,6 +131,7 @@ entry:
   ret %struct.LmlVec2f %p1
 }
 
+; API: Map a unit-square pair to a uniform disk concentrically. The square center maps to the origin.
 define dso_local %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f %u) nounwind memory(none) {
 entry:
   %ux = extractvalue %struct.LmlVec2f %u, 0
@@ -168,6 +173,7 @@ finish:
   ret %struct.LmlVec2f %v1
 }
 
+; API: Map a unit-square sample to the positive-z hemisphere with density z/π per steradian.
 define dso_local %struct.LmlVec3f @lml_sample_cosine_hemisphere(%struct.LmlVec2f %u) nounwind memory(none) {
 entry:
   %d = call %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f %u)
@@ -182,12 +188,14 @@ entry:
   ret %struct.LmlVec3f %r
 }
 
+; API: Return cos_theta/π per steradian. Supply a nonnegative cosine; reject opposite-hemisphere directions separately.
 define dso_local float @lml_cosine_hemisphere_pdf(float %cos_theta) nounwind memory(none) {
 entry:
   %r = fmul contract nsz float %cos_theta, 0x3FD45F3060000000 ; cos_theta * InvPi
   ret float %r
 }
 
+; API: Uniform solid-angle direction on the positive-z unit hemisphere, given a uniform unit-square sample.
 define dso_local %struct.LmlVec3f @lml_sample_uniform_hemisphere(%struct.LmlVec2f %u) nounwind memory(none) {
 entry:
   %z = extractvalue %struct.LmlVec2f %u, 0
@@ -205,6 +213,7 @@ entry:
   ret %struct.LmlVec3f %res
 }
 
+; API: Map a uniform unit-square pair to the full sphere. Density is 1/(4π) per steradian.
 define dso_local %struct.LmlVec3f @lml_sample_uniform_sphere(%struct.LmlVec2f %u) nounwind memory(none) {
 entry:
   %u0 = extractvalue %struct.LmlVec2f %u, 0
@@ -224,6 +233,7 @@ entry:
   ret %struct.LmlVec3f %res
 }
 
+; API: Uniform solid-angle direction about +z. Pass the cosine of the limiting angle, not radians.
 define dso_local %struct.LmlVec3f @lml_sample_uniform_cone(%struct.LmlVec2f %u, float %cos_theta_max) nounwind memory(none) {
 entry:
   %u0 = extractvalue %struct.LmlVec2f %u, 0
@@ -244,6 +254,7 @@ entry:
   ret %struct.LmlVec3f %res
 }
 
+; API: Return reciprocal solid angle for a nondegenerate cone. Pass its limiting cosine in [-1,1).
 define dso_local float @lml_uniform_cone_pdf(float %cos_theta_max) nounwind memory(none) {
 entry:
   %omc = fsub float 1.0, %cos_theta_max
@@ -258,6 +269,7 @@ ok:
 }
 
 ; Exact pbrt-v4 low-distortion SampleUniformTriangle
+; API: Return barycentric weights, not Cartesian coordinates. Combine them with the triangle vertices.
 define dso_local %struct.LmlVec3f @lml_sample_uniform_triangle_barycentric(%struct.LmlVec2f %u) nounwind memory(none) {
 entry:
   %u0 = extractvalue %struct.LmlVec2f %u, 0
@@ -284,6 +296,7 @@ done:
 declare float @lml_logf(float) nounwind memory(none)
 
 ; Pass 1/rate, not rate. Clamp u to [0, 1 - 2^-24] before computing -log(1-u).
+; API: Pass the reciprocal rate. Clamp u below one before multiplying -log(1-u) by the supplied scale.
 define dso_local float @lml_sample_exponential_with_inv_rate(float %u_in, float %inv_sigma) nounwind memory(none) alwaysinline {
 entry:
   %u = call float @lml_fclamp(float %u_in, float 0.0, float 0x3FEFFFFFE0000000)
@@ -294,6 +307,7 @@ entry:
   ret float %t
 }
 
+; API: Pass the positive rate itself, not its reciprocal. Use a uniform value in [0,1).
 define dso_local float @lml_sample_exponential(float %u, float %a) nounwind memory(none) {
 entry:
   %omu = fsub contract nsz float 1.0, %u
@@ -307,6 +321,7 @@ entry:
 ; Linear & Bilinear 1D/2D Sampling and Inversion (Zero-Weight Guarded, #571)
 ; ============================================================================
 
+; API: Evaluate the normalized linear density on [0,1] given nonnegative endpoint weights. Outside the interval the density is zero.
 define dso_local float @lml_linear_pdf(float %x, float %a, float %b) nounwind memory(none) {
 entry:
   %x_lt0 = fcmp ult float %x, 0.0
@@ -331,6 +346,7 @@ calc:
   ret float %res
 }
 
+; API: Invert a unit-interval CDF with nonnegative endpoint weights. Use the same weights when evaluating its PDF.
 define dso_local float @lml_sample_linear(float %u, float %a, float %b) nounwind memory(none) {
 entry:
   %ab = fadd float %a, %b
@@ -366,6 +382,7 @@ div_ok:
   ret float %res
 }
 
+; API: Recover the uniform variate for a sample x and the original endpoint weights. Not the probability density.
 define dso_local float @lml_invert_linear_sample(float %x, float %a, float %b) nounwind memory(none) {
 entry:
   %ab = fadd float %a, %b
@@ -383,6 +400,7 @@ calc:
   ret float %res
 }
 
+; API: Evaluate the unit-square density with four nonnegative corner weights ordered 00,10,01,11.
 define dso_local float @lml_bilinear_pdf(%struct.LmlVec2f %p, ptr captures(none) %w) nounwind memory(read) {
 entry:
   %px = extractvalue %struct.LmlVec2f %p, 0
@@ -431,6 +449,7 @@ calc:
   ret float %res
 }
 
+; API: Map a uniform pair to a point using four nonnegative bilinear weights ordered 00,10,01,11.
 define dso_local %struct.LmlVec2f @lml_sample_bilinear(%struct.LmlVec2f %u, ptr captures(none) %w) nounwind memory(read) {
 entry:
   %ux = extractvalue %struct.LmlVec2f %u, 0
@@ -470,6 +489,7 @@ calc:
   ret %struct.LmlVec2f %r1
 }
 
+; API: Recover a uniform pair for a sampled point and the same four bilinear weights. Not a density.
 define dso_local %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f %p, ptr captures(none) %w) nounwind memory(read) {
 entry:
   %px = extractvalue %struct.LmlVec2f %p, 0
@@ -507,6 +527,7 @@ calc:
 ; PiecewiseConstant1D
 ; ============================================================================
 
+; API: Copy absolute weights over increasing finite bounds to an owned distribution. On success release with `lml_pc1d_free`.
 define dso_local i32 @lml_pc1d_init(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v) nounwind {
 entry:
   %r = call i32 @pc1d_init(ptr %pc, ptr %values, i32 %n, float %min_v, float %max_v, i1 false)
@@ -514,6 +535,7 @@ entry:
 }
 
 ; Sequential FP32 integral: (value * span) / n, not value * (span / n).
+; API: Construct the distribution by sequential FP32 accumulation; tiny intervals may collapse. On success call `lml_pc1d_free`.
 define dso_local i32 @lml_pc1d_init_f32_sequential(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v) nounwind {
 entry:
   %r = call i32 @pc1d_init(ptr %pc, ptr %values, i32 %n, float %min_v, float %max_v, i1 true)
@@ -604,6 +626,7 @@ finish:
   ret i32 1
 }
 
+; API: Release owned CDF and distribution storage after sampling completes. The caller owns the descriptor.
 define dso_local void @lml_pc1d_free(ptr captures(none) %pc) nounwind {
 entry:
   %p0 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 0
@@ -617,6 +640,7 @@ entry:
   ret void
 }
 
+; API: Sample a live distribution with u in [0,1). Output PDF is a density over the domain, not a bin probability.
 define dso_local float @lml_pc1d_sample(ptr noalias captures(none) %pc, float %u, ptr noalias captures(address_is_null) %out_pdf, ptr noalias captures(address_is_null) %out_off) nounwind memory(read, argmem: readwrite) {
 entry:
   %p0 = getelementptr %struct.LmlPiecewiseConstant1D, ptr %pc, i64 0, i32 0

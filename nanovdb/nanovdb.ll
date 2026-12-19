@@ -65,6 +65,7 @@ declare %struct.LmlVec3f @lml_vec3_make(float, float, float) memory(none)
 ; NanoVDB stringHash() & Internal Helpers
 ; ============================================================================
 
+; API: Return the NanoVDB name hash of terminated bytes. This is not a unique grid ID.
 define dso_local i64 @lml_nanovdb_string_hash(ptr captures(address_is_null) %str) nounwind memory(argmem: read) {
 entry:
   %is_null = icmp eq ptr %str, null
@@ -629,6 +630,7 @@ no_grid:
   ret i32 0
 }
 
+; API: Copy the selected grid into a fresh 112-byte, 8-aligned descriptor. On 1 release with `lml_nanovdb_free`. Input storage remains caller-owned.
 define dso_local i32 @lml_nanovdb_read_mem(ptr %buf, i64 %len, ptr %grid_name, ptr %out_grid) nounwind {
 entry:
   %status = call i32 @nvdb_read(ptr %buf, i64 -1, i64 %len, ptr %grid_name, ptr %out_grid)
@@ -638,6 +640,7 @@ entry:
 }
 
 ; Seek over unselected segments, including compressed payloads.
+; API: Open by path and optional name. Returns 1 (release with `lml_nanovdb_free`), 0 for no match or negative format/I/O status; see module table.
 define dso_local i32 @lml_nanovdb_read_file_status(ptr %path, ptr %grid_name, ptr %out_grid) nounwind {
 entry:
   %bad = icmp eq ptr %out_grid, null
@@ -659,6 +662,7 @@ error:
   ret i32 -1
 }
 
+; API: Read by path and optional name into a fresh grid. Returns 1 for success and 0 otherwise. Free successful grids with `lml_nanovdb_free`.
 define dso_local i32 @lml_nanovdb_read_file(ptr %path, ptr %grid_name, ptr %out_grid) nounwind {
 entry:
   %status = call i32 @lml_nanovdb_read_file_status(ptr %path, ptr %grid_name, ptr %out_grid)
@@ -667,6 +671,7 @@ entry:
   ret i32 %r
 }
 
+; API: Release owned grid storage after all accessors finish. Their cached pointers become invalid.
 define dso_local void @lml_nanovdb_free(ptr %grid) nounwind {
 entry:
   %g_null = icmp eq ptr %grid, null
@@ -698,6 +703,7 @@ ret_void:
 ; Metadata, Bounds & World-to-Index Transform Accessors
 ; ============================================================================
 
+; API: Read the grid's stored value-type code. Check it before using a float-specific path.
 define dso_local i32 @lml_nanovdb_grid_type(ptr captures(address_is_null) %grid) nounwind memory(argmem: read) {
 entry:
   %gn = icmp eq ptr %grid, null
@@ -710,6 +716,7 @@ ret0:
   ret i32 0
 }
 
+; API: Read the semantic grid class, not the per-voxel data type.
 define dso_local i32 @lml_nanovdb_grid_class(ptr captures(address_is_null) %grid) nounwind memory(argmem: read) {
 entry:
   %gn = icmp eq ptr %grid, null
@@ -722,6 +729,7 @@ ret0:
   ret i32 0
 }
 
+; API: Read the unsigned count from grid metadata. Not a dense bounding-box volume.
 define dso_local i64 @lml_nanovdb_active_voxel_count(ptr captures(address_is_null) %grid) nounwind memory(argmem: read) {
 entry:
   %gn = icmp eq ptr %grid, null
@@ -735,6 +743,7 @@ ret0:
 }
 
 ; Both output pointers must each hold three doubles, not three floats.
+; API: Write world minima and maxima into two distinct arrays of three doubles each, not six floats.
 define dso_local void @lml_nanovdb_world_bounds_f64(ptr %grid, ptr %out_min_f64, ptr %out_max_f64) nounwind {
 entry:
   %mn_n = icmp eq ptr %out_min_f64, null
@@ -763,6 +772,7 @@ ret_v:
   ret void
 }
 
+; API: Return FP32 world-space bounds. For unrounded coordinates use the f64 output arrays.
 define dso_local %struct.LmlBounds3f @lml_nanovdb_world_bounds_f32(ptr %grid) nounwind memory(read) {
 entry:
   %gn = icmp eq ptr %grid, null
@@ -800,6 +810,7 @@ zero:
   ret %struct.LmlBounds3f zeroinitializer
 }
 
+; API: Write inclusive integer bounds into two arrays of three i32s. The upper corner is not one past the last voxel.
 define dso_local void @lml_nanovdb_index_bounds(ptr %grid, ptr %out_min_i32, ptr %out_max_i32) nounwind {
 entry:
   %mn_n = icmp eq ptr %out_min_i32, null
@@ -831,6 +842,7 @@ ret_v:
   ret void
 }
 
+; API: Read stored value extrema into two float slots. Does not recompute statistics by traversing the grid.
 define dso_local void @lml_nanovdb_extrema(ptr %grid, ptr %out_min, ptr %out_max) nounwind {
 entry:
   %mn_n = icmp eq ptr %out_min, null
@@ -869,6 +881,7 @@ ret_v:
   ret void
 }
 
+; API: Map a world-space position including the grid translation. Output is continuous index space.
 define dso_local %struct.LmlVec3f @lml_nanovdb_world_to_index_point(ptr captures(address_is_null) %grid, %struct.LmlVec3f %p) nounwind memory(argmem: read) {
 entry:
   %gn = icmp eq ptr %grid, null
@@ -930,6 +943,7 @@ go:
 }
 
 ; Transform world-space direction vector to NanoVDB index-space vector (M_inv * v, no translation)
+; API: Map a world direction into index space, ignoring translation. Do not use this for positions.
 define dso_local %struct.LmlVec3f @lml_nanovdb_world_to_index_vector(ptr captures(address_is_null) %grid, %struct.LmlVec3f %v) nounwind memory(argmem: read) {
 entry:
   %gn = icmp eq ptr %grid, null
@@ -983,6 +997,7 @@ go:
 ; ReadAccessor (3-Level Node Cache) & Voxel Lookups
 ; ============================================================================
 
+; API: Initialize private 72-byte, 8-aligned lookup state borrowing an immutable live grid. Use one accessor per worker.
 define dso_local void @lml_nanovdb_accessor_init(ptr captures(address_is_null) %acc, ptr %grid) nounwind memory(argmem: write) {
 entry:
   %an = icmp eq ptr %acc, null
@@ -1290,6 +1305,7 @@ ret_const:
   ret %struct.NanoLeafVals %rc1
 }
 
+; API: Inspect the accessor's error state, not the sampled value. Do not share a mutable accessor across workers.
 define dso_local i32 @lml_nanovdb_accessor_error(ptr captures(none) %acc) nounwind memory(argmem: read) {
 entry:
   %err = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 10
@@ -1351,6 +1367,7 @@ ld_vox:
   ret float %val
 }
 
+; API: Fetch an integer index through an initialized, private accessor. Keep the grid alive and check accessor_error for lookup errors.
 define dso_local float @lml_nanovdb_accessor_get(ptr %acc, i32 %i, i32 %j, i32 %k) nounwind {
 entry:
   %an = icmp eq ptr %acc, null
@@ -1378,6 +1395,7 @@ ret_zero:
   ret float 0.0
 }
 
+; API: Look up an integer grid index without a persistent caller cache. Not a world-coordinate interpolation.
 define dso_local float @lml_nanovdb_get_value(ptr %grid, i32 %i, i32 %j, i32 %k) nounwind {
 entry:
   %acc = alloca %struct.LmlNanoVDBAccessor, align 8
@@ -1843,6 +1861,7 @@ done:
 }
 
 ; Inclusive index bounds. The maximum starts at zero, even for all-negative voxels.
+; API: Scan inclusive integer bounds for a scalar maximum with a floor of zero, not the coordinates of its location.
 define dso_local float @lml_nanovdb_max_nonnegative_in_index_box(ptr %grid, ptr %acc, i32 %x0, i32 %y0, i32 %z0, i32 %x1, i32 %y1, i32 %z1) nounwind {
 entry:
   %gn = icmp eq ptr %grid, null
@@ -2313,6 +2332,7 @@ multi_slow:
 ; Caller passes vxyz = {x, y, z, 0.0} directly in an XMM register (zero scalar-to-vector packing per step!).
 ; Single combined SIMD interior check ((lx < 7) & (ly < 7) & (lz < 7)), vectorized <4 x i32>
 ; leaf key compare + direct leaf pointer cache hit, and cold noinline boundary/miss helpers.
+; API: Pass index-space (x,y,z,pad), one initialized private accessor and matching validated float-grid bytes and length. Returns one sample.
 define dso_local float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x float> %xyz_pad) nounwind alwaysinline {
 entry:
   ; Lane 3 is padding. Do not let it participate in a branch or fptosi.
@@ -2430,6 +2450,7 @@ boundary_slow:
 }
 
 ; Index coordinates. The private accessor must refer to this exact grid, data and size.
+; API: Supply scalar index coordinates with an initialized private accessor, validated float grid and matching backing span. No repeated validation.
 define dso_local float @lml_nanovdb_sample_trilinear_prevalidated_f32(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, float %x, float %y, float %z) nounwind alwaysinline {
 entry:
   %v0 = insertelement <4 x float> zeroinitializer, float %x, i32 0
@@ -2439,6 +2460,7 @@ entry:
   ret float %r
 }
 
+; API: Interpolate continuous index coordinates using a private accessor borrowing the grid. No world transform.
 define dso_local float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr captures(address_is_null) %acc, %struct.LmlVec3f %idx_xyz) nounwind {
 entry:
   %an = icmp eq ptr %acc, null
@@ -2473,6 +2495,7 @@ ret_zero:
   ret float 0.0
 }
 
+; API: Interpolate a continuous index-space point in a live grid. Do not pass world coordinates.
 define dso_local float @lml_nanovdb_sample_trilinear_index(ptr %grid, %struct.LmlVec3f %idx_xyz) nounwind {
 entry:
   %acc = alloca %struct.LmlNanoVDBAccessor, align 8
@@ -2481,6 +2504,7 @@ entry:
   ret float %v
 }
 
+; API: Transform a world-space point and interpolate. Do not preconvert the coordinates to index space.
 define dso_local float @lml_nanovdb_sample_trilinear_world(ptr %grid, %struct.LmlVec3f %world_p) nounwind {
 entry:
   %gn = icmp eq ptr %grid, null

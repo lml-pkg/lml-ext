@@ -92,6 +92,7 @@ done:
   ret i64 %p
 }
 
+; API: Decode PFM bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 define dso_local i32 @lml_pfm_decode(ptr %buf, i64 %len, ptr %out_img) nounwind {
 entry:
   %w_val = alloca i64, align 8
@@ -308,6 +309,7 @@ fail:
   ret i32 0
 }
 
+; API: Encode a borrowed image as PFM. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 define dso_local i32 @lml_pfm_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %hdr = alloca %struct.LmlByteBuf, align 8
@@ -449,6 +451,7 @@ entry:
   ret i32 %res
 }
 
+; API: Decode QOI bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 define dso_local i32 @lml_qoi_decode(ptr %buf, i64 %len, ptr %out_img) nounwind {
 entry:
   %idx_arr = alloca [64 x i32], align 4
@@ -772,6 +775,7 @@ entry:
   ret i8 %b
 }
 
+; API: Encode a borrowed image as QOI. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 define dso_local i32 @lml_qoi_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %idx_arr = alloca [64 x i32], align 4
@@ -1048,6 +1052,7 @@ fail:
 ; Radiance RGBE (.hdr) Decoder & Encoder
 ; ============================================================================
 
+; API: Decode HDR bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 define dso_local i32 @lml_hdr_decode(ptr %buf, i64 %len, ptr %out_img) nounwind {
 entry:
   %h_val = alloca i64, align 8
@@ -1749,6 +1754,7 @@ ret0_hf:
   ret i32 0
 }
 
+; API: Encode a borrowed image as HDR. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 define dso_local i32 @lml_hdr_encode(ptr %img, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %hdr = alloca %struct.LmlByteBuf, align 8

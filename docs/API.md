@@ -1,5 +1,7 @@
 # Extension API: calling contracts
 
+[Full module reference](api/README.md) — signatures, contracts, targets, source and test links.
+
 This guide covers the renamed entry points. See [ABI and layouts](ABI.md) for
 field offsets and target support. The LLVM types are unchanged; update both
 declarations and calls, then rebuild against the matching standard library and
@@ -94,3 +96,10 @@ finish. Changing one module's settings is not a per-file override.
 - `lml_win_system_dpi_scale` returns system DPI divided by 96, not per-monitor DPI. `lml_win_system_icon_sizes_px` writes small and large pixel sizes. `lml_tray_register_taskbar_created_message` registers the Windows `TaskbarCreated` message.
 - `lml_tray_linux_set_scroll_callback` installs the Linux tray scroll handler.
 - [Wayland](../wayland/README.md): `lml_wl_clipboard_read_u8_alloc` and `lml_wl_clipboard_capture_trigger_u8_alloc` return owned UTF-8 buffers. Release each with `lml_free`, including any previous snapshot returned even when capture fails.
+
+## Maintaining the reference
+
+Keep the `; API:` line immediately above each public definition up to date.
+With a sibling checkout of `lml`, run `python3 ../lml/tools/api.py . --write`,
+then `python3 ../lml/tools/api.py .` and the actual tests. The checker records
+static calls, not runtime coverage. [Scope and limits](https://github.com/lml-pkg/lml/blob/main/tools/README.md).

@@ -175,6 +175,7 @@ done:
 ; ============================================================================
 
 ; Convert packed 0x00RRGGBB to Win32 COLORREF (0x00BBGGRR).
+; API: Convert packed RGB to Win32 COLORREF channel order, not an alpha-bearing pixel.
 define dso_local i32 @lml_color_to_colorref(i32 %rgb) nounwind memory(none) {
 entry:
   %r = lshr i32 %rgb, 16
@@ -189,6 +190,7 @@ entry:
   ret i32 %res
 }
 
+; API: Scale packed RGB channels by a factor. The result is packed color, not a floating vector.
 define dso_local i32 @lml_color_scaled(i32 %rgb, float %factor) nounwind memory(none) {
 entry:
   %r0 = lshr i32 %rgb, 16
@@ -220,6 +222,7 @@ entry:
   ret i32 %res
 }
 
+; API: Composite foreground RGB at the supplied alpha over opaque background RGB. Not a pair of premultiplied inputs.
 define dso_local i32 @lml_color_over(i32 %fg_rgb, float %fg_a, i32 %bg_rgb) nounwind memory(none) {
 entry:
   %a = call float @f32_clamp_safe(float %fg_a, float 0.0, float 1.0)
@@ -273,6 +276,7 @@ entry:
 }
 
 ; Fast SWAR integer alpha blend: ((src * a + dst * (255 - a) + 128) * 257) >> 16
+; API: Composite RGB using opacity times coverage; zero effective alpha preserves the existing destination pixel.
 define dso_local i32 @lml_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov) nounwind memory(none) {
 entry:
   %a0 = fmul float %col_a, %cov
@@ -395,6 +399,7 @@ blend:
   float 0x3FEF2676C0000000, float 0x3FEF6E98C0000000, float 0x3FEFB71BC0000000, float 0x3FF0000000000000
 ], align 4
 
+; API: Clamp the integer input to 0–255 before the table lookup. Returns a normalized linear float.
 define dso_local float @lml_gfx_srgb_u8_to_linear_clamped(i32 %c) nounwind memory(none) {
 entry:
   %cc = call i32 @lml_iclamp(i32 %c, i32 0, i32 255)
@@ -403,6 +408,7 @@ entry:
   ret float %linear
 }
 
+; API: Linearize packed sRGB channels and return relative luminance. Not a mean of gamma-encoded bytes.
 define dso_local float @lml_gfx_srgb24_relative_luminance(i32 %rgb) nounwind memory(none) {
 entry:
   %r0 = lshr i32 %rgb, 16
@@ -425,6 +431,7 @@ entry:
 ; SDF Primitives & Software Canvas
 ; ============================================================================
 
+; API: Compute the rounded-corner signed distance from box-relative offsets and radius; negative is inside.
 define dso_local float @lml_rounded_box_sdf(float %dx, float %dy, float %radius) nounwind memory(none) {
 entry:
   %px = fcmp ogt float %dx, 0.0
@@ -444,6 +451,7 @@ do_edge:
   ret float %r2
 }
 
+; API: Borrow caller-owned writable 32-bit pixels. Stride is in pixels, not bytes. Keep storage live until drawing stops.
 define dso_local void @lml_canvas_init(ptr captures(none) %c, ptr %pixels, i32 %w, i32 %h, i32 %stride) nounwind {
 entry:
   %has_pixels = icmp ne ptr %pixels, null
@@ -477,6 +485,7 @@ init:
   ret void
 }
 
+; API: Set the clipping rectangle in pixel coordinates constrained by canvas bounds. Does not push a stack entry.
 define dso_local void @lml_canvas_set_clip(ptr captures(none) %c, i32 %l, i32 %t, i32 %r, i32 %b) nounwind {
 entry:
   %wp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 1
@@ -498,6 +507,7 @@ entry:
   ret void
 }
 
+; API: Restore the entire canvas as the active clip. Does not undo previous drawing.
 define dso_local void @lml_canvas_reset_clip(ptr captures(none) %c) nounwind {
 entry:
   %wp = getelementptr %struct.LmlCanvas, ptr %c, i64 0, i32 1
@@ -508,6 +518,7 @@ entry:
   ret void
 }
 
+; API: Fill the canvas with a packed RGB color. The backing array belongs to the caller.
 define dso_local void @lml_canvas_clear(ptr %c, i32 %rgb) nounwind {
 entry:
   %c_ok = icmp ne ptr %c, null
@@ -552,6 +563,7 @@ done:
   ret void
 }
 
+; API: Fill a rectangle in canvas pixels with the supplied RGB and opacity, respecting clipping.
 define dso_local void @lml_canvas_fill_rect(ptr %c, float %rl, float %rt, float %rr, float %rb, i32 %rgb, float %col_a) nounwind {
 entry:
   %bad_c = icmp eq ptr %c, null
@@ -685,6 +697,7 @@ done:
 }
 
 
+; API: Fill a rounded rectangle; radius and edges are in canvas pixels. Color and alpha are separate.
 define dso_local void @lml_canvas_fill_rrect(ptr %c, float %rl, float %rt, float %rr, float %rb, float %radius, i32 %rgb, float %col_a) nounwind {
 entry:
   %bad_c = icmp eq ptr %c, null
@@ -879,6 +892,7 @@ done:
 }
 
 ; Fast perimeter-only rounded rectangle stroke (skips hollow interior bit-exact)
+; API: Draw a rounded outline with radius and stroke width in pixels, subject to the current clip.
 define dso_local void @lml_canvas_stroke_rrect(ptr %c, float %rl, float %rt, float %rr, float %rb, float %radius, float %stroke_w, i32 %rgb, float %col_a) nounwind {
 entry:
   %bad_c = icmp eq ptr %c, null
@@ -1068,6 +1082,7 @@ done:
 }
 
 
+; API: Fill a circle centered on the given pixel coordinates. Radius is not a diameter.
 define dso_local void @lml_canvas_fill_circle(ptr %c, float %cx, float %cy, float %radius, i32 %rgb, float %col_a) nounwind {
 entry:
   %bad_c = icmp eq ptr %c, null
@@ -1168,6 +1183,7 @@ done:
 }
 
 
+; API: Draw a clipped circular outline with pixel radius and stroke width, using separate RGB and opacity.
 define dso_local void @lml_canvas_stroke_circle(ptr %c, float %cx, float %cy, float %radius, float %stroke_w, i32 %rgb, float %col_a) nounwind {
 entry:
   %bad_c = icmp eq ptr %c, null

@@ -1,5 +1,7 @@
 # lml-pkg/lml-ext
 
+[Full module reference](docs/api/README.md) — signatures, contracts, targets, source and test links.
+
 Non-standard ecosystem extension packages for [`lml`](https://github.com/lml-pkg/lml): image and mesh processing, color science, sampling, sparse volumes, graphics, windowing, and desktop integration.
 
 Core standard-library packages (`lml/core`, `lml/json`, `lml/fs`, `lml/http`, `lml/test`) live in [`lml-pkg/lml-std`](https://github.com/lml-pkg/lml-std).

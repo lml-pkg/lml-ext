@@ -1012,6 +1012,7 @@ entry:
 ; Public API
 ; ============================================================================
 
+; API: Create a status notifier with UTF-8 ID and title. Null on failure. Retain callbacks and context until tray_linux_destroy.
 define dso_local ptr @lml_tray_linux_create(ptr %id_u8, ptr %title_u8, ptr %on_activate, ptr %on_menu, ptr %userdata) nounwind {
 entry:
   %err = alloca ptr, align 8
@@ -1113,6 +1114,7 @@ ret_null:
 }
 
 ; Sets icon pixmap (width x height, ARGB32 big-endian / network byte order) and emits NewIcon.
+; API: Supply width × height pixels in big-endian ARGB byte order. This is not native little-endian u32 memory order.
 define dso_local void @lml_tray_linux_set_icon_argb_be(ptr %tray, i32 %w, i32 %h, ptr %pixels) nounwind {
 entry:
   %ok_t = icmp ne ptr %tray, null
@@ -1159,6 +1161,7 @@ done:
   ret void
 }
 
+; API: Update a live notifier's tooltip from terminated UTF-8 text. Use the desktop event thread.
 define dso_local void @lml_tray_linux_set_tooltip(ptr %tray, ptr %tip_u8) nounwind {
 entry:
   %ok1 = icmp ne ptr %tray, null
@@ -1184,6 +1187,7 @@ done:
 }
 
 ; Replaces menu items (max 16) and emits DBusMenu LayoutUpdated.
+; API: Replace the menu using count LmlTrayMenuItem records. Keep callbacks and their targets valid while installed.
 define dso_local void @lml_tray_linux_set_menu(ptr %tray, i32 %count, ptr %items) nounwind {
 entry:
   %sig_t = alloca [2 x ptr], align 8
@@ -1273,6 +1277,7 @@ done:
   ret void
 }
 
+; API: Install a scroll callback for the notifier. Keep the callback live for as long as it is registered.
 define dso_local void @lml_tray_linux_set_scroll_callback(ptr %tray, ptr %on_scroll_cb) nounwind {
 entry:
   %ok = icmp ne ptr %tray, null
@@ -1285,6 +1290,7 @@ done:
   ret void
 }
 
+; API: Unregister the notifier and release its owned state. No operations may race destruction.
 define dso_local void @lml_tray_linux_destroy(ptr %tray) nounwind {
 entry:
   %ok = icmp ne ptr %tray, null

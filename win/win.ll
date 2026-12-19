@@ -75,6 +75,7 @@ declare dllimport i32 @DwmSetWindowAttribute(ptr, i32, ptr, i32)
 
 ; Acquires a named mutex. Requires a nonempty name and an output handle.
 ; Returns: 1 = acquired (owner), 0 = already running, -1 = invalid argument or OS error.
+; API: Request a named Win32 mutex with a UTF-16 name. Check status and retain the resulting handle until single_instance_release.
 define dso_local i32 @lml_single_instance_acquire(ptr %mutex_name_w, ptr %out_handle) nounwind {
 entry:
   %has_out = icmp ne ptr %out_handle, null
@@ -105,6 +106,7 @@ err:
   ret i32 -1
 }
 
+; API: Release the owned single-instance handle once. A name alone cannot be used as the handle.
 define dso_local void @lml_single_instance_release(ptr %handle) nounwind {
 entry:
   %ok = icmp ne ptr %handle, null
@@ -116,6 +118,7 @@ done:
   ret void
 }
 
+; API: Ask Windows to trim this process's resident pages. No guarantee of a particular memory reduction.
 define dso_local void @lml_trim_working_set() nounwind {
 entry:
   %p = call ptr @GetCurrentProcess()
@@ -127,12 +130,14 @@ entry:
 ; DPI, Monitors & Window Placement
 ; ============================================================================
 
+; API: Set process DPI awareness early, before creating application windows. Not a per-window scaling operation.
 define dso_local void @lml_enable_per_monitor_dpi() nounwind {
 entry:
   %r = call i32 @SetProcessDpiAwarenessContext(ptr inttoptr (i64 -4 to ptr)) ; PER_MONITOR_AWARE_V2
   ret void
 }
 
+; API: Return the system scaling factor relative to 96 DPI. Not the DPI value itself.
 define dso_local float @lml_win_system_dpi_scale() nounwind {
 entry:
   %dpi = call i32 @GetDpiForSystem()
@@ -146,6 +151,7 @@ def:
   ret float 1.0
 }
 
+; API: Write small and large icon sizes in physical pixels to two caller slots.
 define dso_local void @lml_win_system_icon_sizes_px(ptr %out_small, ptr %out_large) nounwind {
 entry:
   %dpi = call i32 @GetDpiForSystem()
@@ -170,6 +176,7 @@ done:
   ret void
 }
 
+; API: Select the monitor for screen coordinates and write its work-area and DPI information to caller storage.
 define dso_local void @lml_work_area_for_point(i32 %x, i32 %y, ptr captures(none) %out_wa) nounwind {
 entry:
   %mi = alloca [40 x i8], align 4
@@ -229,6 +236,7 @@ entry:
   ret void
 }
 
+; API: Write work-area and DPI information near the current cursor. This can differ from the primary display.
 define dso_local void @lml_work_area_near_cursor(ptr captures(none) %out_wa) nounwind {
 entry:
   %pt = alloca %struct.LmlPoint, align 4
@@ -271,12 +279,14 @@ entry:
   ret i32 %res
 }
 
+; API: Read the Windows application theme preference as a dark-mode flag. Separate from the system shell preference.
 define dso_local i32 @lml_theme_apps_dark() nounwind {
 entry:
   %r = call i32 @lml_personalize_is_dark(ptr @w_lml_apps_light)
   ret i32 %r
 }
 
+; API: Read the Windows shell theme preference as a dark-mode flag. Separate from application theme.
 define dso_local i32 @lml_theme_system_dark() nounwind {
 entry:
   %r = call i32 @lml_personalize_is_dark(ptr @w_lml_sys_light)
@@ -284,6 +294,7 @@ entry:
 }
 
 ; Returns packed 0x00RRGGBB accent color from Explorer\Accent\AccentPalette.
+; API: Return a packed accent color using the supplied dark-mode preference for fallback selection.
 define dso_local i32 @lml_theme_accent_rgb(i32 %dark_mode) nounwind {
 entry:
   %buf = alloca [32 x i8], align 4
@@ -347,6 +358,7 @@ fail:
   ret i1 false
 }
 
+; API: Request dark or light menus for this process. Does not set the global desktop theme.
 define dso_local void @lml_theme_set_menu_dark(i32 %dark_mode) nounwind {
 entry:
   %is_dark = icmp ne i32 %dark_mode, 0
@@ -399,6 +411,7 @@ done:
 ; Applies DWM immersive dark mode, corner preference (e.g., 2=DWMWCP_ROUND, -1=skip),
 ; and optional border color (0x00RRGGBB, -1=skip, -2=DWMWA_COLOR_NONE).
 ; Returns 1 if corner preference succeeded (Win11+), else 0.
+; API: Apply the requested composition preferences to a valid HWND. Check status; support depends on the Windows version.
 define dso_local i32 @lml_dwm_apply_window(ptr %hwnd, i32 %dark_mode, i32 %corner_pref, i32 %border_rgb) nounwind {
 entry:
   %v_dark = alloca i32, align 4
@@ -454,6 +467,7 @@ ret0:
 ; Foreground, Startup Registry & Input Helpers
 ; ============================================================================
 
+; API: Request foreground activation for a live window. The OS can reject the request; check the result.
 define dso_local i32 @lml_bring_to_foreground(ptr %hwnd) nounwind {
 entry:
   %valid = call i32 @IsWindow(ptr %hwnd)
@@ -505,6 +519,7 @@ fail:
   ret i32 0
 }
 
+; API: Test the user's Windows startup value by UTF-16 name, not whether its process is running.
 define dso_local i32 @lml_startup_is_enabled(ptr %value_name_w) nounwind {
 entry:
   %sz = alloca i32, align 4
@@ -560,6 +575,7 @@ ret0:
   ret i32 0
 }
 
+; API: Change a named user startup entry. A nonempty UTF-16 name is required. Check the result before updating UI state.
 define dso_local i32 @lml_startup_set_enabled(ptr %value_name_w, i32 %enabled) nounwind {
 entry:
   %cmd_w = alloca [261 x i16], align 2
@@ -603,6 +619,7 @@ fail:
   ret i32 0
 }
 
+; API: Query the current state of a virtual key code. The flag is a snapshot, not a queued key event.
 define dso_local i32 @lml_key_is_down(i32 %vk) nounwind {
 entry:
   %s = call i16 @GetAsyncKeyState(i32 %vk)
@@ -611,6 +628,7 @@ entry:
   ret i32 %r
 }
 
+; API: Test the current pointer against a screen-coordinate rectangle, not client-local coordinates.
 define dso_local i32 @lml_cursor_in_rect(ptr captures(none) %rect) nounwind {
 entry:
   %pt = alloca %struct.LmlPoint, align 4

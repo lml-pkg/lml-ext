@@ -662,6 +662,7 @@ entry:
   ret float %res
 }
 
+; API: Interpolate one selected channel at normalized UV with explicit wrap and default arithmetic. Not a mip-level lookup.
 define dso_local float @lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind memory(read) {
 entry:
   %valid = call i1 @image_valid(ptr %img)
@@ -854,6 +855,7 @@ ret0:
   ret float 0.0
 }
 
+; API: Interpolate three RGB components at normalized UV with explicit wrap and default arithmetic. Not a mip-level lookup.
 define dso_local { float, float, float } @lml_img_bilerp_rgb(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
 entry:
   %valid = call i1 @image_valid(ptr %img)
@@ -2104,6 +2106,7 @@ done:
 ; Public MIPMap Init / Free
 ; ============================================================================
 
+; API: Build an owned chain from the borrowed image. Select wrap, filter and anisotropy; on success destroy with `lml_mipmap_free`.
 define dso_local i32 @lml_mipmap_init(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso) nounwind {
 entry:
   %r = call i32 @lml_mipmap_build_linear(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i1 false)
@@ -2423,6 +2426,7 @@ fail:
   ret i32 0
 }
 
+; API: Release the chain after all readers finish. Invalidates level views; the original input image remains caller-owned.
 define dso_local void @lml_mipmap_free(ptr %mm) nounwind {
 entry:
   %mm_null = icmp eq ptr %mm, null
@@ -3602,6 +3606,7 @@ blend:
 }
 
 ; Direct anisotropic EWA lookup (always uses EWA regardless of mm->filter_mode)
+; API: Return an EWA RGB footprint using default arithmetic. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 define dso_local { float, float, float } @lml_mipmap_lookup_ewa(ptr %mm, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(read) {
 entry:
   %mm_null = icmp eq ptr %mm, null
@@ -3714,6 +3719,7 @@ ret0:
   ret i32 0
 }
 
+; API: Return a filtered RGB footprint using default arithmetic. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 define dso_local { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float %s, float %t, float %dsdx, float %dtdx, float %dsdy, float %dtdy) nounwind memory(read) {
 entry:
   %mm_null = icmp eq ptr %mm, null
@@ -3904,6 +3910,7 @@ ewa_blend:
   ret float %eres
 }
 
+; API: Return one filtered component using default arithmetic. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 define dso_local float @lml_mipmap_lookup_scalar(ptr %mm, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1) nounwind memory(read) {
 entry:
   %mm_null = icmp eq ptr %mm, null
@@ -4088,6 +4095,7 @@ entry:
   ret { float, float, float } %rgb
 }
 
+; API: Interpolate three RGB components at normalized UV with explicit wrap and the FP32 rounding path. Not a mip-level lookup.
 define dso_local { float, float, float } @lml_img_bilerp_rgb_f32(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
 entry:
   %p = call <4 x float> @bilerp_rgba_f32(ptr %img, float %u, float %v, i32 %wrap)
@@ -4095,6 +4103,7 @@ entry:
   ret { float, float, float } %rgb
 }
 
+; API: Interpolate one selected channel at normalized UV with explicit wrap and the FP32 rounding path. Not a mip-level lookup.
 define dso_local float @lml_img_bilerp_channel_f32(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind memory(read) {
 entry:
   %bad = icmp eq ptr %img, null
@@ -4444,6 +4453,7 @@ zero:
   ret <4 x float> zeroinitializer
 }
 
+; API: Return a filtered RGB footprint using the FP32 rounding path. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 define dso_local { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
 entry:
   %p = call <4 x float> @mipmap_filter_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 false, i1 false)
@@ -4451,6 +4461,7 @@ entry:
   ret { float, float, float } %v0
 }
 
+; API: Return an EWA RGB footprint using the FP32 rounding path. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 define dso_local { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
 entry:
   %p = call <4 x float> @mipmap_filter_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 false, i1 true)
@@ -4458,6 +4469,7 @@ entry:
   ret { float, float, float } %v0
 }
 
+; API: Return one filtered component using the FP32 rounding path. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 define dso_local float @lml_mipmap_lookup_scalar_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty) nounwind memory(read) {
 entry:
   %p = call <4 x float> @mipmap_filter_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 true, i1 false)

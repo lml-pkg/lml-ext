@@ -331,6 +331,7 @@ ret0:
 ; Single-Instance Unix Domain Socket IPC
 ; ============================================================================
 
+; API: Construct the application socket pathname in caller storage of cap bytes. Does not open the socket.
 define dso_local void @lml_linux_ipc_sock_path(ptr %app_id, ptr %out_path, i32 %cap) nounwind {
 entry:
   %tdir = alloca [64 x i8], align 1
@@ -455,6 +456,7 @@ timeout:
   ret i32 -1
 }
 
+; API: Attempt delivery of one UTF-8 command to the named local application. Check status; this is not an application-level acknowledgement.
 define dso_local i32 @lml_linux_ipc_try_send(ptr %app_id, ptr %cmd_u8) nounwind {
 entry:
   %sa = alloca [110 x i8], align 2
@@ -529,6 +531,7 @@ ret0:
   ret i32 0
 }
 
+; API: Create the local listener and copy its path to caller storage. Keep both for linux_ipc_close after use.
 define dso_local i32 @lml_linux_ipc_listen(ptr %app_id, ptr %out_sock_path, i32 %path_cap) nounwind {
 entry:
   %sa = alloca [110 x i8], align 2
@@ -664,6 +667,7 @@ ret_neg:
   ret i32 -1
 }
 
+; API: Wait on the listener for a bounded UTF-8 command. Timeout is milliseconds; check the result before using output.
 define dso_local i32 @lml_linux_ipc_accept_cmd(i32 %listen_fd, ptr %out_buf, i32 %buf_cap, i32 %timeout_ms) nounwind {
 entry:
   %pfd = alloca %struct.PollFd, align 4
@@ -781,6 +785,7 @@ ret0:
   ret i32 0
 }
 
+; API: Close the listening descriptor and clean up its socket path. Pass the pair returned by linux_ipc_listen.
 define dso_local void @lml_linux_ipc_close(i32 %listen_fd, ptr %sock_path) nounwind {
 entry:
   %has_fd = icmp sge i32 %listen_fd, 0
@@ -995,6 +1000,7 @@ ret0:
   ret i32 0
 }
 
+; API: Query user autostart for the application identifier. This does not indicate whether a process is running.
 define dso_local i32 @lml_linux_startup_is_enabled(ptr %app_id) nounwind {
 entry:
   %line = alloca ptr, align 8
@@ -1104,6 +1110,7 @@ done:
   ret i32 1
 }
 
+; API: Change the user's autostart entry for the application. Use a valid ID and display name and check the result.
 define dso_local i32 @lml_linux_startup_set_enabled(ptr %app_id, ptr %app_name, i32 %enable) nounwind {
 entry:
   %dir = alloca [1024 x i8], align 1

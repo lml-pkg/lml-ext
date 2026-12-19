@@ -97,6 +97,7 @@ entry:
   ret float %res
 }
 
+; API: Evaluate coherent gradient noise at continuous 3D coordinates. The result is not a normalized probability.
 define dso_local float @lml_perlin_noise3(float %x, float %y, float %z) nounwind memory(read) {
 entry:
   %ax = call float @llvm.fabs.f32(float %x)
@@ -175,6 +176,7 @@ entry:
 }
 
 ; Cubic Bezier evaluation at u in [0, 1] (also writes optional derivative if out_deriv != null)
+; API: Evaluate four control points at parameter u in [0,1]. Optional derivative output is with respect to u, not arc length.
 define dso_local %struct.LmlVec3f @lml_eval_cubic_bezier(ptr captures(none) %cp4, float %u, ptr captures(address_is_null) %out_deriv) nounwind memory(argmem: readwrite) {
 entry:
   %p0 = load %struct.LmlVec3f, ptr %cp4, align 4

@@ -22,6 +22,7 @@ declare float @lml_diff_of_products(float, float, float, float)
 ; Vec3f Operations
 ; ============================================================================
 
+; API: Construct a vector in x,y,z order with no normalization.
 define dso_local %struct.LmlVec3f @lml_vec3_make(float %x, float %y, float %z) nounwind memory(none) {
 entry:
   %v0 = insertvalue %struct.LmlVec3f poison, float %x, 0
@@ -30,6 +31,7 @@ entry:
   ret %struct.LmlVec3f %v2
 }
 
+; API: Add components independently; no clamping or normalization.
 define dso_local %struct.LmlVec3f @lml_vec3_add(%struct.LmlVec3f %a, %struct.LmlVec3f %b) nounwind memory(none) {
 entry:
   %ax = extractvalue %struct.LmlVec3f %a, 0
@@ -45,6 +47,7 @@ entry:
   ret %struct.LmlVec3f %r
 }
 
+; API: Subtract the second vector from the first, component by component.
 define dso_local %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %a, %struct.LmlVec3f %b) nounwind memory(none) {
 entry:
   %ax = extractvalue %struct.LmlVec3f %a, 0
@@ -60,6 +63,7 @@ entry:
   ret %struct.LmlVec3f %r
 }
 
+; API: Multiply all three components by the scalar, preserving its sign.
 define dso_local %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %a, float %s) nounwind memory(none) {
 entry:
   %ax = extractvalue %struct.LmlVec3f %a, 0
@@ -72,6 +76,7 @@ entry:
   ret %struct.LmlVec3f %r
 }
 
+; API: Negate all three components. No length normalization.
 define dso_local %struct.LmlVec3f @lml_vec3_neg(%struct.LmlVec3f %a) nounwind memory(none) {
 entry:
   %ax = extractvalue %struct.LmlVec3f %a, 0
@@ -84,6 +89,7 @@ entry:
   ret %struct.LmlVec3f %r
 }
 
+; API: Return the signed inner product. This equals cosine only for two unit vectors.
 define dso_local float @lml_vec3_dot(%struct.LmlVec3f %a, %struct.LmlVec3f %b) nounwind memory(none) {
 entry:
   %ax = extractvalue %struct.LmlVec3f %a, 0
@@ -98,6 +104,7 @@ entry:
   ret float %p2
 }
 
+; API: Return the absolute value of the dot product, not the sum of absolute component products.
 define dso_local float @lml_vec3_abs_dot(%struct.LmlVec3f %a, %struct.LmlVec3f %b) nounwind memory(none) {
 entry:
   %d = call float @lml_vec3_dot(%struct.LmlVec3f %a, %struct.LmlVec3f %b)
@@ -106,6 +113,7 @@ entry:
 }
 
 ; Accurate cross product via f64 DifferenceOfProducts (zero catastrophic cancellation)
+; API: Return the oriented cross product. Parallel inputs yield a degenerate vector, not a unit normal.
 define dso_local %struct.LmlVec3f @lml_vec3_cross(%struct.LmlVec3f %a, %struct.LmlVec3f %b) nounwind memory(none) {
 entry:
   %ax = extractvalue %struct.LmlVec3f %a, 0
@@ -126,6 +134,7 @@ entry:
 declare float @lml_diff_of_products_compensated(float, float, float, float) memory(none)
 declare float @llvm.sqrt.f32(float)
 
+; API: Evaluate the oriented cross product with corrected product differences. Normalize separately if required.
 define dso_local %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f %a, %struct.LmlVec3f %b) nounwind memory(none) {
 entry:
   %ax = extractvalue %struct.LmlVec3f %a, 0
@@ -141,6 +150,7 @@ entry:
   ret %struct.LmlVec3f %r
 }
 
+; API: Euclidean length with FP32 intermediates. Large component squares can overflow.
 define dso_local float @lml_vec3_len_f32(%struct.LmlVec3f %a) nounwind memory(none) {
 entry:
   %sq = call float @lml_vec3_len_sq(%struct.LmlVec3f %a)
@@ -148,6 +158,7 @@ entry:
   ret float %len
 }
 
+; API: Return the unit direction of a nonzero vector with FP32 intermediates. Avoid underflowing squared lengths.
 define dso_local %struct.LmlVec3f @lml_vec3_normalize_f32(%struct.LmlVec3f %a) nounwind memory(none) {
 entry:
   %l = call float @lml_vec3_len_f32(%struct.LmlVec3f %a)
@@ -168,6 +179,7 @@ zero:
   ret %struct.LmlVec3f zeroinitializer
 }
 
+; API: Return the squared length. Compare with a squared threshold, not a distance.
 define dso_local float @lml_vec3_len_sq(%struct.LmlVec3f %a) nounwind memory(none) {
 entry:
   %r = call float @lml_vec3_dot(%struct.LmlVec3f %a, %struct.LmlVec3f %a)
@@ -192,6 +204,7 @@ entry:
   ret double %l
 }
 
+; API: Return the Euclidean length as a float. For squared comparisons use len_sq instead.
 define dso_local float @lml_vec3_len(%struct.LmlVec3f %a) nounwind memory(none) {
 entry:
   %l = call double @vec3_length64(%struct.LmlVec3f %a)
@@ -199,6 +212,7 @@ entry:
   ret float %r
 }
 
+; API: Normalize a nonzero vector. Use the explicit f32 variant when intermediate rounding must match FP32 arithmetic.
 define dso_local %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f %a) nounwind memory(none) {
 entry:
   %l = call double @vec3_length64(%struct.LmlVec3f %a)
@@ -225,6 +239,7 @@ ret_zero:
   ret %struct.LmlVec3f zeroinitializer
 }
 
+; API: Flip the first vector when its dot with the reference is negative. Does not normalize either input.
 define dso_local %struct.LmlVec3f @lml_vec3_face_forward(%struct.LmlVec3f %v, %struct.LmlVec3f %ref) nounwind memory(none) {
 entry:
   %d = call float @lml_vec3_dot(%struct.LmlVec3f %v, %struct.LmlVec3f %ref)
@@ -238,6 +253,7 @@ keep:
 }
 
 ; Duff et al. 2017 branchless orthonormal basis from unit vector v1
+; API: Supply a unit vector and writable storage for two perpendicular unit directions.
 define dso_local void @lml_orthonormal_basis_from_unit_vector(%struct.LmlVec3f %v1, ptr captures(none) %out_v2, ptr captures(none) %out_v3) nounwind memory(argmem: write) {
 entry:
   %x = extractvalue %struct.LmlVec3f %v1, 0
@@ -290,12 +306,14 @@ acute:
   ret float %r2
 }
 
+; API: Return the unsigned angle in radians. Normalize both vectors first.
 define dso_local float @lml_angle_between_unit_vectors_rad(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2) nounwind memory(none) {
 entry:
   %result = call float @angle_between_impl(i1 false, %struct.LmlVec3f %v1, %struct.LmlVec3f %v2)
   ret float %result
 }
 
+; API: Return the angle in radians using FP32 intermediates. Supply two unit vectors.
 define dso_local float @lml_angle_between_unit_vectors_rad_f32(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2) nounwind memory(none) {
 entry:
   %result = call float @angle_between_impl(i1 true, %struct.LmlVec3f %v1, %struct.LmlVec3f %v2)
@@ -306,6 +324,7 @@ entry:
 ; Frame (local <-> world orthonormal transform)
 ; ============================================================================
 
+; API: Build an orthonormal frame with the supplied unit vector as its z axis.
 define dso_local %struct.LmlFrame @lml_frame_from_unit_z(%struct.LmlVec3f %z) nounwind memory(none) {
 entry:
   %x = alloca %struct.LmlVec3f, align 4
@@ -319,6 +338,7 @@ entry:
   ret %struct.LmlFrame %f2
 }
 
+; API: Project a direction onto a frame's orthonormal axes. Not a position translation.
 define dso_local %struct.LmlVec3f @lml_frame_to_local(%struct.LmlFrame %fr, %struct.LmlVec3f %v) nounwind memory(none) {
 entry:
   %fx = extractvalue %struct.LmlFrame %fr, 0
@@ -331,6 +351,7 @@ entry:
   ret %struct.LmlVec3f %r
 }
 
+; API: Combine the local coefficients with the frame axes to return the world direction.
 define dso_local %struct.LmlVec3f @lml_frame_from_local(%struct.LmlFrame %fr, %struct.LmlVec3f %v) nounwind memory(none) {
 entry:
   %fx = extractvalue %struct.LmlFrame %fr, 0
@@ -362,6 +383,7 @@ entry:
   ret i32 %i
 }
 
+; API: Encode a unit direction into a packed pair of 16-bit coordinates. The mapping is lossy.
 define dso_local i32 @lml_octahedral_encode(%struct.LmlVec3f %v) nounwind memory(none) {
 entry:
   %vx = extractvalue %struct.LmlVec3f %v, 0
@@ -431,12 +453,14 @@ norm:
   ret %struct.LmlVec3f %res
 }
 
+; API: Recover a normalized direction from two packed octahedral coordinates, not an arbitrary vector of the original length.
 define dso_local %struct.LmlVec3f @lml_octahedral_decode(i32 %packed) nounwind memory(none) {
 entry:
   %result = call %struct.LmlVec3f @octahedral_decode_impl(i1 false, i32 %packed)
   ret %struct.LmlVec3f %result
 }
 
+; API: Decode and normalize a packed direction using FP32 arithmetic. Quantization error remains.
 define dso_local %struct.LmlVec3f @lml_octahedral_decode_f32(i32 %packed) nounwind memory(none) {
 entry:
   %result = call %struct.LmlVec3f @octahedral_decode_impl(i1 true, i32 %packed)
@@ -447,6 +471,7 @@ entry:
 ; Bounds3f + SIMD Ray-Box Intersection (exact gamma(3) pad & NaN-safe order)
 ; ============================================================================
 
+; API: Return an empty box suitable for accumulating unions, not a box containing the origin.
 define dso_local %struct.LmlBounds3f @lml_bounds3_empty() nounwind memory(none) {
 entry:
   %pmax = call %struct.LmlVec3f @lml_vec3_make(float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000)
@@ -456,6 +481,7 @@ entry:
   ret %struct.LmlBounds3f %b1
 }
 
+; API: Extend the bounds to include a point. Returns a new box and does not mutate the original.
 define dso_local %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %b, %struct.LmlVec3f %p) nounwind memory(none) {
 entry:
   %b0 = extractvalue %struct.LmlBounds3f %b, 0
@@ -488,6 +514,7 @@ entry:
   ret %struct.LmlBounds3f %rb1
 }
 
+; API: Return the smallest axis-aligned box containing both input boxes.
 define dso_local %struct.LmlBounds3f @lml_bounds3_union_box(%struct.LmlBounds3f %a, %struct.LmlBounds3f %b) nounwind memory(none) {
 entry:
   %a0x = extractvalue %struct.LmlBounds3f %a, 0, 0
@@ -515,6 +542,7 @@ entry:
   ret %struct.LmlBounds3f %u1
 }
 
+; API: Return box surface area in squared coordinate units. Supply ordered bounds.
 define dso_local float @lml_bounds3_surface_area(%struct.LmlBounds3f %b) nounwind memory(none) {
 entry:
   %p0 = extractvalue %struct.LmlBounds3f %b, 0
@@ -541,6 +569,7 @@ area:
   ret float %res
 }
 
+; API: Return an axis index (0=x, 1=y, 2=z), not the extent in coordinate units.
 define dso_local i32 @lml_bounds3_longest_axis(%struct.LmlBounds3f %b) nounwind memory(none) {
 entry:
   %p0 = extractvalue %struct.LmlBounds3f %b, 0
@@ -559,6 +588,7 @@ entry:
 }
 
 ; Fast SIMD branchless ray-AABB intersection (gamma(3) pad + NaN-safe for 0*Inf grazing rays)
+; API: Test bounds against an origin, reciprocal direction, t limit and direction sign mask. Returns a predicate, not the entry or exit distance.
 define dso_local i32 @lml_bounds3_intersects_ray(ptr captures(none) %bounds_p, %struct.LmlVec3f %ray_o, %struct.LmlVec3f %inv_d, float %ray_tmax, i32 %dir_is_neg_mask) nounwind memory(argmem: read) alwaysinline {
 entry:
   %b = load %struct.LmlBounds3f, ptr %bounds_p, align 4
