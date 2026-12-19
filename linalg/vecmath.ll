@@ -559,7 +559,7 @@ entry:
 }
 
 ; Fast SIMD branchless ray-AABB intersection (gamma(3) pad + NaN-safe for 0*Inf grazing rays)
-define dso_local i32 @lml_bounds3_intersect_p(ptr captures(none) %bounds_p, %struct.LmlVec3f %ray_o, %struct.LmlVec3f %inv_d, float %ray_tmax, i32 %dir_is_neg_mask) nounwind memory(argmem: read) alwaysinline {
+define dso_local i32 @lml_bounds3_intersects_ray(ptr captures(none) %bounds_p, %struct.LmlVec3f %ray_o, %struct.LmlVec3f %inv_d, float %ray_tmax, i32 %dir_is_neg_mask) nounwind memory(argmem: read) alwaysinline {
 entry:
   %b = load %struct.LmlBounds3f, ptr %bounds_p, align 4
   %p0 = extractvalue %struct.LmlBounds3f %b, 0

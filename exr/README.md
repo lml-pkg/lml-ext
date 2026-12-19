@@ -36,7 +36,7 @@ For channels `A.B, A.G, A.R, B, G, R`, mode 0 decodes layer `A` first and mode 1
 - **High-level decode & encode**:
   - `@lml_exr_decode(ptr %buf, i64 %len, ptr %out_img) -> i32`
   - `@lml_exr_encode(ptr %img, ptr %out_buf, ptr %out_len) -> i32` (ZIP compression, uses `@lml_exr_set_render_time` value; free `*out_buf` with `@lml_free`)
-  - `@lml_exr_encode_ex(ptr %img, i32 %compression, float %render_time, ptr %out_buf, ptr %out_len) -> i32` (`%compression` in `{0=NONE, 2=ZIPS, 3=ZIP}`; `%render_time >= 0.0` writes `renderTimeSeconds`, negative/NaN omits; free `*out_buf` with `@lml_free`)
+  - `@lml_exr_encode_with_compression_and_time(ptr %img, i32 %compression, float %render_time, ptr %out_buf, ptr %out_len) -> i32` (`%compression` in `{0=NONE, 2=ZIPS, 3=ZIP}`; `%render_time >= 0.0` writes `renderTimeSeconds`, negative/NaN omits; free `*out_buf` with `@lml_free`)
   - `@lml_exr_set_render_time(float %sec)`
 - **Portable parallel hooks**:
   - `@lml_exr_set_parallel_hooks(ptr %parallel_for_fn, ptr %num_threads_fn, ptr %yield_fn)`

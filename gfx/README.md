@@ -9,7 +9,7 @@ Portable software SDF 2D canvas, color math, and window placement math, with Win
 ## Portable Canvas & Placement (`gfx_canvas.ll`, `gfx_place.ll`)
 
 - **Types**: `%struct.LmlCanvas` (40 B), `%struct.LmlRect` (16 B), `%struct.LmlWorkArea` (24 B)
-- **Color & sRGB**: `@lml_color_to_colorref`, `@lml_color_scaled`, `@lml_color_over`, `@lml_blend_pixel`, `@lml_srgb_linear`, `@lml_relative_luminance`
+- **Color & sRGB**: `@lml_color_to_colorref`, `@lml_color_scaled`, `@lml_color_over`, `@lml_blend_pixel`, `@lml_gfx_srgb_u8_to_linear_clamped` (clamps the `i32` input to 0–255 before lookup), `@lml_relative_luminance`
 - **Drawing**: `@lml_rounded_box_sdf`, `@lml_canvas_init`, `@lml_canvas_set_clip`, `@lml_canvas_reset_clip`, `@lml_canvas_clear`, `@lml_canvas_fill_rect`, `@lml_canvas_fill_rrect`, `@lml_canvas_stroke_rrect`, `@lml_canvas_fill_circle`, `@lml_canvas_stroke_circle`
 - **Placement**: `@lml_point_in_rect`, `@lml_place_shift_into`, `@lml_place_center`, `@lml_place_near_point`
 

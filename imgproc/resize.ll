@@ -408,7 +408,7 @@ fail:
 }
 
 ; Flags: 1 Lanczos NPOT enlargement, 2 linear FP32 reductions.
-define dso_local i32 @lml_mipmap_init_ex(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 %flags) nounwind {
+define dso_local i32 @lml_mipmap_init_with_flags(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 %flags) nounwind {
 entry:
   %r = call i32 @mipmap_init_impl(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i32 %flags, i1 false)
   ret i32 %r
@@ -538,6 +538,3 @@ cleanup:
 fail:
   ret i32 0
 }
-
-; ABI compatibility only. New code should use the precision-based names.
-@lml_mipmap_init_v4 = dso_local alias i32 (ptr, ptr, i32, i32, float), ptr @lml_mipmap_init_f32

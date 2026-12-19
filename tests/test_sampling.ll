@@ -29,6 +29,9 @@ declare void @lml_pc1d_free(ptr)
 declare float @lml_sample_exponential(float, float)
 declare %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f)
 declare float @lml_radical_inverse(i32, i64)
+declare float @lml_radical_inverse_with_base_f32(i64, i64, float, i64) nounwind memory(none)
+declare void @lml_halton_lut_init() nounwind
+declare float @lml_halton_scrambled_radical_inverse_preinitialized(i32, i64, i32) nounwind
 declare float @lml_halton_scrambled_radical_inverse(i32, i64, i32)
 declare i64 @lml_encode_morton2(i32, i32)
 declare float @lml_sobol_sample(ptr, i64, i32, i32, i32)
@@ -72,6 +75,13 @@ define internal i32 @test_sequences() nounwind {
 entry:
   %r = call float @lml_radical_inverse(i32 0, i64 3)
   %h = call float @lml_halton_scrambled_radical_inverse(i32 3, i64 1111, i32 0)
+  call void @lml_halton_lut_init()
+  %prepared = call float @lml_halton_scrambled_radical_inverse_preinitialized(i32 3, i64 1111, i32 0)
+  %lut_ok = fcmp oeq float %prepared, %h
+  ; Literal base 2, not prime index 2: reverse 11 (binary) to 0.75.
+  %base2 = call float @lml_radical_inverse_with_base_f32(i64 2, i64 9223372036854775805, float 0.5, i64 3)
+  %base_ok = fcmp oeq float %base2, 0.75
+  %direct = and i1 %base_ok, %lut_ok
   %m = call i64 @lml_encode_morton2(i32 2, i32 1)
   %a = fcmp oeq float %r, 0.75
   %b = fcmp oge float %h, 0.0
@@ -79,7 +89,8 @@ entry:
   %d = icmp eq i64 %m, 6
   %ab = and i1 %a, %b
   %cd = and i1 %c, %d
-  %pass = and i1 %ab, %cd
+  %range_and_morton = and i1 %ab, %cd
+  %pass = and i1 %range_and_morton, %direct
   %res = zext i1 %pass to i32
   ret i32 %res
 }

@@ -285,7 +285,7 @@ declare i32 @lml_qoi_encode(ptr, ptr, ptr)
 declare i32 @lml_pfm_encode(ptr, ptr, ptr)
 declare i32 @lml_hdr_encode(ptr, ptr, ptr)
 declare i32 @lml_img_validate(ptr) memory(read)
-declare i32 @lml_exr_encode_ex(ptr, i32, float, ptr, ptr)
+declare i32 @lml_exr_encode_with_compression_and_time(ptr, i32, float, ptr, ptr)
 declare i32 @lml_exr_decode(ptr, i64, ptr)
 declare i32 @lml_flip_compute(ptr, ptr, i32, i32, float, ptr, ptr)
 
@@ -1955,6 +1955,8 @@ entry:
   call void @lml_test_record(ptr @t_exr_half, i32 %exr_half)
   %imgproc_mip_edges = call i32 @test_imgproc_mip_edges()
   call void @lml_test_record(ptr @t_imgproc_mip_edges, i32 %imgproc_mip_edges)
+  %flip_y = call i32 @test_flip_y_inplace()
+  call void @lml_test_record(ptr @t_flip_y, i32 %flip_y)
   %imgproc_flip = call i32 @test_imgproc_flip()
   call void @lml_test_record(ptr @t_imgproc_flip, i32 %imgproc_flip)
 
@@ -2262,7 +2264,7 @@ entry:
   %mip = call i32 @lml_mipmap_init(ptr %mm, ptr %im, i32 1, i32 1, float 1.0)
   call void @lml_mipmap_free(ptr %mm)
   store ptr null, ptr %buf, align 8
-  %exr = call i32 @lml_exr_encode_ex(ptr %im, i32 0, float -1.0, ptr %buf, ptr %len)
+  %exr = call i32 @lml_exr_encode_with_compression_and_time(ptr %im, i32 0, float -1.0, ptr %buf, ptr %len)
   %data = load ptr, ptr %buf, align 8
   call void @lml_free(ptr %data)
   %half = call i32 @lml_img_init(ptr %im, i32 1, i32 1, i32 3, i32 1, i32 1)
@@ -2288,7 +2290,7 @@ entry:
   %buf = alloca ptr, align 8
   %len = alloca i64, align 8
   %im = alloca %struct.LmlImage, align 8
-  %r = call i32 @lml_exr_encode_ex(ptr @half_image, i32 0, float -1.0, ptr %buf, ptr %len)
+  %r = call i32 @lml_exr_encode_with_compression_and_time(ptr @half_image, i32 0, float -1.0, ptr %buf, ptr %len)
   %ok = icmp eq i32 %r, 1
   br i1 %ok, label %decode, label %fail
 decode:
@@ -2394,6 +2396,26 @@ fail:
 @uniform = private constant [48 x float] zeroinitializer, align 16
 @nan_rgb = private constant [3 x float] [float 0.0, float 0x7FF8000000000000, float 0.0]
 
+@t_flip_y = private unnamed_addr constant [24 x i8] c"imgproc/flip Y in place\00"
+declare void @lml_img_flip_y_inplace(ptr)
+
+define internal i32 @test_flip_y_inplace() nounwind {
+entry:
+  %im = alloca %struct.LmlImage, align 8
+  %pixels = alloca <6 x i8>, align 8
+  store <6 x i8> <i8 1, i8 2, i8 3, i8 4, i8 5, i8 6>, ptr %pixels, align 8
+  %img = insertvalue %struct.LmlImage { i32 2, i32 3, i32 1, i32 0, i32 0, i32 0, ptr null, i64 6 }, ptr %pixels, 6
+  store %struct.LmlImage %img, ptr %im, align 8
+  call void @lml_img_flip_y_inplace(ptr %im)
+  ; The middle row stays in place; both outer rows change in the original buffer.
+  %rows = load <6 x i8>, ptr %pixels, align 8
+  %eq = icmp eq <6 x i8> %rows, <i8 5, i8 6, i8 3, i8 4, i8 1, i8 2>
+  %mask = bitcast <6 x i1> %eq to i6
+  %all = icmp eq i6 %mask, -1
+  %ok = zext i1 %all to i32
+  ret i32 %ok
+}
+
 define internal i32 @test_imgproc_flip() nounwind {
 entry:
   %mean = alloca float, align 4
@@ -2425,7 +2447,7 @@ entry:
 declare i32 @lml_img_resize_pow2(ptr, i32, i32, ptr)
 declare i32 @lml_img_resize_lanczos(ptr, i32, i32, i32, ptr)
 declare i32 @lml_img_resize_bilinear(ptr, i32, i32, i32, ptr)
-declare i32 @lml_mipmap_init_ex(ptr, ptr, i32, i32, float, i32)
+declare i32 @lml_mipmap_init_with_flags(ptr, ptr, i32, i32, float, i32)
 
 define internal i32 @test_resize() nounwind {
 entry:
@@ -2452,7 +2474,7 @@ linear:
   %s = call float @lml_img_get_channel(ptr %im, i32 1, i32 1, i32 0, i32 1)
   %correct = fcmp oeq float %s, 0.140625
   call void @lml_img_free(ptr %im)
-  %m = call i32 @lml_mipmap_init_ex(ptr %mm, ptr @u8_image, i32 2, i32 2, float 8.0, i32 2)
+  %m = call i32 @lml_mipmap_init_with_flags(ptr %mm, ptr @u8_image, i32 2, i32 2, float 8.0, i32 2)
   %built = icmp ne i32 %m, 0
   br i1 %built, label %levels, label %fail
 levels:

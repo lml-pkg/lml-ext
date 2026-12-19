@@ -9,7 +9,7 @@
 
 ; lml/core & lml-ext/gfx imports
 declare ptr @memset(ptr, i32, i64)
-declare i64 @lml_pack_point(i32, i32)
+declare i64 @lml_pack_win32_point(i32, i32)
 declare i32 @lml_point_in_rect(i32, i32, ptr)
 
 ; Win32 imports
@@ -175,7 +175,7 @@ entry:
   %mi = alloca [40 x i8], align 4
   %dx = alloca i32, align 4
   %dy = alloca i32, align 4
-  %pt = call i64 @lml_pack_point(i32 %x, i32 %y)
+  %pt = call i64 @lml_pack_win32_point(i32 %x, i32 %y)
   %mon = call ptr @MonitorFromPoint(i64 %pt, i32 2) ; MONITOR_DEFAULTTONEAREST
   %z = call ptr @memset(ptr %mi, i32 0, i64 40)
   store i32 40, ptr %mi, align 4

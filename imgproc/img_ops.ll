@@ -431,7 +431,7 @@ fail_ret:
   ret i32 0
 }
 
-define dso_local void @lml_img_flipy(ptr %img) nounwind {
+define dso_local void @lml_img_flip_y_inplace(ptr %img) nounwind {
 entry:
   %tmp = alloca [256 x i8], align 16
   %img_valid = call i1 @image_valid(ptr %img)

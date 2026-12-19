@@ -4464,10 +4464,3 @@ entry:
   %v0 = extractelement <4 x float> %p, i32 0
   ret float %v0
 }
-
-; ABI compatibility only. New code should use the precision-based names.
-@lml_img_bilerp_rgb_v4 = dso_local alias { float, float, float } (ptr, float, float, i32), ptr @lml_img_bilerp_rgb_f32
-@lml_img_bilerp_channel_v4 = dso_local alias float (ptr, float, float, i32, i32), ptr @lml_img_bilerp_channel_f32
-@lml_mipmap_lookup_rgb_v4 = dso_local alias { float, float, float } (ptr, float, float, float, float, float, float), ptr @lml_mipmap_lookup_rgb_f32
-@lml_mipmap_lookup_ewa_v4 = dso_local alias { float, float, float } (ptr, float, float, float, float, float, float), ptr @lml_mipmap_lookup_ewa_f32
-@lml_mipmap_lookup_float_v4 = dso_local alias float (ptr, float, float, float, float, float, float), ptr @lml_mipmap_lookup_float_f32

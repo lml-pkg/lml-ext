@@ -837,7 +837,7 @@ finish:
 }
 
 ; Fast Halton PermuteDigits ScrambledRadicalInverse (caller guarantees lml_halton_lut_init() already ran)
-define dso_local float @lml_halton_scrambled_radical_inverse_fast(i32 %base_idx, i64 %a_in, i32 %seed) nounwind {
+define dso_local float @lml_halton_scrambled_radical_inverse_preinitialized(i32 %base_idx, i64 %a_in, i32 %seed) nounwind {
 entry:
   %bi = urem i32 %base_idx, 1000
   %z_seed = icmp eq i32 %seed, 0
@@ -1231,7 +1231,7 @@ entry:
 }
 
 ; Single-precision digit weights: rounding differs from the double accumulator.
-define dso_local float @lml_radical_inverse_f32(i64 %base, i64 %limit, float %inv_base, i64 %a_in) nounwind memory(none) {
+define dso_local float @lml_radical_inverse_with_base_f32(i64 %base, i64 %limit, float %inv_base, i64 %a_in) nounwind memory(none) {
 entry:
   br label %loop
 loop:
@@ -1306,7 +1306,7 @@ entry:
   %limit = sub i64 %lim_div, %base
   %bd = sitofp i64 %base to float
   %inv_base = fdiv float 1.0, %bd
-  %v = call float @lml_radical_inverse_f32(i64 %base, i64 %limit, float %inv_base, i64 %a_in)
+  %v = call float @lml_radical_inverse_with_base_f32(i64 %base, i64 %limit, float %inv_base, i64 %a_in)
   ret float %v
 }
 

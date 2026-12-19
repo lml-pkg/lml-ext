@@ -14,6 +14,7 @@ declare i32 @lml_color_to_colorref(i32)
 declare i32 @lml_color_scaled(i32, float)
 declare i32 @lml_color_over(i32, float, i32)
 declare float @lml_relative_luminance(i32)
+declare float @lml_gfx_srgb_u8_to_linear_clamped(i32) nounwind memory(none)
 declare void @lml_canvas_init(ptr, ptr, i32, i32, i32)
 declare void @lml_canvas_set_clip(ptr, i32, i32, i32, i32)
 declare void @lml_canvas_clear(ptr, i32)
@@ -35,6 +36,7 @@ declare void @test_mesh_all()
 declare void @test_img_all()
 
 @t_gfx_col = private unnamed_addr constant [18 x i8] c"gfx/color_and_lum\00", align 1
+@t_srgb_clamp = private unnamed_addr constant [22 x i8] c"gfx/clamped sRGB byte\00"
 @t_gfx_sdf = private unnamed_addr constant [23 x i8] c"gfx/sdf_canvas_clipped\00", align 1
 @t_gfx_r0 = private unnamed_addr constant [20 x i8] c"gfx/stroke_rrect_r0\00", align 1
 @t_gfx_plc = private unnamed_addr constant [23 x i8] c"gfx/placement_and_rect\00", align 1
@@ -68,6 +70,15 @@ entry:
   %kok = and i1 %kc, %k5
   %koki = zext i1 %kok to i32
   call void @lml_test_record(ptr @t_gfx_col, i32 %koki)
+
+  ; Out-of-range i32 inputs must clamp, not wrap modulo 256.
+  %srgb_below = call float @lml_gfx_srgb_u8_to_linear_clamped(i32 -1)
+  %srgb_above = call float @lml_gfx_srgb_u8_to_linear_clamped(i32 256)
+  %srgb_low = fcmp oeq float %srgb_below, 0.0
+  %srgb_high = fcmp oeq float %srgb_above, 1.0
+  %srgb_clamped = and i1 %srgb_low, %srgb_high
+  %srgb_clamped_i = zext i1 %srgb_clamped to i32
+  call void @lml_test_record(ptr @t_srgb_clamp, i32 %srgb_clamped_i)
 
   call void @lml_canvas_init(ptr %cv, ptr %pixels, i32 24, i32 24, i32 32)
   call void @lml_canvas_clear(ptr %cv, i32 0)
@@ -214,6 +225,7 @@ entry:
 @t_thin = private constant [9 x i8] c"gfx/thin\00"
 @t_wcag = private constant [9 x i8] c"gfx/wcag\00"
 @t_singular = private constant [16 x i8] c"linalg/singular\00"
+@t_ray_box = private unnamed_addr constant [25 x i8] c"linalg/ray entry at tMax\00"
 @t_bounds = private constant [14 x i8] c"linalg/bounds\00"
 @t_projection = private constant [18 x i8] c"linalg/projection\00"
 @t_normalize = private constant [17 x i8] c"linalg/normalize\00"
@@ -229,6 +241,7 @@ entry:
 declare i32 @lml_mat3_invert(ptr captures(none), ptr captures(none))
 declare i32 @lml_mat4_invert(ptr captures(none), ptr captures(none))
 declare %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f) memory(none)
+declare i32 @lml_bounds3_intersects_ray(ptr captures(none), %struct.LmlVec3f, %struct.LmlVec3f, float, i32) nounwind memory(argmem: read)
 declare %struct.LmlBounds3f @lml_bounds3_empty() memory(none)
 declare %struct.LmlBounds3f @lml_bounds3_union_box(%struct.LmlBounds3f, %struct.LmlBounds3f) memory(none)
 declare float @lml_bounds3_surface_area(%struct.LmlBounds3f) memory(none)
@@ -277,6 +290,7 @@ entry:
 
 define internal void @test_linalg() nounwind {
 entry:
+  %ray_box = alloca %struct.LmlBounds3f, align 4
   %out = alloca %struct.LmlMat4, align 16
   %xf = alloca %struct.LmlTransform, align 16
   %deriv = alloca %struct.LmlVec3f, align 4
@@ -303,6 +317,14 @@ entry:
   %bounds = and i1 %zero, %same
   %bi = zext i1 %bounds to i32
   call void @lml_test_record(ptr @t_bounds, i32 %bi)
+
+  ; Negative x direction: enter the unit cube at t=1, strictly before tMax.
+  store %struct.LmlBounds3f %box, ptr %ray_box, align 4
+  %in = call i32 @lml_bounds3_intersects_ray(ptr %ray_box, %struct.LmlVec3f { float 2.0, float 0.0, float 0.0 }, %struct.LmlVec3f { float -1.0, float 4.0, float 4.0 }, float 2.0, i32 1)
+  %edge = call i32 @lml_bounds3_intersects_ray(ptr %ray_box, %struct.LmlVec3f { float 2.0, float 0.0, float 0.0 }, %struct.LmlVec3f { float -1.0, float 4.0, float 4.0 }, float 1.0, i32 1)
+  %miss = icmp eq i32 %edge, 0
+  %ray_ok = select i1 %miss, i32 %in, i32 0
+  call void @lml_test_record(ptr @t_ray_box, i32 %ray_ok)
 
   call void @lml_xform_perspective(float 90.0, float 0.5, float 10.0, ptr %xf)
   %project = call %struct.LmlBounds3f @lml_xform_apply_bounds(ptr %xf, %struct.LmlBounds3f %box)

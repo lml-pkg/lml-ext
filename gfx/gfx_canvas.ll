@@ -395,7 +395,7 @@ blend:
   float 0x3FEF2676C0000000, float 0x3FEF6E98C0000000, float 0x3FEFB71BC0000000, float 0x3FF0000000000000
 ], align 4
 
-define dso_local float @lml_srgb_linear(i32 %c) nounwind memory(none) {
+define dso_local float @lml_gfx_srgb_u8_to_linear_clamped(i32 %c) nounwind memory(none) {
 entry:
   %cc = call i32 @lml_iclamp(i32 %c, i32 0, i32 255)
   %p = getelementptr [256 x float], ptr @srgb_linear, i64 0, i32 %cc
@@ -410,9 +410,9 @@ entry:
   %g0 = lshr i32 %rgb, 8
   %g = and i32 %g0, 255
   %b = and i32 %rgb, 255
-  %rl = call float @lml_srgb_linear(i32 %r)
-  %gl = call float @lml_srgb_linear(i32 %g)
-  %bl = call float @lml_srgb_linear(i32 %b)
+  %rl = call float @lml_gfx_srgb_u8_to_linear_clamped(i32 %r)
+  %gl = call float @lml_gfx_srgb_u8_to_linear_clamped(i32 %g)
+  %bl = call float @lml_gfx_srgb_u8_to_linear_clamped(i32 %b)
   %wr = fmul float %rl, 0x3FCB367A00000000 ; 0.2126
   %wg = fmul float %gl, 0x3FE6E2EB20000000 ; 0.7152
   %wb = fmul float %bl, 0x3FB27BB300000000 ; 0.0722

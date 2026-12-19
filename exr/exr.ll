@@ -1002,7 +1002,7 @@ entry:
   ret i32 %ok
 }
 
-define dso_local i32 @lml_exr_encode_ex(ptr %img, i32 %compression, float %render_time, ptr %out_buf, ptr %out_len) nounwind {
+define dso_local i32 @lml_exr_encode_with_compression_and_time(ptr %img, i32 %compression, float %render_time, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %r = call i32 @encode_metadata(ptr %img, i32 %compression, float %render_time, ptr @empty_metadata, ptr %out_buf, ptr %out_len)
   ret i32 %r
@@ -1539,6 +1539,6 @@ define dso_local i32 @lml_exr_encode(ptr %img, ptr %out_buf, ptr %out_len) nounw
 entry:
   %rt_bits = load atomic i32, ptr @g_exr_render_time monotonic, align 4
   %rt_val = bitcast i32 %rt_bits to float
-  %ok = call i32 @lml_exr_encode_ex(ptr %img, i32 3, float %rt_val, ptr %out_buf, ptr %out_len)
+  %ok = call i32 @lml_exr_encode_with_compression_and_time(ptr %img, i32 3, float %rt_val, ptr %out_buf, ptr %out_len)
   ret i32 %ok
 }

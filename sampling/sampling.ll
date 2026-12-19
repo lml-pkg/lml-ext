@@ -692,6 +692,3 @@ ret_val:
   %res = fadd float %r0, %r1
   ret float %res
 }
-
-; ABI compatibility only. New code should use the precision-based names.
-@lml_pc1d_init_v4 = dso_local alias i32 (ptr, ptr, i32, float, float), ptr @lml_pc1d_init_f32_sequential

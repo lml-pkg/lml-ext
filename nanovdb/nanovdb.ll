@@ -2311,7 +2311,7 @@ multi_slow:
 ; Caller passes vxyz = {x, y, z, 0.0} directly in an XMM register (zero scalar-to-vector packing per step!).
 ; Single combined SIMD interior check ((lx < 7) & (ly < 7) & (lz < 7)), vectorized <4 x i32>
 ; leaf key compare + direct leaf pointer cache hit, and cold noinline boundary/miss helpers.
-define dso_local float @lml_nanovdb_sample_trilinear_fast_v4(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x float> %xyz_pad) nounwind alwaysinline {
+define dso_local float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x float> %xyz_pad) nounwind alwaysinline {
 entry:
   ; Lane 3 is padding. Do not let it participate in a branch or fptosi.
   %vxyz = insertelement <4 x float> %xyz_pad, float 0.0, i32 3
@@ -2432,7 +2432,7 @@ entry:
   %v0 = insertelement <4 x float> zeroinitializer, float %x, i32 0
   %v1 = insertelement <4 x float> %v0, float %y, i32 1
   %vxyz = insertelement <4 x float> %v1, float %z, i32 2
-  %r = call float @lml_nanovdb_sample_trilinear_fast_v4(ptr %acc, ptr %grid, ptr %data, i64 %dsz, <4 x float> %vxyz)
+  %r = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 %dsz, <4 x float> %vxyz)
   ret float %r
 }
 

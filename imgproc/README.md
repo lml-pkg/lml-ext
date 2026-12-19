@@ -19,9 +19,9 @@ All heavy loops (`@lml_flip_compute`, `@lml_mipmap_init`, `@lml_img_gaussian_fil
 
 ## Image storage and ownership
 
-Input images must have positive dimensions and channel count, a non-null interleaved pixel buffer, and a positive `byte_len` covering every sample. U8 supports Linear and sRGB. Half and Float require Linear. Invalid images produce a failure status, zero for sampling and averaging, or no change for `@lml_img_flipy`.
+Input images must have positive dimensions and channel count, a non-null interleaved pixel buffer, and a positive `byte_len` covering every sample. U8 supports Linear and sRGB. Half and Float require Linear. Invalid images produce a failure status, zero for sampling and averaging, or no change for `@lml_img_flip_y_inplace`.
 
-Pass empty, distinct output structs to clone, convert, crop, select channels, Gaussian filter, and the optional diff error image. These functions return `0` if an output image is the same struct as either input, leaving the input intact. Only `@lml_img_flipy` operates in place. Free each owned output with `@lml_img_free` before reusing its struct. Diff metrics fail on NaN or infinite errors and release any newly allocated error image.
+Pass empty, distinct output structs to clone, convert, crop, select channels, Gaussian filter, and the optional diff error image. These functions return `0` if an output image is the same struct as either input, leaving the input intact. Only `@lml_img_flip_y_inplace` operates in place. Free each owned output with `@lml_img_free` before reusing its struct. Diff metrics fail on NaN or infinite errors and release any newly allocated error image.
 
 Use a separate, empty MIPMap for `@lml_mipmap_init`. The pyramid owns its levels independently of the source. Call `@lml_mipmap_free` before reinitializing it. A failed initialization leaves a non-null output struct zeroed and safe to free.
 
@@ -49,7 +49,7 @@ Use a separate, empty MIPMap for `@lml_mipmap_init`. The pyramid owns its levels
   - `@lml_img_convert_format(ptr %src, i32 %new_fmt, i32 %new_enc, ptr %dst) -> i32`
   - `@lml_img_crop(ptr %src, i32 %x0, i32 %y0, i32 %x1, i32 %y1, ptr %dst) -> i32`
   - `@lml_img_select_channels(ptr %src, ptr %ch_idx, i32 %n_ch, ptr %dst) -> i32`
-  - `@lml_img_flipy(ptr %img)`
+  - `@lml_img_flip_y_inplace(ptr %img)`
   - `@lml_img_gaussian_filter(ptr %src, i32 %radius, float %sigma, ptr %dst) -> i32`
   - `@lml_img_average(ptr %img, ptr %out_avg) -> float`
   - `@lml_img_diff_metric(ptr %img, ptr %ref, i32 %metric, ptr %out_err_img, ptr %out_val) -> i32` (`0`=MAE, `1`=MSE, `2`=MRSE)
@@ -61,4 +61,4 @@ Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
 
 `i32 lml_img_resize_bilinear(src,w,h,wrap,dst)` and `lml_img_resize_lanczos` with the same arguments produce an owned linear FP32 image preserving channel count and color-space tag. Use a fresh, distinct destination; free successful outputs with `lml_img_free`. The latter is for enlargement (or equal dimensions): four taps per axis, radius and tau 2, signed intermediate values, nonnegative final samples. `lml_img_resize_pow2(src,wrap,filter,dst)` rounds each dimension up, using 0 for bilinear or 1 for Lanczos. All use the existing synchronous imgproc parallel hook.
 
-`i32 lml_mipmap_init_ex(mm,src,wrap,filter_mode,max_aniso,flags)` adds one i32 to `lml_mipmap_init`. Bit 0 selects Lanczos enlargement of NPOT images; bit 1 builds U8 reductions in linear FP32 before encoding finished levels (including linear alpha). Use 3 for both; 0 preserves the legacy path. Other bits are invalid. With Lanczos, a resized Half source is reduced in FP32 and the finished levels are stored as Half; an unresized Half source retains the original builder’s FP32 storage. Storage ownership, lookup/LOD semantics and `lml_mipmap_free` are unchanged. All return 1 on success, 0 on failure.
+`i32 lml_mipmap_init_with_flags(mm,src,wrap,filter_mode,max_aniso,flags)` adds one i32 to `lml_mipmap_init`. Bit 0 selects Lanczos enlargement of NPOT images; bit 1 builds U8 reductions in linear FP32 before encoding finished levels (including linear alpha). Use 3 for both; 0 preserves the legacy path. Other bits are invalid. With Lanczos, a resized Half source is reduced in FP32 and the finished levels are stored as Half; an unresized Half source retains the original builder’s FP32 storage. Storage ownership, lookup/LOD semantics and `lml_mipmap_free` are unchanged. All return 1 on success, 0 on failure.
