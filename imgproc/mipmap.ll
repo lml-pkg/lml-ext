@@ -4335,8 +4335,9 @@ isotropic:
   %span = fmul float %size, 2.0
   %width = call float @llvm.maxnum.f32(float %span, float 0x3E45798EE0000000)
   %ln = call float @lml_logf(float %width)
-  %log2 = fmul float %ln, 0x3FF7154760000000
-  %lod = fadd float %lastf, %log2
+  ; Like the reference native build, allow Log2 and the level offset to
+  ; contract at a mip boundary. The non-FMA fallback remains libc-free.
+  %lod = call float @llvm.fmuladd.f32(float %ln, float 0x3FF7154760000000, float %lastf)
   %terminal = fcmp uge float %lod, %lastf
   br i1 %terminal, label %coarse, label %select
 select:
@@ -4409,8 +4410,7 @@ aniso:
   %tx2 = fmul float %tx1, %scale
   %radius = fmul float %minor, %scale
   %log = call float @lml_logf(float %radius)
-  %lg = fmul float %log, 0x3FF7154760000000
-  %level = fadd float %lastf, %lg
+  %level = call float @llvm.fmuladd.f32(float %log, float 0x3FF7154760000000, float %lastf)
   %lod_ewa = call float @llvm.maxnum.f32(float %level, float 0.0)
   %nf = sitofp i32 %n to float
   %inside = fcmp olt float %lod_ewa, %nf
