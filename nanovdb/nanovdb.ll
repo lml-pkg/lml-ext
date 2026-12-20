@@ -2305,22 +2305,25 @@ tri_simd:
   %vx0_4 = phi <4 x float> [ %vx0_x, %c2_x_done ], [ %vx0_y, %c2_y_done ], [ %vx0_z, %c2_z_done ]
   %vx1_4 = phi <4 x float> [ %vx1_x, %c2_x_done ], [ %vx1_y, %c2_y_done ], [ %vx1_z, %c2_z_done ]
 
-  %ux0 = insertelement <4 x float> poison, float %ux, i32 0
-  %vux = shufflevector <4 x float> %ux0, <4 x float> poison, <4 x i32> zeroinitializer
-  %dx4 = fsub <4 x float> %vx1_4, %vx0_4
-  %fx4 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %vux, <4 x float> %dx4, <4 x float> %vx0_4)
+  ; NanoVDB SampleFromVoxels<FloatTree, 1, false> order: Z -> Y -> X.
+  %vz0_4 = shufflevector <4 x float> %vx0_4, <4 x float> %vx1_4, <4 x i32> <i32 0, i32 2, i32 4, i32 6>
+  %vz1_4 = shufflevector <4 x float> %vx0_4, <4 x float> %vx1_4, <4 x i32> <i32 1, i32 3, i32 5, i32 7>
+  %uz0 = insertelement <4 x float> poison, float %uz, i32 0
+  %vuz = shufflevector <4 x float> %uz0, <4 x float> poison, <4 x i32> zeroinitializer
+  %dz4 = fsub <4 x float> %vz1_4, %vz0_4
+  %fz4 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %vuz, <4 x float> %dz4, <4 x float> %vz0_4)
 
-  %cy0 = shufflevector <4 x float> %fx4, <4 x float> poison, <2 x i32> <i32 0, i32 1>
-  %cy1 = shufflevector <4 x float> %fx4, <4 x float> poison, <2 x i32> <i32 2, i32 3>
+  %cy0 = shufflevector <4 x float> %fz4, <4 x float> poison, <2 x i32> <i32 0, i32 2>
+  %cy1 = shufflevector <4 x float> %fz4, <4 x float> poison, <2 x i32> <i32 1, i32 3>
   %uy0 = insertelement <2 x float> poison, float %uy, i32 0
   %vuy = shufflevector <2 x float> %uy0, <2 x float> poison, <2 x i32> zeroinitializer
   %dy2 = fsub <2 x float> %cy1, %cy0
   %fy2 = call <2 x float> @llvm.fmuladd.v2f32(<2 x float> %vuy, <2 x float> %dy2, <2 x float> %cy0)
 
-  %cz0 = extractelement <2 x float> %fy2, i32 0
-  %cz1 = extractelement <2 x float> %fy2, i32 1
-  %dz1 = fsub float %cz1, %cz0
-  %fres = call float @llvm.fmuladd.f32(float %uz, float %dz1, float %cz0)
+  %cx0 = extractelement <2 x float> %fy2, i32 0
+  %cx1 = extractelement <2 x float> %fy2, i32 1
+  %dx1 = fsub float %cx1, %cx0
+  %fres = call float @llvm.fmuladd.f32(float %ux, float %dx1, float %cx0)
   ret float %fres
 
 multi_slow:
@@ -2358,7 +2361,7 @@ do_tri:
   %adj = sext <4 x i1> %below to <4 x i32>
   %vi = add <4 x i32> %trunc, %adj
   %vf = sitofp <4 x i32> %vi to <4 x float>
-  %vu = fsub contract nsz <4 x float> %vxyz, %vf
+  %vu = fsub <4 x float> %vxyz, %vf
   %vl = and <4 x i32> %vi, <i32 7, i32 7, i32 7, i32 0>
 
   ; Single combined interior check: none of (lx, ly, lz) == 7 (67%+ of lookups!)
@@ -2424,24 +2427,27 @@ fast_interp:
   %vx0_4 = shufflevector <2 x float> %q00, <2 x float> %q01, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
   %vx1_4 = shufflevector <2 x float> %q10, <2 x float> %q11, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
 
-  ; Axis 1 (X): 4-wide SIMD FMA -> <c(y0,z0), c(y0,z1), c(y1,z0), c(y1,z1)>
-  %vux = shufflevector <4 x float> %vu, <4 x float> poison, <4 x i32> zeroinitializer
-  %dx4 = fsub contract nsz <4 x float> %vx1_4, %vx0_4
-  %fx4 = call contract nsz <4 x float> @llvm.fmuladd.v4f32(<4 x float> %vux, <4 x float> %dx4, <4 x float> %vx0_4)
+  ; NanoVDB SampleFromVoxels<FloatTree, 1, false> order: Z -> Y -> X.
+  ; Axis 1 (Z): 4-wide SIMD FMA -> <c(x0,y0), c(x0,y1), c(x1,y0), c(x1,y1)>
+  %vz0_4 = shufflevector <4 x float> %vx0_4, <4 x float> %vx1_4, <4 x i32> <i32 0, i32 2, i32 4, i32 6>
+  %vz1_4 = shufflevector <4 x float> %vx0_4, <4 x float> %vx1_4, <4 x i32> <i32 1, i32 3, i32 5, i32 7>
+  %vuz = shufflevector <4 x float> %vu, <4 x float> poison, <4 x i32> <i32 2, i32 2, i32 2, i32 2>
+  %dz4 = fsub <4 x float> %vz1_4, %vz0_4
+  %fz4 = call <4 x float> @llvm.fmuladd.v4f32(<4 x float> %vuz, <4 x float> %dz4, <4 x float> %vz0_4)
 
-  ; Axis 2 (Y): 2-wide SIMD FMA -> <d(z0), d(z1)>
-  %cy0 = shufflevector <4 x float> %fx4, <4 x float> poison, <2 x i32> <i32 0, i32 1>
-  %cy1 = shufflevector <4 x float> %fx4, <4 x float> poison, <2 x i32> <i32 2, i32 3>
+  ; Axis 2 (Y): 2-wide SIMD FMA -> <c(x0), c(x1)>
+  %cy0 = shufflevector <4 x float> %fz4, <4 x float> poison, <2 x i32> <i32 0, i32 2>
+  %cy1 = shufflevector <4 x float> %fz4, <4 x float> poison, <2 x i32> <i32 1, i32 3>
   %vuy = shufflevector <4 x float> %vu, <4 x float> poison, <2 x i32> <i32 1, i32 1>
-  %dy2 = fsub contract nsz <2 x float> %cy1, %cy0
-  %fy2 = call contract nsz <2 x float> @llvm.fmuladd.v2f32(<2 x float> %vuy, <2 x float> %dy2, <2 x float> %cy0)
+  %dy2 = fsub <2 x float> %cy1, %cy0
+  %fy2 = call <2 x float> @llvm.fmuladd.v2f32(<2 x float> %vuy, <2 x float> %dy2, <2 x float> %cy0)
 
-  ; Axis 3 (Z): scalar FMA
-  %uz = extractelement <4 x float> %vu, i32 2
-  %cz0 = extractelement <2 x float> %fy2, i32 0
-  %cz1 = extractelement <2 x float> %fy2, i32 1
-  %dz1 = fsub contract nsz float %cz1, %cz0
-  %fres = call contract nsz float @llvm.fmuladd.f32(float %uz, float %dz1, float %cz0)
+  ; Axis 3 (X): scalar FMA
+  %ux = extractelement <4 x float> %vu, i32 0
+  %cx0 = extractelement <2 x float> %fy2, i32 0
+  %cx1 = extractelement <2 x float> %fy2, i32 1
+  %dx1 = fsub float %cx1, %cx0
+  %fres = call float @llvm.fmuladd.f32(float %ux, float %dx1, float %cx0)
   ret float %fres
 
 boundary_slow:
