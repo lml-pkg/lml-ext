@@ -14,6 +14,7 @@ declare void @lml_test_record(ptr, i32)
 @t_corrupt = private unnamed_addr constant [29 x i8] c"nanovdb/invalid child offset\00", align 1
 
 @t_cache = private unnamed_addr constant [36 x i8] c"nanovdb/leaf reuse and SIMD padding\00", align 1
+@t_zyx = private unnamed_addr constant [28 x i8] c"nanovdb/trilinear zyx order\00", align 1
 
 define dso_local void @test_nanovdb_all() nounwind {
 entry:
@@ -25,6 +26,8 @@ entry:
   call void @lml_test_record(ptr @t_corrupt, i32 %corrupt)
   %cache = call i32 @test_cache()
   call void @lml_test_record(ptr @t_cache, i32 %cache)
+  %zyx = call i32 @test_trilinear_zyx()
+  call void @lml_test_record(ptr @t_zyx, i32 %zyx)
   ret void
 }
 
@@ -210,6 +213,59 @@ sample:
   %cache_ok = and i1 %ab, %cc
   %good = and i1 %cache_ok, %spaces
   %status = zext i1 %good to i32
+  call void @lml_nanovdb_free(ptr %grid)
+  ret i32 %status
+fail:
+  ret i32 0
+}
+
+; Pin NanoVDB's SampleFromVoxels<FloatTree, 1, false> Z->Y->X FMA order on
+; both an interior leaf cell and a single-axis x=7 face boundary.
+define internal i32 @test_trilinear_zyx() nounwind {
+entry:
+  %grid = alloca [14 x i64], align 8
+  %acc = alloca [9 x i64], align 8
+  %opened = call i32 @lml_nanovdb_read_mem(ptr @leaf_file, i64 628, ptr @density, ptr %grid)
+  %ok = icmp eq i32 %opened, 1
+  br i1 %ok, label %go, label %fail
+go:
+  call void @lml_nanovdb_accessor_init(ptr %acc, ptr %grid)
+  %data = load ptr, ptr %grid, align 8
+  %len_p = getelementptr i64, ptr %grid, i64 1
+  %len = load i64, ptr %len_p, align 8
+  %vals = getelementptr i8, ptr %data, i64 305184
+  ; Interior cell (0,0,0)..(1,1,1): v000..v111 = 0.1, 0.7, 0.3, 0.9, 0.2, 0.6, 0.8, 0.4
+  %p000 = getelementptr float, ptr %vals, i64 0
+  %p001 = getelementptr float, ptr %vals, i64 1
+  %p010 = getelementptr float, ptr %vals, i64 8
+  %p011 = getelementptr float, ptr %vals, i64 9
+  %p100 = getelementptr float, ptr %vals, i64 64
+  %p101 = getelementptr float, ptr %vals, i64 65
+  %p110 = getelementptr float, ptr %vals, i64 72
+  %p111 = getelementptr float, ptr %vals, i64 73
+  store float 0x3FB99999A0000000, ptr %p000, align 4
+  store float 0x3FE6666660000000, ptr %p001, align 4
+  store float 0x3FD3333340000000, ptr %p010, align 4
+  store float 0x3FECCCCCC0000000, ptr %p011, align 4
+  store float 0x3FC99999A0000000, ptr %p100, align 4
+  store float 0x3FE3333340000000, ptr %p101, align 4
+  store float 0x3FE99999A0000000, ptr %p110, align 4
+  store float 0x3FD99999A0000000, ptr %p111, align 4
+  ; Single-axis face cell (7,0,0)..(8,1,1) against background 0.0 at x=8
+  %f000 = getelementptr float, ptr %vals, i64 448
+  %f001 = getelementptr float, ptr %vals, i64 449
+  %f010 = getelementptr float, ptr %vals, i64 456
+  %f011 = getelementptr float, ptr %vals, i64 457
+  store float 0x3FB99999A0000000, ptr %f000, align 4
+  store float 0x3FE6666660000000, ptr %f001, align 4
+  store float 0x3FD3333340000000, ptr %f010, align 4
+  store float 0x3FECCCCCC0000000, ptr %f011, align 4
+  %s_in = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 0.125, float 0.375, float 0.625, float 0.0>)
+  %s_fc = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 7.125, float 0.375, float 0.625, float 0.0>)
+  %ok_in = fcmp oeq float %s_in, 0x3FE1599980000000
+  %ok_fc = fcmp oeq float %s_fc, 0x3FDECCCCA0000000
+  %both = and i1 %ok_in, %ok_fc
+  %status = zext i1 %both to i32
   call void @lml_nanovdb_free(ptr %grid)
   ret i32 %status
 fail:
