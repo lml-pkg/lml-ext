@@ -23,6 +23,14 @@ declare %struct.LmlVec3f @lml_vec3_make(float, float, float) memory(none)
 define dso_local { float, float } @lml_sampling_sincosf(float %x) alwaysinline nounwind memory(none) {
 entry:
   %ax = call float @llvm.fabs.f32(float %x)
+  ; In a sampling turn use the same rounding as the concentric map.
+  ; Do not convert nonfinite or unrestricted angles to a quadrant here.
+  %turn = fcmp ole float %ax, 0x401921FB60000000
+  br i1 %turn, label %unit_turn, label %wide_angle
+unit_turn:
+  %sc = call { float, float } @azimuth_sincos(float %x)
+  ret { float, float } %sc
+wide_angle:
   %in_rng = fcmp olt float %ax, 0x41D0000000000000 ; 2^30 (guards NaN/Inf/huge before fptosi)
   %xs = select i1 %in_rng, float %x, float 0.0
   %t4 = fmul contract nsz float %xs, 0x3FE45F3060000000 ; 2 / pi
@@ -145,12 +153,12 @@ entry:
   ret float %r
 }
 
-; The concentric transform only produces angles in [-pi/4, 3*pi/4].
+; Sampling angles within a turn, including the concentric transform.
 ; Use a single reduction and round the polynomial results to float before
 ; multiplying by the radius. A final bit here determines support at the rim.
 ; Coefficients from Arm optimized-routines math/sincosf_data.c, MIT
 ; (LICENSES/Arm-optimized-routines.txt). Returns {sin, cos}.
-define internal { float, float } @disk_sincos(float %angle) alwaysinline nounwind memory(none) {
+define internal { float, float } @azimuth_sincos(float %angle) alwaysinline nounwind memory(none) {
 entry:
   %a = fpext float %angle to double
   %turns = fmul double %a, 0x3FE45F306DC9C883
@@ -172,9 +180,11 @@ entry:
   %c = fptrunc double %cos to float
   %ns = fneg float %s
   %nc = fneg float %c
-  %lo = fcmp oeq double %q, -1.0
-  %hi = fcmp oeq double %q, 2.0
-  %swap = fcmp oeq double %q, 1.0
+  %qn = fptosi double %q to i32
+  %quadrant = and i32 %qn, 3
+  %lo = icmp eq i32 %quadrant, 3
+  %hi = icmp eq i32 %quadrant, 2
+  %swap = icmp eq i32 %quadrant, 1
   %s2 = select i1 %hi, float %ns, float %s
   %c3 = select i1 %hi, float %nc, float %c
   %s3 = select i1 %lo, float %nc, float %s2
@@ -217,7 +227,7 @@ case_y:
 finish:
   %r = phi float [ %uox, %case_x ], [ %uoy, %case_y ]
   %th = phi float [ %th1, %case_x ], [ %th2, %case_y ]
-  %sc = call { float, float } @disk_sincos(float %th)
+  %sc = call { float, float } @azimuth_sincos(float %th)
   %s = extractvalue { float, float } %sc, 0
   %c = extractvalue { float, float } %sc, 1
   %rx = fmul float %r, %c
