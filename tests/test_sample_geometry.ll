@@ -217,7 +217,36 @@ entry:
   %pass5 = and i1 %pass4, %zero
   %pass6 = and i1 %pass5, %unit
   %pass7 = and i1 %pass6, %norm
-  %pass8 = and i1 %pass7, %axis
+  ; CPU azimuths spanning the half-turn and fourth quadrant.
+  %az0 = call {float, float} @lml_sampling_sincosf(float 0x400015BFA0000000)
+  %as0 = extractvalue {float, float} %az0, 0
+  %ac0 = extractvalue {float, float} %az0, 1
+  %ps0 = fcmp oeq float %as0, 0x3FECF457C0000000
+  %pc0 = fcmp oeq float %ac0, 0xBFDB3FF820000000
+  %pa0 = and i1 %ps0, %pc0
+  %okaz0 = and i1 %pa0, %axis
+  %az1 = call {float, float} @lml_sampling_sincosf(float 0x400C463AC0000000)
+  %as1 = extractvalue {float, float} %az1, 0
+  %ac1 = extractvalue {float, float} %az1, 1
+  %ps1 = fcmp oeq float %as1, 0xBFD87DE2A0000000
+  %pc1 = fcmp oeq float %ac1, 0xBFED906BC0000000
+  %pa1 = and i1 %ps1, %pc1
+  %okaz1 = and i1 %pa1, %okaz0
+  %az2 = call {float, float} @lml_sampling_sincosf(float 0x40121877A0000000)
+  %as2 = extractvalue {float, float} %az2, 0
+  %ac2 = extractvalue {float, float} %az2, 1
+  %ps2 = fcmp oeq float %as2, 0xBFEF6EE5E0000000
+  %pc2 = fcmp oeq float %ac2, 0xBFC7FC1900000000
+  %pa2 = and i1 %ps2, %pc2
+  %okaz2 = and i1 %pa2, %okaz1
+  %az3 = call {float, float} @lml_sampling_sincosf(float 0x40177C8E60000000)
+  %as3 = extractvalue {float, float} %az3, 0
+  %ac3 = extractvalue {float, float} %az3, 1
+  %ps3 = fcmp oeq float %as3, 0xBFD99A1300000000
+  %pc3 = fcmp oeq float %ac3, 0x3FED53FD00000000
+  %pa3 = and i1 %ps3, %pc3
+  %okaz3 = and i1 %pa3, %okaz2
+  %pass8 = and i1 %pass7, %okaz3
   ; A rim sample can have positive density after FP32 rounding. Check both sides.
   %ra = call %struct.LmlVec3f @lml_sample_cosine_hemisphere(%struct.LmlVec2f {float 0.0068359375, float 0.0})
   %rb = call %struct.LmlVec3f @lml_sample_cosine_hemisphere(%struct.LmlVec2f {float 0.0556640625, float 0.0})
