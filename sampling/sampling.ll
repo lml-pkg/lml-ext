@@ -350,13 +350,71 @@ done:
 
 declare float @lml_logf(float) nounwind memory(none)
 
+; Arm logf coefficients and reduction, see LICENSES/Arm-optimized-routines.txt.
+; Store {1/c, log(c)} for each bin of the reduced significand.
+@exp_sample_bins = private unnamed_addr constant [16 x {double, double}] [
+  {double, double} {double 0x3FF661EC79F8F3BE, double 0xBFD57BF7808CAADE},
+  {double, double} {double 0x3FF571ED4AAF883D, double 0xBFD2BEF0A7C06DDB},
+  {double, double} {double 0x3FF49539F0F010B0, double 0xBFD01EAE7F513A67},
+  {double, double} {double 0x3FF3C995B0B80385, double 0xBFCB31D8A68224E9},
+  {double, double} {double 0x3FF30D190C8864A5, double 0xBFC6574F0AC07758},
+  {double, double} {double 0x3FF25E227B0B8EA0, double 0xBFC1AA2BC79C8100},
+  {double, double} {double 0x3FF1BB4A4A1A343F, double 0xBFBA4E76CE8C0E5E},
+  {double, double} {double 0x3FF12358F08AE5BA, double 0xBFB1973C5A611CCC},
+  {double, double} {double 0x3FF0953F419900A7, double 0xBFA252F438E10C1E},
+  {double, double} {double 0x3FF0000000000000, double 0x0000000000000000},
+  {double, double} {double 0x3FEE608CFD9A47AC, double 0x3FAAA5AA5DF25984},
+  {double, double} {double 0x3FECA4B31F026AA0, double 0x3FBC5E53AA362EB4},
+  {double, double} {double 0x3FEB2036576AFCE6, double 0x3FC526E57720DB08},
+  {double, double} {double 0x3FE9C2D163A1AA2D, double 0x3FCBC2860D224770},
+  {double, double} {double 0x3FE886E6037841ED, double 0x3FD1058BC8A07EE1},
+  {double, double} {double 0x3FE767DCF5534862, double 0x3FD4043057B6EE09}
+], align 16
+
+; For a uniform FP32 variate below 1, x = 1-u is in [2^-24,1]. Round
+; log(x) to FP32 before applying the rate, even for small optical depths.
+define internal float @exp_sample_log(float %x) nounwind memory(none) {
+entry:
+  %pos = fcmp ogt float %x, 0.0
+  %unit = fcmp ole float %x, 1.0
+  %normal = and i1 %pos, %unit
+  br i1 %normal, label %reduce, label %other
+other:
+  %fallback = call float @lml_logf(float %x)
+  ret float %fallback
+reduce:
+  %bits = bitcast float %x to i32
+  %offset = sub i32 %bits, 1060306944
+  %index0 = lshr i32 %offset, 19
+  %index = and i32 %index0, 15
+  %ki = ashr i32 %offset, 23
+  %k = sitofp i32 %ki to double
+  %exp = and i32 %offset, -8388608
+  %zi = sub i32 %bits, %exp
+  %zf = bitcast i32 %zi to float
+  %z = fpext float %zf to double
+  %bin = getelementptr [16 x {double, double}], ptr @exp_sample_bins, i32 0, i32 %index
+  %pair = load {double, double}, ptr %bin, align 16
+  %inv = extractvalue {double, double} %pair, 0
+  %log = extractvalue {double, double} %pair, 1
+  %r = call double @llvm.fmuladd.f64(double %z, double %inv, double -1.0)
+  %base = call double @llvm.fmuladd.f64(double %k, double 0x3FE62E42FEFA39EF, double %log)
+  %rr = fmul double %r, %r
+  %p0 = call double @llvm.fmuladd.f64(double 0x3FD5575B0BE00B6A, double %r, double 0xBFDFFFFEF20A4123)
+  %p = call double @llvm.fmuladd.f64(double 0xBFD00EA348B88334, double %rr, double %p0)
+  %sum = fadd double %base, %r
+  %value = call double @llvm.fmuladd.f64(double %p, double %rr, double %sum)
+  %result = fptrunc double %value to float
+  ret float %result
+}
+
 ; Pass 1/rate, not rate. Clamp u to [0, 1 - 2^-24] before computing -log(1-u).
 ; API: Pass the reciprocal rate. Clamp u below one before multiplying -log(1-u) by the supplied scale.
 define dso_local float @lml_sample_exponential_with_inv_rate(float %u_in, float %inv_sigma) nounwind memory(none) alwaysinline {
 entry:
   %u = call float @lml_fclamp(float %u_in, float 0.0, float 0x3FEFFFFFE0000000)
   %omu = fsub float 1.0, %u
-  %lg = call float @lml_logf(float %omu)
+  %lg = call float @exp_sample_log(float %omu)
   %nlg = fneg float %lg
   %t = fmul float %nlg, %inv_sigma
   ret float %t
@@ -366,7 +424,7 @@ entry:
 define dso_local float @lml_sample_exponential(float %u, float %a) nounwind memory(none) {
 entry:
   %omu = fsub contract nsz float 1.0, %u
-  %l = call float @lml_logf(float %omu)
+  %l = call float @exp_sample_log(float %omu)
   %nl = fneg contract nsz float %l
   %res = fdiv contract nsz float %nl, %a
   ret float %res
