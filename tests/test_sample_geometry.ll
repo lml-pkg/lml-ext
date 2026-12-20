@@ -218,7 +218,22 @@ entry:
   %pass6 = and i1 %pass5, %unit
   %pass7 = and i1 %pass6, %norm
   %pass8 = and i1 %pass7, %axis
-  ret i1 %pass8
+  ; A rim sample can have positive density after FP32 rounding. Check both sides.
+  %ra = call %struct.LmlVec3f @lml_sample_cosine_hemisphere(%struct.LmlVec2f {float 0.0068359375, float 0.0})
+  %rb = call %struct.LmlVec3f @lml_sample_cosine_hemisphere(%struct.LmlVec2f {float 0.0556640625, float 0.0})
+  %rc = call %struct.LmlVec3f @lml_sample_cosine_hemisphere(%struct.LmlVec2f {float 0.1650390625, float 0.0})
+  %za = extractvalue %struct.LmlVec3f %ra, 2
+  %zb = extractvalue %struct.LmlVec3f %rb, 2
+  %zc = extractvalue %struct.LmlVec3f %rc, 2
+  %pa = call float @lml_cosine_hemisphere_pdf(float %za)
+  %pb = call float @lml_cosine_hemisphere_pdf(float %zb)
+  %ok1 = fcmp ogt float %pa, 0.0
+  %ok2 = fcmp oeq float %pb, 0.0
+  %ok3 = fcmp oeq float %zc, 0x3F291425E0000000
+  %ok4 = and i1 %ok1, %ok2
+  %rim = and i1 %ok3, %ok4
+  %valid = and i1 %rim, %pass8
+  ret i1 %valid
 }
 
 define internal i1 @check_sequence() nounwind {
