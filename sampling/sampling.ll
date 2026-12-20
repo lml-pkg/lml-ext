@@ -1,4 +1,4 @@
-; SPDX-License-Identifier: Apache-2.0 (see LICENSES/Apache-2.0.txt)
+; SPDX-License-Identifier: Apache-2.0 AND MIT (see LICENSES/)
 ; Adapted and modified from pbrt-ports/ll/lib/math/sampling.ll, lib/math/scattering.ll and apps/pspec/samplers.ll.
 ; pbrt is Copyright(c) 1998-2020 Matt Pharr, Wenzel Jakob, and Greg Humphreys.
 
@@ -10,6 +10,7 @@ declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare float @llvm.sqrt.f32(float)
 declare float @llvm.fabs.f32(float)
+declare double @llvm.fmuladd.f64(double, double, double)
 declare float @llvm.fmuladd.f32(float, float, float)
 declare double @lml_rint(double) memory(none)
 declare float @lml_fclamp(float, float, float) memory(none)
@@ -131,15 +132,69 @@ entry:
   ret %struct.LmlVec2f %p1
 }
 
+; A baseline x86 target has no fused instruction and must not import fmaf.
+; Compute the exact product of two binary32 operands and round the sum once
+; to binary32. Here the addends are bounded disk coordinates or angles.
+define internal float @disk_madd(float %a, float %b, float %c) alwaysinline nounwind memory(none) {
+entry:
+  %ad = fpext float %a to double
+  %bd = fpext float %b to double
+  %cd = fpext float %c to double
+  %sum = call double @llvm.fmuladd.f64(double %ad, double %bd, double %cd)
+  %r = fptrunc double %sum to float
+  ret float %r
+}
+
+; The concentric transform only produces angles in [-pi/4, 3*pi/4].
+; Use a single reduction and round the polynomial results to float before
+; multiplying by the radius. A final bit here determines support at the rim.
+; Coefficients from Arm optimized-routines math/sincosf_data.c, MIT
+; (LICENSES/Arm-optimized-routines.txt). Returns {sin, cos}.
+define internal { float, float } @disk_sincos(float %angle) alwaysinline nounwind memory(none) {
+entry:
+  %a = fpext float %angle to double
+  %turns = fmul double %a, 0x3FE45F306DC9C883
+  %q = call double @lml_rint(double %turns)
+  %t = call double @llvm.fmuladd.f64(double %q, double 0xBFF921FB54442D18, double %a)
+  %t2 = fmul double %t, %t
+  %t3 = fmul double %t2, %t
+  %t4 = fmul double %t2, %t2
+  %t5 = fmul double %t3, %t2
+  %t6 = fmul double %t4, %t2
+  %s0 = call double @llvm.fmuladd.f64(double %t3, double 0xBFC555545995A603, double %t)
+  %s1 = call double @llvm.fmuladd.f64(double %t2, double 0xBF2994EB3774CF24, double 0x3F81107605230BC4)
+  %sin = call double @llvm.fmuladd.f64(double %t5, double %s1, double %s0)
+  %c0 = call double @llvm.fmuladd.f64(double %t2, double 0xBFDFFFFFFD0C621C, double 1.0)
+  %c1 = call double @llvm.fmuladd.f64(double %t4, double 0x3FA55553E1068F19, double %c0)
+  %c2 = call double @llvm.fmuladd.f64(double %t2, double 0x3EF99343027BF8C3, double 0xBF56C087E89A359D)
+  %cos = call double @llvm.fmuladd.f64(double %t6, double %c2, double %c1)
+  %s = fptrunc double %sin to float
+  %c = fptrunc double %cos to float
+  %ns = fneg float %s
+  %nc = fneg float %c
+  %lo = fcmp oeq double %q, -1.0
+  %hi = fcmp oeq double %q, 2.0
+  %swap = fcmp oeq double %q, 1.0
+  %s2 = select i1 %hi, float %ns, float %s
+  %c3 = select i1 %hi, float %nc, float %c
+  %s3 = select i1 %lo, float %nc, float %s2
+  %c4 = select i1 %lo, float %s, float %c3
+  %sa = select i1 %swap, float %c, float %s3
+  %ca = select i1 %swap, float %ns, float %c4
+  %r0 = insertvalue { float, float } poison, float %sa, 0
+  %r1 = insertvalue { float, float } %r0, float %ca, 1
+  ret { float, float } %r1
+}
+
 ; API: Map a unit-square pair to a uniform disk concentrically. The square center maps to the origin.
 define dso_local %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f %u) nounwind memory(none) {
 entry:
   %ux = extractvalue %struct.LmlVec2f %u, 0
   %uy = extractvalue %struct.LmlVec2f %u, 1
-  %uox0 = fmul contract nsz float 2.0, %ux
-  %uox = fsub contract nsz float %uox0, 1.0
-  %uoy0 = fmul contract nsz float 2.0, %uy
-  %uoy = fsub contract nsz float %uoy0, 1.0
+  %uox0 = fmul float 2.0, %ux
+  %uox = fsub float %uox0, 1.0
+  %uoy0 = fmul float 2.0, %uy
+  %uoy = fsub float %uoy0, 1.0
   %zx = fcmp oeq float %uox, 0.0
   %zy = fcmp oeq float %uoy, 0.0
   %bothz = and i1 %zx, %zy
@@ -152,22 +207,21 @@ compute:
   %gt = fcmp ogt float %ax, %ay
   br i1 %gt, label %case_x, label %case_y
 case_x:
-  %q1 = fdiv contract nsz float %uoy, %uox
-  %th1 = fmul contract nsz float 0x3FE921FB60000000, %q1 ; pi/4 * (uoy/uox)
+  %q1 = fdiv float %uoy, %uox
+  %th1 = fmul float 0x3FE921FB60000000, %q1 ; pi/4 * (uoy/uox)
   br label %finish
 case_y:
-  %q2 = fdiv contract nsz float %uox, %uoy
-  %p2 = fmul contract nsz float 0x3FE921FB60000000, %q2
-  %th2 = fsub contract nsz float 0x3FF921FB60000000, %p2 ; pi/2 - pi/4 * (uox/uoy)
+  %q2 = fdiv float %uox, %uoy
+  %th2 = call float @disk_madd(float 0xBFE921FB60000000, float %q2, float 0x3FF921FB60000000) ; pi/2 - pi/4 * (uox/uoy)
   br label %finish
 finish:
   %r = phi float [ %uox, %case_x ], [ %uoy, %case_y ]
   %th = phi float [ %th1, %case_x ], [ %th2, %case_y ]
-  %sc = call { float, float } @lml_sampling_sincosf(float %th)
+  %sc = call { float, float } @disk_sincos(float %th)
   %s = extractvalue { float, float } %sc, 0
   %c = extractvalue { float, float } %sc, 1
-  %rx = fmul contract nsz float %r, %c
-  %ry = fmul contract nsz float %r, %s
+  %rx = fmul float %r, %c
+  %ry = fmul float %r, %s
   %v0 = insertvalue %struct.LmlVec2f poison, float %rx, 0
   %v1 = insertvalue %struct.LmlVec2f %v0, float %ry, 1
   ret %struct.LmlVec2f %v1
@@ -179,10 +233,11 @@ entry:
   %d = call %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f %u)
   %dx = extractvalue %struct.LmlVec2f %d, 0
   %dy = extractvalue %struct.LmlVec2f %d, 1
-  %x2 = fmul contract nsz float %dx, %dx
-  %y2 = fmul contract nsz float %dy, %dy
-  %s2 = fadd contract nsz float %x2, %y2
-  %rem = fsub contract nsz float 1.0, %s2
+  ; Preserve (1 - x*x) - y*y rather than 1 - (x*x + y*y).
+  %nx = fneg float %dx
+  %ny = fneg float %dy
+  %one_minus_x2 = call float @disk_madd(float %nx, float %dx, float 1.0)
+  %rem = call float @disk_madd(float %ny, float %dy, float %one_minus_x2)
   %z = call float @lml_safe_sqrtf(float %rem)
   %r = call %struct.LmlVec3f @lml_vec3_make(float %dx, float %dy, float %z)
   ret %struct.LmlVec3f %r
