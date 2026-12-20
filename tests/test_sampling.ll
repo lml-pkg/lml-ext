@@ -6,6 +6,7 @@ declare void @lml_test_record(ptr, i32)
 
 define dso_local void @test_sampling_all() nounwind {
 entry:
+  call void @test_exp_rounding()
   %distributions = call i32 @test_distributions()
   call void @lml_test_record(ptr @t_distributions, i32 %distributions)
   %sequences = call i32 @test_sequences()
@@ -79,6 +80,27 @@ entry:
   %ok = and i1 %discrete, %cont
   %rc = zext i1 %ok to i32
   ret i32 %rc
+}
+
+; The CPU density uses a rounded FP32 log before division. Check all bits.
+@exp_round = private unnamed_addr constant [30 x i8] c"sampling/exponential_rounding\00", align 1
+
+define internal void @test_exp_rounding() nounwind {
+entry:
+  %d0 = call float @lml_sample_exponential(float 0x3E80000000000000, float 1.0)
+  %p0 = fcmp oeq float %d0, 0x3E80000000000000
+  %d1 = call float @lml_sample_exponential(float 0x3FCC3A9C00000000, float 1.0)
+  %p1 = fcmp oeq float %d1, 0x3FCFE437A0000000
+  %d2 = call float @lml_sample_exponential(float 0x3FDC736200000000, float 1.0)
+  %p2 = fcmp oeq float %d2, 0x3FE2D097E0000000
+  %d3 = call float @lml_sample_exponential(float 0x3FE5485FE0000000, float 1.0)
+  %p3 = fcmp oeq float %d3, 0x3FF1808620000000
+  %a = and i1 %p0, %p1
+  %b = and i1 %p2, %p3
+  %all = and i1 %a, %b
+  %pass = zext i1 %all to i32
+  call void @lml_test_record(ptr @exp_round, i32 %pass)
+  ret void
 }
 
 define internal i32 @test_distributions() nounwind {
