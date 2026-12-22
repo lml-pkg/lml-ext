@@ -90,6 +90,7 @@ declare i32 @lml_pc1d_init_sequential_f64(ptr, ptr, i32, double, double)
 declare void @lml_pc1d_free_f64(ptr)
 declare double @lml_pc1d_sample_f64(ptr, double, ptr, ptr)
 
+declare float @lml_sobol_sample(ptr, i64, i32, i32, i32)
 declare double @lml_sobol_sample_f64(ptr, i64, i32, i32, i32)
 declare <8 x double> @lml_sobol_sample_prepared_block8_f64(ptr, i64, i32, <8 x i32>, i32)
 declare double @lml_radical_inverse_indexed_f64(i32, i64)
@@ -352,6 +353,27 @@ entry:
   %sb8 = call <8 x double> @lml_sobol_sample_prepared_block8_f64(ptr %rev8, i64 0, i32 0, <8 x i32> zeroinitializer, i32 0)
   %sb8_0 = extractelement <8 x double> %sb8, i64 0
   %ok_sb8 = fcmp oeq double %sb8_0, 0.0
+  br label %sb_dist_loop
+sb_dist_loop:
+  %sdi = phi i64 [ 0, %entry ], [ %sdi1, %sb_dist_loop ]
+  %sd_lo = phi i1 [ false, %entry ], [ %sd_lo1, %sb_dist_loop ]
+  %sd_hi = phi i1 [ false, %entry ], [ %sd_hi1, %sb_dist_loop ]
+  %sd_eq = phi i1 [ true, %entry ], [ %sd_eq1, %sb_dist_loop ]
+  %s64 = call double @lml_sobol_sample_f64(ptr %dirs, i64 %sdi, i32 0, i32 12345, i32 2)
+  %s32 = call float @lml_sobol_sample(ptr %dirs, i64 %sdi, i32 0, i32 12345, i32 2)
+  %s64_f = fptrunc double %s64 to float
+  %is_eq = fcmp oeq float %s64_f, %s32
+  %is_lo = fcmp olt double %s64, 0.5
+  %is_hi = fcmp oge double %s64, 0.5
+  %sd_lo1 = or i1 %sd_lo, %is_lo
+  %sd_hi1 = or i1 %sd_hi, %is_hi
+  %sd_eq1 = and i1 %sd_eq, %is_eq
+  %sdi1 = add nuw nsw i64 %sdi, 1
+  %sd_more = icmp ult i64 %sdi1, 16
+  br i1 %sd_more, label %sb_dist_loop, label %sb_dist_done
+sb_dist_done:
+  %ok_sb_lh = and i1 %sd_lo1, %sd_hi1
+  %ok_sb_dist = and i1 %ok_sb_lh, %sd_eq1
   %ri = call double @lml_radical_inverse_indexed_f64(i32 0, i64 1)
   %ori = call double @lml_owen_scrambled_radical_inverse_indexed_f64(i32 1, i64 5, i32 42)
   %h0 = call double @lml_halton_scrambled_radical_inverse_f64(i32 0, i64 3, i32 7)
@@ -396,7 +418,8 @@ entry:
   %p24 = and i1 %p23, %ok_h
   %p25 = and i1 %p24, %ok_pmj
   %p26 = and i1 %p25, %ok_bn
-  ret i1 %p26
+  %p27 = and i1 %p26, %ok_sb_dist
+  ret i1 %p27
 }
 
 define internal i1 @check_f64_misc() nounwind {

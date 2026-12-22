@@ -106,31 +106,33 @@ entry:
 
 define internal i32 @seq64_fast_owen_rev(i32 %r0, i32 %seed) nounwind memory(none) alwaysinline {
 entry:
-  %r1 = add i32 %r0, %seed
-  %m1 = mul i32 %r1, -1721853342
-  %r2 = xor i32 %r1, %m1
-  %m2 = mul i32 %r2, -979367855
-  %r3 = xor i32 %r2, %m2
-  %m3 = mul i32 %r3, 2145940139
-  %r4 = xor i32 %r3, %m3
-  %m4 = mul i32 %r4, -1459090302
-  %r5 = xor i32 %r4, %m4
-  %res = call i32 @llvm.bitreverse.i32(i32 %r5)
+  %t1 = mul i32 %r0, 1025551850 ; 0x3d20adea
+  %v1 = xor i32 %r0, %t1
+  %v2 = add i32 %v1, %seed
+  %sh = lshr i32 %seed, 16
+  %m = or i32 %sh, 1
+  %v3 = mul i32 %v2, %m
+  %t2 = mul i32 %v3, 89287766 ; 0x05526c56
+  %v4 = xor i32 %v3, %t2
+  %t3 = mul i32 %v4, 1403136100 ; 0x53a22864
+  %v5 = xor i32 %v4, %t3
+  %res = call i32 @llvm.bitreverse.i32(i32 %v5)
   ret i32 %res
 }
 
 define internal <8 x i32> @seq64_fast_owen_rev8(<8 x i32> %r0, <8 x i32> %seeds) nounwind memory(none) alwaysinline {
 entry:
-  %r1 = add <8 x i32> %r0, %seeds
-  %m1 = mul <8 x i32> %r1, splat (i32 -1721853342)
-  %r2 = xor <8 x i32> %r1, %m1
-  %m2 = mul <8 x i32> %r2, splat (i32 -979367855)
-  %r3 = xor <8 x i32> %r2, %m2
-  %m3 = mul <8 x i32> %r3, splat (i32 2145940139)
-  %r4 = xor <8 x i32> %r3, %m3
-  %m4 = mul <8 x i32> %r4, splat (i32 -1459090302)
-  %r5 = xor <8 x i32> %r4, %m4
-  %res = call <8 x i32> @llvm.bitreverse.v8i32(<8 x i32> %r5)
+  %t1 = mul <8 x i32> %r0, splat (i32 1025551850) ; 0x3d20adea
+  %v1 = xor <8 x i32> %r0, %t1
+  %v2 = add <8 x i32> %v1, %seeds
+  %sh = lshr <8 x i32> %seeds, splat (i32 16)
+  %m = or <8 x i32> %sh, splat (i32 1)
+  %v3 = mul <8 x i32> %v2, %m
+  %t2 = mul <8 x i32> %v3, splat (i32 89287766) ; 0x05526c56
+  %v4 = xor <8 x i32> %v3, %t2
+  %t3 = mul <8 x i32> %v4, splat (i32 1403136100) ; 0x53a22864
+  %v5 = xor <8 x i32> %v4, %t3
+  %res = call <8 x i32> @llvm.bitreverse.v8i32(<8 x i32> %v5)
   ret <8 x i32> %res
 }
 
