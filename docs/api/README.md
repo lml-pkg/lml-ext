@@ -16,7 +16,7 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | [imgproc](imgproc.md) | 36 |
 | [linalg](linalg.md) | 111 |
 | [linux](linux.md) | 7 |
-| [mesh](mesh.md) | 4 |
+| [mesh](mesh.md) | 6 |
 | [nanovdb](nanovdb.md) | 29 |
 | [ply](ply.md) | 11 |
 | [portal](portal.md) | 11 |
@@ -26,4 +26,4 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | [tray](tray.md) | 13 |
 | [wayland](wayland.md) | 2 |
 | [win](win.md) | 18 |
-| **Total** | **432** |
+| **Total** | **434** |

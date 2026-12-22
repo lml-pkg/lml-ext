@@ -24,8 +24,8 @@ declare double @lml_aces_filmic_fit_f64(double %x)
 
 FP64: Apply the Narkowicz ACES filmic scalar curve in double precision.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L99): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L419)
+- [Implementation](../../imgproc/mipmap_f64.ll#L160): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L497)
 
 ## lml_flip_compute
 
@@ -79,8 +79,8 @@ declare double @lml_img_bilerp_channel_f64(ptr captures(address_is_null) %img, d
 
 FP64: Bilinearly sample one image channel accepting and returning double coordinates and values.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L13): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L414)
+- [Implementation](../../imgproc/mipmap_f64.ll#L43): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L492)
 
 ## lml_img_bilerp_rgb
 
@@ -112,8 +112,8 @@ declare { double, double, double } @lml_img_bilerp_rgb_f64(ptr captures(address_
 
 FP64: Bilinearly sample RGB channels accepting and returning double coordinates and values.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L23): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L415)
+- [Implementation](../../imgproc/mipmap_f64.ll#L55): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L493)
 
 ## lml_img_clone
 
@@ -267,7 +267,7 @@ declare void @lml_mipmap_free(ptr %mm)
 Release the chain after all readers finish. Invalidates level views; the original input image remains caller-owned.
 
 - [Implementation](../../imgproc/mipmap.ll#L2430): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L1107)
+- [Direct test](../../tests/test_f64.ll#L615)
 
 ## lml_mipmap_init
 
@@ -278,7 +278,7 @@ declare i32 @lml_mipmap_init(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, flo
 Build an owned chain from the borrowed image. Select wrap, filter and anisotropy; on success destroy with `lml_mipmap_free`.
 
 - [Implementation](../../imgproc/mipmap.ll#L2110): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L1102)
+- [Direct test](../../tests/test_f64.ll#L552)
 
 ## lml_mipmap_init_f32
 
@@ -332,8 +332,8 @@ declare { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr captures(addre
 
 FP64: Lookup EWA-filtered RGB from a live MIPMap accepting and returning double values.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L63): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L417)
+- [Implementation](../../imgproc/mipmap_f64.ll#L106): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L495)
 
 ## lml_mipmap_lookup_rgb
 
@@ -365,8 +365,8 @@ declare { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr captures(addre
 
 FP64: Lookup filtered RGB from a live MIPMap accepting and returning double values.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L41): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L416)
+- [Implementation](../../imgproc/mipmap_f64.ll#L75): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L494)
 
 ## lml_mipmap_lookup_scalar
 
@@ -398,5 +398,5 @@ declare double @lml_mipmap_lookup_scalar_f64(ptr captures(address_is_null) %mm, 
 
 FP64: Lookup a filtered scalar channel from a live MIPMap accepting and returning doubles.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L85): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L418)
+- [Implementation](../../imgproc/mipmap_f64.ll#L137): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L496)

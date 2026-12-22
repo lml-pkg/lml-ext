@@ -69,7 +69,7 @@ declare i32 @lml_color_matrices_f64(%struct.LmlVec3d %R, %struct.LmlVec3d %G, %s
 FP64: Compute inverse 3×3 double XYZ/RGB conversion matrices from primaries and white XYZ.
 
 - [Implementation](../../color/color_f64.ll#L11): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L406)
+- [Direct test](../../tests/test_f64.ll#L484)
 
 ## lml_color_rgb_conversion_matrix
 
