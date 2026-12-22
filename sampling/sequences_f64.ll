@@ -270,9 +270,8 @@ entry:
   br i1 %is_b0, label %fast_b2, label %gen_init
 fast_b2:
   %rev64 = call i64 @llvm.bitreverse.i64(i64 %a_in)
-  %top53 = lshr i64 %rev64, 11
-  %d2 = sitofp i64 %top53 to double
-  %vd2 = fmul double %d2, 0x3CA0000000000000
+  %d2 = uitofp i64 %rev64 to double
+  %vd2 = fmul double %d2, 0x3BF0000000000000
   %ov2 = fcmp ogt double %vd2, 0x3fefffffffffffff
   %res2 = select i1 %ov2, double 0x3fefffffffffffff, double %vd2
   ret double %res2
@@ -281,9 +280,9 @@ gen_init:
   %pp = getelementptr [1000 x i32], ptr @g_primes, i64 0, i64 %bi64
   %base32 = load i32, ptr %pp, align 4
   %base = zext i32 %base32 to i64
-  %lim_num = sub i64 9223372036854775807, %base
-  %limit = udiv i64 %lim_num, %base
-  %bd = sitofp i64 %base to double
+  %lim_div = udiv i64 -1, %base
+  %limit = sub i64 %lim_div, %base
+  %bd = uitofp i64 %base to double
   %inv_base = fdiv double 1.0, %bd
   br label %loop
 loop:
@@ -291,7 +290,7 @@ loop:
   %rev = phi i64 [ 0, %gen_init ], [ %rev1, %step ]
   %inv_n = phi double [ 1.0, %gen_init ], [ %inv_n1, %step ]
   %a_nz = icmp ne i64 %a, 0
-  %not_ov = icmp ule i64 %rev, %limit
+  %not_ov = icmp ult i64 %rev, %limit
   %more = and i1 %a_nz, %not_ov
   br i1 %more, label %step, label %done
 step:
@@ -303,7 +302,7 @@ step:
   %inv_n1 = fmul double %inv_n, %inv_base
   br label %loop
 done:
-  %rd = sitofp i64 %rev to double
+  %rd = uitofp i64 %rev to double
   %vd = fmul double %rd, %inv_n
   %over = fcmp ogt double %vd, 0x3fefffffffffffff
   %res = select i1 %over, double 0x3fefffffffffffff, double %vd
@@ -318,9 +317,9 @@ entry:
   %pp = getelementptr [1000 x i32], ptr @g_primes, i64 0, i64 %bi64
   %base32 = load i32, ptr %pp, align 4
   %base = zext i32 %base32 to i64
-  %lim_div = udiv i64 9223372036854775807, %base
+  %lim_div = udiv i64 -1, %base
   %limit = sub i64 %lim_div, %base
-  %bd = sitofp i64 %base to double
+  %bd = uitofp i64 %base to double
   %inv_base = fdiv double 1.0, %bd
   %hash64 = zext i32 %hash to i64
   br label %loop
@@ -328,7 +327,8 @@ loop:
   %a = phi i64 [ %a_in, %entry ], [ %next, %step ]
   %rev = phi i64 [ 0, %entry ], [ %rev1, %step ]
   %inv_n = phi double [ 1.0, %entry ], [ %inv_n1, %step ]
-  %prec_ok = fcmp ogt double %inv_n, 0x3C90000000000000
+  %om_inv = fsub double 1.0, %inv_n
+  %prec_ok = fcmp olt double %om_inv, 1.0
   %not_ov = icmp ult i64 %rev, %limit
   %more = and i1 %prec_ok, %not_ov
   br i1 %more, label %step, label %done
@@ -347,7 +347,7 @@ step:
   %inv_n1 = fmul double %inv_n, %inv_base
   br label %loop
 done:
-  %rd = sitofp i64 %rev to double
+  %rd = uitofp i64 %rev to double
   %vd = fmul double %rd, %inv_n
   %over = fcmp ogt double %vd, 0x3fefffffffffffff
   %res = select i1 %over, double 0x3fefffffffffffff, double %vd
@@ -366,7 +366,7 @@ entry:
   %bd = uitofp i32 %base32 to double
   %bm1d = uitofp i32 %bm1 to double
   %inv_b = fdiv double 1.0, %bd
-  %lim_div = udiv i64 9223372036854775807, %base
+  %lim_div = udiv i64 -1, %base
   %limit = sub i64 %lim_div, %base
   br label %loop
 loop:
