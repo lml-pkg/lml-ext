@@ -1,7 +1,12 @@
 ; lml-ext/imgproc (mipmap_f64.ll) -- FP64 wrappers over MIPMap/Image texel storage
+; (performing double-precision coordinate wrapping before float texel lookup)
 ; and native FP64 ACES filmic fit.
 
+%struct.LmlMIPMap = type { i32, i32, i32, float, ptr }
+
 declare double @llvm.fmuladd.f64(double, double, double)
+declare i1 @llvm.is.fpclass.f64(double, i32)
+declare double @lml_floor(double) nounwind memory(none)
 declare double @lml_dclamp(double, double, double) memory(none)
 declare float @lml_img_bilerp_channel_f32(ptr captures(address_is_null), float, float, i32, i32) nounwind memory(read)
 declare { float, float, float } @lml_img_bilerp_rgb_f32(ptr captures(address_is_null), float, float, i32) nounwind memory(read)
@@ -9,11 +14,38 @@ declare { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr captures(address_
 declare { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr captures(address_is_null), float, float, float, float, float, float) nounwind memory(read)
 declare float @lml_mipmap_lookup_scalar_f32(ptr captures(address_is_null), float, float, float, float, float, float) nounwind memory(read)
 
+; Reduce finite double UV coordinates before float truncation so large Repeat/Clamp
+; offsets (e.g., udelta=1e6) retain full fractional precision and avoid i32 overflow.
+define internal double @wrap_uv_f64(double %x, i32 %wrap, i1 %clamp_unit) nounwind memory(none) alwaysinline {
+entry:
+  %finite = call i1 @llvm.is.fpclass.f64(double %x, i32 504)
+  br i1 %finite, label %dispatch, label %pass
+dispatch:
+  %is_rep = icmp eq i32 %wrap, 2
+  br i1 %is_rep, label %do_repeat, label %chk_clamp
+do_repeat:
+  %fl = call double @lml_floor(double %x)
+  %frac = fsub double %x, %fl
+  ret double %frac
+chk_clamp:
+  %is_clamp = icmp eq i32 %wrap, 1
+  br i1 %is_clamp, label %do_clamp, label %pass
+do_clamp:
+  %lo = select i1 %clamp_unit, double 0.0, double -2.0
+  %hi = select i1 %clamp_unit, double 1.0, double 3.0
+  %cl = call double @lml_dclamp(double %x, double %lo, double %hi)
+  ret double %cl
+pass:
+  ret double %x
+}
+
 ; API: FP64: Bilinearly sample one image channel accepting and returning double coordinates and values.
 define dso_local double @lml_img_bilerp_channel_f64(ptr captures(address_is_null) %img, double %u, double %v, i32 %c, i32 %wrap) nounwind memory(read) {
 entry:
-  %uf = fptrunc double %u to float
-  %vf = fptrunc double %v to float
+  %uw = call double @wrap_uv_f64(double %u, i32 %wrap, i1 true)
+  %vw = call double @wrap_uv_f64(double %v, i32 %wrap, i1 true)
+  %uf = fptrunc double %uw to float
+  %vf = fptrunc double %vw to float
   %rf = call float @lml_img_bilerp_channel_f32(ptr %img, float %uf, float %vf, i32 %c, i32 %wrap)
   %rd = fpext float %rf to double
   ret double %rd
@@ -22,8 +54,10 @@ entry:
 ; API: FP64: Bilinearly sample RGB channels accepting and returning double coordinates and values.
 define dso_local { double, double, double } @lml_img_bilerp_rgb_f64(ptr captures(address_is_null) %img, double %u, double %v, i32 %wrap) nounwind memory(read) {
 entry:
-  %uf = fptrunc double %u to float
-  %vf = fptrunc double %v to float
+  %uw = call double @wrap_uv_f64(double %u, i32 %wrap, i1 true)
+  %vw = call double @wrap_uv_f64(double %v, i32 %wrap, i1 true)
+  %uf = fptrunc double %uw to float
+  %vf = fptrunc double %vw to float
   %rf = call { float, float, float } @lml_img_bilerp_rgb_f32(ptr %img, float %uf, float %vf, i32 %wrap)
   %r0 = extractvalue { float, float, float } %rf, 0
   %r1 = extractvalue { float, float, float } %rf, 1
@@ -40,8 +74,15 @@ entry:
 ; API: FP64: Lookup filtered RGB from a live MIPMap accepting and returning double values.
 define dso_local { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr captures(address_is_null) %mm, double %u, double %v, double %sx, double %tx, double %sy, double %ty) nounwind memory(read) {
 entry:
-  %uf = fptrunc double %u to float
-  %vf = fptrunc double %v to float
+  %null = icmp eq ptr %mm, null
+  br i1 %null, label %zero, label %lookup
+lookup:
+  %wp = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 1
+  %wrap = load i32, ptr %wp, align 4
+  %uw = call double @wrap_uv_f64(double %u, i32 %wrap, i1 false)
+  %vw = call double @wrap_uv_f64(double %v, i32 %wrap, i1 false)
+  %uf = fptrunc double %uw to float
+  %vf = fptrunc double %vw to float
   %sxf = fptrunc double %sx to float
   %txf = fptrunc double %tx to float
   %syf = fptrunc double %sy to float
@@ -57,13 +98,22 @@ entry:
   %t1 = insertvalue { double, double, double } %t0, double %d1, 1
   %t2 = insertvalue { double, double, double } %t1, double %d2, 2
   ret { double, double, double } %t2
+zero:
+  ret { double, double, double } zeroinitializer
 }
 
 ; API: FP64: Lookup EWA-filtered RGB from a live MIPMap accepting and returning double values.
 define dso_local { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr captures(address_is_null) %mm, double %u, double %v, double %sx, double %tx, double %sy, double %ty) nounwind memory(read) {
 entry:
-  %uf = fptrunc double %u to float
-  %vf = fptrunc double %v to float
+  %null = icmp eq ptr %mm, null
+  br i1 %null, label %zero, label %lookup
+lookup:
+  %wp = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 1
+  %wrap = load i32, ptr %wp, align 4
+  %uw = call double @wrap_uv_f64(double %u, i32 %wrap, i1 false)
+  %vw = call double @wrap_uv_f64(double %v, i32 %wrap, i1 false)
+  %uf = fptrunc double %uw to float
+  %vf = fptrunc double %vw to float
   %sxf = fptrunc double %sx to float
   %txf = fptrunc double %tx to float
   %syf = fptrunc double %sy to float
@@ -79,13 +129,22 @@ entry:
   %t1 = insertvalue { double, double, double } %t0, double %d1, 1
   %t2 = insertvalue { double, double, double } %t1, double %d2, 2
   ret { double, double, double } %t2
+zero:
+  ret { double, double, double } zeroinitializer
 }
 
 ; API: FP64: Lookup a filtered scalar channel from a live MIPMap accepting and returning doubles.
 define dso_local double @lml_mipmap_lookup_scalar_f64(ptr captures(address_is_null) %mm, double %u, double %v, double %sx, double %tx, double %sy, double %ty) nounwind memory(read) {
 entry:
-  %uf = fptrunc double %u to float
-  %vf = fptrunc double %v to float
+  %null = icmp eq ptr %mm, null
+  br i1 %null, label %zero, label %lookup
+lookup:
+  %wp = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 1
+  %wrap = load i32, ptr %wp, align 4
+  %uw = call double @wrap_uv_f64(double %u, i32 %wrap, i1 false)
+  %vw = call double @wrap_uv_f64(double %v, i32 %wrap, i1 false)
+  %uf = fptrunc double %uw to float
+  %vf = fptrunc double %vw to float
   %sxf = fptrunc double %sx to float
   %txf = fptrunc double %tx to float
   %syf = fptrunc double %sy to float
@@ -93,6 +152,8 @@ entry:
   %rf = call float @lml_mipmap_lookup_scalar_f32(ptr %mm, float %uf, float %vf, float %sxf, float %txf, float %syf, float %tyf)
   %rd = fpext float %rf to double
   ret double %rd
+zero:
+  ret double 0.0
 }
 
 ; API: FP64: Apply the Narkowicz ACES filmic scalar curve in double precision.

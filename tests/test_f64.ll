@@ -8,6 +8,8 @@
 %struct.LmlMat4d = type { [16 x double] }
 %struct.LmlTransformd = type { %struct.LmlMat4d, %struct.LmlMat4d }
 %struct.LmlPiecewiseConstant1Dd = type { ptr, ptr, double, double, double, i32 }
+%struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }
+%struct.LmlMIPMap = type { i32, i32, i32, float, ptr }
 
 ; lml/test
 declare void @lml_test_record(ptr, i32)
@@ -104,12 +106,21 @@ declare double @lml_bluenoise_unorm_f64(ptr, i32, i32, i32)
 declare i32 @lml_color_matrices_f64(%struct.LmlVec3d, %struct.LmlVec3d, %struct.LmlVec3d, %struct.LmlVec3d, ptr, ptr)
 
 ; lml-ext/imgproc FP64
+declare i32 @lml_img_init(ptr, i32, i32, i32, i32, i32)
+declare void @lml_img_set_channel(ptr, i32, i32, i32, float)
+declare void @lml_img_free(ptr)
+declare i32 @lml_mipmap_init(ptr, ptr, i32, i32, float)
+declare void @lml_mipmap_free(ptr)
 declare double @lml_img_bilerp_channel_f64(ptr, double, double, i32, i32)
 declare { double, double, double } @lml_img_bilerp_rgb_f64(ptr, double, double, i32)
 declare { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr, double, double, double, double, double, double)
 declare { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr, double, double, double, double, double, double)
 declare double @lml_mipmap_lookup_scalar_f64(ptr, double, double, double, double, double, double)
 declare double @lml_aces_filmic_fit_f64(double)
+
+; lml-ext/mesh FP64
+declare void @lml_mesh_loop_subdivide_f64(ptr, i32, ptr, i32, i32, ptr, ptr, ptr, ptr)
+declare ptr @lml_mesh_smooth_normals_alloc_f64(ptr, i32, ptr, i32)
 
 ; lml-ext/nanovdb FP64
 declare %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr, %struct.LmlVec3d)
@@ -121,6 +132,29 @@ declare double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr, %struc
 @lbl_f64_linalg = private unnamed_addr constant [25 x i8] c"f64/linalg_noise_splines\00", align 1
 @lbl_f64_samp   = private unnamed_addr constant [23 x i8] c"f64/sampling_sequences\00", align 1
 @lbl_f64_misc   = private unnamed_addr constant [24 x i8] c"f64/color_img_nanovdb64\00", align 1
+@lbl_f64_mip_uv = private unnamed_addr constant [19 x i8] c"f64/mipmap_high_uv\00", align 1
+@lbl_f64_loop   = private unnamed_addr constant [28 x i8] c"f64/loop_subdiv_high_offset\00", align 1
+
+; Closed cube centered at (1e7, 0, 0) with half-extent 0.05 (FP32 collapses X extent to 0!)
+@cube_hi_verts = private unnamed_addr constant [8 x %struct.LmlVec3d] [
+  %struct.LmlVec3d { double 9999999.95, double -0.05, double -0.05 },
+  %struct.LmlVec3d { double 10000000.05, double -0.05, double -0.05 },
+  %struct.LmlVec3d { double 10000000.05, double  0.05, double -0.05 },
+  %struct.LmlVec3d { double 9999999.95, double  0.05, double -0.05 },
+  %struct.LmlVec3d { double 9999999.95, double -0.05, double  0.05 },
+  %struct.LmlVec3d { double 10000000.05, double -0.05, double  0.05 },
+  %struct.LmlVec3d { double 10000000.05, double  0.05, double  0.05 },
+  %struct.LmlVec3d { double 9999999.95, double  0.05, double  0.05 }
+], align 8
+
+@cube_hi_idx = private unnamed_addr constant [36 x i32] [
+  i32 0, i32 2, i32 1,  i32 0, i32 3, i32 2,
+  i32 4, i32 5, i32 6,  i32 4, i32 6, i32 7,
+  i32 0, i32 1, i32 5,  i32 0, i32 5, i32 4,
+  i32 2, i32 3, i32 7,  i32 2, i32 7, i32 6,
+  i32 0, i32 4, i32 7,  i32 0, i32 7, i32 3,
+  i32 1, i32 2, i32 6,  i32 1, i32 6, i32 5
+], align 4
 
 @w4_d = private constant [4 x double] [double 1.0, double 2.0, double 3.0, double 4.0], align 8
 @pc_vals = private constant [4 x double] [double 1.0, double 2.0, double 1.0, double 0.0], align 8
@@ -481,6 +515,212 @@ entry:
   ret i1 %p4
 }
 
+define internal i1 @check_f64_mipmap_high_uv() nounwind {
+entry:
+  %img = alloca %struct.LmlImage, align 8
+  %mm_rep = alloca %struct.LmlMIPMap, align 8
+  %mm_cl = alloca %struct.LmlMIPMap, align 8
+  %ok_i = call i32 @lml_img_init(ptr %img, i32 4, i32 4, i32 3, i32 2, i32 0)
+  %init_ok = icmp eq i32 %ok_i, 1
+  br i1 %init_ok, label %fill_y, label %ret_fail
+fill_y:
+  %y = phi i32 [ 0, %entry ], [ %y1, %fill_y_next ]
+  %y_done = icmp sge i32 %y, 4
+  br i1 %y_done, label %build_mm, label %fill_x
+fill_x:
+  %x = phi i32 [ 0, %fill_y ], [ %x1, %fill_x ]
+  %xf = sitofp i32 %x to float
+  %yf = sitofp i32 %y to float
+  %xp = fadd float %xf, 0.5
+  %yp = fadd float %yf, 0.5
+  %rv = fmul float %xp, 0.25
+  %gv = fmul float %yp, 0.25
+  %y4 = shl i32 %y, 2
+  %xy = add i32 %x, %y4
+  %xyf = sitofp i32 %xy to float
+  %bv = fmul float %xyf, 0.0625
+  call void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 0, float %rv)
+  call void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 1, float %gv)
+  call void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 2, float %bv)
+  %x1 = add i32 %x, 1
+  %x_more = icmp slt i32 %x1, 4
+  br i1 %x_more, label %fill_x, label %fill_y_next
+fill_y_next:
+  %y1 = add i32 %y, 1
+  br label %fill_y
+build_mm:
+  %m0 = call i32 @lml_mipmap_init(ptr %mm_rep, ptr %img, i32 2, i32 3, float 8.0)
+  %m1 = call i32 @lml_mipmap_init(ptr %mm_cl, ptr %img, i32 1, i32 1, float 8.0)
+  %m0_ok = icmp eq i32 %m0, 1
+  %m1_ok = icmp eq i32 %m1, 1
+  %mm_ok = and i1 %m0_ok, %m1_ok
+  br i1 %mm_ok, label %sample, label %cleanup_fail
+sample:
+  ; High-offset Repeat UVs: u = 1000000.3125, v = -1000000.1875 == (0.3125, 0.8125) mod 1
+  %bc_ref = call double @lml_img_bilerp_channel_f64(ptr %img, double 0.3125, double 0.8125, i32 2, i32 2)
+  %bc_hi  = call double @lml_img_bilerp_channel_f64(ptr %img, double 1000000.3125, double -1000000.1875, i32 2, i32 2)
+  %bc_d = fsub double %bc_ref, %bc_hi
+  %bc_a = call double @llvm.fabs.f64(double %bc_d)
+  %ok_bc = fcmp olt double %bc_a, 1.0e-6
+
+  %br_ref = call { double, double, double } @lml_img_bilerp_rgb_f64(ptr %img, double 0.3125, double 0.8125, i32 2)
+  %br_hi  = call { double, double, double } @lml_img_bilerp_rgb_f64(ptr %img, double 1000000.3125, double -1000000.1875, i32 2)
+  %br_r0 = extractvalue { double, double, double } %br_ref, 0
+  %br_r1 = extractvalue { double, double, double } %br_hi, 0
+  %br_dr = fsub double %br_r0, %br_r1
+  %br_ar = call double @llvm.fabs.f64(double %br_dr)
+  %br_b0 = extractvalue { double, double, double } %br_ref, 2
+  %br_b1 = extractvalue { double, double, double } %br_hi, 2
+  %br_db = fsub double %br_b0, %br_b1
+  %br_ab = call double @llvm.fabs.f64(double %br_db)
+  %ok_br0 = fcmp olt double %br_ar, 1.0e-6
+  %ok_br1 = fcmp olt double %br_ab, 1.0e-6
+  %ok_br = and i1 %ok_br0, %ok_br1
+
+  ; MIPMap RGB + EWA + Scalar at huge Repeat UV with non-zero footprint
+  %mr_ref = call { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr %mm_rep, double 0.3125, double 0.8125, double 0.05, double 0.0, double 0.0, double 0.05)
+  %mr_hi  = call { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr %mm_rep, double 1000000.3125, double -1000000.1875, double 0.05, double 0.0, double 0.0, double 0.05)
+  %mr0 = extractvalue { double, double, double } %mr_ref, 2
+  %mr1 = extractvalue { double, double, double } %mr_hi, 2
+  %mr_d = fsub double %mr0, %mr1
+  %mr_a = call double @llvm.fabs.f64(double %mr_d)
+  %ok_mr = fcmp olt double %mr_a, 1.0e-6
+
+  %me_ref = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr %mm_rep, double 0.3125, double 0.8125, double 0.05, double 0.02, double 0.0, double 0.03)
+  %me_hi  = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr %mm_rep, double 1000000.3125, double -1000000.1875, double 0.05, double 0.02, double 0.0, double 0.03)
+  %me0 = extractvalue { double, double, double } %me_ref, 2
+  %me1 = extractvalue { double, double, double } %me_hi, 2
+  %me_d = fsub double %me0, %me1
+  %me_a = call double @llvm.fabs.f64(double %me_d)
+  %ok_me = fcmp olt double %me_a, 1.0e-6
+
+  %ms_ref = call double @lml_mipmap_lookup_scalar_f64(ptr %mm_rep, double 0.3125, double 0.8125, double 0.05, double 0.0, double 0.0, double 0.05)
+  %ms_hi  = call double @lml_mipmap_lookup_scalar_f64(ptr %mm_rep, double 1000000.3125, double -1000000.1875, double 0.05, double 0.0, double 0.0, double 0.05)
+  %ms_d = fsub double %ms_ref, %ms_hi
+  %ms_a = call double @llvm.fabs.f64(double %ms_d)
+  %ok_ms = fcmp olt double %ms_a, 1.0e-6
+
+  ; Clamp mode at extreme coordinates (1e9, -1e9) must clamp to corner (x=3, y=0) -> R=0.875, G=0.125 (not black!)
+  %cl_v = call { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr %mm_cl, double 1.0e9, double -1.0e9, double 0.0, double 0.0, double 0.0, double 0.0)
+  %cl_r = extractvalue { double, double, double } %cl_v, 0
+  %cl_g = extractvalue { double, double, double } %cl_v, 1
+  %cl_dr = fsub double %cl_r, 0.875
+  %cl_ar = call double @llvm.fabs.f64(double %cl_dr)
+  %cl_dg = fsub double %cl_g, 0.125
+  %cl_ag = call double @llvm.fabs.f64(double %cl_dg)
+  %ok_cl0 = fcmp olt double %cl_ar, 1.0e-5
+  %ok_cl1 = fcmp olt double %cl_ag, 1.0e-5
+  %ok_cl = and i1 %ok_cl0, %ok_cl1
+
+  call void @lml_mipmap_free(ptr %mm_cl)
+  call void @lml_mipmap_free(ptr %mm_rep)
+  call void @lml_img_free(ptr %img)
+
+  %p0 = and i1 %ok_bc, %ok_br
+  %p1 = and i1 %p0, %ok_mr
+  %p2 = and i1 %p1, %ok_me
+  %p3 = and i1 %p2, %ok_ms
+  %p4 = and i1 %p3, %ok_cl
+  ret i1 %p4
+
+cleanup_fail:
+  br i1 %m1_ok, label %free_m1, label %chk_m0
+free_m1:
+  call void @lml_mipmap_free(ptr %mm_cl)
+  br label %chk_m0
+chk_m0:
+  br i1 %m0_ok, label %free_m0, label %free_im
+free_m0:
+  call void @lml_mipmap_free(ptr %mm_rep)
+  br label %free_im
+free_im:
+  call void @lml_img_free(ptr %img)
+  br label %ret_fail
+ret_fail:
+  ret i1 false
+}
+
+define internal i1 @check_f64_loop_subdiv() nounwind {
+entry:
+  %out_v_p = alloca ptr, align 8
+  %out_nv_p = alloca i32, align 4
+  %out_i_p = alloca ptr, align 8
+  %out_ni_p = alloca i32, align 4
+  call void @lml_mesh_loop_subdivide_f64(ptr @cube_hi_verts, i32 8, ptr @cube_hi_idx, i32 36, i32 2, ptr %out_v_p, ptr %out_nv_p, ptr %out_i_p, ptr %out_ni_p)
+  %ov = load ptr, ptr %out_v_p, align 8
+  %onv = load i32, ptr %out_nv_p, align 4
+  %oi = load ptr, ptr %out_i_p, align 8
+  %oni = load i32, ptr %out_ni_p, align 4
+  %ov_ok = icmp ne ptr %ov, null
+  %oi_ok = icmp ne ptr %oi, null
+  %nv_ok = icmp sgt i32 %onv, 8
+  %ni_ok = icmp eq i32 %oni, 576
+  %a0 = and i1 %ov_ok, %oi_ok
+  %a1 = and i1 %nv_ok, %ni_ok
+  %ok_sub = and i1 %a0, %a1
+  br i1 %ok_sub, label %check_verts, label %fail_sub
+check_verts:
+  %norms = call ptr @lml_mesh_smooth_normals_alloc_f64(ptr %ov, i32 %onv, ptr %oi, i32 %oni)
+  %n_ok = icmp ne ptr %norms, null
+  br i1 %n_ok, label %scan, label %fail_norms
+scan:
+  %i = phi i32 [ 0, %check_verts ], [ %i1, %scan ]
+  %xmin = phi double [ 1.0e30, %check_verts ], [ %xmin1, %scan ]
+  %xmax = phi double [ -1.0e30, %check_verts ], [ %xmax1, %scan ]
+  %nxmin = phi double [ 1.0e30, %check_verts ], [ %nxmin1, %scan ]
+  %nxmax = phi double [ -1.0e30, %check_verts ], [ %nxmax1, %scan ]
+  %unit_ok = phi i1 [ true, %check_verts ], [ %unit_ok1, %scan ]
+  %i64 = sext i32 %i to i64
+  %vp = getelementptr %struct.LmlVec3d, ptr %ov, i64 %i64
+  %v = load %struct.LmlVec3d, ptr %vp, align 8
+  %vx = extractvalue %struct.LmlVec3d %v, 0
+  %lt_x = fcmp olt double %vx, %xmin
+  %gt_x = fcmp ogt double %vx, %xmax
+  %xmin1 = select i1 %lt_x, double %vx, double %xmin
+  %xmax1 = select i1 %gt_x, double %vx, double %xmax
+  %np = getelementptr %struct.LmlVec3d, ptr %norms, i64 %i64
+  %nv = load %struct.LmlVec3d, ptr %np, align 8
+  %nx = extractvalue %struct.LmlVec3d %nv, 0
+  %lt_nx = fcmp olt double %nx, %nxmin
+  %gt_nx = fcmp ogt double %nx, %nxmax
+  %nxmin1 = select i1 %lt_nx, double %nx, double %nxmin
+  %nxmax1 = select i1 %gt_nx, double %nx, double %nxmax
+  %nlen = call double @lml_vec3_len_f64(%struct.LmlVec3d %nv)
+  %nerr = fsub double %nlen, 1.0
+  %nabs = call double @llvm.fabs.f64(double %nerr)
+  %u_i = fcmp olt double %nabs, 1.0e-12
+  %unit_ok1 = and i1 %unit_ok, %u_i
+  %i1 = add i32 %i, 1
+  %more = icmp slt i32 %i1, %onv
+  br i1 %more, label %scan, label %verify
+verify:
+  %dx = fsub double %xmax1, %xmin1
+  %ok_dx0 = fcmp ogt double %dx, 0.05
+  %ok_dx1 = fcmp olt double %dx, 0.11
+  %ok_x0 = fcmp ogt double %xmin1, 9999999.94
+  %ok_x1 = fcmp olt double %xmax1, 10000000.06
+  %ok_nx0 = fcmp olt double %nxmin1, -0.9
+  %ok_nx1 = fcmp ogt double %nxmax1, 0.9
+  call void @lml_free(ptr %norms)
+  call void @lml_free(ptr %ov)
+  call void @lml_free(ptr %oi)
+  %p0 = and i1 %ok_dx0, %ok_dx1
+  %p1 = and i1 %ok_x0, %ok_x1
+  %p2 = and i1 %ok_nx0, %ok_nx1
+  %p3 = and i1 %p0, %p1
+  %p4 = and i1 %p3, %p2
+  %p5 = and i1 %p4, %unit_ok1
+  ret i1 %p5
+fail_norms:
+  call void @lml_free(ptr %ov)
+  call void @lml_free(ptr %oi)
+  ret i1 false
+fail_sub:
+  call void @lml_free(ptr %ov)
+  call void @lml_free(ptr %oi)
+  ret i1 false
+}
+
 define dso_local void @test_f64_all() nounwind {
 entry:
   %a = call i1 @check_f64_linalg()
@@ -492,5 +732,11 @@ entry:
   %c = call i1 @check_f64_misc()
   %rc = zext i1 %c to i32
   call void @lml_test_record(ptr @lbl_f64_misc, i32 %rc)
+  %d = call i1 @check_f64_mipmap_high_uv()
+  %rd = zext i1 %d to i32
+  call void @lml_test_record(ptr @lbl_f64_mip_uv, i32 %rd)
+  %e = call i1 @check_f64_loop_subdiv()
+  %re = zext i1 %e to i32
+  call void @lml_test_record(ptr @lbl_f64_loop, i32 %re)
   ret void
 }
