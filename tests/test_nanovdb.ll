@@ -15,6 +15,7 @@ declare void @lml_test_record(ptr, i32)
 
 @t_cache = private unnamed_addr constant [36 x i8] c"nanovdb/leaf reuse and SIMD padding\00", align 1
 @t_zyx = private unnamed_addr constant [28 x i8] c"nanovdb/trilinear zyx order\00", align 1
+@t_ymm = private unnamed_addr constant [35 x i8] c"nanovdb/boundary preserves ymm f64\00", align 1
 
 define dso_local void @test_nanovdb_all() nounwind {
 entry:
@@ -28,6 +29,8 @@ entry:
   call void @lml_test_record(ptr @t_cache, i32 %cache)
   %zyx = call i32 @test_trilinear_zyx()
   call void @lml_test_record(ptr @t_zyx, i32 %zyx)
+  %ymm = call i32 @test_boundary_preserves_ymm()
+  call void @lml_test_record(ptr @t_ymm, i32 %ymm)
   ret void
 }
 
@@ -266,6 +269,57 @@ go:
   %ok_fc = fcmp oeq float %s_fc, 0x3FDECCCCA0000000
   %both = and i1 %ok_in, %ok_fc
   %status = zext i1 %both to i32
+  call void @lml_nanovdb_free(ptr %grid)
+  ret i32 %status
+fail:
+  ret i32 0
+}
+
+; Regression for LLVM x86 preserve_allcc + AVX2 vzeroupper clobbering upper YMM
+; lanes (2..3 of <4 x double>) across cold leaf-boundary / multi-axis slow paths.
+define internal <4 x double> @sample_with_live_ymm(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> %pos, <4 x double> %live) nounwind noinline {
+entry:
+  %s = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> %pos)
+  %sd = fpext float %s to double
+  %v0 = insertelement <4 x double> poison, double %sd, i32 0
+  %vs = shufflevector <4 x double> %v0, <4 x double> poison, <4 x i32> zeroinitializer
+  %out = fadd <4 x double> %live, %vs
+  ret <4 x double> %out
+}
+
+define internal i32 @test_boundary_preserves_ymm() nounwind {
+entry:
+  %grid = alloca [14 x i64], align 8
+  %acc = alloca [9 x i64], align 8
+  %live_p = alloca <4 x double>, align 32
+  %opened = call i32 @lml_nanovdb_read_mem(ptr @leaf_file, i64 628, ptr @density, ptr %grid)
+  %ok = icmp eq i32 %opened, 1
+  br i1 %ok, label %go, label %fail
+go:
+  call void @lml_nanovdb_accessor_init(ptr %acc, ptr %grid)
+  %data = load ptr, ptr %grid, align 8
+  %len_p = getelementptr i64, ptr %grid, i64 1
+  %len = load i64, ptr %len_p, align 8
+  store volatile <4 x double> <double 10.0, double 20.0, double 30.0, double 40.0>, ptr %live_p, align 32
+  %live0 = load volatile <4 x double>, ptr %live_p, align 32
+  ; 1-axis leaf boundary (x=7 -> @nvdb_trilinear_boundary_slow)
+  %r1 = call <4 x double> @sample_with_live_ymm(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 7.25, float 0.25, float 0.25, float 0.0>, <4 x double> %live0)
+  ; 3-axis leaf corner (x=y=z=7 -> @nvdb_trilinear_multi_slow)
+  %r2 = call <4 x double> @sample_with_live_ymm(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 7.25, float 7.25, float 7.25, float 0.0>, <4 x double> %r1)
+  ; Leaf-miss path (x=16 -> @nvdb_probe_leaf_vals_slow)
+  %r3 = call <4 x double> @sample_with_live_ymm(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 16.25, float 0.25, float 0.25, float 0.0>, <4 x double> %r2)
+  %e0 = extractelement <4 x double> %r3, i32 0
+  %e1 = extractelement <4 x double> %r3, i32 1
+  %e2 = extractelement <4 x double> %r3, i32 2
+  %e3 = extractelement <4 x double> %r3, i32 3
+  %ok0 = fcmp oeq double %e0, 10.0
+  %ok1 = fcmp oeq double %e1, 20.0
+  %ok2 = fcmp oeq double %e2, 30.0
+  %ok3 = fcmp oeq double %e3, 40.0
+  %a0 = and i1 %ok0, %ok1
+  %a1 = and i1 %ok2, %ok3
+  %good = and i1 %a0, %a1
+  %status = zext i1 %good to i32
   call void @lml_nanovdb_free(ptr %grid)
   ret i32 %status
 fail:

@@ -1041,7 +1041,10 @@ ret_v:
 ; on the path from the public fast samplers to this probe.
 ; Cold tree-walk slow path on LeafNode cache miss (Lower -> Upper -> Root).
 ; Kept cold noinline so hot trilinear callers inline only the compact leaf-cache check!
-define internal preserve_allcc %struct.NanoLeafVals @nvdb_probe_leaf_vals_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, i32 %i, i32 %j, i32 %k, i32 %lkx, i32 %lky, i32 %lkz) nounwind cold noinline {
+; Uses preserve_mostcc (GPR-only) rather than preserve_allcc because LLVM's x86
+; X86VZeroUpper pass emits vzeroupper before ret in preserve_allcc functions under
+; AVX, clobbering upper 128 bits of caller-live YMM (<4 x double>/<8 x float>) regs.
+define internal preserve_mostcc %struct.NanoLeafVals @nvdb_probe_leaf_vals_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, i32 %i, i32 %j, i32 %k, i32 %lkx, i32 %lky, i32 %lkz) nounwind cold noinline {
 entry:
   %mkx = and i32 %i, -128
   %mky = and i32 %j, -128
@@ -1340,7 +1343,7 @@ hit:
   %r1 = insertvalue %struct.NanoLeafVals %r0, float 0.0, 1
   ret %struct.NanoLeafVals %r1
 miss:
-  %slow = call preserve_allcc %struct.NanoLeafVals @nvdb_probe_leaf_vals_slow(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %i, i32 %j, i32 %k, i32 %lkx, i32 %lky, i32 %lkz)
+  %slow = call preserve_mostcc %struct.NanoLeafVals @nvdb_probe_leaf_vals_slow(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %i, i32 %j, i32 %k, i32 %lkx, i32 %lky, i32 %lkz)
   ret %struct.NanoLeafVals %slow
 }
 
@@ -2093,7 +2096,7 @@ entry:
 }
 
 ; Cold 2-axis / 3-axis leaf-edge/corner trilinear fallback (~4.3% of lookups)
-define internal preserve_allcc float @nvdb_trilinear_multi_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck, float %ux, float %uy, float %uz) nounwind cold noinline {
+define internal preserve_mostcc float @nvdb_trilinear_multi_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck, float %ux, float %uy, float %uz) nounwind cold noinline {
 entry:
   %ci1 = add i32 %ci, 1
   %cj1 = add i32 %cj, 1
@@ -2124,7 +2127,7 @@ entry:
 }
 
 ; Cold 1-axis / multi-axis leaf-boundary trilinear handler (all args in registers via SIMD vectors!)
-define internal preserve_allcc float @nvdb_trilinear_boundary_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x i32> %vi, <4 x i32> %vl, <4 x float> %vu) nounwind cold noinline {
+define internal preserve_mostcc float @nvdb_trilinear_boundary_slow(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x i32> %vi, <4 x i32> %vl, <4 x float> %vu) nounwind cold noinline {
 entry:
   %ci = extractelement <4 x i32> %vi, i32 0
   %cj = extractelement <4 x i32> %vi, i32 1
@@ -2327,7 +2330,7 @@ tri_simd:
   ret float %fres
 
 multi_slow:
-  %mres = call preserve_allcc float @nvdb_trilinear_multi_slow(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck, float %ux, float %uy, float %uz)
+  %mres = call preserve_mostcc float @nvdb_trilinear_multi_slow(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck, float %ux, float %uy, float %uz)
   ret float %mres
 }
 
@@ -2395,7 +2398,7 @@ leaf_miss:
   %lkx = extractelement <4 x i32> %vlk, i32 0
   %lky = extractelement <4 x i32> %vlk, i32 1
   %lkz = extractelement <4 x i32> %vlk, i32 2
-  %pr = call preserve_allcc %struct.NanoLeafVals @nvdb_probe_leaf_vals_slow(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci_m, i32 %cj_m, i32 %ck_m, i32 %lkx, i32 %lky, i32 %lkz)
+  %pr = call preserve_mostcc %struct.NanoLeafVals @nvdb_probe_leaf_vals_slow(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci_m, i32 %cj_m, i32 %ck_m, i32 %lkx, i32 %lky, i32 %lkz)
   %vb_miss = extractvalue %struct.NanoLeafVals %pr, 0
   %is_const = icmp eq ptr %vb_miss, null
   br i1 %is_const, label %fast_const, label %fast_interp
@@ -2451,7 +2454,7 @@ fast_interp:
   ret float %fres
 
 boundary_slow:
-  %bres = call preserve_allcc float @nvdb_trilinear_boundary_slow(ptr %acc, ptr %grid, ptr %data, i64 %dsz, <4 x i32> %vi, <4 x i32> %vl, <4 x float> %vu)
+  %bres = call preserve_mostcc float @nvdb_trilinear_boundary_slow(ptr %acc, ptr %grid, ptr %data, i64 %dsz, <4 x i32> %vi, <4 x i32> %vl, <4 x float> %vu)
   ret float %bres
 }
 
