@@ -10,7 +10,8 @@
     "tests/test_nanovdb.ll",
     "tests/test_ptex.ll",
     "tests/test_mesh.ll",
-    "tests/test_img.ll"
+    "tests/test_img.ll",
+    "tests/test_f64.ll"
   ],
   "devDependencies": {
     "lml/core": "github:lml-pkg/lml-std@main#core",

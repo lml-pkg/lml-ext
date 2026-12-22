@@ -181,3 +181,27 @@ Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
   FP32 and shares the existing sample, PDF and release operations.
   `lml_radical_inverse_indexed_f32` and `lml_owen_scrambled_radical_inverse_indexed_f32`
   use a binary32 scale with the unsigned 64-bit digit-reversal limit.
+
+## FP64 APIs
+
+Separate `_f64` entry points provide full IEEE-754 `double` precision without changing
+existing FP32 layouts or callers. All compensated matrix/vector operations use pure
+Zero-CRT Veltkamp/Dekker `TwoProd` + `TwoSum` (no `llvm.fma.f64` CRT symbol).
+
+* **linalg:** `vecmath_f64.ll` (`%struct.LmlVec3d`, `%struct.LmlBounds3d`, `%struct.LmlFramed`),
+  `matrix_f64.ll` (`%struct.LmlMat3d`, `%struct.LmlMat4d`, `%struct.LmlTransformd`), and
+  `noise_splines_f64.ll` (`lml_perlin_noise3_f64`, `lml_eval_cubic_bezier_f64`).
+* **sampling:** `sampling_f64.ll` (`%struct.LmlVec2d`, `%struct.LmlPiecewiseConstant1Dd`,
+  `lml_sampling_sincos_f64`, `lml_balance_heuristic_f64`, geometric samplers/PDFs,
+  linear/bilinear samplers/inversions, `lml_pc1d_*_f64`) and `sequences_f64.ll`
+  (`lml_sobol_sample_f64`, `lml_sobol_sample_prepared_block8_f64`,
+  `lml_radical_inverse_indexed_f64`, `lml_owen_scrambled_radical_inverse_indexed_f64`,
+  `lml_halton_scrambled_radical_inverse*_f64`, `lml_get_pmj02bn_sample_f64`,
+  `lml_bluenoise_unorm_f64`).
+* **color:** `color_f64.ll` (`lml_color_matrices_f64`).
+* **imgproc:** `mipmap_f64.ll` (`lml_img_bilerp_{channel,rgb}_f64`,
+  `lml_mipmap_lookup_{rgb,ewa,scalar}_f64` wrapping FP32/U8 pyramid storage, and native
+  FP64 `lml_aces_filmic_fit_f64`).
+* **nanovdb:** thin FP64 wrappers in `nanovdb.ll`
+  (`lml_nanovdb_world_to_index_{point,vector}_f64`,
+  `lml_nanovdb_sample_trilinear_{world,index,index_with_accessor}_f64`).

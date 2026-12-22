@@ -7,6 +7,7 @@
 ; lml/test
 declare void @test_sample_geometry()
 declare void @test_image_contracts()
+declare void @test_f64_all()
 declare void @lml_test_reset()
 declare void @lml_test_record(ptr, i32)
 declare i32 @lml_test_finish()
@@ -218,6 +219,7 @@ entry:
   call void @lml_test_record(ptr @t_ears, i32 %ears)
   call void @test_sample_geometry()
   call void @test_image_contracts()
+  call void @test_f64_all()
   call void @test_sampling_all()
   call void @test_nanovdb_all()
   call void @test_ptex_all()

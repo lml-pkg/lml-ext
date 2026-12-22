@@ -25,7 +25,7 @@ declare void @lml_canvas_clear(ptr %c, i32 %rgb)
 Fill the canvas with a packed RGB color. The backing array belongs to the caller.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L522): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L109)
+- [Direct test](../../tests/test_ext.ll#L110)
 
 ## lml_canvas_fill_circle
 
@@ -47,7 +47,7 @@ declare void @lml_canvas_fill_rect(ptr %c, float %rl, float %rt, float %rr, floa
 Fill a rectangle in canvas pixels with the supplied RGB and opacity, respecting clipping.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L567): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L93)
+- [Direct test](../../tests/test_ext.ll#L94)
 
 ## lml_canvas_fill_rrect
 
@@ -69,7 +69,7 @@ declare void @lml_canvas_init(ptr captures(none) %c, ptr %pixels, i32 %w, i32 %h
 Borrow caller-owned writable 32-bit pixels. Stride is in pixels, not bytes. Keep storage live until drawing stops.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L455): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L108)
+- [Direct test](../../tests/test_ext.ll#L109)
 
 ## lml_canvas_reset_clip
 
@@ -91,7 +91,7 @@ declare void @lml_canvas_set_clip(ptr captures(none) %c, i32 %l, i32 %t, i32 %r,
 Set the clipping rectangle in pixel coordinates constrained by canvas bounds. Does not push a stack entry.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L489): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L92)
+- [Direct test](../../tests/test_ext.ll#L93)
 
 ## lml_canvas_stroke_circle
 
@@ -113,7 +113,7 @@ declare void @lml_canvas_stroke_rrect(ptr %c, float %rl, float %rt, float %rr, f
 Draw a rounded outline with radius and stroke width in pixels, subject to the current clip.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L896): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L110)
+- [Direct test](../../tests/test_ext.ll#L111)
 
 ## lml_color_over
 
@@ -124,7 +124,7 @@ declare i32 @lml_color_over(i32 %fg_rgb, float %fg_a, i32 %bg_rgb)
 Composite foreground RGB at the supplied alpha over opaque background RGB. Not a pair of premultiplied inputs.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L226): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L61)
+- [Direct test](../../tests/test_ext.ll#L62)
 
 ## lml_color_scaled
 
@@ -135,7 +135,7 @@ declare i32 @lml_color_scaled(i32 %rgb, float %factor)
 Scale packed RGB channels by a factor. The result is packed color, not a floating vector.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L194): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L60)
+- [Direct test](../../tests/test_ext.ll#L61)
 
 ## lml_color_to_colorref
 
@@ -146,7 +146,7 @@ declare i32 @lml_color_to_colorref(i32 %rgb)
 Convert packed RGB to Win32 COLORREF channel order, not an alpha-bearing pixel.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L179): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L59)
+- [Direct test](../../tests/test_ext.ll#L60)
 
 ## lml_dib_begin_canvas
 
@@ -289,7 +289,7 @@ declare float @lml_gfx_srgb24_relative_luminance(i32 %rgb)
 Linearize packed sRGB channels and return relative luminance. Not a mean of gamma-encoded bytes.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L412): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L195)
+- [Direct test](../../tests/test_ext.ll#L196)
 
 ## lml_gfx_srgb_u8_to_linear_clamped
 
@@ -300,7 +300,7 @@ declare float @lml_gfx_srgb_u8_to_linear_clamped(i32 %c)
 Clamp the integer input to 0–255 before the table lookup. Returns a normalized linear float.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L403): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L77)
+- [Direct test](../../tests/test_ext.ll#L78)
 
 ## lml_icon_font_family
 
@@ -322,7 +322,7 @@ declare void @lml_place_center(ptr captures(none) %wa, i32 %w, i32 %h, ptr captu
 Compute the centered window origin for the work area. Write x and y to separate slots; no OS operation.
 
 - [Implementation](../../gfx/gfx_place.ll#L87): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L132)
+- [Direct test](../../tests/test_ext.ll#L133)
 
 ## lml_place_near_point
 
@@ -333,7 +333,7 @@ declare void @lml_place_near_point(ptr captures(none) %wa, i32 %ax, i32 %ay, i32
 Compute a window origin near an anchor with gap and margins. Output slots receive coordinates, not dimensions.
 
 - [Implementation](../../gfx/gfx_place.ll#L117): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L133)
+- [Direct test](../../tests/test_ext.ll#L134)
 
 ## lml_place_shift_into
 
@@ -344,7 +344,7 @@ declare void @lml_place_shift_into(ptr captures(none) %wa, i32 %x, i32 %y, i32 %
 Adjust requested window origin against a work area and margin. Writes two coordinates and does not move the OS window.
 
 - [Implementation](../../gfx/gfx_place.ll#L52): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L134)
+- [Direct test](../../tests/test_ext.ll#L135)
 
 ## lml_point_in_rect
 
@@ -355,7 +355,7 @@ declare i32 @lml_point_in_rect(i32 %x, i32 %y, ptr captures(none) %rect)
 Test a point against the supplied integer rectangle. Use coordinates in the same space as the rectangle.
 
 - [Implementation](../../gfx/gfx_place.ll#L12): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L143)
+- [Direct test](../../tests/test_ext.ll#L144)
 
 ## lml_rounded_box_sdf
 

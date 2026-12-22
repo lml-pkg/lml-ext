@@ -9,7 +9,9 @@
   ],
   "sources": [
     "sampling.ll",
-    "sequences.ll"
+    "sequences.ll",
+    "sampling_f64.ll",
+    "sequences_f64.ll"
   ],
   "dependencies": {
     "lml/core": "github:lml-pkg/lml-std@main#core",

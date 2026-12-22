@@ -16,6 +16,17 @@ Apply the fitted filmic scalar curve, not a complete ACES color transform.
 - [Implementation](../../imgproc/img_ops.ll#L1115): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2662)
 
+## lml_aces_filmic_fit_f64
+
+```llvm
+declare double @lml_aces_filmic_fit_f64(double %x)
+```
+
+FP64: Apply the Narkowicz ACES filmic scalar curve in double precision.
+
+- [Implementation](../../imgproc/mipmap_f64.ll#L99): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L419)
+
 ## lml_flip_compute
 
 ```llvm
@@ -60,6 +71,17 @@ Interpolate one selected channel at normalized UV with explicit wrap and the FP3
 - [Implementation](../../imgproc/mipmap.ll#L4107): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2875)
 
+## lml_img_bilerp_channel_f64
+
+```llvm
+declare double @lml_img_bilerp_channel_f64(ptr captures(address_is_null) %img, double %u, double %v, i32 %c, i32 %wrap)
+```
+
+FP64: Bilinearly sample one image channel accepting and returning double coordinates and values.
+
+- [Implementation](../../imgproc/mipmap_f64.ll#L13): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L414)
+
 ## lml_img_bilerp_rgb
 
 ```llvm
@@ -81,6 +103,17 @@ Interpolate three RGB components at normalized UV with explicit wrap and the FP3
 
 - [Implementation](../../imgproc/mipmap.ll#L4099): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2874)
+
+## lml_img_bilerp_rgb_f64
+
+```llvm
+declare { double, double, double } @lml_img_bilerp_rgb_f64(ptr captures(address_is_null) %img, double %u, double %v, i32 %wrap)
+```
+
+FP64: Bilinearly sample RGB channels accepting and returning double coordinates and values.
+
+- [Implementation](../../imgproc/mipmap_f64.ll#L23): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L415)
 
 ## lml_img_clone
 
@@ -291,6 +324,17 @@ Return an EWA RGB footprint using the FP32 rounding path. Pass normalized UV and
 - [Implementation](../../imgproc/mipmap.ll#L4465): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2910)
 
+## lml_mipmap_lookup_ewa_f64
+
+```llvm
+declare { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr captures(address_is_null) %mm, double %u, double %v, double %sx, double %tx, double %sy, double %ty)
+```
+
+FP64: Lookup EWA-filtered RGB from a live MIPMap accepting and returning double values.
+
+- [Implementation](../../imgproc/mipmap_f64.ll#L63): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L417)
+
 ## lml_mipmap_lookup_rgb
 
 ```llvm
@@ -313,6 +357,17 @@ Return a filtered RGB footprint using the FP32 rounding path. Pass normalized UV
 - [Implementation](../../imgproc/mipmap.ll#L4457): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2876)
 
+## lml_mipmap_lookup_rgb_f64
+
+```llvm
+declare { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr captures(address_is_null) %mm, double %u, double %v, double %sx, double %tx, double %sy, double %ty)
+```
+
+FP64: Lookup filtered RGB from a live MIPMap accepting and returning double values.
+
+- [Implementation](../../imgproc/mipmap_f64.ll#L41): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L416)
+
 ## lml_mipmap_lookup_scalar
 
 ```llvm
@@ -334,3 +389,14 @@ Return one filtered component using the FP32 rounding path. Pass normalized UV a
 
 - [Implementation](../../imgproc/mipmap.ll#L4473): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2912)
+
+## lml_mipmap_lookup_scalar_f64
+
+```llvm
+declare double @lml_mipmap_lookup_scalar_f64(ptr captures(address_is_null) %mm, double %u, double %v, double %sx, double %tx, double %sy, double %ty)
+```
+
+FP64: Lookup a filtered scalar channel from a live MIPMap accepting and returning doubles.
+
+- [Implementation](../../imgproc/mipmap_f64.ll#L85): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L418)

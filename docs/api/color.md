@@ -14,7 +14,7 @@ declare i1 @lml_color_chroma_close(float %a, float %b)
 Compare two chromaticity components with the library tolerance, not bit equality.
 
 - [Implementation](../../color/color.ll#L42): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L363)
+- [Direct test](../../tests/test_sample_geometry.ll#L407)
 
 ## lml_color_chromaticities
 
@@ -58,7 +58,18 @@ declare i32 @lml_color_matrices(%struct.LmlVec3f %R, %struct.LmlVec3f %G, %struc
 Use primary XYZ vectors and white XYZ to write two inverse 3×3 matrices. Check for 1 before reading outputs.
 
 - [Implementation](../../color/color.ll#L176): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L364)
+- [Direct test](../../tests/test_sample_geometry.ll#L408)
+
+## lml_color_matrices_f64
+
+```llvm
+declare i32 @lml_color_matrices_f64(%struct.LmlVec3d %R, %struct.LmlVec3d %G, %struct.LmlVec3d %B, %struct.LmlVec3d %W, ptr %xyz_from_rgb, ptr %rgb_from_xyz)
+```
+
+FP64: Compute inverse 3×3 double XYZ/RGB conversion matrices from primaries and white XYZ.
+
+- [Implementation](../../color/color_f64.ll#L11): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L406)
 
 ## lml_color_rgb_conversion_matrix
 
@@ -102,7 +113,7 @@ declare %struct.LmlVec3f @lml_color_xy_to_xyz(float %x, float %y)
 Reconstruct XYZ from xy with unit Y. Supply nonzero y for a defined chromaticity.
 
 - [Implementation](../../color/color.ll#L107): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L361)
+- [Direct test](../../tests/test_sample_geometry.ll#L405)
 
 ## lml_color_xyz_to_rgb
 

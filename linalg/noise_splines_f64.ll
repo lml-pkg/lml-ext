@@ -1,0 +1,221 @@
+; lml-ext/linalg (noise_splines_f64.ll) -- Portable Zero-CRT FP64 3D Perlin noise
+; and cubic Bezier curve evaluation.
+
+%struct.LmlVec3d = type { double, double, double }
+
+declare %struct.LmlVec3d @lml_vec3_make_f64(double, double, double) memory(none)
+declare double @llvm.fabs.f64(double)
+declare double @lml_floor(double) memory(none)
+declare double @lml_lerp_f64(double, double, double) memory(none)
+declare %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d, %struct.LmlVec3d) memory(none)
+declare %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d, double) memory(none)
+
+@g_perm = private unnamed_addr constant [512 x i8] [
+  i8 151, i8 160, i8 137, i8 91, i8 90, i8 15, i8 131, i8 13, i8 201, i8 95, i8 96, i8 53, i8 194, i8 233, i8 7, i8 225,
+  i8 140, i8 36, i8 103, i8 30, i8 69, i8 142, i8 8, i8 99, i8 37, i8 240, i8 21, i8 10, i8 23, i8 190, i8 6, i8 148,
+  i8 247, i8 120, i8 234, i8 75, i8 0, i8 26, i8 197, i8 62, i8 94, i8 252, i8 219, i8 203, i8 117, i8 35, i8 11, i8 32,
+  i8 57, i8 177, i8 33, i8 88, i8 237, i8 149, i8 56, i8 87, i8 174, i8 20, i8 125, i8 136, i8 171, i8 168, i8 68, i8 175,
+  i8 74, i8 165, i8 71, i8 134, i8 139, i8 48, i8 27, i8 166, i8 77, i8 146, i8 158, i8 231, i8 83, i8 111, i8 229, i8 122,
+  i8 60, i8 211, i8 133, i8 230, i8 220, i8 105, i8 92, i8 41, i8 55, i8 46, i8 245, i8 40, i8 244, i8 102, i8 143, i8 54,
+  i8 65, i8 25, i8 63, i8 161, i8 1, i8 216, i8 80, i8 73, i8 209, i8 76, i8 132, i8 187, i8 208, i8 89, i8 18, i8 169,
+  i8 200, i8 196, i8 135, i8 130, i8 116, i8 188, i8 159, i8 86, i8 164, i8 100, i8 109, i8 198, i8 173, i8 186, i8 3, i8 64,
+  i8 52, i8 217, i8 226, i8 250, i8 124, i8 123, i8 5, i8 202, i8 38, i8 147, i8 118, i8 126, i8 255, i8 82, i8 85, i8 212,
+  i8 207, i8 206, i8 59, i8 227, i8 47, i8 16, i8 58, i8 17, i8 182, i8 189, i8 28, i8 42, i8 223, i8 183, i8 170, i8 213,
+  i8 119, i8 248, i8 152, i8 2, i8 44, i8 154, i8 163, i8 70, i8 221, i8 153, i8 101, i8 155, i8 167, i8 43, i8 172, i8 9,
+  i8 129, i8 22, i8 39, i8 253, i8 19, i8 98, i8 108, i8 110, i8 79, i8 113, i8 224, i8 232, i8 178, i8 185, i8 112, i8 104,
+  i8 218, i8 246, i8 97, i8 228, i8 251, i8 34, i8 242, i8 193, i8 238, i8 210, i8 144, i8 12, i8 191, i8 179, i8 162, i8 241,
+  i8 81, i8 51, i8 145, i8 235, i8 249, i8 14, i8 239, i8 107, i8 49, i8 192, i8 214, i8 31, i8 181, i8 199, i8 106, i8 157,
+  i8 184, i8 84, i8 204, i8 176, i8 115, i8 121, i8 50, i8 45, i8 127, i8 4, i8 150, i8 254, i8 138, i8 236, i8 205, i8 93,
+  i8 222, i8 114, i8 67, i8 29, i8 24, i8 72, i8 243, i8 141, i8 128, i8 195, i8 78, i8 66, i8 215, i8 61, i8 156, i8 180,
+  i8 151, i8 160, i8 137, i8 91, i8 90, i8 15, i8 131, i8 13, i8 201, i8 95, i8 96, i8 53, i8 194, i8 233, i8 7, i8 225,
+  i8 140, i8 36, i8 103, i8 30, i8 69, i8 142, i8 8, i8 99, i8 37, i8 240, i8 21, i8 10, i8 23, i8 190, i8 6, i8 148,
+  i8 247, i8 120, i8 234, i8 75, i8 0, i8 26, i8 197, i8 62, i8 94, i8 252, i8 219, i8 203, i8 117, i8 35, i8 11, i8 32,
+  i8 57, i8 177, i8 33, i8 88, i8 237, i8 149, i8 56, i8 87, i8 174, i8 20, i8 125, i8 136, i8 171, i8 168, i8 68, i8 175,
+  i8 74, i8 165, i8 71, i8 134, i8 139, i8 48, i8 27, i8 166, i8 77, i8 146, i8 158, i8 231, i8 83, i8 111, i8 229, i8 122,
+  i8 60, i8 211, i8 133, i8 230, i8 220, i8 105, i8 92, i8 41, i8 55, i8 46, i8 245, i8 40, i8 244, i8 102, i8 143, i8 54,
+  i8 65, i8 25, i8 63, i8 161, i8 1, i8 216, i8 80, i8 73, i8 209, i8 76, i8 132, i8 187, i8 208, i8 89, i8 18, i8 169,
+  i8 200, i8 196, i8 135, i8 130, i8 116, i8 188, i8 159, i8 86, i8 164, i8 100, i8 109, i8 198, i8 173, i8 186, i8 3, i8 64,
+  i8 52, i8 217, i8 226, i8 250, i8 124, i8 123, i8 5, i8 202, i8 38, i8 147, i8 118, i8 126, i8 255, i8 82, i8 85, i8 212,
+  i8 207, i8 206, i8 59, i8 227, i8 47, i8 16, i8 58, i8 17, i8 182, i8 189, i8 28, i8 42, i8 223, i8 183, i8 170, i8 213,
+  i8 119, i8 248, i8 152, i8 2, i8 44, i8 154, i8 163, i8 70, i8 221, i8 153, i8 101, i8 155, i8 167, i8 43, i8 172, i8 9,
+  i8 129, i8 22, i8 39, i8 253, i8 19, i8 98, i8 108, i8 110, i8 79, i8 113, i8 224, i8 232, i8 178, i8 185, i8 112, i8 104,
+  i8 218, i8 246, i8 97, i8 228, i8 251, i8 34, i8 242, i8 193, i8 238, i8 210, i8 144, i8 12, i8 191, i8 179, i8 162, i8 241,
+  i8 81, i8 51, i8 145, i8 235, i8 249, i8 14, i8 239, i8 107, i8 49, i8 192, i8 214, i8 31, i8 181, i8 199, i8 106, i8 157,
+  i8 184, i8 84, i8 204, i8 176, i8 115, i8 121, i8 50, i8 45, i8 127, i8 4, i8 150, i8 254, i8 138, i8 236, i8 205, i8 93,
+  i8 222, i8 114, i8 67, i8 29, i8 24, i8 72, i8 243, i8 141, i8 128, i8 195, i8 78, i8 66, i8 215, i8 61, i8 156, i8 180
+], align 1
+
+define internal double @perlin_weight_f64(double %t) nounwind memory(none) {
+entry:
+  %t2 = fmul double %t, %t
+  %t3 = fmul double %t2, %t
+  %a = fmul double %t, 6.0
+  %b = fsub double %a, 15.0
+  %c = fmul double %t, %b
+  %d = fadd double %c, 10.0
+  %r = fmul double %t3, %d
+  ret double %r
+}
+
+define internal double @perlin_grad_f64(i32 %x, i32 %y, i32 %z, double %dx, double %dy, double %dz) nounwind memory(read) {
+entry:
+  %xm = and i32 %x, 255
+  %ym = and i32 %y, 255
+  %zm = and i32 %z, 255
+  %x64 = zext i32 %xm to i64
+  %px = getelementptr [512 x i8], ptr @g_perm, i64 0, i64 %x64
+  %h0b = load i8, ptr %px, align 1
+  %h0 = zext i8 %h0b to i32
+  %i1 = add i32 %h0, %ym
+  %i1_64 = zext i32 %i1 to i64
+  %py = getelementptr [512 x i8], ptr @g_perm, i64 0, i64 %i1_64
+  %h1b = load i8, ptr %py, align 1
+  %h1 = zext i8 %h1b to i32
+  %i2 = add i32 %h1, %zm
+  %i2_64 = zext i32 %i2 to i64
+  %pz = getelementptr [512 x i8], ptr @g_perm, i64 0, i64 %i2_64
+  %h2b = load i8, ptr %pz, align 1
+  %h = and i8 %h2b, 15
+  %lt8 = icmp ult i8 %h, 8
+  %u = select i1 %lt8, double %dx, double %dy
+  %lt4 = icmp ult i8 %h, 4
+  %eq12 = icmp eq i8 %h, 12
+  %eq14 = icmp eq i8 %h, 14
+  %e1214 = or i1 %eq12, %eq14
+  %v0 = select i1 %e1214, double %dx, double %dz
+  %v = select i1 %lt4, double %dy, double %v0
+  %b0 = and i8 %h, 1
+  %b1 = and i8 %h, 2
+  %neg_u = icmp ne i8 %b0, 0
+  %neg_v = icmp ne i8 %b1, 0
+  %nu = fneg double %u
+  %nv = fneg double %v
+  %su = select i1 %neg_u, double %nu, double %u
+  %sv = select i1 %neg_v, double %nv, double %v
+  %res = fadd double %su, %sv
+  ret double %res
+}
+
+; API: FP64: Evaluate coherent 3D gradient Perlin noise at double coordinates.
+define dso_local double @lml_perlin_noise3_f64(double %x, double %y, double %z) nounwind memory(read) {
+entry:
+  %ax = call double @llvm.fabs.f64(double %x)
+  %ay = call double @llvm.fabs.f64(double %y)
+  %az = call double @llvm.fabs.f64(double %z)
+  %bx = fcmp uge double %ax, 0x41D0000000000000
+  %by = fcmp uge double %ay, 0x41D0000000000000
+  %bz = fcmp uge double %az, 0x41D0000000000000
+  %bxy = or i1 %bx, %by
+  %bad = or i1 %bxy, %bz
+  br i1 %bad, label %ret0, label %eval
+ret0:
+  ret double 0.0
+eval:
+  %fx = call double @lml_floor(double %x)
+  %fy = call double @lml_floor(double %y)
+  %fz = call double @lml_floor(double %z)
+  %ix = fptosi double %fx to i32
+  %iy = fptosi double %fy to i32
+  %iz = fptosi double %fz to i32
+  %dx = fsub double %x, %fx
+  %dy = fsub double %y, %fy
+  %dz = fsub double %z, %fz
+  %dx1 = fsub double %dx, 1.0
+  %dy1 = fsub double %dy, 1.0
+  %dz1 = fsub double %dz, 1.0
+  %ix1 = add i32 %ix, 1
+  %iy1 = add i32 %iy, 1
+  %iz1 = add i32 %iz, 1
+  %wx = call double @perlin_weight_f64(double %dx)
+  %wy = call double @perlin_weight_f64(double %dy)
+  %wz = call double @perlin_weight_f64(double %dz)
+  %g000 = call double @perlin_grad_f64(i32 %ix, i32 %iy, i32 %iz, double %dx, double %dy, double %dz)
+  %g100 = call double @perlin_grad_f64(i32 %ix1, i32 %iy, i32 %iz, double %dx1, double %dy, double %dz)
+  %g010 = call double @perlin_grad_f64(i32 %ix, i32 %iy1, i32 %iz, double %dx, double %dy1, double %dz)
+  %g110 = call double @perlin_grad_f64(i32 %ix1, i32 %iy1, i32 %iz, double %dx1, double %dy1, double %dz)
+  %g001 = call double @perlin_grad_f64(i32 %ix, i32 %iy, i32 %iz1, double %dx, double %dy, double %dz1)
+  %g101 = call double @perlin_grad_f64(i32 %ix1, i32 %iy, i32 %iz1, double %dx1, double %dy, double %dz1)
+  %g011 = call double @perlin_grad_f64(i32 %ix, i32 %iy1, i32 %iz1, double %dx, double %dy1, double %dz1)
+  %g111 = call double @perlin_grad_f64(i32 %ix1, i32 %iy1, i32 %iz1, double %dx1, double %dy1, double %dz1)
+  %x00 = call double @lml_lerp_f64(double %wx, double %g000, double %g100)
+  %x10 = call double @lml_lerp_f64(double %wx, double %g010, double %g110)
+  %x01 = call double @lml_lerp_f64(double %wx, double %g001, double %g101)
+  %x11 = call double @lml_lerp_f64(double %wx, double %g011, double %g111)
+  %y0 = call double @lml_lerp_f64(double %wy, double %x00, double %x10)
+  %y1 = call double @lml_lerp_f64(double %wy, double %x01, double %x11)
+  %res = call double @lml_lerp_f64(double %wz, double %y0, double %y1)
+  ret double %res
+}
+
+define internal double @bezier_derivative_f64(double %p0, double %p1, double %p2, double %p3, double %t) nounwind memory(none) {
+entry:
+  %s = fsub double 1.0, %t
+  %d0 = fsub double %p1, %p0
+  %d1 = fsub double %p2, %p1
+  %d2 = fsub double %p3, %p2
+  %ss = fmul double %s, %s
+  %st = fmul double %s, %t
+  %tt = fmul double %t, %t
+  %mid = fmul double %st, 2.0
+  %x = fmul double %ss, %d0
+  %y = fmul double %mid, %d1
+  %z = fmul double %tt, %d2
+  %xy = fadd double %x, %y
+  %sum = fadd double %xy, %z
+  %der = fmul double %sum, 3.0
+  ret double %der
+}
+
+; API: FP64: Evaluate four double cubic Bezier control points at parameter u with optional derivative.
+define dso_local %struct.LmlVec3d @lml_eval_cubic_bezier_f64(ptr captures(none) %cp4, double %u, ptr captures(address_is_null) %out_deriv) nounwind memory(argmem: readwrite) {
+entry:
+  %p0 = load %struct.LmlVec3d, ptr %cp4, align 8
+  %cp1p = getelementptr %struct.LmlVec3d, ptr %cp4, i64 1
+  %p1 = load %struct.LmlVec3d, ptr %cp1p, align 8
+  %cp2p = getelementptr %struct.LmlVec3d, ptr %cp4, i64 2
+  %p2 = load %struct.LmlVec3d, ptr %cp2p, align 8
+  %cp3p = getelementptr %struct.LmlVec3d, ptr %cp4, i64 3
+  %p3 = load %struct.LmlVec3d, ptr %cp3p, align 8
+  %omu = fsub double 1.0, %u
+  %a0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p0, double %omu)
+  %a1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p1, double %u)
+  %q0 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %a0, %struct.LmlVec3d %a1)
+  %b0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p1, double %omu)
+  %b1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p2, double %u)
+  %q1 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %b0, %struct.LmlVec3d %b1)
+  %c0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p2, double %omu)
+  %c1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p3, double %u)
+  %q2 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %c0, %struct.LmlVec3d %c1)
+  %d0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %q0, double %omu)
+  %d1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %q1, double %u)
+  %r0 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %d0, %struct.LmlVec3d %d1)
+  %e0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %q1, double %omu)
+  %e1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %q2, double %u)
+  %r1 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %e0, %struct.LmlVec3d %e1)
+  %has_d = icmp ne ptr %out_deriv, null
+  br i1 %has_d, label %emit_d, label %final_pt
+emit_d:
+  %p0x = extractvalue %struct.LmlVec3d %p0, 0
+  %p1x = extractvalue %struct.LmlVec3d %p1, 0
+  %p2x = extractvalue %struct.LmlVec3d %p2, 0
+  %p3x = extractvalue %struct.LmlVec3d %p3, 0
+  %dx = call double @bezier_derivative_f64(double %p0x, double %p1x, double %p2x, double %p3x, double %u)
+  %p0y = extractvalue %struct.LmlVec3d %p0, 1
+  %p1y = extractvalue %struct.LmlVec3d %p1, 1
+  %p2y = extractvalue %struct.LmlVec3d %p2, 1
+  %p3y = extractvalue %struct.LmlVec3d %p3, 1
+  %dy = call double @bezier_derivative_f64(double %p0y, double %p1y, double %p2y, double %p3y, double %u)
+  %p0z = extractvalue %struct.LmlVec3d %p0, 2
+  %p1z = extractvalue %struct.LmlVec3d %p1, 2
+  %p2z = extractvalue %struct.LmlVec3d %p2, 2
+  %p3z = extractvalue %struct.LmlVec3d %p3, 2
+  %dz = call double @bezier_derivative_f64(double %p0z, double %p1z, double %p2z, double %p3z, double %u)
+  %der = call %struct.LmlVec3d @lml_vec3_make_f64(double %dx, double %dy, double %dz)
+  store %struct.LmlVec3d %der, ptr %out_deriv, align 8
+  br label %final_pt
+final_pt:
+  %f0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %r0, double %omu)
+  %f1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %r1, double %u)
+  %pt = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %f0, %struct.LmlVec3d %f1)
+  ret %struct.LmlVec3d %pt
+}

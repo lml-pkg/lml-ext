@@ -2522,3 +2522,110 @@ go:
 ret0:
   ret float 0.0
 }
+
+; ============================================================================
+; FP64 Thin Wrappers over NanoVDB Float Grid APIs
+; ============================================================================
+
+%struct.LmlVec3d = type { double, double, double }
+
+; API: FP64: Map a double world-space position into continuous index space.
+define dso_local %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr captures(address_is_null) %grid, %struct.LmlVec3d %p) nounwind memory(argmem: read) {
+entry:
+  %px = extractvalue %struct.LmlVec3d %p, 0
+  %py = extractvalue %struct.LmlVec3d %p, 1
+  %pz = extractvalue %struct.LmlVec3d %p, 2
+  %xf = fptrunc double %px to float
+  %yf = fptrunc double %py to float
+  %zf = fptrunc double %pz to float
+  %v0 = insertvalue %struct.LmlVec3f poison, float %xf, 0
+  %v1 = insertvalue %struct.LmlVec3f %v0, float %yf, 1
+  %v2 = insertvalue %struct.LmlVec3f %v1, float %zf, 2
+  %rf = call %struct.LmlVec3f @lml_nanovdb_world_to_index_point(ptr %grid, %struct.LmlVec3f %v2)
+  %rx = extractvalue %struct.LmlVec3f %rf, 0
+  %ry = extractvalue %struct.LmlVec3f %rf, 1
+  %rz = extractvalue %struct.LmlVec3f %rf, 2
+  %xd = fpext float %rx to double
+  %yd = fpext float %ry to double
+  %zd = fpext float %rz to double
+  %d0 = insertvalue %struct.LmlVec3d poison, double %xd, 0
+  %d1 = insertvalue %struct.LmlVec3d %d0, double %yd, 1
+  %d2 = insertvalue %struct.LmlVec3d %d1, double %zd, 2
+  ret %struct.LmlVec3d %d2
+}
+
+; API: FP64: Map a double world-space direction vector into index space ignoring translation.
+define dso_local %struct.LmlVec3d @lml_nanovdb_world_to_index_vector_f64(ptr captures(address_is_null) %grid, %struct.LmlVec3d %v) nounwind memory(argmem: read) {
+entry:
+  %px = extractvalue %struct.LmlVec3d %v, 0
+  %py = extractvalue %struct.LmlVec3d %v, 1
+  %pz = extractvalue %struct.LmlVec3d %v, 2
+  %xf = fptrunc double %px to float
+  %yf = fptrunc double %py to float
+  %zf = fptrunc double %pz to float
+  %v0 = insertvalue %struct.LmlVec3f poison, float %xf, 0
+  %v1 = insertvalue %struct.LmlVec3f %v0, float %yf, 1
+  %v2 = insertvalue %struct.LmlVec3f %v1, float %zf, 2
+  %rf = call %struct.LmlVec3f @lml_nanovdb_world_to_index_vector(ptr %grid, %struct.LmlVec3f %v2)
+  %rx = extractvalue %struct.LmlVec3f %rf, 0
+  %ry = extractvalue %struct.LmlVec3f %rf, 1
+  %rz = extractvalue %struct.LmlVec3f %rf, 2
+  %xd = fpext float %rx to double
+  %yd = fpext float %ry to double
+  %zd = fpext float %rz to double
+  %d0 = insertvalue %struct.LmlVec3d poison, double %xd, 0
+  %d1 = insertvalue %struct.LmlVec3d %d0, double %yd, 1
+  %d2 = insertvalue %struct.LmlVec3d %d1, double %zd, 2
+  ret %struct.LmlVec3d %d2
+}
+
+; API: FP64: Trilinearly sample a NanoVDB grid at double world-space coordinates.
+define dso_local double @lml_nanovdb_sample_trilinear_world_f64(ptr %grid, %struct.LmlVec3d %world_p) nounwind {
+entry:
+  %px = extractvalue %struct.LmlVec3d %world_p, 0
+  %py = extractvalue %struct.LmlVec3d %world_p, 1
+  %pz = extractvalue %struct.LmlVec3d %world_p, 2
+  %xf = fptrunc double %px to float
+  %yf = fptrunc double %py to float
+  %zf = fptrunc double %pz to float
+  %v0 = insertvalue %struct.LmlVec3f poison, float %xf, 0
+  %v1 = insertvalue %struct.LmlVec3f %v0, float %yf, 1
+  %v2 = insertvalue %struct.LmlVec3f %v1, float %zf, 2
+  %rf = call float @lml_nanovdb_sample_trilinear_world(ptr %grid, %struct.LmlVec3f %v2)
+  %rd = fpext float %rf to double
+  ret double %rd
+}
+
+; API: FP64: Trilinearly sample a NanoVDB grid at double index-space coordinates.
+define dso_local double @lml_nanovdb_sample_trilinear_index_f64(ptr %grid, %struct.LmlVec3d %idx_xyz) nounwind {
+entry:
+  %px = extractvalue %struct.LmlVec3d %idx_xyz, 0
+  %py = extractvalue %struct.LmlVec3d %idx_xyz, 1
+  %pz = extractvalue %struct.LmlVec3d %idx_xyz, 2
+  %xf = fptrunc double %px to float
+  %yf = fptrunc double %py to float
+  %zf = fptrunc double %pz to float
+  %v0 = insertvalue %struct.LmlVec3f poison, float %xf, 0
+  %v1 = insertvalue %struct.LmlVec3f %v0, float %yf, 1
+  %v2 = insertvalue %struct.LmlVec3f %v1, float %zf, 2
+  %rf = call float @lml_nanovdb_sample_trilinear_index(ptr %grid, %struct.LmlVec3f %v2)
+  %rd = fpext float %rf to double
+  ret double %rd
+}
+
+; API: FP64: Trilinearly sample a NanoVDB grid at double index-space coordinates using an accessor.
+define dso_local double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr captures(address_is_null) %acc, %struct.LmlVec3d %idx_xyz) nounwind {
+entry:
+  %px = extractvalue %struct.LmlVec3d %idx_xyz, 0
+  %py = extractvalue %struct.LmlVec3d %idx_xyz, 1
+  %pz = extractvalue %struct.LmlVec3d %idx_xyz, 2
+  %xf = fptrunc double %px to float
+  %yf = fptrunc double %py to float
+  %zf = fptrunc double %pz to float
+  %v0 = insertvalue %struct.LmlVec3f poison, float %xf, 0
+  %v1 = insertvalue %struct.LmlVec3f %v0, float %yf, 1
+  %v2 = insertvalue %struct.LmlVec3f %v1, float %zf, 2
+  %rf = call float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr %acc, %struct.LmlVec3f %v2)
+  %rd = fpext float %rf to double
+  ret double %rd
+}

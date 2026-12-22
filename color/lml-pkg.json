@@ -8,7 +8,8 @@
     "macos"
   ],
   "sources": [
-    "color.ll"
+    "color.ll",
+    "color_f64.ll"
   ],
   "dependencies": {
     "lml-ext/linalg": "path:../linalg"

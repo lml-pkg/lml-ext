@@ -14,7 +14,7 @@ declare i32 @lml_nanovdb_accessor_error(ptr captures(none) %acc)
 Inspect the accessor's error state, not the sampled value. Do not share a mutable accessor across workers.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L1309): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L203)
+- [Direct test](../../tests/test_nanovdb.ll#L206)
 
 ## lml_nanovdb_accessor_get
 
@@ -25,7 +25,7 @@ declare float @lml_nanovdb_accessor_get(ptr %acc, i32 %i, i32 %j, i32 %k)
 Fetch an integer index through an initialized, private accessor. Keep the grid alive and check accessor_error for lookup errors.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L1371): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L200)
+- [Direct test](../../tests/test_nanovdb.ll#L203)
 
 ## lml_nanovdb_accessor_init
 
@@ -36,7 +36,7 @@ declare void @lml_nanovdb_accessor_init(ptr captures(address_is_null) %acc, ptr 
 Initialize private 72-byte, 8-aligned lookup state borrowing an immutable live grid. Use one accessor per worker.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L1001): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L195)
+- [Direct test](../../tests/test_nanovdb.ll#L198)
 
 ## lml_nanovdb_active_voxel_count
 
@@ -47,7 +47,7 @@ declare i64 @lml_nanovdb_active_voxel_count(ptr captures(address_is_null) %grid)
 Read the unsigned count from grid metadata. Not a dense bounding-box volume.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L733): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L73)
+- [Direct test](../../tests/test_nanovdb.ll#L76)
 
 ## lml_nanovdb_extrema
 
@@ -58,7 +58,7 @@ declare void @lml_nanovdb_extrema(ptr %grid, ptr %out_min, ptr %out_max)
 Read stored value extrema into two float slots. Does not recompute statistics by traversing the grid.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L846): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L84)
+- [Direct test](../../tests/test_nanovdb.ll#L87)
 
 ## lml_nanovdb_free
 
@@ -69,7 +69,7 @@ declare void @lml_nanovdb_free(ptr %grid)
 Release owned grid storage after all accessors finish. Their cached pointers become invalid.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L675): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L105)
+- [Direct test](../../tests/test_nanovdb.ll#L108)
 
 ## lml_nanovdb_get_value
 
@@ -80,7 +80,7 @@ declare float @lml_nanovdb_get_value(ptr %grid, i32 %i, i32 %j, i32 %k)
 Look up an integer grid index without a persistent caller cache. Not a world-coordinate interpolation.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L1399): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L77)
+- [Direct test](../../tests/test_nanovdb.ll#L80)
 
 ## lml_nanovdb_grid_class
 
@@ -91,7 +91,7 @@ declare i32 @lml_nanovdb_grid_class(ptr captures(address_is_null) %grid)
 Read the semantic grid class, not the per-voxel data type.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L720): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L72)
+- [Direct test](../../tests/test_nanovdb.ll#L75)
 
 ## lml_nanovdb_grid_type
 
@@ -102,7 +102,7 @@ declare i32 @lml_nanovdb_grid_type(ptr captures(address_is_null) %grid)
 Read the grid's stored value-type code. Check it before using a float-specific path.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L707): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L71)
+- [Direct test](../../tests/test_nanovdb.ll#L74)
 
 ## lml_nanovdb_index_bounds
 
@@ -113,7 +113,7 @@ declare void @lml_nanovdb_index_bounds(ptr %grid, ptr %out_min_i32, ptr %out_max
 Write inclusive integer bounds into two arrays of three i32s. The upper corner is not one past the last voxel.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L814): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L79)
+- [Direct test](../../tests/test_nanovdb.ll#L82)
 
 ## lml_nanovdb_max_nonnegative_in_index_box
 
@@ -124,7 +124,7 @@ declare float @lml_nanovdb_max_nonnegative_in_index_box(ptr %grid, ptr %acc, i32
 Scan inclusive integer bounds for a scalar maximum with a floor of zero, not the coordinates of its location.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L1865): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L98)
+- [Direct test](../../tests/test_nanovdb.ll#L101)
 
 ## lml_nanovdb_read_file
 
@@ -157,7 +157,7 @@ declare i32 @lml_nanovdb_read_mem(ptr %buf, i64 %len, ptr %grid_name, ptr %out_g
 Copy the selected grid into a fresh 112-byte, 8-aligned descriptor. On 1 release with `lml_nanovdb_free`. Input storage remains caller-owned.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L634): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L191)
+- [Direct test](../../tests/test_nanovdb.ll#L194)
 
 ## lml_nanovdb_sample_trilinear_index
 
@@ -167,8 +167,19 @@ declare float @lml_nanovdb_sample_trilinear_index(ptr %grid, %struct.LmlVec3f %i
 
 Interpolate a continuous index-space point in a live grid. Do not pass world coordinates.
 
-- [Implementation](../../nanovdb/nanovdb.ll#L2499): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L174)
+- [Implementation](../../nanovdb/nanovdb.ll#L2505): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_nanovdb.ll#L177)
+
+## lml_nanovdb_sample_trilinear_index_f64
+
+```llvm
+declare double @lml_nanovdb_sample_trilinear_index_f64(ptr %grid, %struct.LmlVec3d %idx_xyz)
+```
+
+FP64: Trilinearly sample a NanoVDB grid at double index-space coordinates.
+
+- [Implementation](../../nanovdb/nanovdb.ll#L2600): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L426)
 
 ## lml_nanovdb_sample_trilinear_index_with_accessor
 
@@ -178,8 +189,19 @@ declare float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr captures(add
 
 Interpolate continuous index coordinates using a private accessor borrowing the grid. No world transform.
 
-- [Implementation](../../nanovdb/nanovdb.ll#L2464): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L201)
+- [Implementation](../../nanovdb/nanovdb.ll#L2470): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_nanovdb.ll#L100)
+
+## lml_nanovdb_sample_trilinear_index_with_accessor_f64
+
+```llvm
+declare double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr captures(address_is_null) %acc, %struct.LmlVec3d %idx_xyz)
+```
+
+FP64: Trilinearly sample a NanoVDB grid at double index-space coordinates using an accessor.
+
+- [Implementation](../../nanovdb/nanovdb.ll#L2617): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L427)
 
 ## lml_nanovdb_sample_trilinear_prevalidated_f32
 
@@ -189,8 +211,8 @@ declare float @lml_nanovdb_sample_trilinear_prevalidated_f32(ptr noalias capture
 
 Supply scalar index coordinates with an initialized private accessor, validated float grid and matching backing span. No repeated validation.
 
-- [Implementation](../../nanovdb/nanovdb.ll#L2454): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L176)
+- [Implementation](../../nanovdb/nanovdb.ll#L2460): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_nanovdb.ll#L179)
 
 ## lml_nanovdb_sample_trilinear_prevalidated_f32x4
 
@@ -200,8 +222,8 @@ declare float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr noalias captu
 
 Pass index-space (x,y,z,pad), one initialized private accessor and matching validated float-grid bytes and length. Returns one sample.
 
-- [Implementation](../../nanovdb/nanovdb.ll#L2336): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L199)
+- [Implementation](../../nanovdb/nanovdb.ll#L2339): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_nanovdb.ll#L202)
 
 ## lml_nanovdb_sample_trilinear_world
 
@@ -211,8 +233,19 @@ declare float @lml_nanovdb_sample_trilinear_world(ptr %grid, %struct.LmlVec3f %w
 
 Transform a world-space point and interpolate. Do not preconvert the coordinates to index space.
 
-- [Implementation](../../nanovdb/nanovdb.ll#L2508): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L175)
+- [Implementation](../../nanovdb/nanovdb.ll#L2514): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_nanovdb.ll#L178)
+
+## lml_nanovdb_sample_trilinear_world_f64
+
+```llvm
+declare double @lml_nanovdb_sample_trilinear_world_f64(ptr %grid, %struct.LmlVec3d %world_p)
+```
+
+FP64: Trilinearly sample a NanoVDB grid at double world-space coordinates.
+
+- [Implementation](../../nanovdb/nanovdb.ll#L2583): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L425)
 
 ## lml_nanovdb_string_hash
 
@@ -234,7 +267,7 @@ declare %struct.LmlBounds3f @lml_nanovdb_world_bounds_f32(ptr %grid)
 Return FP32 world-space bounds. For unrounded coordinates use the f64 output arrays.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L776): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L74)
+- [Direct test](../../tests/test_nanovdb.ll#L77)
 
 ## lml_nanovdb_world_bounds_f64
 
@@ -245,7 +278,7 @@ declare void @lml_nanovdb_world_bounds_f64(ptr %grid, ptr %out_min_f64, ptr %out
 Write world minima and maxima into two distinct arrays of three doubles each, not six floats.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L747): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L157)
+- [Direct test](../../tests/test_nanovdb.ll#L160)
 
 ## lml_nanovdb_world_to_index_point
 
@@ -256,7 +289,18 @@ declare %struct.LmlVec3f @lml_nanovdb_world_to_index_point(ptr captures(address_
 Map a world-space position including the grid translation. Output is continuous index space.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L885): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L167)
+- [Direct test](../../tests/test_nanovdb.ll#L170)
+
+## lml_nanovdb_world_to_index_point_f64
+
+```llvm
+declare %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr captures(address_is_null) %grid, %struct.LmlVec3d %p)
+```
+
+FP64: Map a double world-space position into continuous index space.
+
+- [Implementation](../../nanovdb/nanovdb.ll#L2533): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L423)
 
 ## lml_nanovdb_world_to_index_vector
 
@@ -267,4 +311,15 @@ declare %struct.LmlVec3f @lml_nanovdb_world_to_index_vector(ptr captures(address
 Map a world direction into index space, ignoring translation. Do not use this for positions.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L947): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_nanovdb.ll#L168)
+- [Direct test](../../tests/test_nanovdb.ll#L171)
+
+## lml_nanovdb_world_to_index_vector_f64
+
+```llvm
+declare %struct.LmlVec3d @lml_nanovdb_world_to_index_vector_f64(ptr captures(address_is_null) %grid, %struct.LmlVec3d %v)
+```
+
+FP64: Map a double world-space direction vector into index space ignoring translation.
+
+- [Implementation](../../nanovdb/nanovdb.ll#L2558): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L424)

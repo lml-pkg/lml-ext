@@ -9,21 +9,21 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | Module | Functions |
 |---|---:|
 | [cairo](cairo.md) | 13 |
-| [color](color.md) | 10 |
+| [color](color.md) | 11 |
 | [exr](exr.md) | 20 |
 | [gfx](gfx.md) | 33 |
 | [img](img.md) | 20 |
-| [imgproc](imgproc.md) | 30 |
-| [linalg](linalg.md) | 64 |
+| [imgproc](imgproc.md) | 36 |
+| [linalg](linalg.md) | 111 |
 | [linux](linux.md) | 7 |
 | [mesh](mesh.md) | 4 |
-| [nanovdb](nanovdb.md) | 24 |
+| [nanovdb](nanovdb.md) | 29 |
 | [ply](ply.md) | 11 |
 | [portal](portal.md) | 11 |
 | [ptex](ptex.md) | 17 |
-| [sampling](sampling.md) | 43 |
+| [sampling](sampling.md) | 73 |
 | [secret](secret.md) | 3 |
 | [tray](tray.md) | 13 |
 | [wayland](wayland.md) | 2 |
 | [win](win.md) | 18 |
-| **Total** | **343** |
+| **Total** | **432** |
