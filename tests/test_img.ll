@@ -12,8 +12,10 @@ declare i32 @lml_img_remap_coords(i32, i32, i32, i32, i32, ptr, ptr)
 declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
 declare void @lml_img_set_channel(ptr, i32, i32, i32, float)
 declare i32 @lml_img_decode(ptr, i64, ptr)
+declare i32 @lml_img_decode_ex(ptr, i64, ptr, i32)
 declare i32 @lml_img_encode(ptr, i32, ptr, ptr)
 declare i32 @lml_png_decode(ptr, i64, ptr)
+declare i32 @lml_png_decode_ex(ptr, i64, ptr, i32)
 declare i32 @lml_crc32(ptr, i64, i32)
 declare i32 @lml_qoi_decode(ptr, i64, ptr)
 declare i32 @lml_pfm_decode(ptr, i64, ptr)
@@ -30,6 +32,7 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 @t_img_qoi = private unnamed_addr constant [21 x i8] c"img/qoi_roundtrip_ok\00", align 1
 @t_img_pfm_hdr = private unnamed_addr constant [25 x i8] c"img/pfm_hdr_roundtrip_ok\00", align 1
 @t_img_guard = private unnamed_addr constant [23 x i8] c"img/invalid_and_bounds\00", align 1
+@t_png_force_lin = private unnamed_addr constant [21 x i8] c"img/png_force_linear\00", align 1
 @t_img_c1 = private unnamed_addr constant [26 x i8] c"img/c1_png_overflow_guard\00", align 1
 @t_img_c2 = private unnamed_addr constant [27 x i8] c"img/c2_init_overflow_guard\00", align 1
 @t_img_h1 = private unnamed_addr constant [27 x i8] c"img/h1_bounded_slice_parse\00", align 1
@@ -2039,6 +2042,8 @@ entry:
   call void @lml_test_record(ptr @t_color, i32 %color)
   %ms = call i32 @test_mipmap_srgb_and_n_levels()
   call void @lml_test_record(ptr @t_mip_srgb_nl, i32 %ms)
+  %flin = call i32 @test_png_force_linear()
+  call void @lml_test_record(ptr @t_png_force_lin, i32 %flin)
 
   ret void
 }
@@ -2924,6 +2929,72 @@ read:
   %y = and i1 %red, %avg
   %z = and i1 %x, %y
   %all = and i1 %z, %hdr
+  %res = zext i1 %all to i32
+  ret i32 %res
+fail:
+  ret i32 0
+}
+
+; Verify force_linear overrides missing gAMA=100000 before 16-bit sRGB->linear
+; conversion and tags 8-bit PNG output encoding as Linear (0).
+define internal i32 @test_png_force_linear() nounwind {
+entry:
+  %im = alloca %struct.LmlImage, align 8
+  %p0 = call i32 @lml_png_decode_ex(ptr @c_png_16_rgba, i64 69, ptr %im, i32 0)
+  %ok0 = icmp ne i32 %p0, 0
+  br i1 %ok0, label %chk0, label %fail
+chk0:
+  %r0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 0, i32 1)
+  %a0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 3, i32 1)
+  call void @lml_img_free(ptr %im)
+  %kr0 = call i1 @img_near(float %r0, float 0x3FCB645A20000000, float 0x3F847AE140000000)
+  %ka0 = call i1 @img_near(float %a0, float 0.5, float 0x3F847AE140000000)
+  %p1 = call i32 @lml_png_decode_ex(ptr @c_png_16_rgba, i64 69, ptr %im, i32 1)
+  %ok1 = icmp ne i32 %p1, 0
+  br i1 %ok1, label %chk1, label %fail
+chk1:
+  %ep1 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 4
+  %e1 = load i32, ptr %ep1, align 4
+  %r1 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 0, i32 1)
+  %a1 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 3, i32 1)
+  call void @lml_img_free(ptr %im)
+  %ke1 = icmp eq i32 %e1, 0
+  %kr1 = call i1 @img_near(float %r1, float 0.5, float 0x3F847AE140000000)
+  %ka1 = call i1 @img_near(float %a1, float 0.5, float 0x3F847AE140000000)
+  %p2 = call i32 @lml_img_decode_ex(ptr @c_png_16_rgba, i64 69, ptr %im, i32 1)
+  %ok2 = icmp ne i32 %p2, 0
+  br i1 %ok2, label %chk2, label %fail
+chk2:
+  %ep2 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 4
+  %e2 = load i32, ptr %ep2, align 4
+  %r2 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 0, i32 1)
+  call void @lml_img_free(ptr %im)
+  %ke2 = icmp eq i32 %e2, 0
+  %kr2 = call i1 @img_near(float %r2, float 0.5, float 0x3F847AE140000000)
+  %p3 = call i32 @lml_img_decode_ex(ptr @c_png_ga8, i64 70, ptr %im, i32 1)
+  %ok3 = icmp ne i32 %p3, 0
+  br i1 %ok3, label %chk3, label %fail
+chk3:
+  %ep3 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 4
+  %e3 = load i32, ptr %ep3, align 4
+  call void @lml_img_free(ptr %im)
+  %ke3 = icmp eq i32 %e3, 0
+  %p4 = call i32 @lml_img_decode_ex(ptr @c_png_ga8, i64 70, ptr %im, i32 0)
+  %ok4 = icmp ne i32 %p4, 0
+  br i1 %ok4, label %chk4, label %fail
+chk4:
+  %ep4 = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 4
+  %e4 = load i32, ptr %ep4, align 4
+  call void @lml_img_free(ptr %im)
+  %ke4 = icmp eq i32 %e4, 1
+  %c0 = and i1 %kr0, %ka0
+  %c1 = and i1 %ke1, %kr1
+  %c2 = and i1 %ka1, %ke2
+  %c3 = and i1 %kr2, %ke3
+  %c01 = and i1 %c0, %c1
+  %c23 = and i1 %c2, %c3
+  %c0123 = and i1 %c01, %c23
+  %all = and i1 %c0123, %ke4
   %res = zext i1 %all to i32
   ret i32 %res
 fail:

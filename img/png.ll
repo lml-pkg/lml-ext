@@ -858,8 +858,8 @@ pack:
   ret i16 %half
 }
 
-; API: Decode PNG bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
-define dso_local i32 @lml_png_decode(ptr %buf, i64 %len, ptr %out_img) nounwind {
+; API: Decode PNG bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
+define dso_local i32 @lml_png_decode_ex(ptr %buf, i64 %len, ptr %out_img, i32 %force_linear) nounwind {
 entry:
   %interlace = alloca i8, align 1
   %gamma = alloca i32, align 4
@@ -1212,7 +1212,9 @@ inflate_data:
   %has_srgb = load i1, ptr %srgb, align 1
   %gam = load i32, ptr %gamma, align 4
   %unit_gamma = icmp eq i32 %gam, 100000
-  %linear = select i1 %has_srgb, i1 false, i1 %unit_gamma
+  %linear_tag = select i1 %has_srgb, i1 false, i1 %unit_gamma
+  %force_lin = icmp ne i32 %force_linear, 0
+  %linear = or i1 %linear_tag, %force_lin
   %linear_out = or i1 %is_bd16, %linear
   %out_enc = select i1 %linear_out, i32 0, i32 1
   %och64 = zext i32 %out_ch to i64
@@ -1899,6 +1901,13 @@ tail_loop:
 
 done:
   ret void
+}
+
+; API: Decode PNG bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
+define dso_local i32 @lml_png_decode(ptr %buf, i64 %len, ptr %out_img) nounwind {
+entry:
+  %r = call i32 @lml_png_decode_ex(ptr %buf, i64 %len, ptr %out_img, i32 0)
+  ret i32 %r
 }
 
 ; API: Encode a borrowed image as PNG. On success (1) use the byte length and release the resulting allocation with `lml_free`.

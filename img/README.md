@@ -18,8 +18,9 @@ Cross-platform zero-CRT / zero-libc image buffer and memory-based codecs for **P
   - `@lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 %c, float %val)`
 - **Format dispatch**:
   - `@lml_img_decode(ptr %data, i64 %len, ptr %out_img) -> i32` (magic-byte auto-detection for PNG, QOI, PFM, HDR)
+  - `@lml_img_decode_ex(ptr %data, i64 %len, ptr %out_img, i32 %force_linear) -> i32` (same as `@lml_img_decode`; when `%force_linear != 0`, skips sRGB→linear conversion on 16-bit PNGs and tags PNG/QOI output encoding as Linear `0`)
   - `@lml_img_encode(ptr %img, i32 %fmt_id, ptr %out_buf, ptr %out_len) -> i32` (`0`=PNG, `1`=QOI, `2`=PFM, `3`=HDR; free `*out_buf` with `@lml_free`)
-- **Direct codecs**: `@lml_png_decode` / `@lml_png_encode`, `@lml_qoi_decode` / `@lml_qoi_encode`, `@lml_pfm_decode` / `@lml_pfm_encode`, `@lml_hdr_decode` / `@lml_hdr_encode`
+- **Direct codecs**: `@lml_png_decode` / `@lml_png_decode_ex` / `@lml_png_encode`, `@lml_qoi_decode` / `@lml_qoi_encode`, `@lml_pfm_decode` / `@lml_pfm_encode`, `@lml_hdr_decode` / `@lml_hdr_encode`
   - **PNG output channels**: Gray (`ct=0`) -> 1ch, RGB/Indexed (`ct=2`/`3`) -> 3ch, Gray+Alpha (`ct=4`, 8-bit/16-bit) -> 4ch RGBA `(Y, Y, Y, A)` with linear alpha, RGBA (`ct=6`) and `tRNS`-active images -> 4ch RGBA with linear alpha.
 
 Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
@@ -35,7 +36,7 @@ Pass an empty output descriptor to initialization and decoding. Free any previou
 ## Codec behavior
 
 - **PNG** decodes plain and seven-pass Adam7 images. The decoder limits combined IDAT data, filtered scanlines, and expanded pixels to 256 MiB each. The encoder applies the same limits to filtered scanlines and compressed data. The decoder verifies chunk CRCs and the zlib checksum and tolerates unused bytes after the stream.
-- **PNG color** uses sRGB when an `sRGB` chunk is present. Otherwise `gAMA=100000` selects Linear. Other gamma values and untagged images default to sRGB. The decoder ignores `iCCP` and `cICP`. It stores 16-bit samples as linear Half and lower depths as U8. The encoder writes non-interlaced 8-bit PNGs with `gAMA=100000` for Linear U8 and `sRGB` for other inputs. Alpha stays linear.
+- **PNG color** uses sRGB when an `sRGB` chunk is present. Otherwise `gAMA=100000` selects Linear. Other gamma values and untagged images default to sRGB. Passing `force_linear != 0` to `@lml_png_decode_ex` or `@lml_img_decode_ex` overrides those tags to Linear before 16-bit sRGB→linear conversion. The decoder ignores `iCCP` and `cICP`. It stores 16-bit samples as linear Half and lower depths as U8. The encoder writes non-interlaced 8-bit PNGs with `gAMA=100000` for Linear U8 and `sRGB` for other inputs. Alpha stays linear.
 - **QOI** preserves U8 samples and marks Linear U8 with `colorspace=1`. Half and Float inputs are converted to sRGB U8 with linear alpha.
 - **PFM** uses the scale sign to select byte order and applies the scale magnitude in double precision. A CR followed by LF consumes both bytes only when a full raster remains.
 - **Radiance HDR** accepts all eight axis orders and sign combinations and returns top-down, left-to-right RGB Float. An omitted `FORMAT=` defaults to RGBE. If present, it must occur once and specify `32-bit_rle_rgbe`. The decoder applies cumulative exposure in double precision.

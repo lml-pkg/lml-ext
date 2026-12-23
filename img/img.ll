@@ -18,6 +18,7 @@ declare i16 @lml_f32_to_half(float)
 declare float @lml_linear_to_srgb(float)
 
 declare i32 @lml_png_decode(ptr, i64, ptr)
+declare i32 @lml_png_decode_ex(ptr, i64, ptr, i32)
 declare i32 @lml_png_encode(ptr, ptr, ptr)
 declare i32 @lml_qoi_decode(ptr, i64, ptr)
 declare i32 @lml_qoi_encode(ptr, ptr, ptr)
@@ -855,8 +856,8 @@ ret_done:
 
 ; Magic-byte format detection & decode (PNG, QOI, PFM, Radiance HDR).
 ; Returns 1 on success, 0 on unsupported/invalid input.
-; API: Decode the selected image format bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
-define dso_local i32 @lml_img_decode(ptr %data, i64 %len, ptr %out_img) nounwind {
+; API: Decode the selected image format bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
+define dso_local i32 @lml_img_decode_ex(ptr %data, i64 %len, ptr %out_img, i32 %force_linear) nounwind {
 entry:
   %null_d = icmp eq ptr %data, null
   %null_o = icmp eq ptr %out_img, null
@@ -885,7 +886,7 @@ peek:
   %is_png = and i1 %pa, %pb
   br i1 %is_png, label %do_png, label %chk_qoi
 do_png:
-  %rp = call i32 @lml_png_decode(ptr %data, i64 %len, ptr %out_img)
+  %rp = call i32 @lml_png_decode_ex(ptr %data, i64 %len, ptr %out_img, i32 %force_linear)
   ret i32 %rp
 
 chk_qoi:
@@ -900,6 +901,15 @@ chk_qoi:
   br i1 %is_qoi, label %do_qoi, label %chk_pfm
 do_qoi:
   %rq = call i32 @lml_qoi_decode(ptr %data, i64 %len, ptr %out_img)
+  %qoi_ok = icmp ne i32 %rq, 0
+  %flin = icmp ne i32 %force_linear, 0
+  %qoi_lin = and i1 %qoi_ok, %flin
+  br i1 %qoi_lin, label %qoi_set_lin, label %qoi_ret
+qoi_set_lin:
+  %q_encp = getelementptr %struct.LmlImage, ptr %out_img, i64 0, i32 4
+  store i32 0, ptr %q_encp, align 4
+  br label %qoi_ret
+qoi_ret:
   ret i32 %rq
 
 chk_pfm:
@@ -926,6 +936,13 @@ do_hdr:
 
 fail:
   ret i32 0
+}
+
+; API: Decode the selected image format bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
+define dso_local i32 @lml_img_decode(ptr %data, i64 %len, ptr %out_img) nounwind {
+entry:
+  %r = call i32 @lml_img_decode_ex(ptr %data, i64 %len, ptr %out_img, i32 0)
+  ret i32 %r
 }
 
 ; Encode LmlImage into memory buffer (caller frees *out_buf with @lml_free).

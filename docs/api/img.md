@@ -46,7 +46,18 @@ declare i32 @lml_img_decode(ptr %data, i64 %len, ptr %out_img)
 
 Decode the selected image format bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
-- [Implementation](../../img/img.ll#L859): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/img.ll#L942): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L143)
+
+## lml_img_decode_ex
+
+```llvm
+declare i32 @lml_img_decode_ex(ptr %data, i64 %len, ptr %out_img, i32 %force_linear)
+```
+
+Decode the selected image format bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
+
+- [Implementation](../../img/img.ll#L860): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L143)
 
 ## lml_img_encode
@@ -188,6 +199,17 @@ declare i32 @lml_png_decode(ptr %buf, i64 %len, ptr %out_img)
 ```
 
 Decode PNG bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
+
+- [Implementation](../../img/png.ll#L1906): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L1863)
+
+## lml_png_decode_ex
+
+```llvm
+declare i32 @lml_png_decode_ex(ptr %buf, i64 %len, ptr %out_img, i32 %force_linear)
+```
+
+Decode PNG bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
 - [Implementation](../../img/png.ll#L862): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L1863)
