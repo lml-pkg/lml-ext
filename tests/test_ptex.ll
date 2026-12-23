@@ -10,6 +10,9 @@ declare void @lml_test_record(ptr, i32)
 @t_tiles = private unnamed_addr constant [50 x i8] c"ptex/edited and tiled faces, lifetime and borders\00", align 1
 @t_tri = private unnamed_addr constant [23 x i8] c"ptex/half subtriangles\00", align 1
 @t_invalid = private unnamed_addr constant [32 x i8] c"ptex/truncation and channel cap\00", align 1
+@t_bspline = private unnamed_addr constant [38 x i8] c"ptex/bspline mip aniso and cross edge\00", align 1
+
+declare float @llvm.fabs.f32(float)
 
 define dso_local void @test_ptex_all() nounwind {
 entry:
@@ -19,6 +22,8 @@ entry:
   call void @lml_test_record(ptr @t_tri, i32 %tri)
   %invalid = call i32 @test_invalid()
   call void @lml_test_record(ptr @t_invalid, i32 %invalid)
+  %bspline = call i32 @test_bspline_mip()
+  call void @lml_test_record(ptr @t_bspline, i32 %bspline)
   ret void
 }
 
@@ -29,6 +34,7 @@ entry:
 @c_ptex_synth = private unnamed_addr constant [301 x i8] c"\50\74\65\78\01\00\00\00\01\00\00\00\00\00\00\00\FF\FF\FF\FF\02\00\01\00\02\00\00\00\28\00\00\00\12\00\00\00\0C\00\00\00\10\00\00\00\00\00\00\00\5D\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\02\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\32\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\78\9C\63\62\62\60\F8\8F\06\98\B0\88\01\00\4E\E2\1F\E9\78\9C\63\64\8C\8A\07\00\01\1E\00\BC\5D\00\00\00\00\00\00\00\10\00\00\00\02\00\00\00\78\9C\E3\66\60\68\70\62\60\38\00\00\04\A8\01\8E\78\9C\63\64\C0\0F\00\00\40\00\02\01\01\18\00\00\00\78\9C\63\62\60\60\10\60\60\70\10\60\60\68\60\62\60\60\00\00\06\38\00\E5\14\28\78\9C\33\B2\71\0B\98\B6\60\D5\16\00\0C\B0\03\99\78\9C\E3\12\11\11\91\13\11\11\01\00\02\B0\00\A1\C8\64\00\00\00\00\00\00\00\00\00\2D\00\00\00\00\00\00\00\02\02\00\00\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\0F\00\00\80\80\7F\78\9C\63\10\44\05\0C\EF\51\01\00\88\10\0F\01", align 4
 @c_ptex_tri = private unnamed_addr constant [169 x i8] c"\50\74\65\78\01\00\00\00\00\00\00\00\02\00\00\00\FF\FF\FF\FF\01\00\01\00\01\00\00\00\28\00\00\00\0E\00\00\00\0A\00\00\00\10\00\00\00\00\00\00\00\19\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\78\9C\63\62\62\60\F8\8F\06\00\87\DA\0F\F5\78\9C\63\B0\00\00\00\3A\00\39\19\00\00\00\00\00\00\00\0C\00\00\00\01\00\00\00\78\9C\E3\65\60\70\00\00\00\78\00\4E\78\9C\63\B0\60\C0\07\AD\00\38\22\03\83", align 4
 @c_ptex_cap_ch = private unnamed_addr constant [104 x i8] c"\50\74\65\78\01\00\00\00\01\00\00\00\02\00\00\00\FF\FF\FF\FF\41\00\01\00\01\00\00\00\28\00\00\00\10\00\00\00\10\00\00\00\10\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 4
+@c_ptex_bspline = private unnamed_addr constant [466 x i8] c"\50\74\65\78\01\00\00\00\01\00\00\00\00\00\00\00\FF\FF\FF\FF\03\00\01\00\02\00\00\00\28\00\00\00\1E\00\00\00\0E\00\00\00\10\00\00\00\00\00\00\00\2E\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\78\DA\63\66\E6\61\F8\0F\04\8C\0C\0C\60\1A\04\98\99\1D\E0\6C\10\00\4A\31\00\00\D2\35\18\42\78\DA\63\60\F8\7F\82\EB\03\00\07\5E\02\C2\2E\01\00\00\00\00\00\00\10\00\00\00\02\00\00\00\78\DA\9B\C8\C0\E0\D0\CB\C0\E0\00\00\08\44\01\9F\78\DA\63\60\E6\91\36\F0\CE\99\CC\CE\25\AC\64\1E\54\3C\8B\4F\50\4A\D3\2E\B2\6A\A1\A8\84\A2\81\6B\42\E3\0A\19\79\0D\73\9F\F4\8E\F5\CA\6A\FA\76\C1\79\FD\DB\B4\74\CD\5C\A3\4A\A7\ED\35\34\B1\F5\49\AC\99\7B\84\81\95\8B\5F\44\52\4E\99\85\93\4F\58\42\56\49\5D\40\54\4A\5E\45\53\CF\18\84\2D\6C\9D\DC\1D\5C\BD\FC\43\22\E3\92\53\32\F3\8A\2B\6A\9B\DA\27\4C\9D\35\7F\C9\CA\75\9B\8F\9C\3C\77\F9\C6\DD\47\CF\FF\8B\40\20\94\FA\4F\2A\1F\00\1E\39\4B\81\78\DA\3B\B1\73\D5\EC\9E\DA\BC\F8\8B\87\36\2F\99\DA\56\9E\71\EB\F4\9E\B5\F3\FA\1B\0A\1F\5F\39\BA\6D\F9\8C\CE\AA\37\77\CF\ED\DF\B0\70\52\F3\D7\67\D7\4F\80\94\FE\7B\FF\00\AC\94\FD\C7\4B\B0\52\2E\5E\01\61\31\49\19\79\39\45\15\75\2D\5D\03\63\23\53\0B\6B\3B\47\17\77\37\4F\1F\FF\A0\D0\88\E8\A8\D8\84\E4\B4\CC\9C\FC\BC\C2\92\F2\AA\DA\86\E6\A6\D6\8E\EE\BE\89\53\A6\4F\9B\39\67\FE\A2\A5\2B\56\7F\00\02\0D\20\20\97\06\00\93\79\65\61", align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
@@ -160,4 +166,56 @@ entry:
   %ok = icmp eq i32 %any, 0
   %rc = zext i1 %ok to i32
   ret i32 %rc
+}
+
+define internal i1 @ptex_near(float %a, float %b) nounwind memory(none) {
+entry:
+  %d = fsub float %a, %b
+  %ad = call float @llvm.fabs.f32(float %d)
+  %ok = fcmp olt float %ad, 0x3EE4F8B580000000
+  ret i1 %ok
+}
+
+define internal i1 @ptex_check_rgb(ptr %h, i32 %face, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2, float %er, float %eg, float %eb) nounwind {
+entry:
+  %out = alloca [3 x float], align 4
+  %rc = call i32 @lml_ptex_eval_filtered(ptr %h, i32 %face, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2, i32 0, i32 3, ptr %out)
+  %ok_rc = icmp eq i32 %rc, 1
+  %p0 = getelementptr [3 x float], ptr %out, i64 0, i64 0
+  %p1 = getelementptr [3 x float], ptr %out, i64 0, i64 1
+  %p2 = getelementptr [3 x float], ptr %out, i64 0, i64 2
+  %r = load float, ptr %p0, align 4
+  %g = load float, ptr %p1, align 4
+  %b = load float, ptr %p2, align 4
+  %ok0 = call i1 @ptex_near(float %r, float %er)
+  %ok1 = call i1 @ptex_near(float %g, float %eg)
+  %ok2 = call i1 @ptex_near(float %b, float %eb)
+  %a0 = and i1 %ok_rc, %ok0
+  %a1 = and i1 %ok1, %ok2
+  %ok = and i1 %a0, %a1
+  ret i1 %ok
+}
+
+define internal i32 @test_bspline_mip() nounwind {
+entry:
+  %h = alloca [112 x i8], align 8
+  %open = call i32 @lml_ptex_open_mem(ptr @c_ptex_bspline, i64 466, ptr %h)
+  %ok = icmp eq i32 %open, 1
+  br i1 %ok, label %check, label %fail
+check:
+  ; Reference values from upstream Disney libPtex.a PtexFilter::f_bspline (lerp=false, sharpness=0).
+  %c0 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0, float 0x3FCF3F3F60000000, float 0x3FD1065BC0000000, float 0x3FE1414160000000)
+  %c1 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25, float 0x3FD0505060000000, float 0x3FD2277CE0000000, float 0x3FE1313140000000)
+  %c2 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.0625, float 0x3FD0707080000000, float 0x3FD0E63BA0000000, float 0x3FE1313140000000)
+  %c3 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.0625, float 0.0, float 0.0, float 0.25, float 0x3FCEFEFF40000000, float 0x3FD2479CE0000000, float 0x3FE1313140000000)
+  %c4 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 1.0, float 0.5, float 0x3FB99999A0000000, float 0.0, float 0.0, float 0x3FB99999A0000000, float 0x3FE9252560000000, float 0x3FD4BCBCE0000000, float 0x3FE7AFAFC0000000)
+  call void @lml_ptex_free(ptr %h)
+  %a0 = and i1 %c0, %c1
+  %a1 = and i1 %c2, %c3
+  %a2 = and i1 %a0, %a1
+  %all = and i1 %a2, %c4
+  %res = zext i1 %all to i32
+  ret i32 %res
+fail:
+  ret i32 0
 }

@@ -27,6 +27,18 @@ entry:
 
 @label_exr = private unnamed_addr constant [55 x i8] c"exr/DWAB block size, transfer black and invalid blocks\00"
 
+@label_dwa_bitexact = private unnamed_addr constant [49 x i8] c"exr/DWA LUT CRC32, IDCT8x8 zr=0..7 and Huffman15\00"
+
+@dwa_idct_crc = private unnamed_addr constant [8 x i32] [
+  i32 1999894210, i32 -1849482277, i32 -891978170, i32 97694608,
+  i32 -1196060257, i32 791507982, i32 -172707947, i32 -179957585
+], align 4
+
+@dwa_huf_pkt = private unnamed_addr constant [40 x i8] c"\00\00\00\00\0F\00\00\00\0C\00\00\00\40\00\00\00\00\00\00\00\04\20\C4\14\61\C8\24\A2\CC\34\E3\CF\A0\00\00\00\81\83\80\00", align 1
+@dwa_huf_exp = private unnamed_addr constant [10 x i16] [
+  i16 0, i16 1, i16 14, i16 14, i16 14, i16 14, i16 5, i16 0, i16 0, i16 14
+], align 2
+
 @label_canvas = private unnamed_addr constant [52 x i8] c"gfx/clip reset, alpha endpoints and signed distance\00"
 
 @label_files = private unnamed_addr constant [67 x i8] c"assets/error status vs boolean; empty paths cannot name user files\00"
@@ -35,8 +47,12 @@ declare i32 @lml_blend_pixel(i32, i32, float, float)
 declare void @lml_canvas_init(ptr, ptr, i32, i32, i32)
 declare void @lml_canvas_reset_clip(ptr)
 declare void @lml_canvas_set_clip(ptr, i32, i32, i32, i32)
+declare ptr @lml_alloc_zero(i64)
+declare i32 @lml_crc32(ptr, i64, i32)
 declare i32 @lml_exr_decompress_block(i32, ptr, i64, ptr, i64, ptr, i32, i32, i32)
+declare void @lml_exr_dwa_idct8x8_inplace(ptr, i32)
 declare i16 @lml_exr_dwa_to_linear(i16)
+declare i32 @lml_exr_huffman_decompress_u16(ptr, i64, ptr, i64)
 declare i32 @lml_exr_lines_per_block(i32)
 declare i32 @lml_exr_piz_decompress(ptr, i64, ptr, i64, ptr, i32, i32, i32)
 declare i32 @lml_exr_pxr24_decompress(ptr, i64, ptr, i64, ptr, i32, i32, i32)
@@ -90,6 +106,9 @@ entry:
   %exr = call i1 @check_exr()
   %rc_exr = zext i1 %exr to i32
   call void @lml_test_record(ptr @label_exr, i32 %rc_exr)
+  %dwa_be = call i1 @check_exr_dwa_bitexact()
+  %rc_dwa_be = zext i1 %dwa_be to i32
+  call void @lml_test_record(ptr @label_dwa_bitexact, i32 %rc_dwa_be)
   %canvas = call i1 @check_canvas()
   %rc_canvas = zext i1 %canvas to i32
   call void @lml_test_record(ptr @label_canvas, i32 %rc_canvas)
@@ -351,4 +370,98 @@ entry:
   %pass1 = and i1 %status, %known
   %pass2 = and i1 %pass1, %failed
   ret i1 %pass2
+}
+
+define internal i1 @check_exr_dwa_bitexact() nounwind {
+entry:
+  %blk = alloca [64 x float], align 32
+  %blk0 = alloca [64 x float], align 32
+  %huf_out = alloca [10 x i16], align 2
+  ; 1. Full 65536-entry DwaToLinear LUT CRC32 == 0xFEF3FF96 (-17563754)
+  %lut = call ptr @lml_alloc_zero(i64 131072)
+  %lut_ok = icmp ne ptr %lut, null
+  br i1 %lut_ok, label %lut_loop, label %ret_fail
+lut_loop:
+  %li = phi i64 [ 0, %entry ], [ %li1, %lut_loop ]
+  %h = trunc i64 %li to i16
+  %lv = call i16 @lml_exr_dwa_to_linear(i16 %h)
+  %lp = getelementptr i16, ptr %lut, i64 %li
+  store i16 %lv, ptr %lp, align 2
+  %li1 = add i64 %li, 1
+  %lmore = icmp ult i64 %li1, 65536
+  br i1 %lmore, label %lut_loop, label %lut_chk
+lut_chk:
+  %lcrc = call i32 @lml_crc32(ptr %lut, i64 131072, i32 0)
+  call void @lml_free(ptr %lut)
+  %ok_lut = icmp eq i32 %lcrc, -17563754
+  br label %zr_loop
+zr_loop:
+  %zr = phi i32 [ 0, %lut_chk ], [ %zr1, %zr_next ]
+  %ok_idct = phi i1 [ true, %lut_chk ], [ %ok_idct1, %zr_next ]
+  %nz = sub i32 8, %zr
+  br label %fill_loop
+fill_loop:
+  %idx = phi i32 [ 0, %zr_loop ], [ %idx1, %fill_loop ]
+  %r = sdiv i32 %idx, 8
+  %c = srem i32 %idx, 8
+  %r7 = mul i32 %r, 7
+  %c11 = mul i32 %c, 11
+  %rc = add i32 %r7, %c11
+  %rc3 = add i32 %rc, 3
+  %mod17 = srem i32 %rc3, 17
+  %sh = sub i32 %mod17, 8
+  %shf = sitofp i32 %sh to float
+  %val0 = fmul float %shf, 0.25
+  %in_nz = icmp slt i32 %r, %nz
+  %val = select i1 %in_nz, float %val0, float 0.0
+  %idx64 = zext i32 %idx to i64
+  %bp = getelementptr [64 x float], ptr %blk, i64 0, i64 %idx64
+  %b0p = getelementptr [64 x float], ptr %blk0, i64 0, i64 %idx64
+  store float %val, ptr %bp, align 4
+  store float %val, ptr %b0p, align 4
+  %idx1 = add i32 %idx, 1
+  %fmore = icmp ult i32 %idx1, 64
+  br i1 %fmore, label %fill_loop, label %run_idct
+run_idct:
+  call void @lml_exr_dwa_idct8x8_inplace(ptr %blk, i32 %zr)
+  call void @lml_exr_dwa_idct8x8_inplace(ptr %blk0, i32 0)
+  %crc_zr = call i32 @lml_crc32(ptr %blk, i64 256, i32 0)
+  %crc_0 = call i32 @lml_crc32(ptr %blk0, i64 256, i32 0)
+  %zr64 = zext i32 %zr to i64
+  %ep = getelementptr [8 x i32], ptr @dwa_idct_crc, i64 0, i64 %zr64
+  %exp_c = load i32, ptr %ep, align 4
+  %m0 = icmp eq i32 %crc_zr, %exp_c
+  %m1 = icmp eq i32 %crc_zr, %crc_0
+  %m01 = and i1 %m0, %m1
+  %ok_idct1 = and i1 %ok_idct, %m01
+  br label %zr_next
+zr_next:
+  %zr1 = add i32 %zr, 1
+  %zmore = icmp ult i32 %zr1, 8
+  br i1 %zmore, label %zr_loop, label %huf_chk
+huf_chk:
+  %hrc = call i32 @lml_exr_huffman_decompress_u16(ptr @dwa_huf_pkt, i64 40, ptr %huf_out, i64 10)
+  %hbad = call i32 @lml_exr_huffman_decompress_u16(ptr @dwa_huf_pkt, i64 39, ptr %huf_out, i64 10)
+  %ok_h0 = icmp eq i32 %hrc, 1
+  %ok_h1 = icmp eq i32 %hbad, 0
+  %ok_hh = and i1 %ok_h0, %ok_h1
+  br label %huf_loop
+huf_loop:
+  %hi = phi i64 [ 0, %huf_chk ], [ %hi1, %huf_loop ]
+  %ok_hv = phi i1 [ %ok_hh, %huf_chk ], [ %ok_hv1, %huf_loop ]
+  %hp0 = getelementptr [10 x i16], ptr %huf_out, i64 0, i64 %hi
+  %hp1 = getelementptr [10 x i16], ptr @dwa_huf_exp, i64 0, i64 %hi
+  %hv0 = load i16, ptr %hp0, align 2
+  %hv1 = load i16, ptr %hp1, align 2
+  %heq = icmp eq i16 %hv0, %hv1
+  %ok_hv1 = and i1 %ok_hv, %heq
+  %hi1 = add i64 %hi, 1
+  %hmore = icmp ult i64 %hi1, 10
+  br i1 %hmore, label %huf_loop, label %done
+done:
+  %p0 = and i1 %ok_lut, %ok_idct1
+  %p1 = and i1 %p0, %ok_hv1
+  ret i1 %p1
+ret_fail:
+  ret i1 false
 }

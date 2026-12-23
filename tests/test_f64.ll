@@ -133,6 +133,7 @@ declare double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr, %struc
 @lbl_f64_samp   = private unnamed_addr constant [23 x i8] c"f64/sampling_sequences\00", align 1
 @lbl_f64_misc   = private unnamed_addr constant [24 x i8] c"f64/color_img_nanovdb64\00", align 1
 @lbl_f64_mip_uv = private unnamed_addr constant [19 x i8] c"f64/mipmap_high_uv\00", align 1
+@lbl_f64_mip_np = private unnamed_addr constant [28 x i8] c"f64/mipmap_native_precision\00", align 1
 @lbl_f64_loop   = private unnamed_addr constant [28 x i8] c"f64/loop_subdiv_high_offset\00", align 1
 
 ; Closed cube centered at (1e7, 0, 0) with half-extent 0.05 (FP32 collapses X extent to 0!)
@@ -651,6 +652,149 @@ ret_fail:
   ret i1 false
 }
 
+define internal i1 @check_f64_mipmap_native_precision() nounwind {
+entry:
+  %img = alloca %struct.LmlImage, align 8
+  %mm_tri = alloca %struct.LmlMIPMap, align 8
+  %mm_ewa = alloca %struct.LmlMIPMap, align 8
+  %ok_i = call i32 @lml_img_init(ptr %img, i32 4, i32 4, i32 3, i32 2, i32 0)
+  %init_ok = icmp eq i32 %ok_i, 1
+  br i1 %init_ok, label %fill_y, label %ret_fail
+fill_y:
+  %y = phi i32 [ 0, %entry ], [ %y1, %fill_y_next ]
+  %y_done = icmp sge i32 %y, 4
+  br i1 %y_done, label %build_mm, label %fill_x
+fill_x:
+  %x = phi i32 [ 0, %fill_y ], [ %x1, %fill_x ]
+  %xp1 = add i32 %x, 1
+  %xp1f = sitofp i32 %xp1 to float
+  %xsq = fmul float %xp1f, %xp1f
+  %rv = fmul float %xsq, 0.0625
+  %xf = sitofp i32 %x to float
+  %xh = fadd float %xf, 0.5
+  %gv = fmul float %xh, 0.25
+  %xpy = add i32 %x, %y
+  %odd = and i32 %xpy, 1
+  %is_ev = icmp eq i32 %odd, 0
+  %bv = select i1 %is_ev, float 1.0, float 0.0
+  call void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 0, float %rv)
+  call void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 1, float %gv)
+  call void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 2, float %bv)
+  %x1 = add i32 %x, 1
+  %x_more = icmp slt i32 %x1, 4
+  br i1 %x_more, label %fill_x, label %fill_y_next
+fill_y_next:
+  %y1 = add i32 %y, 1
+  br label %fill_y
+build_mm:
+  %m0 = call i32 @lml_mipmap_init(ptr %mm_tri, ptr %img, i32 1, i32 2, float 8.0)
+  %m1 = call i32 @lml_mipmap_init(ptr %mm_ewa, ptr %img, i32 1, i32 3, float 8.0)
+  %m0_ok = icmp eq i32 %m0, 1
+  %m1_ok = icmp eq i32 %m1, 1
+  %mm_ok = and i1 %m0_ok, %m1_ok
+  br i1 %mm_ok, label %sample, label %cleanup_fail
+sample:
+  ; u1 = 0.5 + 1.0e-10 collapses identically to 0.5f under fptrunc
+  %u0 = fadd double 0.5, 0.0
+  %u1 = fadd double 0.5, 1.0e-10
+
+  ; 1. lml_img_bilerp_channel_f64 (channel 1 has exact slope 1.0 in u)
+  %bc0 = call double @lml_img_bilerp_channel_f64(ptr %img, double %u0, double 0.5, i32 1, i32 1)
+  %bc1 = call double @lml_img_bilerp_channel_f64(ptr %img, double %u1, double 0.5, i32 1, i32 1)
+  %bcd = fsub double %bc1, %bc0
+  %bce = fsub double %bcd, 1.0e-10
+  %bca = call double @llvm.fabs.f64(double %bce)
+  %ok_bc = fcmp olt double %bca, 1.0e-13
+
+  ; 2. lml_img_bilerp_rgb_f64
+  %br0 = call { double, double, double } @lml_img_bilerp_rgb_f64(ptr %img, double %u0, double 0.5, i32 1)
+  %br1 = call { double, double, double } @lml_img_bilerp_rgb_f64(ptr %img, double %u1, double 0.5, i32 1)
+  %brg0 = extractvalue { double, double, double } %br0, 1
+  %brg1 = extractvalue { double, double, double } %br1, 1
+  %brd = fsub double %brg1, %brg0
+  %bre = fsub double %brd, 1.0e-10
+  %bra = call double @llvm.fabs.f64(double %bre)
+  %ok_br = fcmp olt double %bra, 1.0e-13
+
+  ; 3. lml_mipmap_lookup_rgb_f64 (trilinear d=0)
+  %mr0 = call { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr %mm_tri, double %u0, double 0.5, double 0.0, double 0.0, double 0.0, double 0.0)
+  %mr1 = call { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr %mm_tri, double %u1, double 0.5, double 0.0, double 0.0, double 0.0, double 0.0)
+  %mrg0 = extractvalue { double, double, double } %mr0, 1
+  %mrg1 = extractvalue { double, double, double } %mr1, 1
+  %mrd = fsub double %mrg1, %mrg0
+  %mre = fsub double %mrd, 1.0e-10
+  %mra = call double @llvm.fabs.f64(double %mre)
+  %ok_mr = fcmp olt double %mra, 1.0e-13
+
+  ; 4. lml_mipmap_lookup_scalar_f64 (slope = (1.25 + 1.0 + 0.0) / 3 = 0.75)
+  %ms0 = call double @lml_mipmap_lookup_scalar_f64(ptr %mm_tri, double %u0, double 0.5, double 0.0, double 0.0, double 0.0, double 0.0)
+  %ms1 = call double @lml_mipmap_lookup_scalar_f64(ptr %mm_tri, double %u1, double 0.5, double 0.0, double 0.0, double 0.0, double 0.0)
+  %msd = fsub double %ms1, %ms0
+  %mse = fsub double %msd, 7.5e-11
+  %msa = call double @llvm.fabs.f64(double %mse)
+  %ok_ms = fcmp olt double %msa, 1.0e-13
+
+  ; 5. Tiny FP64 EWA derivatives (1e-40): underflows to 0 in FP32, stays active in FP64
+  %et = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr %mm_ewa, double 0.425, double 0.5, double 1.0e-40, double 0.0, double 0.0, double 1.0e-40)
+  %etr = extractvalue { double, double, double } %et, 0
+  %etg = extractvalue { double, double, double } %et, 1
+  %et_dr = fsub double %etr, 0x3FD176740523F3E8
+  %et_ar = call double @llvm.fabs.f64(double %et_dr)
+  %et_dg = fsub double %etg, 0x3FD92B90041CC320
+  %et_ag = call double @llvm.fabs.f64(double %et_dg)
+  %ok_et0 = fcmp olt double %et_ar, 1.0e-12
+  %ok_et1 = fcmp olt double %et_ag, 1.0e-12
+  ; Must differ clearly from bilinear fallback (d=0 -> R=0.3125)
+  %eb0 = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr %mm_ewa, double 0.425, double 0.5, double 0.0, double 0.0, double 0.0, double 0.0)
+  %eb0r = extractvalue { double, double, double } %eb0, 0
+  %ediff = fsub double %eb0r, %etr
+  %eabs = call double @llvm.fabs.f64(double %ediff)
+  %ok_etd = fcmp ogt double %eabs, 0.03
+  %ok_et_a = and i1 %ok_et0, %ok_et1
+  %ok_et = and i1 %ok_et_a, %ok_etd
+
+  ; 6. Oblique FP64 EWA sub-f32-ULP UV sensitivity across LUT bucket 63 <-> 64
+  ; Both u_lo and u_hi round to the exact same float32 (0.544707477f)
+  %ue_lo = fsub double 0x3FE16E3E5BBBC9BF, 1.0e-10
+  %ue_hi = fadd double 0x3FE16E3E5BBBC9BF, 1.0e-10
+  %eo0 = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr %mm_ewa, double %ue_lo, double 0.5, double 0.15, double 0.07, double -0.04, double 0.08)
+  %eo1 = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr %mm_ewa, double %ue_hi, double 0.5, double 0.15, double 0.07, double -0.04, double 0.08)
+  %eog0 = extractvalue { double, double, double } %eo0, 1
+  %eog1 = extractvalue { double, double, double } %eo1, 1
+  %eod = fsub double %eog1, %eog0
+  %eoa = call double @llvm.fabs.f64(double %eod)
+  %ok_eo0 = fcmp ogt double %eoa, 1.0e-4
+  %ok_eo1 = fcmp olt double %eoa, 1.0e-1
+  %ok_eo = and i1 %ok_eo0, %ok_eo1
+
+  call void @lml_mipmap_free(ptr %mm_ewa)
+  call void @lml_mipmap_free(ptr %mm_tri)
+  call void @lml_img_free(ptr %img)
+
+  %p0 = and i1 %ok_bc, %ok_br
+  %p1 = and i1 %p0, %ok_mr
+  %p2 = and i1 %p1, %ok_ms
+  %p3 = and i1 %p2, %ok_et
+  %p4 = and i1 %p3, %ok_eo
+  ret i1 %p4
+
+cleanup_fail:
+  br i1 %m1_ok, label %free_m1, label %chk_m0
+free_m1:
+  call void @lml_mipmap_free(ptr %mm_ewa)
+  br label %chk_m0
+chk_m0:
+  br i1 %m0_ok, label %free_m0, label %free_im
+free_m0:
+  call void @lml_mipmap_free(ptr %mm_tri)
+  br label %free_im
+free_im:
+  call void @lml_img_free(ptr %img)
+  br label %ret_fail
+ret_fail:
+  ret i1 false
+}
+
 define internal i1 @check_f64_loop_subdiv() nounwind {
 entry:
   %out_v_p = alloca ptr, align 8
@@ -746,6 +890,9 @@ entry:
   %d = call i1 @check_f64_mipmap_high_uv()
   %rd = zext i1 %d to i32
   call void @lml_test_record(ptr @lbl_f64_mip_uv, i32 %rd)
+  %dn = call i1 @check_f64_mipmap_native_precision()
+  %rdn = zext i1 %dn to i32
+  call void @lml_test_record(ptr @lbl_f64_mip_np, i32 %rdn)
   %e = call i1 @check_f64_loop_subdiv()
   %re = zext i1 %e to i32
   call void @lml_test_record(ptr @lbl_f64_loop, i32 %re)

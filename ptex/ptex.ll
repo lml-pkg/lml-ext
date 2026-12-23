@@ -38,8 +38,24 @@
   ptr,            ; 15: level_offsets (i64[nlevels])
   ptr,            ; 16: l0_fdh (u32[l0_nfaces])
   ptr,            ; 17: l0_offsets (i64[l0_nfaces])
-  ptr             ; 18: l0_faces (%struct.LmlPtexFaceData[nfaces])
+  ptr             ; 18: l0_faces (%struct.LmlPtexFaceData[nfaces], followed by 32-byte %struct.PtexMipStore trailer)
 }
+
+; Internal MIP storage structures (stored in trailer after l0_faces[nfaces] to preserve 112-byte ABI)
+%struct.PtexMipLevel = type { i32, i32, ptr, ptr, ptr }
+; 0: atomic state (0=uninit, 1=loading, 2=ready, 3=error), 1: nfaces, 2: fdh, 3: offsets, 4: faces
+
+%struct.PtexRedEntry = type { ptr, i32, i8, i8, i8, i8, %struct.LmlPtexFaceData }
+; 0: next, 1: faceid, 2: ulog2, 3: vlog2, 4: pad, 5: pad, 6: fd
+
+%struct.PtexMipStore = type { ptr, ptr, ptr, i32, i32 }
+; 0: rfaceids (i32[nfaces]), 1: levels (%struct.PtexMipLevel[nlevels]), 2: red_head, 3: red_lock, 4: pad
+
+%struct.PtexKernel = type { i32, i32, i32, i32, i32, i32, [10 x float], [10 x float], i32, i32, i32 }
+; 0: ulog2, 1: vlog2, 2: u, 3: v, 4: uw, 5: vw, 6: ku[10], 7: kv[10], 8: kuo, 9: kvo, 10: rot
+
+%struct.PtexFilterCtx = type { ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, i32, i32 }
+; 0: ptex, 1: result, 2: weight_p, 3: first_chan_off, 4: nchan, 5: ntxchan, 6: dt, 7: umode, 8: vmode, 9: efm, 10: pxsz
 
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
@@ -48,6 +64,7 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 declare float @llvm.fabs.f32(float)
 declare float @llvm.fmuladd.f32(float, float, float)
 declare float @lml_floorf(float)
+declare float @lml_ceilf(float)
 declare i1 @llvm.expect.i1(i1, i1)
 
 declare ptr @lml_fs_read_file_alloc(ptr, ptr)
@@ -55,6 +72,7 @@ declare i32 @lml_zlib_decompress(ptr, i64, ptr, i64, ptr)
 declare float @lml_fclamp(float, float, float)
 declare %struct.LmlVec3f @lml_vec3_make(float, float, float)
 declare float @lml_half_to_f32(i16) nounwind memory(none)
+declare i16 @lml_f32_to_half(float) nounwind memory(none)
 
 ; Optional scheduler integration. The callback must stay live while in use.
 @ptex_yield = internal global ptr null, align 8
@@ -667,7 +685,8 @@ decomp_l0:
   %fdh_arr = call ptr @lml_alloc_zero(i64 %fdh_bytes)
   %off_bytes = shl i64 %nf64, 3
   %off_arr = call ptr @lml_alloc_zero(i64 %off_bytes)
-  %faces_bytes = shl i64 %nf64, 4 ; sizeof(LmlPtexFaceData) == 16
+  %faces_bytes0 = shl i64 %nf64, 4 ; sizeof(LmlPtexFaceData) == 16
+  %faces_bytes = add i64 %faces_bytes0, 32 ; + sizeof(%struct.PtexMipStore) trailer
   %faces_arr = call ptr @lml_alloc_zero(i64 %faces_bytes)
   %o16 = getelementptr %struct.LmlPtex, ptr %out_ptex, i64 0, i32 16
   %o17 = getelementptr %struct.LmlPtex, ptr %out_ptex, i64 0, i32 17
@@ -825,6 +844,10 @@ ed_step_done:
   br label %ed_loop
 
 ok_ret:
+  %mi_ok = call i32 @ptex_mip_store_init(ptr %out_ptex)
+  %mi_good = icmp ne i32 %mi_ok, 0
+  br i1 %mi_good, label %ok_done, label %fail_free
+ok_done:
   ret i32 1
 
 fail_free:
@@ -946,6 +969,12 @@ s17:
   br i1 %c17, label %f17, label %s18
 f17:
   call void @lml_free(ptr %v17)
+  br label %s18
+  %p_nl_f = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 6
+  %nl_f = load i32, ptr %p_nl_f, align 4
+  br i1 %has_f, label %free_mip_tr, label %s18
+free_mip_tr:
+  call void @ptex_mip_store_free(ptr %faces, i32 %nf, i32 %nl_f)
   br label %s18
 s18:
   br i1 %has_f, label %f18, label %fin
@@ -1196,131 +1225,38 @@ fail:
   ret i32 0
 }
 
-; Ensure level-0 face %faceid is decoded and cached in l0_faces[%faceid] (thread-safe).
-; Field 5 state machine: 0=uninit, 1=loading, 2=ready_borrowed, 3=ready_owned, 4=error.
-define internal ptr @ptex_load_face(ptr %ptex, i32 %faceid) nounwind {
+; Decode one face (Constant/Zipped/DiffZipped/Tiled) at (ul8, vl8) into entry_p.
+; Caller owns the atomic state transition (state_p is 1=loading).
+define internal ptr @ptex_decode_face_into_slot(ptr %ptex, i32 %fdh, i64 %foff, i8 %ul8, i8 %vl8, ptr %entry_p) nounwind {
 entry:
   %zlen = alloca i64, align 8
-  %p_nf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 7
-  %nf = load i32, ptr %p_nf, align 4
-  %ok0 = icmp sge i32 %faceid, 0
-  %ok1 = icmp slt i32 %faceid, %nf
-  %ok = and i1 %ok0, %ok1
-  br i1 %ok, label %chk_cache_init, label %ret_null
-
-chk_cache_init:
-  %p_faces = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 18
-  %faces = load ptr, ptr %p_faces, align 8
-  %f64 = sext i32 %faceid to i64
-  %entry_p = getelementptr %struct.LmlPtexFaceData, ptr %faces, i64 %f64
   %dp = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 0
   %state_p = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 5
-  br label %chk_cache
-
-chk_cache:
-  %st = load atomic i8, ptr %state_p acquire, align 1
-  %is_rdy2 = icmp eq i8 %st, 2
-  %is_rdy3 = icmp eq i8 %st, 3
-  %is_rdy = or i1 %is_rdy2, %is_rdy3
-  br i1 %is_rdy, label %ret_entry, label %chk_err
-
-chk_err:
-  %is_err = icmp eq i8 %st, 4
-  br i1 %is_err, label %ret_null, label %chk_busy
-
-chk_busy:
-  %is_busy = icmp eq i8 %st, 1
-  br i1 %is_busy, label %wait_yield, label %try_claim
-
-wait_yield:
-  %yield = load atomic ptr, ptr @ptex_yield acquire, align 8
-  %hooked = icmp ne ptr %yield, null
-  br i1 %hooked, label %invoke_yield, label %chk_cache
-
-invoke_yield:
-  call void %yield() nounwind
-  br label %chk_cache
-
-try_claim:
-  %cx = cmpxchg ptr %state_p, i8 0, i8 1 acq_rel acquire, align 1
-  %won = extractvalue { i8, i1 } %cx, 1
-  br i1 %won, label %decode, label %chk_cache
-
-ret_entry:
-  ret ptr %entry_p
-
-decode:
   %p_buf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 0
   %p_len = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 1
   %p_px = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 8
-  %p_fi = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 12
-  %p_cd = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 13
-  %p_fdh = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 16
-  %p_off = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 17
-
   %fbuf = load ptr, ptr %p_buf, align 8
   %flen = load i64, ptr %p_len, align 8
   %pxsz = load i32, ptr %p_px, align 4
   %pxsz64 = sext i32 %pxsz to i64
-  %fi_arr = load ptr, ptr %p_fi, align 8
-  %cd_arr = load ptr, ptr %p_cd, align 8
-  %fdh_arr = load ptr, ptr %p_fdh, align 8
-  %off_arr = load ptr, ptr %p_off, align 8
-
-  %ul_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %f64, i32 0
-  %vl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %f64, i32 1
-  %fl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %f64, i32 3
-  %ul8 = load i8, ptr %ul_p, align 1
-  %vl8 = load i8, ptr %vl_p, align 1
-  %fl8 = load i8, ptr %fl_p, align 1
-
-  %is_cf = and i8 %fl8, 1
-  %b_cf = icmp ne i8 %is_cf, 0
-  %u0 = icmp eq i8 %ul8, 0
-  %v0 = icmp eq i8 %vl8, 0
-  %r00 = and i1 %u0, %v0
-  %use_const = or i1 %b_cf, %r00
-  br i1 %use_const, label %bind_const, label %decode_l0
-
-bind_const:
-  %cd_off = mul i64 %f64, %pxsz64
-  %cd_ptr = getelementptr i8, ptr %cd_arr, i64 %cd_off
-  %e1 = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 1
-  %e2 = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 2
-  %e3 = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 3
-  %e4 = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 4
-  store ptr %cd_ptr, ptr %dp, align 8
-  store i32 %pxsz, ptr %e1, align 4
-  store i8 0, ptr %e2, align 1
-  store i8 0, ptr %e3, align 1
-  store i8 1, ptr %e4, align 1
-  store atomic i8 2, ptr %state_p release, align 1 ; 2 = ready_borrowed
-  ret ptr %entry_p
-
-decode_l0:
-  %fdp = getelementptr i32, ptr %fdh_arr, i64 %f64
-  %ofp = getelementptr i64, ptr %off_arr, i64 %f64
-  %fdh = load i32, ptr %fdp, align 4
-  %foff = load i64, ptr %ofp, align 8
   %enc = lshr i32 %fdh, 30
   %ul32 = zext i8 %ul8 to i32
   %vl32 = zext i8 %vl8 to i32
   %ul_ok = icmp ule i32 %ul32, 20
   %vl_ok = icmp ule i32 %vl32, 20
   %uv_sum = add i32 %ul32, %vl32
-  %uv_cap = icmp ule i32 %uv_sum, 24 ; <= 16M pixels per face (prevents i32 ntiles/size overflow)
+  %uv_cap = icmp ule i32 %uv_sum, 24 ; <= 16M pixels per face
   %uv_ok0 = and i1 %ul_ok, %vl_ok
   %uv_ok = and i1 %uv_ok0, %uv_cap
-  br i1 %uv_ok, label %decode_l0_sz, label %decode_fail
+  br i1 %uv_ok, label %decode_sz, label %decode_fail
 
-decode_l0_sz:
+decode_sz:
   %uw = shl i32 1, %ul32
   %vw = shl i32 1, %vl32
   %uw64 = sext i32 %uw to i64
   %vw64 = sext i32 %vw to i64
   %stride = mul i64 %uw64, %pxsz64
   %tot_bytes = mul i64 %stride, %vw64
-  ; Cap per-face decoded size to 256 MiB (also guarantees tot_bytes fits i32 data_bytes!)
   %tot_ok = icmp sle i64 %tot_bytes, 268435456
   br i1 %tot_ok, label %chk_const_enc, label %decode_fail
 
@@ -1329,7 +1265,6 @@ chk_const_enc:
   br i1 %is_const_enc, label %dec_const_enc, label %chk_tiled
 
 dec_const_enc:
-  ; Verify blocksize >= pxsz and fits within file buffer
   %ce_bsz32 = and i32 %fdh, 1073741823
   %ce_bsz = zext i32 %ce_bsz32 to i64
   %ce_off_ok = icmp ule i64 %foff, %flen
@@ -1355,7 +1290,7 @@ ce_store:
   store i8 0, ptr %ce2, align 1
   store i8 0, ptr %ce3, align 1
   store i8 1, ptr %ce4, align 1
-  store atomic i8 3, ptr %state_p release, align 1 ; 3 = ready_owned
+  store atomic i8 3, ptr %state_p release, align 1
   ret ptr %entry_p
 
 chk_tiled:
@@ -1453,7 +1388,6 @@ tile_step:
   %tbsz32 = and i32 %tfdv, 1073741823
   %tbsz64 = zext i32 %tbsz32 to i64
   %toff_n = add i64 %toff, %tbsz64
-
   %tv_i = sdiv i32 %ti, %ntu
   %tu_i = srem i32 %ti, %ntu
   %bx = mul i32 %tu_i, %tw
@@ -1464,7 +1398,6 @@ tile_step:
   %bx_off = mul i64 %bx64, %pxsz64
   %t_dst_off = add i64 %by_off, %bx_off
   %t_dst = getelementptr i8, ptr %tbuf, i64 %t_dst_off
-
   %tok = call i32 @ptex_decode_block_into(ptr %ptex, i64 %toff, i32 %tfdv, i32 %tw, i32 %th, ptr %t_dst, i64 %stride)
   %tb_ok = icmp ne i32 %tok, 0
   br i1 %tb_ok, label %tile_next, label %tile_fail
@@ -1502,9 +1435,911 @@ tf_fr1:
   br label %decode_fail
 
 decode_fail:
-  store atomic i8 4, ptr %state_p release, align 1 ; 4 = error
-  br label %ret_null
+  store atomic i8 4, ptr %state_p release, align 1
+  ret ptr null
+}
 
+; Wait helper for atomic state locks
+define internal void @ptex_spin_yield() nounwind {
+entry:
+  %yield = load atomic ptr, ptr @ptex_yield acquire, align 8
+  %hooked = icmp ne ptr %yield, null
+  br i1 %hooked, label %inv, label %done
+inv:
+  call void %yield() nounwind
+  br label %done
+done:
+  ret void
+}
+
+define internal ptr @ptex_get_mip_store(ptr %ptex) nounwind memory(read) {
+entry:
+  %p_nf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 7
+  %p_faces = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 18
+  %nf = load i32, ptr %p_nf, align 4
+  %faces = load ptr, ptr %p_faces, align 8
+  %nf64 = sext i32 %nf to i64
+  %st_p = getelementptr %struct.LmlPtexFaceData, ptr %faces, i64 %nf64
+  ret ptr %st_p
+}
+
+; Compute PtexUtils::genRfaceids (stable descending sort by key = isConst ? 1 : min(ulog2, vlog2))
+; and allocate PtexMipLevel[nlevels].
+define internal i32 @ptex_mip_store_init(ptr %ptex) nounwind {
+entry:
+  %counts = alloca [32 x i32], align 4
+  %offs = alloca [32 x i32], align 4
+  %p_nl = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 6
+  %p_nf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 7
+  %p_fi = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 12
+  %p_faces = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 18
+  %nl = load i32, ptr %p_nl, align 4
+  %nf = load i32, ptr %p_nf, align 4
+  %fi_arr = load ptr, ptr %p_fi, align 8
+  %faces = load ptr, ptr %p_faces, align 8
+  %has_f = icmp sgt i32 %nf, 0
+  br i1 %has_f, label %alloc_store, label %ok
+alloc_store:
+  %nf64 = sext i32 %nf to i64
+  %st_p = getelementptr %struct.LmlPtexFaceData, ptr %faces, i64 %nf64
+  %rf_bytes = shl i64 %nf64, 2
+  %rf_arr = call ptr @lml_alloc_zero(i64 %rf_bytes)
+  %nl_pos = icmp sgt i32 %nl, 0
+  %nl_use = select i1 %nl_pos, i32 %nl, i32 1
+  %nl64 = sext i32 %nl_use to i64
+  %lv_bytes = mul i64 %nl64, 32
+  %lv_arr = call ptr @lml_alloc_zero(i64 %lv_bytes)
+  %s0 = getelementptr %struct.PtexMipStore, ptr %st_p, i64 0, i32 0
+  %s1 = getelementptr %struct.PtexMipStore, ptr %st_p, i64 0, i32 1
+  store ptr %rf_arr, ptr %s0, align 8
+  store ptr %lv_arr, ptr %s1, align 8
+  %ok0 = icmp ne ptr %rf_arr, null
+  %ok1 = icmp ne ptr %lv_arr, null
+  %ok_al = and i1 %ok0, %ok1
+  br i1 %ok_al, label %init_cnt, label %fail
+init_cnt:
+  call void @llvm.memset.p0.i8.i64(ptr %counts, i8 0, i64 128, i1 false)
+  br label %cnt_loop
+cnt_loop:
+  %i = phi i64 [ 0, %init_cnt ], [ %i1, %cnt_loop ]
+  %ul_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %i, i32 0
+  %vl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %i, i32 1
+  %fl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %i, i32 3
+  %ul = load i8, ptr %ul_p, align 1
+  %vl = load i8, ptr %vl_p, align 1
+  %fl = load i8, ptr %fl_p, align 1
+  %ul32 = zext i8 %ul to i32
+  %vl32 = zext i8 %vl to i32
+  %u_lt_v = icmp slt i32 %ul32, %vl32
+  %mn0 = select i1 %u_lt_v, i32 %ul32, i32 %vl32
+  %isc = and i8 %fl, 1
+  %is_cb = icmp ne i8 %isc, 0
+  %key0 = select i1 %is_cb, i32 1, i32 %mn0
+  %k_hi = icmp ugt i32 %key0, 31
+  %key = select i1 %k_hi, i32 31, i32 %key0
+  %key64 = zext i32 %key to i64
+  %cp = getelementptr [32 x i32], ptr %counts, i64 0, i64 %key64
+  %cv = load i32, ptr %cp, align 4
+  %cv1 = add i32 %cv, 1
+  store i32 %cv1, ptr %cp, align 4
+  %i1 = add i64 %i, 1
+  %cmore = icmp slt i64 %i1, %nf64
+  br i1 %cmore, label %cnt_loop, label %pfx_init
+pfx_init:
+  br label %pfx_loop
+pfx_loop:
+  %bk = phi i32 [ 31, %pfx_init ], [ %bk1, %pfx_loop ]
+  %acc = phi i32 [ 0, %pfx_init ], [ %acc1, %pfx_loop ]
+  %bk64 = zext i32 %bk to i64
+  %cp_p = getelementptr [32 x i32], ptr %counts, i64 0, i64 %bk64
+  %op_p = getelementptr [32 x i32], ptr %offs, i64 0, i64 %bk64
+  store i32 %acc, ptr %op_p, align 4
+  %cnt_b = load i32, ptr %cp_p, align 4
+  %acc1 = add i32 %acc, %cnt_b
+  %bk1 = sub i32 %bk, 1
+  %pmore = icmp sge i32 %bk1, 0
+  br i1 %pmore, label %pfx_loop, label %fill_loop
+fill_loop:
+  %j = phi i64 [ 0, %pfx_loop ], [ %j1, %fill_loop ]
+  %ul_pj = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %j, i32 0
+  %vl_pj = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %j, i32 1
+  %fl_pj = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %j, i32 3
+  %ulj = load i8, ptr %ul_pj, align 1
+  %vlj = load i8, ptr %vl_pj, align 1
+  %flj = load i8, ptr %fl_pj, align 1
+  %ulj32 = zext i8 %ulj to i32
+  %vlj32 = zext i8 %vlj to i32
+  %uj_lt_vj = icmp slt i32 %ulj32, %vlj32
+  %mnj = select i1 %uj_lt_vj, i32 %ulj32, i32 %vlj32
+  %iscj = and i8 %flj, 1
+  %is_cbj = icmp ne i8 %iscj, 0
+  %keyj0 = select i1 %is_cbj, i32 1, i32 %mnj
+  %kj_hi = icmp ugt i32 %keyj0, 31
+  %keyj = select i1 %kj_hi, i32 31, i32 %keyj0
+  %keyj64 = zext i32 %keyj to i64
+  %op_j = getelementptr [32 x i32], ptr %offs, i64 0, i64 %keyj64
+  %rf_id = load i32, ptr %op_j, align 4
+  %rf_id1 = add i32 %rf_id, 1
+  store i32 %rf_id1, ptr %op_j, align 4
+  %rf_dst = getelementptr i32, ptr %rf_arr, i64 %j
+  store i32 %rf_id, ptr %rf_dst, align 4
+  %j1 = add i64 %j, 1
+  %fmore = icmp slt i64 %j1, %nf64
+  br i1 %fmore, label %fill_loop, label %ok
+ok:
+  ret i32 1
+fail:
+  ret i32 0
+}
+
+define internal void @ptex_mip_store_free(ptr %faces, i32 %nf, i32 %nl) nounwind {
+entry:
+  %pos_nf = icmp sgt i32 %nf, 0
+  br i1 %pos_nf, label %go, label %ret_v
+go:
+  %nf64 = sext i32 %nf to i64
+  %st_p = getelementptr %struct.LmlPtexFaceData, ptr %faces, i64 %nf64
+  %s0 = getelementptr %struct.PtexMipStore, ptr %st_p, i64 0, i32 0
+  %s1 = getelementptr %struct.PtexMipStore, ptr %st_p, i64 0, i32 1
+  %s2 = getelementptr %struct.PtexMipStore, ptr %st_p, i64 0, i32 2
+  %rf = load ptr, ptr %s0, align 8
+  %lvs = load ptr, ptr %s1, align 8
+  %rhead = load ptr, ptr %s2, align 8
+  %has_rf = icmp ne ptr %rf, null
+  br i1 %has_rf, label %fr_rf, label %chk_lvs
+fr_rf:
+  call void @lml_free(ptr %rf)
+  br label %chk_lvs
+chk_lvs:
+  %has_lvs = icmp ne ptr %lvs, null
+  %has_nl = icmp sgt i32 %nl, 1
+  %do_lvs = and i1 %has_lvs, %has_nl
+  br i1 %do_lvs, label %lv_loop, label %maybe_fr_lvs
+lv_loop:
+  %li = phi i32 [ 1, %chk_lvs ], [ %li1, %lv_next ]
+  %li64 = sext i32 %li to i64
+  %lv_p = getelementptr %struct.PtexMipLevel, ptr %lvs, i64 %li64
+  %l_nf_p = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 1
+  %l_fdh_p = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 2
+  %l_off_p = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 3
+  %l_f_p = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 4
+  %l_nf = load i32, ptr %l_nf_p, align 4
+  %l_fdh = load ptr, ptr %l_fdh_p, align 8
+  %l_off = load ptr, ptr %l_off_p, align 8
+  %l_f = load ptr, ptr %l_f_p, align 8
+  %lf_ok0 = icmp ne ptr %l_f, null
+  %lf_ok1 = icmp sgt i32 %l_nf, 0
+  %lf_ok = and i1 %lf_ok0, %lf_ok1
+  br i1 %lf_ok, label %lf_loop, label %lv_fr_arrs
+lf_loop:
+  %fi = phi i32 [ 0, %lv_loop ], [ %fi1, %lf_next ]
+  %fi64 = sext i32 %fi to i64
+  %fd_d_p = getelementptr %struct.LmlPtexFaceData, ptr %l_f, i64 %fi64, i32 0
+  %fd_s_p = getelementptr %struct.LmlPtexFaceData, ptr %l_f, i64 %fi64, i32 5
+  %fd_d = load ptr, ptr %fd_d_p, align 8
+  %fd_s = load i8, ptr %fd_s_p, align 1
+  %fd_o0 = icmp ne ptr %fd_d, null
+  %fd_o1 = icmp eq i8 %fd_s, 3
+  %fd_o = and i1 %fd_o0, %fd_o1
+  br i1 %fd_o, label %lf_fr_d, label %lf_next
+lf_fr_d:
+  call void @lml_free(ptr %fd_d)
+  br label %lf_next
+lf_next:
+  %fi1 = add i32 %fi, 1
+  %lf_m = icmp slt i32 %fi1, %l_nf
+  br i1 %lf_m, label %lf_loop, label %lv_fr_arrs
+lv_fr_arrs:
+  %h_fdh = icmp ne ptr %l_fdh, null
+  br i1 %h_fdh, label %fr_lfdh, label %chk_loff
+fr_lfdh:
+  call void @lml_free(ptr %l_fdh)
+  br label %chk_loff
+chk_loff:
+  %h_loff = icmp ne ptr %l_off, null
+  br i1 %h_loff, label %fr_loff, label %chk_lf
+fr_loff:
+  call void @lml_free(ptr %l_off)
+  br label %chk_lf
+chk_lf:
+  %h_lf = icmp ne ptr %l_f, null
+  br i1 %h_lf, label %fr_lf, label %lv_next
+fr_lf:
+  call void @lml_free(ptr %l_f)
+  br label %lv_next
+lv_next:
+  %li1 = add i32 %li, 1
+  %lv_m = icmp slt i32 %li1, %nl
+  br i1 %lv_m, label %lv_loop, label %maybe_fr_lvs
+maybe_fr_lvs:
+  br i1 %has_lvs, label %fr_lvs, label %chk_red
+fr_lvs:
+  call void @lml_free(ptr %lvs)
+  br label %chk_red
+chk_red:
+  br label %red_loop
+red_loop:
+  %rn = phi ptr [ %rhead, %chk_red ], [ %rn_next, %red_fr_node ]
+  %rn_nz = icmp ne ptr %rn, null
+  br i1 %rn_nz, label %red_body, label %ret_v
+red_body:
+  %rn_np = getelementptr %struct.PtexRedEntry, ptr %rn, i64 0, i32 0
+  %rn_next = load ptr, ptr %rn_np, align 8
+  %rn_dp = getelementptr %struct.PtexRedEntry, ptr %rn, i64 0, i32 6, i32 0
+  %rn_sp = getelementptr %struct.PtexRedEntry, ptr %rn, i64 0, i32 6, i32 5
+  %rn_d = load ptr, ptr %rn_dp, align 8
+  %rn_s = load i8, ptr %rn_sp, align 1
+  %r_own0 = icmp ne ptr %rn_d, null
+  %r_own1 = icmp eq i8 %rn_s, 3
+  %r_own = and i1 %r_own0, %r_own1
+  br i1 %r_own, label %red_fr_d, label %red_fr_node
+red_fr_d:
+  call void @lml_free(ptr %rn_d)
+  br label %red_fr_node
+red_fr_node:
+  call void @lml_free(ptr %rn)
+  br label %red_loop
+ret_v:
+  ret void
+}
+
+; Lazily load a MIP level header (levelid in [1, nlevels)).
+define internal ptr @ptex_get_level(ptr %ptex, i32 %levelid) nounwind {
+entry:
+  %zlen = alloca i64, align 8
+  %st_p = call ptr @ptex_get_mip_store(ptr %ptex)
+  %lvs_p = getelementptr %struct.PtexMipStore, ptr %st_p, i64 0, i32 1
+  %lvs = load ptr, ptr %lvs_p, align 8
+  %lvs_ok = icmp ne ptr %lvs, null
+  br i1 %lvs_ok, label %chk_init, label %ret_null
+chk_init:
+  %li64 = sext i32 %levelid to i64
+  %lv_p = getelementptr %struct.PtexMipLevel, ptr %lvs, i64 %li64
+  %l_st_p = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 0
+  br label %poll
+poll:
+  %st = load atomic i32, ptr %l_st_p acquire, align 4
+  %rdy = icmp eq i32 %st, 2
+  br i1 %rdy, label %ret_lv, label %chk_err
+chk_err:
+  %err = icmp eq i32 %st, 3
+  br i1 %err, label %ret_null, label %chk_busy
+chk_busy:
+  %busy = icmp eq i32 %st, 1
+  br i1 %busy, label %wait, label %claim
+wait:
+  call void @ptex_spin_yield()
+  br label %poll
+claim:
+  %cx = cmpxchg ptr %l_st_p, i32 0, i32 1 acq_rel acquire, align 4
+  %won = extractvalue { i32, i1 } %cx, 1
+  br i1 %won, label %load, label %poll
+ret_lv:
+  ret ptr %lv_p
+load:
+  %p_buf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 0
+  %p_len = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 1
+  %p_li = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 14
+  %p_lo = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 15
+  %fbuf = load ptr, ptr %p_buf, align 8
+  %flen = load i64, ptr %p_len, align 8
+  %li_arr = load ptr, ptr %p_li, align 8
+  %lo_arr = load ptr, ptr %p_lo, align 8
+  %lhs_p = getelementptr %struct.LmlPtexLevelInfo, ptr %li_arr, i64 %li64, i32 1
+  %lnf_p = getelementptr %struct.LmlPtexLevelInfo, ptr %li_arr, i64 %li64, i32 2
+  %lhs32 = load i32, ptr %lhs_p, align 1
+  %lnf32 = load i32, ptr %lnf_p, align 1
+  %lhs = zext i32 %lhs32 to i64
+  %lnf = zext i32 %lnf32 to i64
+  %lof_p = getelementptr i64, ptr %lo_arr, i64 %li64
+  %lof = load i64, ptr %lof_p, align 8
+  %off_ok = icmp ule i64 %lof, %flen
+  %rem = sub i64 %flen, %lof
+  %sz_ok = icmp ule i64 %lhs, %rem
+  %nf_ok = icmp ule i64 %lnf, 67108864
+  %ok0 = and i1 %off_ok, %sz_ok
+  %ok1 = and i1 %ok0, %nf_ok
+  br i1 %ok1, label %alloc_lv, label %fail_lv
+alloc_lv:
+  %fdh_b = shl i64 %lnf, 2
+  %off_b = shl i64 %lnf, 3
+  %fac_b = shl i64 %lnf, 4
+  %fdh_a = call ptr @lml_alloc_zero(i64 %fdh_b)
+  %off_a = call ptr @lml_alloc_zero(i64 %off_b)
+  %fac_a = call ptr @lml_alloc_zero(i64 %fac_b)
+  %a0 = icmp ne ptr %fdh_a, null
+  %a1 = icmp ne ptr %off_a, null
+  %a2 = icmp ne ptr %fac_a, null
+  %a01 = and i1 %a0, %a1
+  %a_ok = and i1 %a01, %a2
+  br i1 %a_ok, label %decomp_lv, label %fail_free_lv
+decomp_lv:
+  %src = getelementptr i8, ptr %fbuf, i64 %lof
+  %z_ok = call i32 @lml_zlib_decompress(ptr %src, i64 %lhs, ptr %fdh_a, i64 %fdh_b, ptr %zlen)
+  %dl = load i64, ptr %zlen, align 8
+  %zg0 = icmp ne i32 %z_ok, 0
+  %zg1 = icmp eq i64 %dl, %fdh_b
+  %zg = and i1 %zg0, %zg1
+  br i1 %zg, label %offs_init, label %fail_free_lv
+offs_init:
+  %data_start = add i64 %lof, %lhs
+  br label %offs_loop
+offs_loop:
+  %k = phi i64 [ 0, %offs_init ], [ %k1, %offs_loop ]
+  %co = phi i64 [ %data_start, %offs_init ], [ %co1, %offs_loop ]
+  %ko_p = getelementptr i64, ptr %off_a, i64 %k
+  store i64 %co, ptr %ko_p, align 8
+  %kf_p = getelementptr i32, ptr %fdh_a, i64 %k
+  %kf = load i32, ptr %kf_p, align 4
+  %bsz32 = and i32 %kf, 1073741823
+  %bsz = zext i32 %bsz32 to i64
+  %co1 = add i64 %co, %bsz
+  %k1 = add i64 %k, 1
+  %km = icmp ult i64 %k1, %lnf
+  br i1 %km, label %offs_loop, label %pub_lv
+pub_lv:
+  %f1 = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 1
+  %f2 = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 2
+  %f3 = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 3
+  %f4 = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 4
+  store i32 %lnf32, ptr %f1, align 4
+  store ptr %fdh_a, ptr %f2, align 8
+  store ptr %off_a, ptr %f3, align 8
+  store ptr %fac_a, ptr %f4, align 8
+  store atomic i32 2, ptr %l_st_p release, align 4
+  ret ptr %lv_p
+fail_free_lv:
+  %h0 = icmp ne ptr %fdh_a, null
+  br i1 %h0, label %ff0, label %fc1
+ff0:
+  call void @lml_free(ptr %fdh_a)
+  br label %fc1
+fc1:
+  %h1 = icmp ne ptr %off_a, null
+  br i1 %h1, label %ff1, label %fc2
+ff1:
+  call void @lml_free(ptr %off_a)
+  br label %fc2
+fc2:
+  %h2 = icmp ne ptr %fac_a, null
+  br i1 %h2, label %ff2, label %fail_lv
+ff2:
+  call void @lml_free(ptr %fac_a)
+  br label %fail_lv
+fail_lv:
+  store atomic i32 3, ptr %l_st_p release, align 4
+  br label %ret_null
+ret_null:
+  ret ptr null
+}
+
+; PtexUtils::reduceu / reducev (exact averaging semantics matching upstream Ptex)
+define internal void @ptex_reduce_pair_chan(ptr %p0, ptr %p1, i32 %dt, i64 %ch, ptr %dst) nounwind {
+entry:
+  switch i32 %dt, label %dt_f32 [
+    i32 0, label %dt_u8
+    i32 1, label %dt_u16
+    i32 2, label %dt_f16
+  ]
+dt_u8:
+  %u0p = getelementptr i8, ptr %p0, i64 %ch
+  %u1p = getelementptr i8, ptr %p1, i64 %ch
+  %u0 = load i8, ptr %u0p, align 1
+  %u1 = load i8, ptr %u1p, align 1
+  %u0z = zext i8 %u0 to i32
+  %u1z = zext i8 %u1 to i32
+  %usum = add i32 %u0z, %u1z
+  %uavg = lshr i32 %usum, 1
+  %ur = trunc i32 %uavg to i8
+  %udp = getelementptr i8, ptr %dst, i64 %ch
+  store i8 %ur, ptr %udp, align 1
+  ret void
+dt_u16:
+  %w0p = getelementptr i16, ptr %p0, i64 %ch
+  %w1p = getelementptr i16, ptr %p1, i64 %ch
+  %w0 = load i16, ptr %w0p, align 1
+  %w1 = load i16, ptr %w1p, align 1
+  %w0z = zext i16 %w0 to i32
+  %w1z = zext i16 %w1 to i32
+  %wsum = add i32 %w0z, %w1z
+  %wavg = lshr i32 %wsum, 1
+  %wr = trunc i32 %wavg to i16
+  %wdp = getelementptr i16, ptr %dst, i64 %ch
+  store i16 %wr, ptr %wdp, align 1
+  ret void
+dt_f16:
+  %h0p = getelementptr i16, ptr %p0, i64 %ch
+  %h1p = getelementptr i16, ptr %p1, i64 %ch
+  %h0 = load i16, ptr %h0p, align 1
+  %h1 = load i16, ptr %h1p, align 1
+  %hf0 = call float @lml_half_to_f32(i16 %h0)
+  %hf1 = call float @lml_half_to_f32(i16 %h1)
+  %hsum = fadd float %hf0, %hf1
+  %havg = fmul float %hsum, 0.5
+  %hr = call i16 @lml_f32_to_half(float %havg)
+  %hdp = getelementptr i16, ptr %dst, i64 %ch
+  store i16 %hr, ptr %hdp, align 1
+  ret void
+dt_f32:
+  %f0p = getelementptr float, ptr %p0, i64 %ch
+  %f1p = getelementptr float, ptr %p1, i64 %ch
+  %f0 = load float, ptr %f0p, align 1
+  %f1 = load float, ptr %f1p, align 1
+  %fsum = fadd float %f0, %f1
+  %favg = fmul float %fsum, 0.5
+  %fdp = getelementptr float, ptr %dst, i64 %ch
+  store float %favg, ptr %fdp, align 1
+  ret void
+}
+
+define internal void @ptex_reduce_u(ptr %src, i32 %du, i32 %dv, i32 %dt, i32 %nc, i32 %pxsz, ptr %dst) nounwind {
+entry:
+  %su = shl i32 %du, 1
+  %su64 = sext i32 %su to i64
+  %du64 = sext i32 %du to i64
+  %dv64 = sext i32 %dv to i64
+  %px64 = sext i32 %pxsz to i64
+  %nc64 = sext i32 %nc to i64
+  %srow = mul i64 %su64, %px64
+  %drow = mul i64 %du64, %px64
+  br label %y_loop
+y_loop:
+  %y = phi i64 [ 0, %entry ], [ %y1, %y_next ]
+  %yd = icmp sge i64 %y, %dv64
+  br i1 %yd, label %done, label %x_loop
+x_loop:
+  %x = phi i64 [ 0, %y_loop ], [ %x1, %x_next ]
+  %xd = icmp sge i64 %x, %du64
+  br i1 %xd, label %y_next, label %ch_loop_init
+ch_loop_init:
+  %s_off0 = mul i64 %y, %srow
+  %x2 = shl i64 %x, 1
+  %s_off1 = mul i64 %x2, %px64
+  %s_off = add i64 %s_off0, %s_off1
+  %d_off0 = mul i64 %y, %drow
+  %d_off1 = mul i64 %x, %px64
+  %d_off = add i64 %d_off0, %d_off1
+  %p0 = getelementptr i8, ptr %src, i64 %s_off
+  %p1 = getelementptr i8, ptr %p0, i64 %px64
+  %dp = getelementptr i8, ptr %dst, i64 %d_off
+  br label %ch_loop
+ch_loop:
+  %c = phi i64 [ 0, %ch_loop_init ], [ %c1, %ch_loop ]
+  call void @ptex_reduce_pair_chan(ptr %p0, ptr %p1, i32 %dt, i64 %c, ptr %dp)
+  %c1 = add i64 %c, 1
+  %cm = icmp slt i64 %c1, %nc64
+  br i1 %cm, label %ch_loop, label %x_next
+x_next:
+  %x1 = add i64 %x, 1
+  br label %x_loop
+y_next:
+  %y1 = add i64 %y, 1
+  br label %y_loop
+done:
+  ret void
+}
+
+define internal void @ptex_reduce_v(ptr %src, i32 %du, i32 %dv, i32 %dt, i32 %nc, i32 %pxsz, ptr %dst) nounwind {
+entry:
+  %du64 = sext i32 %du to i64
+  %dv64 = sext i32 %dv to i64
+  %px64 = sext i32 %pxsz to i64
+  %nc64 = sext i32 %nc to i64
+  %row = mul i64 %du64, %px64
+  br label %y_loop
+y_loop:
+  %y = phi i64 [ 0, %entry ], [ %y1, %y_next ]
+  %yd = icmp sge i64 %y, %dv64
+  br i1 %yd, label %done, label %x_loop
+x_loop:
+  %x = phi i64 [ 0, %y_loop ], [ %x1, %x_next ]
+  %xd = icmp sge i64 %x, %du64
+  br i1 %xd, label %y_next, label %ch_loop_init
+ch_loop_init:
+  %y2 = shl i64 %y, 1
+  %s_off0 = mul i64 %y2, %row
+  %x_off = mul i64 %x, %px64
+  %s_off = add i64 %s_off0, %x_off
+  %d_off0 = mul i64 %y, %row
+  %d_off = add i64 %d_off0, %x_off
+  %p0 = getelementptr i8, ptr %src, i64 %s_off
+  %p1 = getelementptr i8, ptr %p0, i64 %row
+  %dp = getelementptr i8, ptr %dst, i64 %d_off
+  br label %ch_loop
+ch_loop:
+  %c = phi i64 [ 0, %ch_loop_init ], [ %c1, %ch_loop ]
+  call void @ptex_reduce_pair_chan(ptr %p0, ptr %p1, i32 %dt, i64 %c, ptr %dp)
+  %c1 = add i64 %c, 1
+  %cm = icmp slt i64 %c1, %nc64
+  br i1 %cm, label %ch_loop, label %x_next
+x_next:
+  %x1 = add i64 %x, 1
+  br label %x_loop
+y_next:
+  %y1 = add i64 %y, 1
+  br label %y_loop
+done:
+  ret void
+}
+
+; Lookup or generate face data at resolution (ulog2, vlog2) matching PtexReader::getData(faceid, res).
+define internal ptr @ptex_get_data_res(ptr %ptex, i32 %faceid, i32 %ulog2, i32 %vlog2, ptr %const_fallback) nounwind {
+entry:
+  %src_cfb = alloca %struct.LmlPtexFaceData, align 8
+  %p_dt = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 3
+  %p_nc = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 5
+  %p_nl = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 6
+  %p_nf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 7
+  %p_px = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 8
+  %p_fi = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 12
+  %p_cd = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 13
+  %nf = load i32, ptr %p_nf, align 4
+  %ok0 = icmp sge i32 %faceid, 0
+  %ok1 = icmp slt i32 %faceid, %nf
+  %ok_u = icmp sge i32 %ulog2, 0
+  %ok_v = icmp sge i32 %vlog2, 0
+  %b0 = and i1 %ok0, %ok1
+  %b1 = and i1 %ok_u, %ok_v
+  %ok = and i1 %b0, %b1
+  br i1 %ok, label %chk_face, label %ret_null
+chk_face:
+  %f64 = sext i32 %faceid to i64
+  %fi_arr = load ptr, ptr %p_fi, align 8
+  %ful_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %f64, i32 0
+  %fvl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %f64, i32 1
+  %ffl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %f64, i32 3
+  %ful8 = load i8, ptr %ful_p, align 1
+  %fvl8 = load i8, ptr %fvl_p, align 1
+  %ffl8 = load i8, ptr %ffl_p, align 1
+  %ful = zext i8 %ful8 to i32
+  %fvl = zext i8 %fvl8 to i32
+  %is_cf = and i8 %ffl8, 1
+  %b_cf = icmp ne i8 %is_cf, 0
+  %r00_u = icmp eq i32 %ulog2, 0
+  %r00_v = icmp eq i32 %vlog2, 0
+  %r00 = and i1 %r00_u, %r00_v
+  %use_const = or i1 %b_cf, %r00
+  br i1 %use_const, label %ret_const, label %chk_redu
+ret_const:
+  %pxsz_c = load i32, ptr %p_px, align 4
+  %pxsz64_c = sext i32 %pxsz_c to i64
+  %cd_arr = load ptr, ptr %p_cd, align 8
+  %cd_off = mul i64 %f64, %pxsz64_c
+  %cd_ptr = getelementptr i8, ptr %cd_arr, i64 %cd_off
+  %cf0 = getelementptr %struct.LmlPtexFaceData, ptr %const_fallback, i64 0, i32 0
+  %cf1 = getelementptr %struct.LmlPtexFaceData, ptr %const_fallback, i64 0, i32 1
+  %cf2 = getelementptr %struct.LmlPtexFaceData, ptr %const_fallback, i64 0, i32 2
+  %cf3 = getelementptr %struct.LmlPtexFaceData, ptr %const_fallback, i64 0, i32 3
+  %cf4 = getelementptr %struct.LmlPtexFaceData, ptr %const_fallback, i64 0, i32 4
+  %cf5 = getelementptr %struct.LmlPtexFaceData, ptr %const_fallback, i64 0, i32 5
+  store ptr %cd_ptr, ptr %cf0, align 8
+  store i32 %pxsz_c, ptr %cf1, align 4
+  store i8 0, ptr %cf2, align 1
+  store i8 0, ptr %cf3, align 1
+  store i8 1, ptr %cf4, align 1
+  store i8 2, ptr %cf5, align 1
+  ret ptr %const_fallback
+chk_redu:
+  %redu = sub i32 %ful, %ulog2
+  %redv = sub i32 %fvl, %vlog2
+  %neg_u = icmp slt i32 %redu, 0
+  %neg_v = icmp slt i32 %redv, 0
+  %is_enl = or i1 %neg_u, %neg_v
+  br i1 %is_enl, label %ret_null, label %chk_l0
+chk_l0:
+  %z_u = icmp eq i32 %redu, 0
+  %z_v = icmp eq i32 %redv, 0
+  %is_l0 = and i1 %z_u, %z_v
+  br i1 %is_l0, label %do_l0, label %chk_mip
+do_l0:
+  %l0_res = call ptr @ptex_load_face(ptr %ptex, i32 %faceid)
+  ret ptr %l0_res
+chk_mip:
+  %nl = load i32, ptr %p_nl, align 4
+  %eq_red = icmp eq i32 %redu, %redv
+  %has_ed = and i8 %ffl8, 2
+  %no_ed = icmp eq i8 %has_ed, 0
+  %in_nl = icmp slt i32 %redu, %nl
+  %m0 = and i1 %eq_red, %no_ed
+  %use_mip = and i1 %m0, %in_nl
+  br i1 %use_mip, label %try_mip, label %dyn_red
+try_mip:
+  %lv_p = call ptr @ptex_get_level(ptr %ptex, i32 %redu)
+  %lv_ok = icmp ne ptr %lv_p, null
+  br i1 %lv_ok, label %mip_rface, label %dyn_red
+mip_rface:
+  %st_p = call ptr @ptex_get_mip_store(ptr %ptex)
+  %rf_p = getelementptr %struct.PtexMipStore, ptr %st_p, i64 0, i32 0
+  %rf_arr = load ptr, ptr %rf_p, align 8
+  %rfid_p = getelementptr i32, ptr %rf_arr, i64 %f64
+  %rfid = load i32, ptr %rfid_p, align 4
+  %l_nf_p = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 1
+  %l_nf = load i32, ptr %l_nf_p, align 4
+  %rf_in = icmp ult i32 %rfid, %l_nf
+  br i1 %rf_in, label %mip_load_init, label %dyn_red
+mip_load_init:
+  %l_fdh_p = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 2
+  %l_off_p = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 3
+  %l_fac_p = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 4
+  %l_fac = load ptr, ptr %l_fac_p, align 8
+  %rf64 = zext i32 %rfid to i64
+  %slot = getelementptr %struct.LmlPtexFaceData, ptr %l_fac, i64 %rf64
+  %sl_st_p = getelementptr %struct.LmlPtexFaceData, ptr %slot, i64 0, i32 5
+  br label %mip_poll
+mip_poll:
+  %mst = load atomic i8, ptr %sl_st_p acquire, align 1
+  %mr2 = icmp eq i8 %mst, 2
+  %mr3 = icmp eq i8 %mst, 3
+  %mrdy = or i1 %mr2, %mr3
+  br i1 %mrdy, label %mip_ret, label %mip_chk_err
+mip_chk_err:
+  %merr = icmp eq i8 %mst, 4
+  br i1 %merr, label %ret_null, label %mip_chk_busy
+mip_chk_busy:
+  %mbusy = icmp eq i8 %mst, 1
+  br i1 %mbusy, label %mip_wait, label %mip_claim
+mip_wait:
+  call void @ptex_spin_yield()
+  br label %mip_poll
+mip_claim:
+  %mcx = cmpxchg ptr %sl_st_p, i8 0, i8 1 acq_rel acquire, align 1
+  %mwon = extractvalue { i8, i1 } %mcx, 1
+  br i1 %mwon, label %mip_decode, label %mip_poll
+mip_decode:
+  %l_fdh = load ptr, ptr %l_fdh_p, align 8
+  %l_off = load ptr, ptr %l_off_p, align 8
+  %mfdh_p = getelementptr i32, ptr %l_fdh, i64 %rf64
+  %moff_p = getelementptr i64, ptr %l_off, i64 %rf64
+  %mfdh = load i32, ptr %mfdh_p, align 4
+  %moff = load i64, ptr %moff_p, align 8
+  %ul8 = trunc i32 %ulog2 to i8
+  %vl8 = trunc i32 %vlog2 to i8
+  %mres = call ptr @ptex_decode_face_into_slot(ptr %ptex, i32 %mfdh, i64 %moff, i8 %ul8, i8 %vl8, ptr %slot)
+  ret ptr %mres
+mip_ret:
+  ret ptr %slot
+
+dyn_red:
+  %st_pd = call ptr @ptex_get_mip_store(ptr %ptex)
+  %rh_p = getelementptr %struct.PtexMipStore, ptr %st_pd, i64 0, i32 2
+  %rlk_p = getelementptr %struct.PtexMipStore, ptr %st_pd, i64 0, i32 3
+  %ul8_k = trunc i32 %ulog2 to i8
+  %vl8_k = trunc i32 %vlog2 to i8
+  %head0 = load atomic ptr, ptr %rh_p acquire, align 8
+  br label %find_loop
+find_loop:
+  %cur = phi ptr [ %head0, %dyn_red ], [ %cur_n, %find_next ]
+  %cur_nz = icmp ne ptr %cur, null
+  br i1 %cur_nz, label %find_chk, label %miss
+find_chk:
+  %cf_p = getelementptr %struct.PtexRedEntry, ptr %cur, i64 0, i32 1
+  %cu_p = getelementptr %struct.PtexRedEntry, ptr %cur, i64 0, i32 2
+  %cv_p = getelementptr %struct.PtexRedEntry, ptr %cur, i64 0, i32 3
+  %cf_v = load i32, ptr %cf_p, align 4
+  %cu_v = load i8, ptr %cu_p, align 1
+  %cv_v = load i8, ptr %cv_p, align 1
+  %mf = icmp eq i32 %cf_v, %faceid
+  %mu = icmp eq i8 %cu_v, %ul8_k
+  %mv = icmp eq i8 %cv_v, %vl8_k
+  %m01 = and i1 %mf, %mu
+  %mall = and i1 %m01, %mv
+  br i1 %mall, label %find_hit, label %find_next
+find_hit:
+  %hit_fd = getelementptr %struct.PtexRedEntry, ptr %cur, i64 0, i32 6
+  ret ptr %hit_fd
+find_next:
+  %cn_p = getelementptr %struct.PtexRedEntry, ptr %cur, i64 0, i32 0
+  %cur_n = load ptr, ptr %cn_p, align 8
+  br label %find_loop
+miss:
+  ; Match PtexReader::getData reduction direction
+  %ul_odd_i = and i32 %ulog2, 1
+  %ul_odd = icmp ne i32 %ul_odd_i, 0
+  %ru_gt_rv = icmp sgt i32 %redu, %redv
+  %blendu = select i1 %eq_red, i1 %ul_odd, i1 %ru_gt_rv
+  %su_l = add i32 %ulog2, 1
+  %sv_l = add i32 %vlog2, 1
+  %rec_u = select i1 %blendu, i32 %su_l, i32 %ulog2
+  %rec_v = select i1 %blendu, i32 %vlog2, i32 %sv_l
+  %src_fd = call ptr @ptex_get_data_res(ptr %ptex, i32 %faceid, i32 %rec_u, i32 %rec_v, ptr %src_cfb)
+  %src_ok = icmp ne ptr %src_fd, null
+  br i1 %src_ok, label %build_red, label %ret_null
+build_red:
+  %sd_p = getelementptr %struct.LmlPtexFaceData, ptr %src_fd, i64 0, i32 0
+  %sc_p = getelementptr %struct.LmlPtexFaceData, ptr %src_fd, i64 0, i32 4
+  %src_data = load ptr, ptr %sd_p, align 8
+  %src_is_c = load i8, ptr %sc_p, align 1
+  %src_cb = icmp ne i8 %src_is_c, 0
+  br i1 %src_cb, label %ret_const, label %alloc_red
+alloc_red:
+  %dt = load i32, ptr %p_dt, align 4
+  %nc = load i32, ptr %p_nc, align 4
+  %pxsz = load i32, ptr %p_px, align 4
+  %px64 = sext i32 %pxsz to i64
+  %du = shl i32 1, %ulog2
+  %dv = shl i32 1, %vlog2
+  %du64 = sext i32 %du to i64
+  %dv64 = sext i32 %dv to i64
+  %drow = mul i64 %du64, %px64
+  %dtot = mul i64 %drow, %dv64
+  %dbuf = call ptr @lml_alloc_zero(i64 %dtot)
+  %node = call ptr @lml_alloc_zero(i64 32)
+  %ok_b0 = icmp ne ptr %dbuf, null
+  %ok_b1 = icmp ne ptr %node, null
+  %ok_b = and i1 %ok_b0, %ok_b1
+  br i1 %ok_b, label %do_reduce, label %red_oom
+red_oom:
+  br i1 %ok_b0, label %ro_f0, label %ro_c1
+ro_f0:
+  call void @lml_free(ptr %dbuf)
+  br label %ro_c1
+ro_c1:
+  br i1 %ok_b1, label %ro_f1, label %ret_null
+ro_f1:
+  call void @lml_free(ptr %node)
+  br label %ret_null
+do_reduce:
+  br i1 %blendu, label %red_u, label %red_v
+red_u:
+  call void @ptex_reduce_u(ptr %src_data, i32 %du, i32 %dv, i32 %dt, i32 %nc, i32 %pxsz, ptr %dbuf)
+  br label %red_pub
+red_v:
+  call void @ptex_reduce_v(ptr %src_data, i32 %du, i32 %dv, i32 %dt, i32 %nc, i32 %pxsz, ptr %dbuf)
+  br label %red_pub
+red_pub:
+  %dtot32 = trunc i64 %dtot to i32
+  %nf_p = getelementptr %struct.PtexRedEntry, ptr %node, i64 0, i32 1
+  %nu_p = getelementptr %struct.PtexRedEntry, ptr %node, i64 0, i32 2
+  %nv_p = getelementptr %struct.PtexRedEntry, ptr %node, i64 0, i32 3
+  %nfd = getelementptr %struct.PtexRedEntry, ptr %node, i64 0, i32 6
+  %nfd0 = getelementptr %struct.LmlPtexFaceData, ptr %nfd, i64 0, i32 0
+  %nfd1 = getelementptr %struct.LmlPtexFaceData, ptr %nfd, i64 0, i32 1
+  %nfd2 = getelementptr %struct.LmlPtexFaceData, ptr %nfd, i64 0, i32 2
+  %nfd3 = getelementptr %struct.LmlPtexFaceData, ptr %nfd, i64 0, i32 3
+  %nfd4 = getelementptr %struct.LmlPtexFaceData, ptr %nfd, i64 0, i32 4
+  %nfd5 = getelementptr %struct.LmlPtexFaceData, ptr %nfd, i64 0, i32 5
+  store i32 %faceid, ptr %nf_p, align 4
+  store i8 %ul8_k, ptr %nu_p, align 1
+  store i8 %vl8_k, ptr %nv_p, align 1
+  store ptr %dbuf, ptr %nfd0, align 8
+  store i32 %dtot32, ptr %nfd1, align 4
+  store i8 %ul8_k, ptr %nfd2, align 1
+  store i8 %vl8_k, ptr %nfd3, align 1
+  store i8 0, ptr %nfd4, align 1
+  store i8 3, ptr %nfd5, align 1
+  br label %lk_try
+lk_try:
+  %lkx = cmpxchg ptr %rlk_p, i32 0, i32 1 acq_rel acquire, align 4
+  %lkw = extractvalue { i32, i1 } %lkx, 1
+  br i1 %lkw, label %lk_in, label %lk_wait
+lk_wait:
+  call void @ptex_spin_yield()
+  br label %lk_try
+lk_in:
+  %head1 = load ptr, ptr %rh_p, align 8
+  br label %rechk
+rechk:
+  %rcur = phi ptr [ %head1, %lk_in ], [ %rcur_n, %rechk_n ]
+  %rc_nz = icmp ne ptr %rcur, null
+  br i1 %rc_nz, label %rechk_c, label %insert
+rechk_c:
+  %rcf = getelementptr %struct.PtexRedEntry, ptr %rcur, i64 0, i32 1
+  %rcu = getelementptr %struct.PtexRedEntry, ptr %rcur, i64 0, i32 2
+  %rcv = getelementptr %struct.PtexRedEntry, ptr %rcur, i64 0, i32 3
+  %rvf = load i32, ptr %rcf, align 4
+  %rvu = load i8, ptr %rcu, align 1
+  %rvv = load i8, ptr %rcv, align 1
+  %rmf = icmp eq i32 %rvf, %faceid
+  %rmu = icmp eq i8 %rvu, %ul8_k
+  %rmv = icmp eq i8 %rvv, %vl8_k
+  %rm01 = and i1 %rmf, %rmu
+  %rmall = and i1 %rm01, %rmv
+  br i1 %rmall, label %dup_hit, label %rechk_n
+rechk_n:
+  %rcn_p = getelementptr %struct.PtexRedEntry, ptr %rcur, i64 0, i32 0
+  %rcur_n = load ptr, ptr %rcn_p, align 8
+  br label %rechk
+dup_hit:
+  store atomic i32 0, ptr %rlk_p release, align 4
+  call void @lml_free(ptr %dbuf)
+  call void @lml_free(ptr %node)
+  %dup_fd = getelementptr %struct.PtexRedEntry, ptr %rcur, i64 0, i32 6
+  ret ptr %dup_fd
+insert:
+  %nn_p = getelementptr %struct.PtexRedEntry, ptr %node, i64 0, i32 0
+  store ptr %head1, ptr %nn_p, align 8
+  store atomic ptr %node, ptr %rh_p release, align 8
+  store atomic i32 0, ptr %rlk_p release, align 4
+  ret ptr %nfd
+ret_null:
+  ret ptr null
+}
+
+; Ensure level-0 face %faceid is decoded and cached in l0_faces[%faceid] (thread-safe).
+; Field 5 state machine: 0=uninit, 1=loading, 2=ready_borrowed, 3=ready_owned, 4=error.
+define internal ptr @ptex_load_face(ptr %ptex, i32 %faceid) nounwind {
+entry:
+  %p_nf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 7
+  %nf = load i32, ptr %p_nf, align 4
+  %ok0 = icmp sge i32 %faceid, 0
+  %ok1 = icmp slt i32 %faceid, %nf
+  %ok = and i1 %ok0, %ok1
+  br i1 %ok, label %chk_cache_init, label %ret_null
+chk_cache_init:
+  %p_faces = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 18
+  %faces = load ptr, ptr %p_faces, align 8
+  %f64 = sext i32 %faceid to i64
+  %entry_p = getelementptr %struct.LmlPtexFaceData, ptr %faces, i64 %f64
+  %dp = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 0
+  %state_p = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 5
+  br label %chk_cache
+chk_cache:
+  %st = load atomic i8, ptr %state_p acquire, align 1
+  %is_rdy2 = icmp eq i8 %st, 2
+  %is_rdy3 = icmp eq i8 %st, 3
+  %is_rdy = or i1 %is_rdy2, %is_rdy3
+  br i1 %is_rdy, label %ret_entry, label %chk_err
+chk_err:
+  %is_err = icmp eq i8 %st, 4
+  br i1 %is_err, label %ret_null, label %chk_busy
+chk_busy:
+  %is_busy = icmp eq i8 %st, 1
+  br i1 %is_busy, label %wait_yield, label %try_claim
+wait_yield:
+  call void @ptex_spin_yield()
+  br label %chk_cache
+try_claim:
+  %cx = cmpxchg ptr %state_p, i8 0, i8 1 acq_rel acquire, align 1
+  %won = extractvalue { i8, i1 } %cx, 1
+  br i1 %won, label %decode, label %chk_cache
+ret_entry:
+  ret ptr %entry_p
+decode:
+  %p_px = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 8
+  %p_fi = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 12
+  %p_cd = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 13
+  %p_fdh = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 16
+  %p_off = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 17
+  %pxsz = load i32, ptr %p_px, align 4
+  %pxsz64 = sext i32 %pxsz to i64
+  %fi_arr = load ptr, ptr %p_fi, align 8
+  %cd_arr = load ptr, ptr %p_cd, align 8
+  %fdh_arr = load ptr, ptr %p_fdh, align 8
+  %off_arr = load ptr, ptr %p_off, align 8
+  %ul_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %f64, i32 0
+  %vl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %f64, i32 1
+  %fl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %f64, i32 3
+  %ul8 = load i8, ptr %ul_p, align 1
+  %vl8 = load i8, ptr %vl_p, align 1
+  %fl8 = load i8, ptr %fl_p, align 1
+  %is_cf = and i8 %fl8, 1
+  %b_cf = icmp ne i8 %is_cf, 0
+  %u0 = icmp eq i8 %ul8, 0
+  %v0 = icmp eq i8 %vl8, 0
+  %r00 = and i1 %u0, %v0
+  %use_const = or i1 %b_cf, %r00
+  br i1 %use_const, label %bind_const, label %decode_l0
+bind_const:
+  %cd_off = mul i64 %f64, %pxsz64
+  %cd_ptr = getelementptr i8, ptr %cd_arr, i64 %cd_off
+  %e1 = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 1
+  %e2 = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 2
+  %e3 = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 3
+  %e4 = getelementptr %struct.LmlPtexFaceData, ptr %entry_p, i64 0, i32 4
+  store ptr %cd_ptr, ptr %dp, align 8
+  store i32 %pxsz, ptr %e1, align 4
+  store i8 0, ptr %e2, align 1
+  store i8 0, ptr %e3, align 1
+  store i8 1, ptr %e4, align 1
+  store atomic i8 2, ptr %state_p release, align 1
+  ret ptr %entry_p
+decode_l0:
+  %fdp = getelementptr i32, ptr %fdh_arr, i64 %f64
+  %ofp = getelementptr i64, ptr %off_arr, i64 %f64
+  %fdh = load i32, ptr %fdp, align 4
+  %foff = load i64, ptr %ofp, align 8
+  %res = call ptr @ptex_decode_face_into_slot(ptr %ptex, i32 %fdh, i64 %foff, i8 %ul8, i8 %vl8, ptr %entry_p)
+  ret ptr %res
 ret_null:
   ret ptr null
 }
@@ -2541,148 +3376,2188 @@ fail:
   ret i32 0
 }
 
-; Filtered Ptex evaluation with ray differential footprint (du1,dv1,du2,dv2).
-; API: Filter normalized UV and its footprint into the selected channel range. Supply count floats and check success.
-define dso_local i32 @lml_ptex_eval_filtered(ptr %ptex, i32 %faceid, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2, i32 %first_chan, i32 %n_chans, ptr %out_floats) nounwind {
-entry:
-  %ru_a = alloca i32, align 4
-  %rv_a = alloca i32, align 4
-  %tap = alloca [64 x float], align 4
-  %acc = alloca [64 x float], align 4
+; ============================================================================
+; Cubic B-spline Separable Filter (PtexFilter::f_bspline, lerp=false, sharpness=0)
+; ============================================================================
 
+define internal float @ptex_bspline_eval(float %x_in) nounwind memory(none) {
+entry:
+  %x = call float @llvm.fabs.f32(float %x_in)
+  %lt1 = fcmp olt float %x, 1.0
+  br i1 %lt1, label %inner, label %chk2
+inner:
+  ; (0.5*x - 1.0)*x*x + 2/3
+  %a0 = call float @llvm.fmuladd.f32(float 0.5, float %x, float -1.0)
+  %x2 = fmul float %x, %x
+  %r0 = call float @llvm.fmuladd.f32(float %a0, float %x2, float 0x3FE5555560000000)
+  ret float %r0
+chk2:
+  %lt2 = fcmp olt float %x, 2.0
+  br i1 %lt2, label %outer, label %zero
+outer:
+  ; ((-1/6*x + 1.0)*x - 2.0)*x + 4/3
+  %b0 = call float @llvm.fmuladd.f32(float 0xBFC5555560000000, float %x, float 1.0)
+  %b1 = call float @llvm.fmuladd.f32(float %b0, float %x, float -2.0)
+  %r1 = call float @llvm.fmuladd.f32(float %b1, float %x, float 0x3FF5555560000000)
+  ret float %r1
+zero:
+  ret float 0.0
+}
+
+define internal float @ptex_blur_eval(float %x_in) nounwind memory(none) {
+entry:
+  %x = call float @llvm.fabs.f32(float %x_in)
+  %lt1 = fcmp olt float %x, 1.0
+  br i1 %lt1, label %inner, label %zero
+inner:
+  ; (2.0*x - 3.0)*x*x + 1.0
+  %a0 = call float @llvm.fmuladd.f32(float 2.0, float %x, float -3.0)
+  %x2 = fmul float %x, %x
+  %r0 = call float @llvm.fmuladd.f32(float %a0, float %x2, float 1.0)
+  ret float %r0
+zero:
+  ret float 0.0
+}
+
+define internal float @ptex_recip_pow2(i32 %p) nounwind memory(none) {
+entry:
+  %e = sub i32 127, %p
+  %b = shl i32 %e, 23
+  %f = bitcast i32 %b to float
+  ret float %f
+}
+
+define internal i32 @ptex_calc_res_from_width(float %w) nounwind memory(none) {
+entry:
+  %bi = bitcast float %w to i32
+  %s = lshr i32 %bi, 23
+  %e = and i32 %s, 255
+  %r = sub i32 127, %e
+  ret i32 %r
+}
+
+; PtexWidth4Filter::buildKernelAxis with lerp=false
+define internal void @ptex_build_kernel_axis(float %u, float %uw_in, i32 %f_ulog2, ptr %out_ulog2, ptr %out_u, ptr %out_uw, ptr %ku) nounwind {
+entry:
+  %min_w = call float @ptex_recip_pow2(i32 %f_ulog2)
+  %lt_min = fcmp olt float %uw_in, %min_w
+  %uw_is_nan = fcmp uno float %uw_in, %uw_in
+  %use_min = or i1 %lt_min, %uw_is_nan
+  %uw = select i1 %use_min, float %min_w, float %uw_in
+  %ge025 = fcmp oge float %uw, 0.25
+  br i1 %ge025, label %large, label %normal
+
+large:
+  %lt05 = fcmp olt float %uw, 0.5
+  br i1 %lt05, label %l_r2, label %l_chk1
+
+l_r2:
+  store i32 2, ptr %out_ulog2, align 4
+  %up2 = call float @llvm.fmuladd.f32(float %u, float 4.0, float -0.5)
+  %um2 = fsub float %up2, 2.0
+  %ua2 = fadd float %up2, 2.0
+  %c1_2 = call float @lml_ceilf(float %um2)
+  %c2_2 = call float @lml_ceilf(float %ua2)
+  %i1_2a = fptosi float %c1_2 to i32
+  %i2_2a = fptosi float %c2_2 to i32
+  %i1_2 = and i32 %i1_2a, -2
+  %i2_2p = add i32 %i2_2a, 1
+  %i2_2 = and i32 %i2_2p, -2
+  %kw_2r = sub i32 %i2_2, %i1_2
+  %kw_2c = icmp sgt i32 %kw_2r, 10
+  %kw_2 = select i1 %kw_2c, i32 10, i32 %kw_2r
+  store i32 %i1_2, ptr %out_u, align 4
+  store i32 %kw_2, ptr %out_uw, align 4
+  %i1_2f = sitofp i32 %i1_2 to float
+  %x1_2 = fsub float %i1_2f, %up2
+  br label %l_r2_loop
+
+l_r2_loop:
+  %k2 = phi i32 [ 0, %l_r2 ], [ %k2_n, %l_r2_body ]
+  %k2_done = icmp sge i32 %k2, %kw_2
+  br i1 %k2_done, label %ret, label %l_r2_body
+l_r2_body:
+  %k2f = sitofp i32 %k2 to float
+  %xa2 = fadd float %x1_2, %k2f
+  %ka2 = call float @ptex_bspline_eval(float %xa2)
+  %k2_64 = sext i32 %k2 to i64
+  %kp2 = getelementptr float, ptr %ku, i64 %k2_64
+  store float %ka2, ptr %kp2, align 4
+  %k2_n = add i32 %k2, 1
+  br label %l_r2_loop
+
+l_chk1:
+  %lt1 = fcmp olt float %uw, 1.0
+  br i1 %lt1, label %l_r1, label %l_r0
+
+l_r1:
+  store i32 1, ptr %out_ulog2, align 4
+  %up1 = call float @llvm.fmuladd.f32(float %u, float 2.0, float -0.5)
+  %um05 = fsub float %u, 0.5
+  %fl1 = call float @lml_floorf(float %um05)
+  %fl1i = fptosi float %fl1 to i32
+  %ku1 = shl i32 %fl1i, 1
+  store i32 %ku1, ptr %out_u, align 4
+  store i32 4, ptr %out_uw, align 4
+  %ku1f = sitofp i32 %ku1 to float
+  %x1_1 = fsub float %ku1f, %up1
+  %sd0 = call float @llvm.fmuladd.f32(float %uw, float 1.5, float 0.5)
+  %s1 = fdiv float 1.0, %sd0
+  br label %l_r1_loop
+
+l_r1_loop:
+  %k1 = phi i32 [ 0, %l_r1 ], [ %k1_n, %l_r1_body ]
+  %k1_done = icmp sge i32 %k1, 4
+  br i1 %k1_done, label %ret, label %l_r1_body
+l_r1_body:
+  %k1f = sitofp i32 %k1 to float
+  %xa1 = fadd float %x1_1, %k1f
+  %xs1 = fmul float %xa1, %s1
+  %ka1 = call float @ptex_blur_eval(float %xs1)
+  %k1_64 = sext i32 %k1 to i64
+  %kp1 = getelementptr float, ptr %ku, i64 %k1_64
+  store float %ka1, ptr %kp1, align 4
+  %k1_n = add i32 %k1, 1
+  br label %l_r1_loop
+
+l_r0:
+  store i32 0, ptr %out_ulog2, align 4
+  %up0 = fsub float %u, 0.5
+  %ui0f = call float @lml_floorf(float %up0)
+  %ui0 = fptosi float %ui0f to i32
+  %dx0 = fsub float %up0, %ui0f
+  %w0 = call float @ptex_blur_eval(float %dx0)
+  %w1 = fsub float 1.0, %w0
+  store i32 %ui0, ptr %out_u, align 4
+  store i32 2, ptr %out_uw, align 4
+  store float %w0, ptr %ku, align 4
+  %kp01 = getelementptr float, ptr %ku, i64 1
+  store float %w1, ptr %kp01, align 4
+  ret void
+
+normal:
+  %res_l2 = call i32 @ptex_calc_res_from_width(float %uw)
+  %rl_neg = icmp slt i32 %res_l2, 0
+  %rl_c0 = select i1 %rl_neg, i32 0, i32 %res_l2
+  %rl_hi = icmp sgt i32 %rl_c0, %f_ulog2
+  %rl = select i1 %rl_hi, i32 %f_ulog2, i32 %rl_c0
+  store i32 %rl, ptr %out_ulog2, align 4
+  %resu = shl i32 1, %rl
+  %ruf = sitofp i32 %resu to float
+  %upn = call float @llvm.fmuladd.f32(float %u, float %ruf, float -0.5)
+  %uwpix = fmul float %uw, %ruf
+  %dupix = fmul float %uwpix, 2.0
+  %nlo_f = fsub float %upn, %dupix
+  %nhi_f = fadd float %upn, %dupix
+  %nc1 = call float @lml_ceilf(float %nlo_f)
+  %nc2 = call float @lml_ceilf(float %nhi_f)
+  %u1n = fptosi float %nc1 to i32
+  %u2n = fptosi float %nc2 to i32
+  %kwn_r = sub i32 %u2n, %u1n
+  %kwn_hi = icmp sgt i32 %kwn_r, 10
+  %kwn_0 = select i1 %kwn_hi, i32 10, i32 %kwn_r
+  %kwn_lo = icmp slt i32 %kwn_0, 1
+  %kwn = select i1 %kwn_lo, i32 1, i32 %kwn_0
+  store i32 %u1n, ptr %out_u, align 4
+  store i32 %kwn, ptr %out_uw, align 4
+  %u1nf = sitofp i32 %u1n to float
+  %dxn = fsub float %u1nf, %upn
+  %x1n = fdiv float %dxn, %uwpix
+  %stepn = fdiv float 1.0, %uwpix
+  br label %n_loop
+
+n_loop:
+  %kn = phi i32 [ 0, %normal ], [ %kn_n, %n_body ]
+  %kn_done = icmp sge i32 %kn, %kwn
+  br i1 %kn_done, label %ret, label %n_body
+n_body:
+  %knf = sitofp i32 %kn to float
+  %xan = call float @llvm.fmuladd.f32(float %knf, float %stepn, float %x1n)
+  %wn = call float @ptex_bspline_eval(float %xan)
+  %kn64 = sext i32 %kn to i64
+  %kpn = getelementptr float, ptr %ku, i64 %kn64
+  store float %wn, ptr %kpn, align 4
+  %kn_n = add i32 %kn, 1
+  br label %n_loop
+
+ret:
+  ret void
+}
+
+define internal float @ptex_k_accum(ptr %arr, i32 %start, i32 %n) nounwind memory(read) {
+entry:
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i1, %body ]
+  %s = phi float [ 0.0, %entry ], [ %s1, %body ]
+  %done = icmp sge i32 %i, %n
+  br i1 %done, label %ret, label %body
+body:
+  %idx = add i32 %start, %i
+  %idx64 = sext i32 %idx to i64
+  %p = getelementptr float, ptr %arr, i64 %idx64
+  %v = load float, ptr %p, align 4
+  %s1 = fadd float %s, %v
+  %i1 = add i32 %i, 1
+  br label %loop
+ret:
+  ret float %s
+}
+
+define internal float @ptex_k_weight(ptr %k) nounwind memory(read) {
+entry:
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %uw = load i32, ptr %uwp, align 4
+  %vw = load i32, ptr %vwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %su = call float @ptex_k_accum(ptr %ku, i32 %kuo, i32 %uw)
+  %sv = call float @ptex_k_accum(ptr %kv, i32 %kvo, i32 %vw)
+  %w = fmul float %su, %sv
+  ret float %w
+}
+
+define internal void @ptex_k_strip_zeros(ptr %k) nounwind {
+entry:
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  br label %ul
+ul:
+  %uw0 = load i32, ptr %uwp, align 4
+  %ug0 = icmp sgt i32 %uw0, 1
+  br i1 %ug0, label %ul_c, label %ur
+ul_c:
+  %kuo0 = load i32, ptr %kuop, align 4
+  %kuo0_64 = sext i32 %kuo0 to i64
+  %p0 = getelementptr float, ptr %ku, i64 %kuo0_64
+  %v0 = load float, ptr %p0, align 4
+  %z0 = fcmp oeq float %v0, 0.0
+  br i1 %z0, label %ul_s, label %ur
+ul_s:
+  %u0 = load i32, ptr %up, align 4
+  %kuo0n = add i32 %kuo0, 1
+  %u0n = add i32 %u0, 1
+  %uw0n = sub i32 %uw0, 1
+  store i32 %kuo0n, ptr %kuop, align 4
+  store i32 %u0n, ptr %up, align 4
+  store i32 %uw0n, ptr %uwp, align 4
+  br label %ul
+ur:
+  %uw1 = load i32, ptr %uwp, align 4
+  %ug1 = icmp sgt i32 %uw1, 1
+  br i1 %ug1, label %ur_c, label %vl
+ur_c:
+  %kuo1 = load i32, ptr %kuop, align 4
+  %idx1 = add i32 %kuo1, %uw1
+  %idx1m = sub i32 %idx1, 1
+  %idx1_64 = sext i32 %idx1m to i64
+  %p1 = getelementptr float, ptr %ku, i64 %idx1_64
+  %v1 = load float, ptr %p1, align 4
+  %z1 = fcmp oeq float %v1, 0.0
+  br i1 %z1, label %ur_s, label %vl
+ur_s:
+  %uw1n = sub i32 %uw1, 1
+  store i32 %uw1n, ptr %uwp, align 4
+  br label %ur
+vl:
+  %vw0 = load i32, ptr %vwp, align 4
+  %vg0 = icmp sgt i32 %vw0, 1
+  br i1 %vg0, label %vl_c, label %vr
+vl_c:
+  %kvo0 = load i32, ptr %kvop, align 4
+  %kvo0_64 = sext i32 %kvo0 to i64
+  %pv0 = getelementptr float, ptr %kv, i64 %kvo0_64
+  %vv0 = load float, ptr %pv0, align 4
+  %zv0 = fcmp oeq float %vv0, 0.0
+  br i1 %zv0, label %vl_s, label %vr
+vl_s:
+  %vv0u = load i32, ptr %vp, align 4
+  %kvo0n = add i32 %kvo0, 1
+  %vv0un = add i32 %vv0u, 1
+  %vw0n = sub i32 %vw0, 1
+  store i32 %kvo0n, ptr %kvop, align 4
+  store i32 %vv0un, ptr %vp, align 4
+  store i32 %vw0n, ptr %vwp, align 4
+  br label %vl
+vr:
+  %vw1 = load i32, ptr %vwp, align 4
+  %vg1 = icmp sgt i32 %vw1, 1
+  br i1 %vg1, label %vr_c, label %done
+vr_c:
+  %kvo1 = load i32, ptr %kvop, align 4
+  %idxv1 = add i32 %kvo1, %vw1
+  %idxv1m = sub i32 %idxv1, 1
+  %idxv1_64 = sext i32 %idxv1m to i64
+  %pv1 = getelementptr float, ptr %kv, i64 %idxv1_64
+  %vv1 = load float, ptr %pv1, align 4
+  %zv1 = fcmp oeq float %vv1, 0.0
+  br i1 %zv1, label %vr_s, label %done
+vr_s:
+  %vw1n = sub i32 %vw1, 1
+  store i32 %vw1n, ptr %vwp, align 4
+  br label %vr
+done:
+  ret void
+}
+
+define internal void @ptex_k_set(ptr %dst, i32 %ul, i32 %vl, i32 %u, i32 %v, i32 %uw, i32 %vw, ptr %ku_s, i32 %kuo_s, ptr %kv_s, i32 %kvo_s, i32 %rot) nounwind {
+entry:
+  %tu = alloca [10 x float], align 4
+  %tv = alloca [10 x float], align 4
+  %uw_hi = icmp sgt i32 %uw, 10
+  %uw_c = select i1 %uw_hi, i32 10, i32 %uw
+  %vw_hi = icmp sgt i32 %vw, 10
+  %vw_c = select i1 %vw_hi, i32 10, i32 %vw
+  %uw64 = sext i32 %uw_c to i64
+  %vw64 = sext i32 %vw_c to i64
+  %uwb = shl i64 %uw64, 2
+  %vwb = shl i64 %vw64, 2
+  %kuo64 = sext i32 %kuo_s to i64
+  %kvo64 = sext i32 %kvo_s to i64
+  %sp_u = getelementptr float, ptr %ku_s, i64 %kuo64
+  %sp_v = getelementptr float, ptr %kv_s, i64 %kvo64
+  %u_pos = icmp sgt i32 %uw_c, 0
+  br i1 %u_pos, label %cu, label %cv_chk
+cu:
+  call void @llvm.memcpy.p0.p0.i64(ptr %tu, ptr %sp_u, i64 %uwb, i1 false)
+  br label %cv_chk
+cv_chk:
+  %v_pos = icmp sgt i32 %vw_c, 0
+  br i1 %v_pos, label %cv, label %wr
+cv:
+  call void @llvm.memcpy.p0.p0.i64(ptr %tv, ptr %sp_v, i64 %vwb, i1 false)
+  br label %wr
+wr:
+  %d0 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 0
+  %d1 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 1
+  %d2 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 2
+  %d3 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 3
+  %d4 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 4
+  %d5 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 5
+  %d6 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 6, i64 0
+  %d7 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 7, i64 0
+  %d8 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 8
+  %d9 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 9
+  %d10 = getelementptr %struct.PtexKernel, ptr %dst, i64 0, i32 10
+  store i32 %ul, ptr %d0, align 4
+  store i32 %vl, ptr %d1, align 4
+  store i32 %u, ptr %d2, align 4
+  store i32 %v, ptr %d3, align 4
+  store i32 %uw_c, ptr %d4, align 4
+  store i32 %vw_c, ptr %d5, align 4
+  br i1 %u_pos, label %wu, label %wv_chk
+wu:
+  call void @llvm.memcpy.p0.p0.i64(ptr %d6, ptr %tu, i64 %uwb, i1 false)
+  br label %wv_chk
+wv_chk:
+  br i1 %v_pos, label %wv, label %wmeta
+wv:
+  call void @llvm.memcpy.p0.p0.i64(ptr %d7, ptr %tv, i64 %vwb, i1 false)
+  br label %wmeta
+wmeta:
+  store i32 0, ptr %d8, align 4
+  store i32 0, ptr %d9, align 4
+  store i32 %rot, ptr %d10, align 4
+  ret void
+}
+
+define internal void @ptex_k_copy(ptr %dst, ptr %src) nounwind {
+entry:
+  %szp = getelementptr %struct.PtexKernel, ptr null, i64 1
+  %sz = ptrtoint ptr %szp to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %sz, i1 false)
+  ret void
+}
+
+define internal void @ptex_k_merge_L(ptr %k, i32 %mode) nounwind {
+entry:
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %u = load i32, ptr %up, align 4
+  %uw = load i32, ptr %uwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %w = sub i32 0, %u
+  %not_blk = icmp ne i32 %mode, 1
+  %in_k = icmp slt i32 %w, %uw
+  %do_add = and i1 %not_blk, %in_k
+  br i1 %do_add, label %add_w, label %upd
+add_w:
+  %sum = call float @ptex_k_accum(ptr %ku, i32 %kuo, i32 %w)
+  %di = add i32 %kuo, %w
+  %di64 = sext i32 %di to i64
+  %dp = getelementptr float, ptr %ku, i64 %di64
+  %dv = load float, ptr %dp, align 4
+  %nv = fadd float %dv, %sum
+  store float %nv, ptr %dp, align 4
+  br label %upd
+upd:
+  %kuon = add i32 %kuo, %w
+  %uwn = sub i32 %uw, %w
+  store i32 %kuon, ptr %kuop, align 4
+  store i32 %uwn, ptr %uwp, align 4
+  store i32 0, ptr %up, align 4
+  ret void
+}
+
+define internal void @ptex_k_merge_R(ptr %k, i32 %mode) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %ul = load i32, ptr %ulp, align 4
+  %resu = shl i32 1, %ul
+  %u = load i32, ptr %up, align 4
+  %uw = load i32, ptr %uwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %end = add i32 %u, %uw
+  %w = sub i32 %end, %resu
+  %kp = add i32 %kuo, %uw
+  %kpw = sub i32 %kp, %w
+  %not_blk = icmp ne i32 %mode, 1
+  %in_k = icmp slt i32 %w, %uw
+  %do_add = and i1 %not_blk, %in_k
+  br i1 %do_add, label %add_w, label %upd
+add_w:
+  %sum = call float @ptex_k_accum(ptr %ku, i32 %kpw, i32 %w)
+  %di = sub i32 %kpw, 1
+  %di64 = sext i32 %di to i64
+  %dp = getelementptr float, ptr %ku, i64 %di64
+  %dv = load float, ptr %dp, align 4
+  %nv = fadd float %dv, %sum
+  store float %nv, ptr %dp, align 4
+  br label %upd
+upd:
+  %uwn = sub i32 %uw, %w
+  store i32 %uwn, ptr %uwp, align 4
+  ret void
+}
+
+define internal void @ptex_k_merge_B(ptr %k, i32 %mode) nounwind {
+entry:
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %v = load i32, ptr %vp, align 4
+  %vw = load i32, ptr %vwp, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %w = sub i32 0, %v
+  %not_blk = icmp ne i32 %mode, 1
+  %in_k = icmp slt i32 %w, %vw
+  %do_add = and i1 %not_blk, %in_k
+  br i1 %do_add, label %add_w, label %upd
+add_w:
+  %sum = call float @ptex_k_accum(ptr %kv, i32 %kvo, i32 %w)
+  %di = add i32 %kvo, %w
+  %di64 = sext i32 %di to i64
+  %dp = getelementptr float, ptr %kv, i64 %di64
+  %dv = load float, ptr %dp, align 4
+  %nv = fadd float %dv, %sum
+  store float %nv, ptr %dp, align 4
+  br label %upd
+upd:
+  %kvon = add i32 %kvo, %w
+  %vwn = sub i32 %vw, %w
+  store i32 %kvon, ptr %kvop, align 4
+  store i32 %vwn, ptr %vwp, align 4
+  store i32 0, ptr %vp, align 4
+  ret void
+}
+
+define internal void @ptex_k_merge_T(ptr %k, i32 %mode) nounwind {
+entry:
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %vl = load i32, ptr %vlp, align 4
+  %resv = shl i32 1, %vl
+  %v = load i32, ptr %vp, align 4
+  %vw = load i32, ptr %vwp, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %end = add i32 %v, %vw
+  %w = sub i32 %end, %resv
+  %kp = add i32 %kvo, %vw
+  %kpw = sub i32 %kp, %w
+  %not_blk = icmp ne i32 %mode, 1
+  %in_k = icmp slt i32 %w, %vw
+  %do_add = and i1 %not_blk, %in_k
+  br i1 %do_add, label %add_w, label %upd
+add_w:
+  %sum = call float @ptex_k_accum(ptr %kv, i32 %kpw, i32 %w)
+  %di = sub i32 %kpw, 1
+  %di64 = sext i32 %di to i64
+  %dp = getelementptr float, ptr %kv, i64 %di64
+  %dv = load float, ptr %dp, align 4
+  %nv = fadd float %dv, %sum
+  store float %nv, ptr %dp, align 4
+  br label %upd
+upd:
+  %vwn = sub i32 %vw, %w
+  store i32 %vwn, ptr %vwp, align 4
+  ret void
+}
+
+define internal void @ptex_k_split_L(ptr %k, ptr %out) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %ul = load i32, ptr %ulp, align 4
+  %vl = load i32, ptr %vlp, align 4
+  %resu = shl i32 1, %ul
+  %u = load i32, ptr %up, align 4
+  %v = load i32, ptr %vp, align 4
+  %uw = load i32, ptr %uwp, align 4
+  %vw = load i32, ptr %vwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %w = sub i32 0, %u
+  %part = icmp slt i32 %w, %uw
+  br i1 %part, label %do_part, label %do_all
+do_part:
+  %ou = sub i32 %resu, %w
+  call void @ptex_k_set(ptr %out, i32 %ul, i32 %vl, i32 %ou, i32 %v, i32 %w, i32 %vw, ptr %ku, i32 %kuo, ptr %kv, i32 %kvo, i32 0)
+  %uwn = sub i32 %uw, %w
+  %kuon = add i32 %kuo, %w
+  store i32 0, ptr %up, align 4
+  store i32 %uwn, ptr %uwp, align 4
+  store i32 %kuon, ptr %kuop, align 4
+  ret void
+do_all:
+  call void @ptex_k_copy(ptr %out, ptr %k)
+  %oup = getelementptr %struct.PtexKernel, ptr %out, i64 0, i32 2
+  %ou_a = add i32 %u, %resu
+  store i32 %ou_a, ptr %oup, align 4
+  store i32 0, ptr %up, align 4
+  store i32 0, ptr %uwp, align 4
+  ret void
+}
+
+define internal void @ptex_k_split_R(ptr %k, ptr %out) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %ul = load i32, ptr %ulp, align 4
+  %vl = load i32, ptr %vlp, align 4
+  %resu = shl i32 1, %ul
+  %u = load i32, ptr %up, align 4
+  %v = load i32, ptr %vp, align 4
+  %uw = load i32, ptr %uwp, align 4
+  %vw = load i32, ptr %vwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %end = add i32 %u, %uw
+  %w = sub i32 %end, %resu
+  %part = icmp slt i32 %w, %uw
+  br i1 %part, label %do_part, label %do_all
+do_part:
+  %t0 = add i32 %kuo, %uw
+  %oko = sub i32 %t0, %w
+  call void @ptex_k_set(ptr %out, i32 %ul, i32 %vl, i32 0, i32 %v, i32 %w, i32 %vw, ptr %ku, i32 %oko, ptr %kv, i32 %kvo, i32 0)
+  %uwn = sub i32 %uw, %w
+  store i32 %uwn, ptr %uwp, align 4
+  ret void
+do_all:
+  call void @ptex_k_copy(ptr %out, ptr %k)
+  %oup = getelementptr %struct.PtexKernel, ptr %out, i64 0, i32 2
+  %ou_a = sub i32 %u, %resu
+  store i32 %ou_a, ptr %oup, align 4
+  store i32 0, ptr %up, align 4
+  store i32 0, ptr %uwp, align 4
+  ret void
+}
+
+define internal void @ptex_k_split_B(ptr %k, ptr %out) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %ul = load i32, ptr %ulp, align 4
+  %vl = load i32, ptr %vlp, align 4
+  %resv = shl i32 1, %vl
+  %u = load i32, ptr %up, align 4
+  %v = load i32, ptr %vp, align 4
+  %uw = load i32, ptr %uwp, align 4
+  %vw = load i32, ptr %vwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %w = sub i32 0, %v
+  %part = icmp slt i32 %w, %vw
+  br i1 %part, label %do_part, label %do_all
+do_part:
+  %ov = sub i32 %resv, %w
+  call void @ptex_k_set(ptr %out, i32 %ul, i32 %vl, i32 %u, i32 %ov, i32 %uw, i32 %w, ptr %ku, i32 %kuo, ptr %kv, i32 %kvo, i32 0)
+  %vwn = sub i32 %vw, %w
+  %kvon = add i32 %kvo, %w
+  store i32 0, ptr %vp, align 4
+  store i32 %vwn, ptr %vwp, align 4
+  store i32 %kvon, ptr %kvop, align 4
+  ret void
+do_all:
+  call void @ptex_k_copy(ptr %out, ptr %k)
+  %ovp = getelementptr %struct.PtexKernel, ptr %out, i64 0, i32 3
+  %ov_a = add i32 %v, %resv
+  store i32 %ov_a, ptr %ovp, align 4
+  store i32 0, ptr %vp, align 4
+  store i32 0, ptr %vwp, align 4
+  ret void
+}
+
+define internal void @ptex_k_split_T(ptr %k, ptr %out) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %ul = load i32, ptr %ulp, align 4
+  %vl = load i32, ptr %vlp, align 4
+  %resv = shl i32 1, %vl
+  %u = load i32, ptr %up, align 4
+  %v = load i32, ptr %vp, align 4
+  %uw = load i32, ptr %uwp, align 4
+  %vw = load i32, ptr %vwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %end = add i32 %v, %vw
+  %w = sub i32 %end, %resv
+  %part = icmp slt i32 %w, %vw
+  br i1 %part, label %do_part, label %do_all
+do_part:
+  %t0 = add i32 %kvo, %vw
+  %oko = sub i32 %t0, %w
+  call void @ptex_k_set(ptr %out, i32 %ul, i32 %vl, i32 %u, i32 0, i32 %uw, i32 %w, ptr %ku, i32 %kuo, ptr %kv, i32 %oko, i32 0)
+  %vwn = sub i32 %vw, %w
+  store i32 %vwn, ptr %vwp, align 4
+  ret void
+do_all:
+  call void @ptex_k_copy(ptr %out, ptr %k)
+  %ovp = getelementptr %struct.PtexKernel, ptr %out, i64 0, i32 3
+  %ov_a = sub i32 %v, %resv
+  store i32 %ov_a, ptr %ovp, align 4
+  store i32 0, ptr %vp, align 4
+  store i32 0, ptr %vwp, align 4
+  ret void
+}
+
+define internal void @ptex_reverse_f32(ptr %arr, i32 %start, i32 %len) nounwind {
+entry:
+  %end0 = add i32 %start, %len
+  %hi0 = sub i32 %end0, 1
+  br label %loop
+loop:
+  %lo = phi i32 [ %start, %entry ], [ %lo1, %swap ]
+  %hi = phi i32 [ %hi0, %entry ], [ %hi1, %swap ]
+  %go = icmp slt i32 %lo, %hi
+  br i1 %go, label %swap, label %done
+swap:
+  %lo64 = sext i32 %lo to i64
+  %hi64 = sext i32 %hi to i64
+  %pl = getelementptr float, ptr %arr, i64 %lo64
+  %ph = getelementptr float, ptr %arr, i64 %hi64
+  %vl = load float, ptr %pl, align 4
+  %vh = load float, ptr %ph, align 4
+  store float %vh, ptr %pl, align 4
+  store float %vl, ptr %ph, align 4
+  %lo1 = add i32 %lo, 1
+  %hi1 = sub i32 %hi, 1
+  br label %loop
+done:
+  ret void
+}
+
+define internal void @ptex_k_flip_u(ptr %k) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %ul = load i32, ptr %ulp, align 4
+  %resu = shl i32 1, %ul
+  %u = load i32, ptr %up, align 4
+  %uw = load i32, ptr %uwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %t0 = sub i32 %resu, %u
+  %un = sub i32 %t0, %uw
+  store i32 %un, ptr %up, align 4
+  call void @ptex_reverse_f32(ptr %ku, i32 %kuo, i32 %uw)
+  ret void
+}
+
+define internal void @ptex_k_flip_v(ptr %k) nounwind {
+entry:
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %vl = load i32, ptr %vlp, align 4
+  %resv = shl i32 1, %vl
+  %v = load i32, ptr %vp, align 4
+  %vw = load i32, ptr %vwp, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %t0 = sub i32 %resv, %v
+  %vn = sub i32 %t0, %vw
+  store i32 %vn, ptr %vp, align 4
+  call void @ptex_reverse_f32(ptr %kv, i32 %kvo, i32 %vw)
+  ret void
+}
+
+define internal void @ptex_k_swap_uv(ptr %k) nounwind {
+entry:
+  %tmp = alloca [10 x float], align 4
+  %p0 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %p1 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %p2 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %p3 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %p4 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %p5 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %p6 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %p7 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %p8 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %p9 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %v0 = load i32, ptr %p0, align 4
+  %v1 = load i32, ptr %p1, align 4
+  %v2 = load i32, ptr %p2, align 4
+  %v3 = load i32, ptr %p3, align 4
+  %v4 = load i32, ptr %p4, align 4
+  %v5 = load i32, ptr %p5, align 4
+  %v8 = load i32, ptr %p8, align 4
+  %v9 = load i32, ptr %p9, align 4
+  store i32 %v1, ptr %p0, align 4
+  store i32 %v0, ptr %p1, align 4
+  store i32 %v3, ptr %p2, align 4
+  store i32 %v2, ptr %p3, align 4
+  store i32 %v5, ptr %p4, align 4
+  store i32 %v4, ptr %p5, align 4
+  store i32 %v9, ptr %p8, align 4
+  store i32 %v8, ptr %p9, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr %tmp, ptr %p6, i64 40, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %p6, ptr %p7, i64 40, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %p7, ptr %tmp, i64 40, i1 false)
+  ret void
+}
+
+define internal void @ptex_k_rotate(ptr %k, i32 %rot_in) nounwind {
+entry:
+  %r = and i32 %rot_in, 3
+  switch i32 %r, label %done [
+    i32 1, label %r1
+    i32 2, label %r2
+    i32 3, label %r3
+  ]
+r1:
+  call void @ptex_k_flip_u(ptr %k)
+  call void @ptex_k_swap_uv(ptr %k)
+  br label %upd
+r2:
+  call void @ptex_k_flip_u(ptr %k)
+  call void @ptex_k_flip_v(ptr %k)
+  br label %upd
+r3:
+  call void @ptex_k_flip_v(ptr %k)
+  call void @ptex_k_swap_uv(ptr %k)
+  br label %upd
+upd:
+  %rp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 10
+  %or = load i32, ptr %rp, align 4
+  %nr0 = add i32 %or, %rot_in
+  %nr = and i32 %nr0, 3
+  store i32 %nr, ptr %rp, align 4
+  br label %done
+done:
+  ret void
+}
+
+define internal void @ptex_k_upres_u(ptr %k) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %uw = load i32, ptr %uwp, align 4
+  %u = load i32, ptr %up, align 4
+  %ul = load i32, ptr %ulp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %uw_ok = icmp sle i32 %uw, 5
+  br i1 %uw_ok, label %go, label %done
+go:
+  %src0 = add i32 %kuo, %uw
+  %src1 = sub i32 %src0, 1
+  %uw2 = shl i32 %uw, 1
+  %dst0 = add i32 %kuo, %uw2
+  %dst1 = sub i32 %dst0, 2
+  br label %loop
+loop:
+  %rem = phi i32 [ %uw, %go ], [ %rem1, %body ]
+  %sp = phi i32 [ %src1, %go ], [ %sp1, %body ]
+  %dp = phi i32 [ %dst1, %go ], [ %dp1, %body ]
+  %more = icmp sgt i32 %rem, 0
+  br i1 %more, label %body, label %upd
+body:
+  %sp64 = sext i32 %sp to i64
+  %dp64 = sext i32 %dp to i64
+  %dp1_64 = add i64 %dp64, 1
+  %sp_p = getelementptr float, ptr %ku, i64 %sp64
+  %sv = load float, ptr %sp_p, align 4
+  %hv = fmul float %sv, 0.5
+  %dp_p = getelementptr float, ptr %ku, i64 %dp64
+  %dp1_p = getelementptr float, ptr %ku, i64 %dp1_64
+  store float %hv, ptr %dp_p, align 4
+  store float %hv, ptr %dp1_p, align 4
+  %rem1 = sub i32 %rem, 1
+  %sp1 = sub i32 %sp, 1
+  %dp1 = sub i32 %dp, 2
+  br label %loop
+upd:
+  %un = shl i32 %u, 1
+  %uln = add i32 %ul, 1
+  store i32 %uw2, ptr %uwp, align 4
+  store i32 %un, ptr %up, align 4
+  store i32 %uln, ptr %ulp, align 4
+  br label %done
+done:
+  ret void
+}
+
+define internal void @ptex_k_upres_v(ptr %k) nounwind {
+entry:
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %vw = load i32, ptr %vwp, align 4
+  %v = load i32, ptr %vp, align 4
+  %vl = load i32, ptr %vlp, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %vw_ok = icmp sle i32 %vw, 5
+  br i1 %vw_ok, label %go, label %done
+go:
+  %src0 = add i32 %kvo, %vw
+  %src1 = sub i32 %src0, 1
+  %vw2 = shl i32 %vw, 1
+  %dst0 = add i32 %kvo, %vw2
+  %dst1 = sub i32 %dst0, 2
+  br label %loop
+loop:
+  %rem = phi i32 [ %vw, %go ], [ %rem1, %body ]
+  %sp = phi i32 [ %src1, %go ], [ %sp1, %body ]
+  %dp = phi i32 [ %dst1, %go ], [ %dp1, %body ]
+  %more = icmp sgt i32 %rem, 0
+  br i1 %more, label %body, label %upd
+body:
+  %sp64 = sext i32 %sp to i64
+  %dp64 = sext i32 %dp to i64
+  %dp1_64 = add i64 %dp64, 1
+  %sp_p = getelementptr float, ptr %kv, i64 %sp64
+  %sv = load float, ptr %sp_p, align 4
+  %hv = fmul float %sv, 0.5
+  %dp_p = getelementptr float, ptr %kv, i64 %dp64
+  %dp1_p = getelementptr float, ptr %kv, i64 %dp1_64
+  store float %hv, ptr %dp_p, align 4
+  store float %hv, ptr %dp1_p, align 4
+  %rem1 = sub i32 %rem, 1
+  %sp1 = sub i32 %sp, 1
+  %dp1 = sub i32 %dp, 2
+  br label %loop
+upd:
+  %vn = shl i32 %v, 1
+  %vln = add i32 %vl, 1
+  store i32 %vw2, ptr %vwp, align 4
+  store i32 %vn, ptr %vp, align 4
+  store i32 %vln, ptr %vlp, align 4
+  br label %done
+done:
+  ret void
+}
+
+define internal void @ptex_k_downres_u(ptr %k) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %ul = load i32, ptr %ulp, align 4
+  %u = load i32, ptr %up, align 4
+  %uw0 = load i32, ptr %uwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %u_odd = and i32 %u, 1
+  %is_odd = icmp ne i32 %u_odd, 0
+  %sd0 = zext i1 %is_odd to i32
+  %src0 = add i32 %kuo, %sd0
+  %dst0 = add i32 %kuo, %sd0
+  %uw = sub i32 %uw0, %sd0
+  %pairs = sdiv i32 %uw, 2
+  br label %loop
+loop:
+  %rem = phi i32 [ %pairs, %entry ], [ %rem1, %body ]
+  %sp = phi i32 [ %src0, %entry ], [ %sp1, %body ]
+  %dp = phi i32 [ %dst0, %entry ], [ %dp1, %body ]
+  %more = icmp sgt i32 %rem, 0
+  br i1 %more, label %body, label %tail
+body:
+  %sp64 = sext i32 %sp to i64
+  %sp1_64 = add i64 %sp64, 1
+  %dp64 = sext i32 %dp to i64
+  %a_p = getelementptr float, ptr %ku, i64 %sp64
+  %b_p = getelementptr float, ptr %ku, i64 %sp1_64
+  %d_p = getelementptr float, ptr %ku, i64 %dp64
+  %a = load float, ptr %a_p, align 4
+  %b = load float, ptr %b_p, align 4
+  %ab = fadd float %a, %b
+  store float %ab, ptr %d_p, align 4
+  %rem1 = sub i32 %rem, 1
+  %sp1 = add i32 %sp, 2
+  %dp1 = add i32 %dp, 1
+  br label %loop
+tail:
+  %t_odd = and i32 %uw, 1
+  %has_t = icmp ne i32 %t_odd, 0
+  br i1 %has_t, label %cp_t, label %upd
+cp_t:
+  %tsp64 = sext i32 %sp to i64
+  %tdp64 = sext i32 %dp to i64
+  %tp_s = getelementptr float, ptr %ku, i64 %tsp64
+  %tp_d = getelementptr float, ptr %ku, i64 %tdp64
+  %tv = load float, ptr %tp_s, align 4
+  store float %tv, ptr %tp_d, align 4
+  %dp_t = add i32 %dp, 1
+  br label %upd
+upd:
+  %dp_f = phi i32 [ %dp, %tail ], [ %dp_t, %cp_t ]
+  %un = sdiv i32 %u, 2
+  %uwn = sub i32 %dp_f, %kuo
+  %uln = sub i32 %ul, 1
+  store i32 %un, ptr %up, align 4
+  store i32 %uwn, ptr %uwp, align 4
+  store i32 %uln, ptr %ulp, align 4
+  ret void
+}
+
+define internal void @ptex_k_downres_v(ptr %k) nounwind {
+entry:
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %vl = load i32, ptr %vlp, align 4
+  %v = load i32, ptr %vp, align 4
+  %vw0 = load i32, ptr %vwp, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %v_odd = and i32 %v, 1
+  %is_odd = icmp ne i32 %v_odd, 0
+  %sd0 = zext i1 %is_odd to i32
+  %src0 = add i32 %kvo, %sd0
+  %dst0 = add i32 %kvo, %sd0
+  %vw = sub i32 %vw0, %sd0
+  %pairs = sdiv i32 %vw, 2
+  br label %loop
+loop:
+  %rem = phi i32 [ %pairs, %entry ], [ %rem1, %body ]
+  %sp = phi i32 [ %src0, %entry ], [ %sp1, %body ]
+  %dp = phi i32 [ %dst0, %entry ], [ %dp1, %body ]
+  %more = icmp sgt i32 %rem, 0
+  br i1 %more, label %body, label %tail
+body:
+  %sp64 = sext i32 %sp to i64
+  %sp1_64 = add i64 %sp64, 1
+  %dp64 = sext i32 %dp to i64
+  %a_p = getelementptr float, ptr %kv, i64 %sp64
+  %b_p = getelementptr float, ptr %kv, i64 %sp1_64
+  %d_p = getelementptr float, ptr %kv, i64 %dp64
+  %a = load float, ptr %a_p, align 4
+  %b = load float, ptr %b_p, align 4
+  %ab = fadd float %a, %b
+  store float %ab, ptr %d_p, align 4
+  %rem1 = sub i32 %rem, 1
+  %sp1 = add i32 %sp, 2
+  %dp1 = add i32 %dp, 1
+  br label %loop
+tail:
+  %t_odd = and i32 %vw, 1
+  %has_t = icmp ne i32 %t_odd, 0
+  br i1 %has_t, label %cp_t, label %upd
+cp_t:
+  %tsp64 = sext i32 %sp to i64
+  %tdp64 = sext i32 %dp to i64
+  %tp_s = getelementptr float, ptr %kv, i64 %tsp64
+  %tp_d = getelementptr float, ptr %kv, i64 %tdp64
+  %tv = load float, ptr %tp_s, align 4
+  store float %tv, ptr %tp_d, align 4
+  %dp_t = add i32 %dp, 1
+  br label %upd
+upd:
+  %dp_f = phi i32 [ %dp, %tail ], [ %dp_t, %cp_t ]
+  %vn = sdiv i32 %v, 2
+  %vwn = sub i32 %dp_f, %kvo
+  %vln = sub i32 %vl, 1
+  store i32 %vn, ptr %vp, align 4
+  store i32 %vwn, ptr %vwp, align 4
+  store i32 %vln, ptr %vlp, align 4
+  ret void
+}
+
+define internal i1 @ptex_k_adjust_main_to_sub(ptr %k, i32 %eid) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %ul0 = load i32, ptr %ulp, align 4
+  %need_u = icmp eq i32 %ul0, 0
+  br i1 %need_u, label %up_u, label %chk_v
+up_u:
+  call void @ptex_k_upres_u(ptr %k)
+  br label %chk_v
+chk_v:
+  %vl0 = load i32, ptr %vlp, align 4
+  %need_v = icmp eq i32 %vl0, 0
+  br i1 %need_v, label %up_v, label %dec
+up_v:
+  call void @ptex_k_upres_v(ptr %k)
+  br label %dec
+dec:
+  %ul1 = load i32, ptr %ulp, align 4
+  %vl1 = load i32, ptr %vlp, align 4
+  %ul2 = sub i32 %ul1, 1
+  %vl2 = sub i32 %vl1, 1
+  store i32 %ul2, ptr %ulp, align 4
+  store i32 %vl2, ptr %vlp, align 4
+  %resu = shl i32 1, %ul2
+  %resv = shl i32 1, %vl2
+  %u = load i32, ptr %up, align 4
+  %v = load i32, ptr %vp, align 4
+  %e = and i32 %eid, 3
+  switch i32 %e, label %e_left [
+    i32 0, label %e_bot
+    i32 1, label %e_right
+    i32 2, label %e_top
+  ]
+e_bot:
+  %pb = icmp slt i32 %u, %resu
+  %vb = sub i32 %v, %resv
+  %ub0 = sub i32 %u, %resu
+  %ub = select i1 %pb, i32 %u, i32 %ub0
+  store i32 %ub, ptr %up, align 4
+  store i32 %vb, ptr %vp, align 4
+  ret i1 %pb
+e_right:
+  %pr = icmp slt i32 %v, %resv
+  %vr0 = sub i32 %v, %resv
+  %vr = select i1 %pr, i32 %v, i32 %vr0
+  store i32 %vr, ptr %vp, align 4
+  ret i1 %pr
+e_top:
+  %pt = icmp sge i32 %u, %resu
+  %ut0 = sub i32 %u, %resu
+  %ut = select i1 %pt, i32 %ut0, i32 %u
+  store i32 %ut, ptr %up, align 4
+  ret i1 %pt
+e_left:
+  %pl = icmp sge i32 %v, %resv
+  %ul_l = sub i32 %u, %resu
+  %vl0_l = sub i32 %v, %resv
+  %vl_l = select i1 %pl, i32 %vl0_l, i32 %v
+  store i32 %ul_l, ptr %up, align 4
+  store i32 %vl_l, ptr %vp, align 4
+  ret i1 %pl
+}
+
+define internal void @ptex_k_adjust_sub_to_main(ptr %k, i32 %eid) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %ul = load i32, ptr %ulp, align 4
+  %vl = load i32, ptr %vlp, align 4
+  %resu = shl i32 1, %ul
+  %resv = shl i32 1, %vl
+  %u = load i32, ptr %up, align 4
+  %v = load i32, ptr %vp, align 4
+  %e = and i32 %eid, 3
+  switch i32 %e, label %e_left [
+    i32 0, label %e_bot
+    i32 1, label %inc
+    i32 2, label %e_top
+  ]
+e_bot:
+  %vb = add i32 %v, %resv
+  store i32 %vb, ptr %vp, align 4
+  br label %inc
+e_top:
+  %ut = add i32 %u, %resu
+  store i32 %ut, ptr %up, align 4
+  br label %inc
+e_left:
+  %ul_l = add i32 %u, %resu
+  %vl_l = add i32 %v, %resv
+  store i32 %ul_l, ptr %up, align 4
+  store i32 %vl_l, ptr %vp, align 4
+  br label %inc
+inc:
+  %ul1 = add i32 %ul, 1
+  %vl1 = add i32 %vl, 1
+  store i32 %ul1, ptr %ulp, align 4
+  store i32 %vl1, ptr %vlp, align 4
+  ret void
+}
+
+define internal float @ptex_k_make_sym(ptr %k, float %init_w) nounwind {
+entry:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %ku = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kv = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  br label %du_chk
+du_chk:
+  %ul = load i32, ptr %ulp, align 4
+  %vl = load i32, ptr %vlp, align 4
+  %ug = icmp sgt i32 %ul, %vl
+  br i1 %ug, label %du_do, label %dv_chk
+du_do:
+  call void @ptex_k_downres_u(ptr %k)
+  br label %du_chk
+dv_chk:
+  %ul2 = load i32, ptr %ulp, align 4
+  %vl2 = load i32, ptr %vlp, align 4
+  %vg = icmp sgt i32 %vl2, %ul2
+  br i1 %vg, label %dv_do, label %comb_init
+dv_do:
+  call void @ptex_k_downres_v(ptr %k)
+  br label %dv_chk
+comb_init:
+  %uw0 = load i32, ptr %uwp, align 4
+  %vw0 = load i32, ptr %vwp, align 4
+  %u_lt_v = icmp slt i32 %uw0, %vw0
+  %w = select i1 %u_lt_v, i32 %uw0, i32 %vw0
+  store i32 %w, ptr %uwp, align 4
+  store i32 %w, ptr %vwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  br label %comb_loop
+comb_loop:
+  %i = phi i32 [ 0, %comb_init ], [ %i1, %comb_body ]
+  %nw0 = phi float [ 0.0, %comb_init ], [ %nw1, %comb_body ]
+  %more = icmp slt i32 %i, %w
+  br i1 %more, label %comb_body, label %scale_calc
+comb_body:
+  %iu = add i32 %kuo, %i
+  %iv = add i32 %kvo, %i
+  %iu64 = sext i32 %iu to i64
+  %iv64 = sext i32 %iv to i64
+  %up_p = getelementptr float, ptr %ku, i64 %iu64
+  %vp_p = getelementptr float, ptr %kv, i64 %iv64
+  %uv = load float, ptr %up_p, align 4
+  %vv = load float, ptr %vp_p, align 4
+  %sm = fadd float %uv, %vv
+  store float %sm, ptr %up_p, align 4
+  store float %sm, ptr %vp_p, align 4
+  %nw1 = fadd float %nw0, %sm
+  %i1 = add i32 %i, 1
+  br label %comb_loop
+scale_calc:
+  %nw = fmul float %nw0, %nw0
+  %nw_z = fcmp oeq float %nw, 0.0
+  %sc_raw = fdiv float %init_w, %nw
+  %sc = select i1 %nw_z, float 1.0, float %sc_raw
+  %ge1 = fcmp oge float %sc, 1.0
+  br i1 %ge1, label %ret_nw, label %chk_neg
+chk_neg:
+  %ltm1 = fcmp olt float %sc, -1.0
+  %sc_use = select i1 %ltm1, float -1.0, float %sc
+  %nw_neg = fneg float %nw
+  %ret_wf = select i1 %ltm1, float %nw_neg, float %init_w
+  br label %sc_loop
+sc_loop:
+  %j = phi i32 [ 0, %chk_neg ], [ %j1, %sc_body ]
+  %jmore = icmp slt i32 %j, %w
+  br i1 %jmore, label %sc_body, label %ret_wf_b
+sc_body:
+  %ju = add i32 %kuo, %j
+  %ju64 = sext i32 %ju to i64
+  %jp = getelementptr float, ptr %ku, i64 %ju64
+  %jv = load float, ptr %jp, align 4
+  %jvn = fmul float %jv, %sc_use
+  store float %jvn, ptr %jp, align 4
+  %j1 = add i32 %j, 1
+  br label %sc_loop
+ret_wf_b:
+  ret float %ret_wf
+ret_nw:
+  ret float %nw
+}
+
+define internal i32 @ptex_fi_adjface(ptr %fi, i32 %eid) nounwind memory(read) {
+entry:
+  %e = and i32 %eid, 3
+  %off = add i32 1, %e
+  %p = getelementptr i32, ptr %fi, i32 %off
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+}
+
+define internal i32 @ptex_fi_adjedge(ptr %fi, i32 %eid) nounwind memory(read) {
+entry:
+  %ae_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi, i64 0, i32 2
+  %ae8 = load i8, ptr %ae_p, align 1
+  %ae = zext i8 %ae8 to i32
+  %e = and i32 %eid, 3
+  %sh = shl i32 %e, 1
+  %r = lshr i32 %ae, %sh
+  %m = and i32 %r, 3
+  ret i32 %m
+}
+
+; Apply separable kernel to face %faceid at resolution <= f.res
+define internal void @ptex_k_apply(ptr %ctx, ptr %k, i32 %faceid, ptr %fi) nounwind {
+entry:
+  %const_fd = alloca %struct.LmlPtexFaceData, align 8
+  %row_acc = alloca [64 x float], align 4
+  %tan_res = alloca [64 x float], align 4
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %uw0 = load i32, ptr %uwp, align 4
+  %vw0 = load i32, ptr %vwp, align 4
+  %empty_u = icmp sle i32 %uw0, 0
+  %empty_v = icmp sle i32 %vw0, 0
+  %empty = or i1 %empty_u, %empty_v
+  br i1 %empty, label %done, label %chk_res
+chk_res:
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %ful_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi, i64 0, i32 0
+  %fvl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi, i64 0, i32 1
+  %ful8 = load i8, ptr %ful_p, align 1
+  %fvl8 = load i8, ptr %fvl_p, align 1
+  %ful = zext i8 %ful8 to i32
+  %fvl = zext i8 %fvl8 to i32
+  br label %du_loop
+du_loop:
+  %kul = load i32, ptr %ulp, align 4
+  %du_gt = icmp sgt i32 %kul, %ful
+  br i1 %du_gt, label %du_do, label %dv_loop
+du_do:
+  call void @ptex_k_downres_u(ptr %k)
+  br label %du_loop
+dv_loop:
+  %kvl = load i32, ptr %vlp, align 4
+  %dv_gt = icmp sgt i32 %kvl, %fvl
+  br i1 %dv_gt, label %dv_do, label %load_data
+dv_do:
+  call void @ptex_k_downres_v(ptr %k)
+  br label %dv_loop
+load_data:
+  %c_ptx_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 0
+  %c_res_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 1
+  %c_fco_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 3
+  %c_nc_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 4
+  %c_dt_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 6
+  %c_efm_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 9
+  %c_px_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 10
+  %ptex = load ptr, ptr %c_ptx_p, align 8
+  %res_main = load ptr, ptr %c_res_p, align 8
+  %fco = load i32, ptr %c_fco_p, align 4
+  %nchan = load i32, ptr %c_nc_p, align 4
+  %dt = load i32, ptr %c_dt_p, align 4
+  %efm = load i32, ptr %c_efm_p, align 4
+  %pxsz = load i32, ptr %c_px_p, align 4
+  %fd = call ptr @ptex_get_data_res(ptr %ptex, i32 %faceid, i32 %kul, i32 %kvl, ptr %const_fd)
+  %fd_ok = icmp ne ptr %fd, null
+  br i1 %fd_ok, label %got_fd, label %done
+got_fd:
+  %fd_d_p = getelementptr %struct.LmlPtexFaceData, ptr %fd, i64 0, i32 0
+  %fd_c_p = getelementptr %struct.LmlPtexFaceData, ptr %fd, i64 0, i32 4
+  %data = load ptr, ptr %fd_d_p, align 8
+  %isc = load i8, ptr %fd_c_p, align 1
+  %is_cb = icmp ne i8 %isc, 0
+  %fco64 = sext i32 %fco to i64
+  %data_c = getelementptr i8, ptr %data, i64 %fco64
+  %nc64 = sext i32 %nchan to i64
+  br i1 %is_cb, label %apply_const, label %apply_grid
+apply_const:
+  %kw = call float @ptex_k_weight(ptr %k)
+  br label %ac_loop
+ac_loop:
+  %ac_i = phi i64 [ 0, %apply_const ], [ %ac_i1, %ac_loop ]
+  %ac_v = call float @ptex_load_chan(ptr %data_c, i32 %dt, i64 %ac_i)
+  %ac_rp = getelementptr float, ptr %res_main, i64 %ac_i
+  %ac_old = load float, ptr %ac_rp, align 4
+  %ac_new = call float @llvm.fmuladd.f32(float %ac_v, float %kw, float %ac_old)
+  store float %ac_new, ptr %ac_rp, align 4
+  %ac_i1 = add i64 %ac_i, 1
+  %ac_m = icmp slt i64 %ac_i1, %nc64
+  br i1 %ac_m, label %ac_loop, label %done
+apply_grid:
+  %rot_p = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 10
+  %rot = load i32, ptr %rot_p, align 4
+  %tv0 = icmp eq i32 %efm, 1
+  %tv1 = icmp sge i32 %nchan, 2
+  %tv2 = icmp sgt i32 %rot, 0
+  %tv01 = and i1 %tv0, %tv1
+  %tanvec = and i1 %tv01, %tv2
+  br i1 %tanvec, label %tv_zero, label %grid_go
+tv_zero:
+  call void @llvm.memset.p0.i8.i64(ptr %tan_res, i8 0, i64 256, i1 false)
+  br label %grid_go
+grid_go:
+  %dst = phi ptr [ %res_main, %apply_grid ], [ %tan_res, %tv_zero ]
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %ku_a = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %kv_a = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %kuop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %kvop = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %ku_v = load i32, ptr %up, align 4
+  %kv_v = load i32, ptr %vp, align 4
+  %kuw = load i32, ptr %uwp, align 4
+  %kvw = load i32, ptr %vwp, align 4
+  %kuo = load i32, ptr %kuop, align 4
+  %kvo = load i32, ptr %kvop, align 4
+  %resu = shl i32 1, %kul
+  %resv = shl i32 1, %kvl
+  %resu64 = sext i32 %resu to i64
+  %px64 = sext i32 %pxsz to i64
+  %row_b = mul i64 %resu64, %px64
+  br label %vy_loop
+vy_loop:
+  %dy = phi i32 [ 0, %grid_go ], [ %dy1, %vy_next ]
+  %vy_d = icmp sge i32 %dy, %kvw
+  br i1 %vy_d, label %grid_done, label %vy_chk
+vy_chk:
+  %yv = add i32 %kv_v, %dy
+  %yv_ok0 = icmp sge i32 %yv, 0
+  %yv_ok1 = icmp slt i32 %yv, %resv
+  %yv_ok = and i1 %yv_ok0, %yv_ok1
+  br i1 %yv_ok, label %vy_init, label %vy_next
+vy_init:
+  %ra0 = getelementptr [64 x float], ptr %row_acc, i64 0, i64 0
+  call void @llvm.memset.p0.i8.i64(ptr %ra0, i8 0, i64 256, i1 false)
+  %yv64 = sext i32 %yv to i64
+  %r_off = mul i64 %yv64, %row_b
+  br label %vx_loop
+vx_loop:
+  %dx = phi i32 [ 0, %vy_init ], [ %dx1, %vx_next ]
+  %vx_d = icmp sge i32 %dx, %kuw
+  br i1 %vx_d, label %vy_accum, label %vx_chk
+vx_chk:
+  %xv = add i32 %ku_v, %dx
+  %xv_ok0 = icmp sge i32 %xv, 0
+  %xv_ok1 = icmp slt i32 %xv, %resu
+  %xv_ok = and i1 %xv_ok0, %xv_ok1
+  br i1 %xv_ok, label %vx_px, label %vx_next
+vx_px:
+  %kui = add i32 %kuo, %dx
+  %kui64 = sext i32 %kui to i64
+  %wup = getelementptr float, ptr %ku_a, i64 %kui64
+  %wu = load float, ptr %wup, align 4
+  %xv64 = sext i32 %xv to i64
+  %x_off = mul i64 %xv64, %px64
+  %poff = add i64 %r_off, %x_off
+  %px_p = getelementptr i8, ptr %data_c, i64 %poff
+  br label %vc_loop
+vc_loop:
+  %ci = phi i64 [ 0, %vx_px ], [ %ci1, %vc_loop ]
+  %cv = call float @ptex_load_chan(ptr %px_p, i32 %dt, i64 %ci)
+  %rp = getelementptr [64 x float], ptr %row_acc, i64 0, i64 %ci
+  %ro = load float, ptr %rp, align 4
+  %rn = call float @llvm.fmuladd.f32(float %cv, float %wu, float %ro)
+  store float %rn, ptr %rp, align 4
+  %ci1 = add i64 %ci, 1
+  %cm = icmp slt i64 %ci1, %nc64
+  br i1 %cm, label %vc_loop, label %vx_next
+vx_next:
+  %dx1 = add i32 %dx, 1
+  br label %vx_loop
+vy_accum:
+  %kvi = add i32 %kvo, %dy
+  %kvi64 = sext i32 %kvi to i64
+  %wvp = getelementptr float, ptr %kv_a, i64 %kvi64
+  %wv = load float, ptr %wvp, align 4
+  br label %va_loop
+va_loop:
+  %ai = phi i64 [ 0, %vy_accum ], [ %ai1, %va_loop ]
+  %arp = getelementptr [64 x float], ptr %row_acc, i64 0, i64 %ai
+  %av = load float, ptr %arp, align 4
+  %dp = getelementptr float, ptr %dst, i64 %ai
+  %do = load float, ptr %dp, align 4
+  %dn = call float @llvm.fmuladd.f32(float %av, float %wv, float %do)
+  store float %dn, ptr %dp, align 4
+  %ai1 = add i64 %ai, 1
+  %am = icmp slt i64 %ai1, %nc64
+  br i1 %am, label %va_loop, label %vy_next
+vy_next:
+  %dy1 = add i32 %dy, 1
+  br label %vy_loop
+grid_done:
+  br i1 %tanvec, label %tv_apply, label %done
+tv_apply:
+  %t0_p = getelementptr [64 x float], ptr %tan_res, i64 0, i64 0
+  %t1_p = getelementptr [64 x float], ptr %tan_res, i64 0, i64 1
+  %tv_x = load float, ptr %t0_p, align 4
+  %tv_y = load float, ptr %t1_p, align 4
+  %rm0_p = getelementptr float, ptr %res_main, i64 0
+  %rm1_p = getelementptr float, ptr %res_main, i64 1
+  %rm0 = load float, ptr %rm0_p, align 4
+  %rm1 = load float, ptr %rm1_p, align 4
+  switch i32 %rot, label %tv_rest [
+    i32 1, label %tv_r1
+    i32 2, label %tv_r2
+    i32 3, label %tv_r3
+  ]
+tv_r1:
+  %n10 = fsub float %rm0, %tv_y
+  %n11 = fadd float %rm1, %tv_x
+  store float %n10, ptr %rm0_p, align 4
+  store float %n11, ptr %rm1_p, align 4
+  br label %tv_rest
+tv_r2:
+  %n20 = fsub float %rm0, %tv_x
+  %n21 = fsub float %rm1, %tv_y
+  store float %n20, ptr %rm0_p, align 4
+  store float %n21, ptr %rm1_p, align 4
+  br label %tv_rest
+tv_r3:
+  %n30 = fadd float %rm0, %tv_y
+  %n31 = fsub float %rm1, %tv_x
+  store float %n30, ptr %rm0_p, align 4
+  store float %n31, ptr %rm1_p, align 4
+  br label %tv_rest
+tv_rest:
+  %has_r2 = icmp sgt i32 %nchan, 2
+  br i1 %has_r2, label %tv_rloop, label %done
+tv_rloop:
+  %ri = phi i64 [ 2, %tv_rest ], [ %ri1, %tv_rloop ]
+  %rsp = getelementptr [64 x float], ptr %tan_res, i64 0, i64 %ri
+  %rdp = getelementptr float, ptr %res_main, i64 %ri
+  %rsv = load float, ptr %rsp, align 4
+  %rdv = load float, ptr %rdp, align 4
+  %rnv = fadd float %rdv, %rsv
+  store float %rnv, ptr %rdp, align 4
+  %ri1 = add i64 %ri, 1
+  %rm = icmp slt i64 %ri1, %nc64
+  br i1 %rm, label %tv_rloop, label %done
+done:
+  ret void
+}
+
+define internal void @ptex_k_apply_to_corner_face(ptr %ctx, ptr %k, ptr %f, i32 %eid, i32 %cfid, ptr %cf, i32 %ceid, i32 %depth) nounwind {
+entry:
+  %ff_p = getelementptr %struct.LmlPtexFaceInfo, ptr %f, i64 0, i32 3
+  %cff_p = getelementptr %struct.LmlPtexFaceInfo, ptr %cf, i64 0, i32 3
+  %ff = load i8, ptr %ff_p, align 1
+  %cff = load i8, ptr %cff_p, align 1
+  %fsub = and i8 %ff, 8
+  %csub = and i8 %cff, 8
+  %diff = icmp ne i8 %fsub, %csub
+  br i1 %diff, label %adj, label %rot
+adj:
+  %ep3 = add i32 %eid, 3
+  %c_is_sub = icmp ne i8 %csub, 0
+  br i1 %c_is_sub, label %m2s, label %s2m
+m2s:
+  %ign = call i1 @ptex_k_adjust_main_to_sub(ptr %k, i32 %ep3)
+  br label %rot
+s2m:
+  call void @ptex_k_adjust_sub_to_main(ptr %k, i32 %ep3)
+  br label %rot
+rot:
+  %d0 = sub i32 %eid, %ceid
+  %r = add i32 %d0, 2
+  call void @ptex_k_rotate(ptr %k, i32 %r)
+  %go_sub = icmp ne i8 %csub, 0
+  br i1 %go_sub, label %do_split, label %do_app
+do_split:
+  call void @ptex_k_split_and_apply(ptr %ctx, ptr %k, i32 %cfid, ptr %cf, i32 %depth)
+  ret void
+do_app:
+  call void @ptex_k_apply(ptr %ctx, ptr %k, i32 %cfid, ptr %cf)
+  ret void
+}
+
+define internal void @ptex_k_apply_to_corner(ptr %ctx, ptr %k, i32 %faceid, ptr %f, i32 %eid, i32 %depth) nounwind {
+entry:
+  %cfid_a = alloca [10 x i32], align 4
+  %ceid_a = alloca [10 x i32], align 4
+  %cface_a = alloca [10 x ptr], align 8
+  %kc = alloca %struct.PtexKernel, align 4
+  %ptx_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 0
+  %wp_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 2
+  %ptex = load ptr, ptr %ptx_p, align 8
+  %wp = load ptr, ptr %wp_p, align 8
+  %p_nf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 7
+  %p_fi = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 12
+  %nf = load i32, ptr %p_nf, align 4
+  %fi_arr = load ptr, ptr %p_fi, align 8
+  %ff_p = getelementptr %struct.LmlPtexFaceInfo, ptr %f, i64 0, i32 3
+  %ff0 = load i8, ptr %ff_p, align 1
+  %psub0 = and i8 %ff0, 8
+  %psub0_b = icmp ne i8 %psub0, 0
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
+  %afid_c = phi i32 [ %faceid, %entry ], [ %nafid, %next ]
+  %aeid_c = phi i32 [ %eid, %entry ], [ %naeid, %next ]
+  %af_c = phi ptr [ %f, %entry ], [ %naf, %next ]
+  %prev_sub = phi i1 [ %psub0_b, %entry ], [ %cur_sub, %next ]
+  %lim = icmp slt i32 %i, 10
+  br i1 %lim, label %step, label %after_loop
+step:
+  %nafid = call i32 @ptex_fi_adjface(ptr %af_c, i32 %aeid_c)
+  %ae_raw = call i32 @ptex_fi_adjedge(ptr %af_c, i32 %aeid_c)
+  %ae_p1 = add i32 %ae_raw, 1
+  %naeid = and i32 %ae_p1, 3
+  %neg = icmp slt i32 %nafid, 0
+  %oob = icmp sge i32 %nafid, %nf
+  %sf = icmp eq i32 %nafid, %faceid
+  %se = icmp eq i32 %naeid, %eid
+  %back = and i1 %sf, %se
+  %s0 = or i1 %neg, %oob
+  %stop = or i1 %s0, %back
+  br i1 %stop, label %hit_end, label %rec
+hit_end:
+  %nc_end = sub i32 %i, 2
+  br label %after_loop
+rec:
+  %nafid64 = sext i32 %nafid to i64
+  %naf = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %nafid64
+  %i64 = sext i32 %i to i64
+  %p_cfi = getelementptr [10 x i32], ptr %cfid_a, i64 0, i64 %i64
+  %p_cei = getelementptr [10 x i32], ptr %ceid_a, i64 0, i64 %i64
+  %p_cfp = getelementptr [10 x ptr], ptr %cface_a, i64 0, i64 %i64
+  store i32 %nafid, ptr %p_cfi, align 4
+  store i32 %naeid, ptr %p_cei, align 4
+  store ptr %naf, ptr %p_cfp, align 8
+  %nfl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %naf, i64 0, i32 3
+  %nfl = load i8, ptr %nfl_p, align 1
+  %csb = and i8 %nfl, 8
+  %cur_sub = icmp ne i8 %csb, 0
+  %not_cur = xor i1 %cur_sub, true
+  %tee0 = and i1 %prev_sub, %not_cur
+  br i1 %tee0, label %tee_chk, label %next
+tee_chk:
+  %ne3 = add i32 %naeid, 3
+  %ta = call i32 @ptex_fi_adjface(ptr %naf, i32 %ne3)
+  %is_tee = icmp eq i32 %ta, %afid_c
+  br i1 %is_tee, label %do_tee, label %next
+do_tee:
+  %prim = icmp eq i32 %i, 1
+  %prim_i = zext i1 %prim to i32
+  %pm2 = shl i32 %prim_i, 1
+  %e_adj = add i32 %eid, %pm2
+  call void @ptex_k_adjust_sub_to_main(ptr %k, i32 %e_adj)
+  %r0 = sub i32 %eid, %naeid
+  %r1 = add i32 %r0, 3
+  %r2 = sub i32 %r1, %prim_i
+  call void @ptex_k_rotate(ptr %k, i32 %r2)
+  call void @ptex_k_split_and_apply(ptr %ctx, ptr %k, i32 %nafid, ptr %naf, i32 %depth)
+  ret void
+next:
+  %i1 = add i32 %i, 1
+  br label %loop
+after_loop:
+  %num_c = phi i32 [ 0, %loop ], [ %nc_end, %hit_end ]
+  %is_val4 = icmp eq i32 %num_c, 1
+  br i1 %is_val4, label %val4, label %chk_val5
+val4:
+  %c1_id_p = getelementptr [10 x i32], ptr %cfid_a, i64 0, i64 1
+  %c1_ed_p = getelementptr [10 x i32], ptr %ceid_a, i64 0, i64 1
+  %c1_fp_p = getelementptr [10 x ptr], ptr %cface_a, i64 0, i64 1
+  %c1_id = load i32, ptr %c1_id_p, align 4
+  %c1_ed = load i32, ptr %c1_ed_p, align 4
+  %c1_fp = load ptr, ptr %c1_fp_p, align 8
+  call void @ptex_k_apply_to_corner_face(ptr %ctx, ptr %k, ptr %f, i32 %eid, i32 %c1_id, ptr %c1_fp, i32 %c1_ed, i32 %depth)
+  ret void
+chk_val5:
+  %gt1 = icmp sgt i32 %num_c, 1
+  br i1 %gt1, label %val5, label %val23
+val5:
+  %er = add i32 %eid, 2
+  call void @ptex_k_rotate(ptr %k, i32 %er)
+  %init_w = call float @ptex_k_weight(ptr %k)
+  %new_w = call float @ptex_k_make_sym(ptr %k, float %init_w)
+  br label %v5_loop
+v5_loop:
+  %vi = phi i32 [ 1, %val5 ], [ %vi1, %v5_body ]
+  %vm = icmp sle i32 %vi, %num_c
+  br i1 %vm, label %v5_body, label %v5_done
+v5_body:
+  call void @ptex_k_copy(ptr %kc, ptr %k)
+  %vi64 = sext i32 %vi to i64
+  %ci_p = getelementptr [10 x i32], ptr %cfid_a, i64 0, i64 %vi64
+  %ce_p = getelementptr [10 x i32], ptr %ceid_a, i64 0, i64 %vi64
+  %cf_p = getelementptr [10 x ptr], ptr %cface_a, i64 0, i64 %vi64
+  %ci_v = load i32, ptr %ci_p, align 4
+  %ce_v = load i32, ptr %ce_p, align 4
+  %cf_v = load ptr, ptr %cf_p, align 8
+  call void @ptex_k_apply_to_corner_face(ptr %ctx, ptr %kc, ptr %f, i32 2, i32 %ci_v, ptr %cf_v, i32 %ce_v, i32 %depth)
+  %vi1 = add i32 %vi, 1
+  br label %v5_loop
+v5_done:
+  %ncf = sitofp i32 %num_c to float
+  %ow = load float, ptr %wp, align 4
+  %dw0 = call float @llvm.fmuladd.f32(float %new_w, float %ncf, float %ow)
+  %dw = fsub float %dw0, %init_w
+  store float %dw, ptr %wp, align 4
+  ret void
+val23:
+  %kw_s = call float @ptex_k_weight(ptr %k)
+  %ow_s = load float, ptr %wp, align 4
+  %nw_s = fsub float %ow_s, %kw_s
+  store float %nw_s, ptr %wp, align 4
+  ret void
+}
+
+define internal void @ptex_k_apply_across_edge(ptr %ctx, ptr %k, i32 %faceid, ptr %f, i32 %eid, i32 %depth) nounwind {
+entry:
+  %ptx_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 0
+  %ptex = load ptr, ptr %ptx_p, align 8
+  %p_nf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 7
+  %p_fi = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 12
+  %nf = load i32, ptr %p_nf, align 4
+  %fi_arr = load ptr, ptr %p_fi, align 8
+  %afid0 = call i32 @ptex_fi_adjface(ptr %f, i32 %eid)
+  %aeid0 = call i32 @ptex_fi_adjedge(ptr %f, i32 %eid)
+  %ok0 = icmp sge i32 %afid0, 0
+  %ok1 = icmp slt i32 %afid0, %nf
+  %ok = and i1 %ok0, %ok1
+  br i1 %ok, label %go, label %done
+go:
+  %afid0_64 = sext i32 %afid0 to i64
+  %af0 = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %afid0_64
+  %rot0_a = sub i32 %eid, %aeid0
+  %rot0 = add i32 %rot0_a, 2
+  %ff_p = getelementptr %struct.LmlPtexFaceInfo, ptr %f, i64 0, i32 3
+  %aff_p = getelementptr %struct.LmlPtexFaceInfo, ptr %af0, i64 0, i32 3
+  %ff = load i8, ptr %ff_p, align 1
+  %aff = load i8, ptr %aff_p, align 1
+  %fsub = and i8 %ff, 8
+  %afsub = and i8 %aff, 8
+  %diff = icmp ne i8 %fsub, %afsub
+  br i1 %diff, label %sub_trans, label %rot_go
+sub_trans:
+  %af_is_sub = icmp ne i8 %afsub, 0
+  br i1 %af_is_sub, label %m2s, label %s2m
+m2s:
+  %prim = call i1 @ptex_k_adjust_main_to_sub(ptr %k, i32 %eid)
+  br i1 %prim, label %rot_go, label %m2s_sec
+m2s_sec:
+  %neid0 = add i32 %aeid0, 3
+  %neid = and i32 %neid0, 3
+  %afid1 = call i32 @ptex_fi_adjface(ptr %af0, i32 %neid)
+  %aeid1 = call i32 @ptex_fi_adjedge(ptr %af0, i32 %neid)
+  %ok1a = icmp sge i32 %afid1, 0
+  %ok1b = icmp slt i32 %afid1, %nf
+  %ok1_f = and i1 %ok1a, %ok1b
+  br i1 %ok1_f, label %m2s_sec_ok, label %done
+m2s_sec_ok:
+  %afid1_64 = sext i32 %afid1 to i64
+  %af1 = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %afid1_64
+  %dr0 = sub i32 %neid, %aeid1
+  %dr1 = add i32 %dr0, 2
+  %rot1 = add i32 %rot0, %dr1
+  br label %rot_go
+s2m:
+  %s2m_a = call i32 @ptex_fi_adjface(ptr %af0, i32 %aeid0)
+  %s2m_p = icmp eq i32 %s2m_a, %faceid
+  %s2m_pi = zext i1 %s2m_p to i32
+  %s2m_e = sub i32 %eid, %s2m_pi
+  call void @ptex_k_adjust_sub_to_main(ptr %k, i32 %s2m_e)
+  br label %rot_go
+rot_go:
+  %afid_u = phi i32 [ %afid0, %go ], [ %afid0, %m2s ], [ %afid1, %m2s_sec_ok ], [ %afid0, %s2m ]
+  %af_u = phi ptr [ %af0, %go ], [ %af0, %m2s ], [ %af1, %m2s_sec_ok ], [ %af0, %s2m ]
+  %rot_u = phi i32 [ %rot0, %go ], [ %rot0, %m2s ], [ %rot1, %m2s_sec_ok ], [ %rot0, %s2m ]
+  call void @ptex_k_rotate(ptr %k, i32 %rot_u)
+  %afsub_b = icmp ne i8 %afsub, 0
+  br i1 %afsub_b, label %do_split, label %do_app
+do_split:
+  call void @ptex_k_split_and_apply(ptr %ctx, ptr %k, i32 %afid_u, ptr %af_u, i32 %depth)
+  ret void
+do_app:
+  call void @ptex_k_apply(ptr %ctx, ptr %k, i32 %afid_u, ptr %af_u)
+  ret void
+done:
+  ret void
+}
+
+define internal void @ptex_k_split_and_apply(ptr %ctx, ptr %k, i32 %faceid, ptr %f, i32 %depth) nounwind {
+entry:
+  %ka = alloca %struct.PtexKernel, align 4
+  %kc = alloca %struct.PtexKernel, align 4
+  %ulp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %vlp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %up = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %vp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %uwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %vwp = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %um_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 7
+  %vm_p = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 8
+  %umode = load i32, ptr %um_p, align 4
+  %vmode = load i32, ptr %vm_p, align 4
+  %ul = load i32, ptr %ulp, align 4
+  %vl = load i32, ptr %vlp, align 4
+  %resu = shl i32 1, %ul
+  %resv = shl i32 1, %vl
+  %u = load i32, ptr %up, align 4
+  %v = load i32, ptr %vp, align 4
+  %uw = load i32, ptr %uwp, align 4
+  %vw = load i32, ptr %vwp, align 4
+  %ue = add i32 %u, %uw
+  %ve = add i32 %v, %vw
+  %splitR = icmp sgt i32 %ue, %resu
+  %splitL = icmp slt i32 %u, 0
+  %splitT = icmp sgt i32 %ve, %resv
+  %splitB = icmp slt i32 %v, 0
+  %too_deep = icmp sge i32 %depth, 16
+  br i1 %too_deep, label %merge_all, label %chk_r
+merge_all:
+  br i1 %splitR, label %ma_r, label %ma_l_c
+ma_r:
+  call void @ptex_k_merge_R(ptr %k, i32 %umode)
+  br label %ma_l_c
+ma_l_c:
+  br i1 %splitL, label %ma_l, label %ma_t_c
+ma_l:
+  call void @ptex_k_merge_L(ptr %k, i32 %umode)
+  br label %ma_t_c
+ma_t_c:
+  br i1 %splitT, label %ma_t, label %ma_b_c
+ma_t:
+  call void @ptex_k_merge_T(ptr %k, i32 %vmode)
+  br label %ma_b_c
+ma_b_c:
+  br i1 %splitB, label %ma_b, label %do_local
+ma_b:
+  call void @ptex_k_merge_B(ptr %k, i32 %vmode)
+  br label %do_local
+
+chk_r:
+  %ndepth = add i32 %depth, 1
+  br i1 %splitR, label %do_r, label %chk_l
+do_r:
+  %ar = call i32 @ptex_fi_adjface(ptr %f, i32 1)
+  %has_ar = icmp sge i32 %ar, 0
+  br i1 %has_ar, label %sr_adj, label %sr_mrg
+sr_mrg:
+  call void @ptex_k_merge_R(ptr %k, i32 %umode)
+  br label %chk_l
+sr_adj:
+  call void @ptex_k_split_R(ptr %k, ptr %ka)
+  br i1 %splitT, label %sr_t, label %sr_b_c
+sr_t:
+  %art = call i32 @ptex_fi_adjface(ptr %f, i32 2)
+  %has_art = icmp sge i32 %art, 0
+  br i1 %has_art, label %sr_t_c, label %sr_t_m
+sr_t_c:
+  call void @ptex_k_split_T(ptr %ka, ptr %kc)
+  call void @ptex_k_apply_to_corner(ptr %ctx, ptr %kc, i32 %faceid, ptr %f, i32 2, i32 %ndepth)
+  br label %sr_b_c
+sr_t_m:
+  call void @ptex_k_merge_T(ptr %ka, i32 %vmode)
+  br label %sr_b_c
+sr_b_c:
+  br i1 %splitB, label %sr_b, label %sr_e
+sr_b:
+  %arb = call i32 @ptex_fi_adjface(ptr %f, i32 0)
+  %has_arb = icmp sge i32 %arb, 0
+  br i1 %has_arb, label %sr_b_c2, label %sr_b_m
+sr_b_c2:
+  call void @ptex_k_split_B(ptr %ka, ptr %kc)
+  call void @ptex_k_apply_to_corner(ptr %ctx, ptr %kc, i32 %faceid, ptr %f, i32 1, i32 %ndepth)
+  br label %sr_e
+sr_b_m:
+  call void @ptex_k_merge_B(ptr %ka, i32 %vmode)
+  br label %sr_e
+sr_e:
+  call void @ptex_k_apply_across_edge(ptr %ctx, ptr %ka, i32 %faceid, ptr %f, i32 1, i32 %ndepth)
+  br label %chk_l
+
+chk_l:
+  br i1 %splitL, label %do_l, label %chk_t
+do_l:
+  %al = call i32 @ptex_fi_adjface(ptr %f, i32 3)
+  %has_al = icmp sge i32 %al, 0
+  br i1 %has_al, label %sl_adj, label %sl_mrg
+sl_mrg:
+  call void @ptex_k_merge_L(ptr %k, i32 %umode)
+  br label %chk_t
+sl_adj:
+  call void @ptex_k_split_L(ptr %k, ptr %ka)
+  br i1 %splitT, label %sl_t, label %sl_b_c
+sl_t:
+  %alt = call i32 @ptex_fi_adjface(ptr %f, i32 2)
+  %has_alt = icmp sge i32 %alt, 0
+  br i1 %has_alt, label %sl_t_c, label %sl_t_m
+sl_t_c:
+  call void @ptex_k_split_T(ptr %ka, ptr %kc)
+  call void @ptex_k_apply_to_corner(ptr %ctx, ptr %kc, i32 %faceid, ptr %f, i32 3, i32 %ndepth)
+  br label %sl_b_c
+sl_t_m:
+  call void @ptex_k_merge_T(ptr %ka, i32 %vmode)
+  br label %sl_b_c
+sl_b_c:
+  br i1 %splitB, label %sl_b, label %sl_e
+sl_b:
+  %alb = call i32 @ptex_fi_adjface(ptr %f, i32 0)
+  %has_alb = icmp sge i32 %alb, 0
+  br i1 %has_alb, label %sl_b_c2, label %sl_b_m
+sl_b_c2:
+  call void @ptex_k_split_B(ptr %ka, ptr %kc)
+  call void @ptex_k_apply_to_corner(ptr %ctx, ptr %kc, i32 %faceid, ptr %f, i32 0, i32 %ndepth)
+  br label %sl_e
+sl_b_m:
+  call void @ptex_k_merge_B(ptr %ka, i32 %vmode)
+  br label %sl_e
+sl_e:
+  call void @ptex_k_apply_across_edge(ptr %ctx, ptr %ka, i32 %faceid, ptr %f, i32 3, i32 %ndepth)
+  br label %chk_t
+
+chk_t:
+  br i1 %splitT, label %do_t, label %chk_b
+do_t:
+  %at = call i32 @ptex_fi_adjface(ptr %f, i32 2)
+  %has_at = icmp sge i32 %at, 0
+  br i1 %has_at, label %st_adj, label %st_mrg
+st_mrg:
+  call void @ptex_k_merge_T(ptr %k, i32 %vmode)
+  br label %chk_b
+st_adj:
+  call void @ptex_k_split_T(ptr %k, ptr %ka)
+  call void @ptex_k_apply_across_edge(ptr %ctx, ptr %ka, i32 %faceid, ptr %f, i32 2, i32 %ndepth)
+  br label %chk_b
+
+chk_b:
+  br i1 %splitB, label %do_b, label %do_local
+do_b:
+  %ab = call i32 @ptex_fi_adjface(ptr %f, i32 0)
+  %has_ab = icmp sge i32 %ab, 0
+  br i1 %has_ab, label %sb_adj, label %sb_mrg
+sb_mrg:
+  call void @ptex_k_merge_B(ptr %k, i32 %vmode)
+  br label %do_local
+sb_adj:
+  call void @ptex_k_split_B(ptr %k, ptr %ka)
+  call void @ptex_k_apply_across_edge(ptr %ctx, ptr %ka, i32 %faceid, ptr %f, i32 0, i32 %ndepth)
+  br label %do_local
+
+do_local:
+  call void @ptex_k_apply(ptr %ctx, ptr %k, i32 %faceid, ptr %f)
+  ret void
+}
+
+; Filtered Ptex evaluation using upstream Disney Ptex cubic B-spline MIP filtering
+; (PtexFilter::FilterType::f_bspline, lerp=false, sharpness=0, width=1, blur=0).
+; API: Filter normalized UV and its footprint into the selected channel range. Supply count floats and check success.
+define dso_local i32 @lml_ptex_eval_filtered(ptr %ptex, i32 %faceid, float %u_in, float %v_in, float %du1, float %dv1, float %du2, float %dv2, i32 %first_chan, i32 %n_chans, ptr %out_floats) nounwind {
+entry:
+  %k = alloca %struct.PtexKernel, align 4
+  %ctx = alloca %struct.PtexFilterCtx, align 8
+  %res_buf = alloca [64 x float], align 4
+  %weight_a = alloca float, align 4
   %pn = icmp eq ptr %ptex, null
   %on = icmp eq ptr %out_floats, null
   %bad_nc = icmp sle i32 %n_chans, 0
+  %bad_fc = icmp slt i32 %first_chan, 0
   %b0 = or i1 %pn, %on
-  %bad_in = or i1 %b0, %bad_nc
-  br i1 %bad_in, label %fail, label %chk_res
+  %b1 = or i1 %bad_nc, %bad_fc
+  %bad_in = or i1 %b0, %b1
+  br i1 %bad_in, label %fail, label %chk_face
 
-chk_res:
-  %ok_r = call i32 @lml_ptex_face_resolution(ptr %ptex, i32 %faceid, ptr %ru_a, ptr %rv_a)
-  %rok = icmp ne i32 %ok_r, 0
-  br i1 %rok, label %chk_width, label %fail_zero
+chk_face:
+  %p_mt = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 2
+  %p_dt = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 3
+  %p_nc = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 5
+  %p_nf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 7
+  %p_px = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 8
+  %p_ub = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 9
+  %p_vb = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 10
+  %p_efm = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 11
+  %p_fi = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 12
+  %p_cd = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 13
+  %nf = load i32, ptr %p_nf, align 4
+  %fid_ok0 = icmp sge i32 %faceid, 0
+  %fid_ok1 = icmp slt i32 %faceid, %nf
+  %fid_ok = and i1 %fid_ok0, %fid_ok1
+  br i1 %fid_ok, label %chk_chans, label %fail_zero
 
-chk_width:
-  ; Reject NaN ray differentials by falling back to bilinear
+chk_chans:
+  %ntxchan = load i32, ptr %p_nc, align 4
+  %avail = sub i32 %ntxchan, %first_chan
+  %no_avail = icmp sle i32 %avail, 0
+  br i1 %no_avail, label %fail_zero, label %chk_nbc
+
+chk_nbc:
+  %nchan0 = icmp slt i32 %n_chans, %avail
+  %nchan1 = select i1 %nchan0, i32 %n_chans, i32 %avail
+  %gt64 = icmp sgt i32 %nchan1, 64
+  %nchan = select i1 %gt64, i32 64, i32 %nchan1
+  %mt = load i32, ptr %p_mt, align 4
+  %dt = load i32, ptr %p_dt, align 4
+  %pxsz = load i32, ptr %p_px, align 4
+  %fi_arr = load ptr, ptr %p_fi, align 8
+  %f64 = sext i32 %faceid to i64
+  %fi = getelementptr %struct.LmlPtexFaceInfo, ptr %fi_arr, i64 %f64
+  %fl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi, i64 0, i32 3
+  %fl8 = load i8, ptr %fl_p, align 1
+  %nbc = and i8 %fl8, 4
+  %is_nbc = icmp ne i8 %nbc, 0
+  br i1 %is_nbc, label %ret_const, label %chk_tri
+
+ret_const:
+  %cd_arr = load ptr, ptr %p_cd, align 8
+  %px64 = sext i32 %pxsz to i64
+  %cd_off = mul i64 %f64, %px64
+  %cd_ptr = getelementptr i8, ptr %cd_arr, i64 %cd_off
+  call void @ptex_convert_pixel(ptr %cd_ptr, i32 %dt, i32 %ntxchan, i32 %first_chan, i32 %nchan, ptr %out_floats)
+  br label %tail_zero
+
+chk_tri:
+  %is_tri = icmp eq i32 %mt, 0
+  br i1 %is_tri, label %do_tri, label %border_u
+
+do_tri:
+  %rt = call i32 @lml_ptex_eval_point(ptr %ptex, i32 %faceid, float %u_in, float %v_in, i32 %first_chan, i32 %n_chans, ptr %out_floats)
+  ret i32 %rt
+
+border_u:
+  %ub = load i32, ptr %p_ub, align 4
+  %vb = load i32, ptr %p_vb, align 4
+  switch i32 %ub, label %bu_blk [
+    i32 0, label %bu_clamp
+    i32 2, label %bu_per
+  ]
+bu_clamp:
+  %uc = call float @lml_fclamp(float %u_in, float 0.0, float 1.0)
+  br label %border_v
+bu_per:
+  %uf = call float @lml_floorf(float %u_in)
+  %up = fsub float %u_in, %uf
+  br label %border_v
+bu_blk:
+  %ub_lo = fcmp ole float %u_in, -1.0
+  %ub_hi = fcmp oge float %u_in, 2.0
+  %ub_out = or i1 %ub_lo, %ub_hi
+  br i1 %ub_out, label %ret_black, label %border_v
+
+border_v:
+  %u_use = phi float [ %uc, %bu_clamp ], [ %up, %bu_per ], [ %u_in, %bu_blk ]
+  switch i32 %vb, label %bv_blk [
+    i32 0, label %bv_clamp
+    i32 2, label %bv_per
+  ]
+bv_clamp:
+  %vc = call float @lml_fclamp(float %v_in, float 0.0, float 1.0)
+  br label %build_k
+bv_per:
+  %vf = call float @lml_floorf(float %v_in)
+  %vp = fsub float %v_in, %vf
+  br label %build_k
+bv_blk:
+  %vb_lo = fcmp ole float %v_in, -1.0
+  %vb_hi = fcmp oge float %v_in, 2.0
+  %vb_out = or i1 %vb_lo, %vb_hi
+  br i1 %vb_out, label %ret_black, label %build_k
+
+ret_black:
+  %bk64 = sext i32 %n_chans to i64
+  %bkb = shl i64 %bk64, 2
+  call void @llvm.memset.p0.i8.i64(ptr %out_floats, i8 0, i64 %bkb, i1 false)
+  ret i32 1
+
+build_k:
+  %v_use = phi float [ %vc, %bv_clamp ], [ %vp, %bv_per ], [ %v_in, %bv_blk ]
   %dn0 = fcmp uno float %du1, %dv1
   %dn1 = fcmp uno float %du2, %dv2
   %dnan = or i1 %dn0, %dn1
-  br i1 %dnan, label %do_bilerp, label %calc_width
-
-calc_width:
   %au1 = call float @llvm.fabs.f32(float %du1)
   %au2 = call float @llvm.fabs.f32(float %du2)
   %av1 = call float @llvm.fabs.f32(float %dv1)
   %av2 = call float @llvm.fabs.f32(float %dv2)
-  %uw = fadd float %au1, %au2
-  %vw = fadd float %av1, %av2
+  %uw0 = fadd float %au1, %au2
+  %vw0 = fadd float %av1, %av2
+  %uw_r = select i1 %dnan, float 0.0, float %uw0
+  %vw_r = select i1 %dnan, float 0.0, float %vw0
 
-  ; Full-face footprint -> return constant face average
-  %uw_ge1 = fcmp oge float %uw, 1.0
-  %vw_ge1 = fcmp oge float %vw, 1.0
-  %full = and i1 %uw_ge1, %vw_ge1
-  br i1 %full, label %ret_const, label %chk_small
+  %ful_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi, i64 0, i32 0
+  %fvl_p = getelementptr %struct.LmlPtexFaceInfo, ptr %fi, i64 0, i32 1
+  %ful8 = load i8, ptr %ful_p, align 1
+  %fvl8 = load i8, ptr %fvl_p, align 1
+  %ful32 = zext i8 %ful8 to i32
+  %fvl32 = zext i8 %fvl8 to i32
 
-ret_const:
-  %rc = call i32 @lml_ptex_get_face_constant(ptr %ptex, i32 %faceid, i32 %first_chan, i32 %n_chans, ptr %out_floats)
-  ret i32 %rc
+  %k0 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
+  %k1 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1
+  %k2 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 2
+  %k3 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 3
+  %k4 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 4
+  %k5 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 5
+  %k6 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 6, i64 0
+  %k7 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 7, i64 0
+  %k8 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 8
+  %k9 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 9
+  %k10 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 10
+  store i32 0, ptr %k8, align 4
+  store i32 0, ptr %k9, align 4
+  store i32 0, ptr %k10, align 4
 
-chk_small:
-  %resu = load i32, ptr %ru_a, align 4
-  %resv = load i32, ptr %rv_a, align 4
-  %ruf = sitofp i32 %resu to float
-  %rvf = sitofp i32 %resv to float
-  %tu_w = fmul float %uw, %ruf
-  %tv_w = fmul float %vw, %rvf
-  %sm_u = fcmp ule float %tu_w, 1.0
-  %sm_v = fcmp ule float %tv_w, 1.0
-  %is_small = and i1 %sm_u, %sm_v
-  br i1 %is_small, label %do_bilerp, label %do_box
+  %sub_b = and i8 %fl8, 8
+  %is_sub = icmp ne i8 %sub_b, 0
+  br i1 %is_sub, label %build_sub, label %build_main
 
-do_bilerp:
-  %rb = call i32 @lml_ptex_eval_bilinear(ptr %ptex, i32 %faceid, float %u, float %v, i32 %first_chan, i32 %n_chans, ptr %out_floats)
-  ret i32 %rb
+build_sub:
+  %su = fmul float %u_use, 0.5
+  %sv = fmul float %v_use, 0.5
+  %suw = fmul float %uw_r, 0.5
+  %svw = fmul float %vw_r, 0.5
+  %sfu = add i32 %ful32, 1
+  %sfv = add i32 %fvl32, 1
+  call void @ptex_build_kernel_axis(float %su, float %suw, i32 %sfu, ptr %k0, ptr %k2, ptr %k4, ptr %k6)
+  call void @ptex_build_kernel_axis(float %sv, float %svw, i32 %sfv, ptr %k1, ptr %k3, ptr %k5, ptr %k7)
+  %s_ul = load i32, ptr %k0, align 4
+  %s_nu = icmp eq i32 %s_ul, 0
+  br i1 %s_nu, label %sub_upu, label %sub_cv
+sub_upu:
+  call void @ptex_k_upres_u(ptr %k)
+  br label %sub_cv
+sub_cv:
+  %s_vl = load i32, ptr %k1, align 4
+  %s_nv = icmp eq i32 %s_vl, 0
+  br i1 %s_nv, label %sub_upv, label %sub_dec
+sub_upv:
+  call void @ptex_k_upres_v(ptr %k)
+  br label %sub_dec
+sub_dec:
+  %sd_u = load i32, ptr %k0, align 4
+  %sd_v = load i32, ptr %k1, align 4
+  %sd_u1 = sub i32 %sd_u, 1
+  %sd_v1 = sub i32 %sd_v, 1
+  store i32 %sd_u1, ptr %k0, align 4
+  store i32 %sd_v1, ptr %k1, align 4
+  br label %run_filter
 
-do_box:
-  ; 4x4 stratified box integration across [u - 0.5*uw, u + 0.5*uw] x [v - 0.5*vw, v + 0.5*vw]
-  %gt64 = icmp sgt i32 %n_chans, 64
-  %nc_use = select i1 %gt64, i32 64, i32 %n_chans
-  %acc0 = getelementptr [64 x float], ptr %acc, i64 0, i64 0
-  %tap0 = getelementptr [64 x float], ptr %tap, i64 0, i64 0
-  call void @llvm.memset.p0.i8.i64(ptr %acc0, i8 0, i64 256, i1 false)
-  %huw = fmul float %uw, 0.5
-  %hvw = fmul float %vw, 0.5
-  %u_start = fsub float %u, %huw
-  %v_start = fsub float %v, %hvw
-  %du_step = fmul float %uw, 0.25
-  %dv_step = fmul float %vw, 0.25
-  br label %sy_loop
+build_main:
+  call void @ptex_build_kernel_axis(float %u_use, float %uw_r, i32 %ful32, ptr %k0, ptr %k2, ptr %k4, ptr %k6)
+  call void @ptex_build_kernel_axis(float %v_use, float %vw_r, i32 %fvl32, ptr %k1, ptr %k3, ptr %k5, ptr %k7)
+  br label %run_filter
 
-sy_loop:
-  %sy = phi i32 [ 0, %do_box ], [ %sy1, %sy_next ]
-  %sy_done = icmp sge i32 %sy, 4
-  br i1 %sy_done, label %norm_loop, label %sx_loop
+run_filter:
+  call void @ptex_k_strip_zeros(ptr %k)
+  %kw_init = call float @ptex_k_weight(ptr %k)
+  store float %kw_init, ptr %weight_a, align 4
+  %rb0 = getelementptr [64 x float], ptr %res_buf, i64 0, i64 0
+  call void @llvm.memset.p0.i8.i64(ptr %rb0, i8 0, i64 256, i1 false)
 
-sx_loop:
-  %sx = phi i32 [ 0, %sy_loop ], [ %sx1, %sx_next ]
-  %sx_done = icmp sge i32 %sx, 4
-  br i1 %sx_done, label %sy_next, label %sample_tap
+  %dt_sz = call i32 @ptex_data_size(i32 %dt)
+  %fco = mul i32 %first_chan, %dt_sz
+  %efm = load i32, ptr %p_efm, align 4
+  %c0 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 0
+  %c1 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 1
+  %c2 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 2
+  %c3 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 3
+  %c4 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 4
+  %c5 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 5
+  %c6 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 6
+  %c7 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 7
+  %c8 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 8
+  %c9 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 9
+  %c10 = getelementptr %struct.PtexFilterCtx, ptr %ctx, i64 0, i32 10
+  store ptr %ptex, ptr %c0, align 8
+  store ptr %rb0, ptr %c1, align 8
+  store ptr %weight_a, ptr %c2, align 8
+  store i32 %fco, ptr %c3, align 4
+  store i32 %nchan, ptr %c4, align 4
+  store i32 %ntxchan, ptr %c5, align 4
+  store i32 %dt, ptr %c6, align 4
+  store i32 %ub, ptr %c7, align 4
+  store i32 %vb, ptr %c8, align 4
+  store i32 %efm, ptr %c9, align 4
+  store i32 %pxsz, ptr %c10, align 4
 
-sample_tap:
-  %sxf = sitofp i32 %sx to float
-  %syf = sitofp i32 %sy to float
-  %sxf5 = fadd float %sxf, 0.5
-  %syf5 = fadd float %syf, 0.5
-  %su = call float @llvm.fmuladd.f32(float %sxf5, float %du_step, float %u_start)
-  %sv = call float @llvm.fmuladd.f32(float %syf5, float %dv_step, float %v_start)
-  %rt = call i32 @lml_ptex_eval_bilinear(ptr %ptex, i32 %faceid, float %su, float %sv, i32 %first_chan, i32 %nc_use, ptr %tap0)
-  %rt_ok = icmp ne i32 %rt, 0
-  br i1 %rt_ok, label %acc_loop, label %fail_zero
+  call void @ptex_k_split_and_apply(ptr %ctx, ptr %k, i32 %faceid, ptr %fi, i32 0)
 
-acc_loop:
-  %ci = phi i32 [ 0, %sample_tap ], [ %ci1, %acc_loop ]
-  %ci64 = sext i32 %ci to i64
-  %ap = getelementptr [64 x float], ptr %acc, i64 0, i64 %ci64
-  %tp = getelementptr [64 x float], ptr %tap, i64 0, i64 %ci64
-  %av = load float, ptr %ap, align 4
-  %tv = load float, ptr %tp, align 4
-  %acc_v1 = fadd float %av, %tv
-  store float %acc_v1, ptr %ap, align 4
-  %ci1 = add i32 %ci, 1
-  %cm = icmp slt i32 %ci1, %nc_use
-  br i1 %cm, label %acc_loop, label %sx_next
-
-sx_next:
-  %sx1 = add i32 %sx, 1
-  br label %sx_loop
-
-sy_next:
-  %sy1 = add i32 %sy, 1
-  br label %sy_loop
+  %w_fin = load float, ptr %weight_a, align 4
+  %den_ok = fcmp one float %w_fin, 0.0
+  %scale0 = fdiv float 1.0, %w_fin
+  %scale = select i1 %den_ok, float %scale0, float 0.0
+  %nc64 = sext i32 %nchan to i64
+  br label %norm_loop
 
 norm_loop:
-  %ni = phi i32 [ 0, %sy_loop ], [ %ni1, %norm_loop ]
-  %ni64 = sext i32 %ni to i64
-  %nap = getelementptr [64 x float], ptr %acc, i64 0, i64 %ni64
-  %nav = load float, ptr %nap, align 4
-  %avg = fmul float %nav, 0.0625 ; 1/16
-  %op = getelementptr float, ptr %out_floats, i64 %ni64
-  store float %avg, ptr %op, align 4
-  %ni1 = add i32 %ni, 1
-  %nm = icmp slt i32 %ni1, %nc_use
-  br i1 %nm, label %norm_loop, label %norm_tail
+  %ni = phi i64 [ 0, %run_filter ], [ %ni1, %norm_loop ]
+  %rp = getelementptr [64 x float], ptr %res_buf, i64 0, i64 %ni
+  %rv = load float, ptr %rp, align 4
+  %ov = fmul float %rv, %scale
+  %op = getelementptr float, ptr %out_floats, i64 %ni
+  store float %ov, ptr %op, align 4
+  %ni1 = add i64 %ni, 1
+  %nm = icmp slt i64 %ni1, %nc64
+  br i1 %nm, label %norm_loop, label %tail_zero
 
-norm_tail:
-  %f_ext = icmp sgt i32 %n_chans, %nc_use
-  br i1 %f_ext, label %f_zloop, label %ok
-f_zloop:
-  %fzi = phi i32 [ %nc_use, %norm_tail ], [ %fzi1, %f_zloop ]
-  %fzi64 = sext i32 %fzi to i64
-  %fzp = getelementptr float, ptr %out_floats, i64 %fzi64
-  store float 0.0, ptr %fzp, align 4
-  %fzi1 = add i32 %fzi, 1
-  %fzm = icmp slt i32 %fzi1, %n_chans
-  br i1 %fzm, label %f_zloop, label %ok
+tail_zero:
+  %f_ext = icmp sgt i32 %n_chans, %nchan
+  br i1 %f_ext, label %tz_loop, label %ok
+tz_loop:
+  %tzi = phi i32 [ %nchan, %tail_zero ], [ %tzi1, %tz_loop ]
+  %tzi64 = sext i32 %tzi to i64
+  %tzp = getelementptr float, ptr %out_floats, i64 %tzi64
+  store float 0.0, ptr %tzp, align 4
+  %tzi1 = add i32 %tzi, 1
+  %tzm = icmp slt i32 %tzi1, %n_chans
+  br i1 %tzm, label %tz_loop, label %ok
 
 ok:
   ret i32 1
@@ -2695,198 +5570,14 @@ fail:
   ret i32 0
 }
 
-; Convenience RGB evaluator.
-; Interior (non-border, quad, small-footprint, cached-face) fast path avoids
-; 4x memset, 4x atomic acquire, and filtered/bilinear stack buffers.
+; Convenience RGB evaluator using upstream Disney Ptex cubic B-spline MIP filtering.
 ; API: Return three filtered floats for normalized face coordinates and derivatives. No caller array needed.
 define dso_local %struct.LmlVec3f @lml_ptex_eval_rgb(ptr captures(address_is_null) %ptex, i32 %faceid, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2) nounwind {
 entry:
   %rgb = alloca [3 x float], align 4
   %pn = icmp eq ptr %ptex, null
-  br i1 %pn, label %ret_z, label %fast_chk
-
-fast_chk:
-  %p_nf = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 7
-  %nf = load i32, ptr %p_nf, align 4
-  %fid_ok = icmp ult i32 %faceid, %nf
-  %p_mt = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 2
-  %mt = load i32, ptr %p_mt, align 4
-  %is_quad = icmp eq i32 %mt, 1
-  %u_ge0 = fcmp oge float %u, 0.0
-  %u_lt1 = fcmp olt float %u, 1.0
-  %v_ge0 = fcmp oge float %v, 0.0
-  %v_lt1 = fcmp olt float %v, 1.0
-  %uv0 = and i1 %u_ge0, %u_lt1
-  %uv1 = and i1 %v_ge0, %v_lt1
-  %uv_in = and i1 %uv0, %uv1
-  %c0 = and i1 %fid_ok, %is_quad
-  %c1 = and i1 %c0, %uv_in
-  %c1_exp = call i1 @llvm.expect.i1(i1 %c1, i1 true)
-  br i1 %c1_exp, label %fast_res, label %slow_path
-
-fast_res:
-  %p_fi = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 12
-  %fi = load ptr, ptr %p_fi, align 8
-  %fi_ok = icmp ne ptr %fi, null
-  br i1 %fi_ok, label %fast_dims, label %ret_z
-
-fast_dims:
-  %f64 = zext nneg i32 %faceid to i64
-  %up_fi = getelementptr inbounds %struct.LmlPtexFaceInfo, ptr %fi, i64 %f64, i32 0
-  %vp_fi = getelementptr inbounds %struct.LmlPtexFaceInfo, ptr %fi, i64 %f64, i32 1
-  %ul8 = load i8, ptr %up_fi, align 1
-  %vl8 = load i8, ptr %vp_fi, align 1
-  %ul_lo = icmp uge i8 %ul8, 1
-  %ul_hi = icmp ule i8 %ul8, 20
-  %vl_lo = icmp uge i8 %vl8, 1
-  %vl_hi = icmp ule i8 %vl8, 20
-  %ul_ok = and i1 %ul_lo, %ul_hi
-  %vl_ok = and i1 %vl_lo, %vl_hi
-  %res_ok = and i1 %ul_ok, %vl_ok
-  br i1 %res_ok, label %fast_coords, label %slow_path
-
-fast_coords:
-  %ul32 = zext i8 %ul8 to i32
-  %vl32 = zext i8 %vl8 to i32
-  %resu = shl nuw nsw i32 1, %ul32
-  %resv = shl nuw nsw i32 1, %vl32
-  %ruf = uitofp i32 %resu to float
-  %rvf = uitofp i32 %resv to float
-  ; Verify ray differential footprint <= 1 texel (ordered predicates reject NaN; res>=2 ensures uw,vw<=0.5<1)
-  %au1 = call float @llvm.fabs.f32(float %du1)
-  %au2 = call float @llvm.fabs.f32(float %du2)
-  %av1 = call float @llvm.fabs.f32(float %dv1)
-  %av2 = call float @llvm.fabs.f32(float %dv2)
-  %uw_d = fadd float %au1, %au2
-  %vw_d = fadd float %av1, %av2
-  %tu_w = fmul float %uw_d, %ruf
-  %tv_w = fmul float %vw_d, %rvf
-  %sm_u = fcmp ole float %tu_w, 1.0
-  %sm_v = fcmp ole float %tv_w, 1.0
-  %sm_ok = and i1 %sm_u, %sm_v
-  br i1 %sm_ok, label %fast_tap_chk, label %slow_path
-
-fast_tap_chk:
-  %fu = call contract nsz float @llvm.fmuladd.f32(float %u, float %ruf, float -0.5)
-  %fv = call contract nsz float @llvm.fmuladd.f32(float %v, float %rvf, float -0.5)
-  %fu_fl = call float @lml_floorf(float %fu)
-  %fv_fl = call float @lml_floorf(float %fv)
-  %iu0 = fptosi float %fu_fl to i32
-  %iv0 = fptosi float %fv_fl to i32
-  %iu1 = add nsw i32 %iu0, 1
-  %iv1 = add nsw i32 %iv0, 1
-  %in_u0 = icmp sge i32 %iu0, 0
-  %in_u1 = icmp slt i32 %iu1, %resu
-  %in_v0 = icmp sge i32 %iv0, 0
-  %in_v1 = icmp slt i32 %iv1, %resv
-  %in_u = and i1 %in_u0, %in_u1
-  %in_v = and i1 %in_v0, %in_v1
-  %in_all = and i1 %in_u, %in_v
-  %in_exp = call i1 @llvm.expect.i1(i1 %in_all, i1 true)
-  br i1 %in_exp, label %fast_face, label %slow_path
-
-fast_face:
-  ; Single inline atomic acquire check on cached face entry
-  %p_faces = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 18
-  %faces = load ptr, ptr %p_faces, align 8
-  %ep = getelementptr inbounds %struct.LmlPtexFaceData, ptr %faces, i64 %f64
-  %st_p = getelementptr inbounds %struct.LmlPtexFaceData, ptr %ep, i64 0, i32 5
-  %st = load atomic i8, ptr %st_p acquire, align 1
-  %st2 = icmp eq i8 %st, 2
-  %st3 = icmp eq i8 %st, 3
-  %rdy = or i1 %st2, %st3
-  %rdy_exp = call i1 @llvm.expect.i1(i1 %rdy, i1 true)
-  br i1 %rdy_exp, label %fast_eval, label %fast_load_face
-
-fast_load_face:
-  %fd_l = call ptr @ptex_load_face(ptr %ptex, i32 %faceid)
-  %fd_bad = icmp eq ptr %fd_l, null
-  br i1 %fd_bad, label %ret_z, label %fast_eval
-
-fast_eval:
-  %p_dt = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 3
-  %p_nc = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 5
-  %p_px = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 8
-  %dt = load i32, ptr %p_dt, align 4
-  %nc = load i32, ptr %p_nc, align 4
-  %pxsz = load i32, ptr %p_px, align 4
-  %dp = getelementptr inbounds %struct.LmlPtexFaceData, ptr %ep, i64 0, i32 0
-  %cp = getelementptr inbounds %struct.LmlPtexFaceData, ptr %ep, i64 0, i32 4
-  %data = load ptr, ptr %dp, align 8
-  %isc = load i8, ptr %cp, align 1
-  %is_const = icmp ne i8 %isc, 0
-  br i1 %is_const, label %fast_const, label %fast_grid
-
-fast_const:
-  %cr0 = call float @ptex_load_chan(ptr %data, i32 %dt, i64 0)
-  %fc_is1 = icmp eq i32 %nc, 1
-  br i1 %fc_is1, label %fast_const_1, label %fast_const_multi
-
-fast_const_1:
-  %cr1_v = call %struct.LmlVec3f @lml_vec3_make(float %cr0, float %cr0, float %cr0)
-  ret %struct.LmlVec3f %cr1_v
-
-fast_const_multi:
-  %cg0 = call float @ptex_load_chan(ptr %data, i32 %dt, i64 1)
-  %fc_ge3 = icmp sge i32 %nc, 3
-  br i1 %fc_ge3, label %fast_const_3, label %fast_const_2
-
-fast_const_3:
-  %cb0 = call float @ptex_load_chan(ptr %data, i32 %dt, i64 2)
-  %cr3_v = call %struct.LmlVec3f @lml_vec3_make(float %cr0, float %cg0, float %cb0)
-  ret %struct.LmlVec3f %cr3_v
-
-fast_const_2:
-  %cr2_v = call %struct.LmlVec3f @lml_vec3_make(float %cr0, float %cg0, float 0.0)
-  ret %struct.LmlVec3f %cr2_v
-
-fast_grid:
-  %du = fsub contract nsz float %fu, %fu_fl
-  %dv = fsub contract nsz float %fv, %fv_fl
-  %omdu = fsub contract nsz float 1.0, %du
-  %omdv = fsub contract nsz float 1.0, %dv
-  %w00 = fmul contract nsz float %omdu, %omdv
-  %w10 = fmul contract nsz float %du, %omdv
-  %w01 = fmul contract nsz float %omdu, %dv
-  %w11 = fmul contract nsz float %du, %dv
-  %px64 = zext nneg i32 %pxsz to i64
-  %ru64 = zext nneg i32 %resu to i64
-  %row_b = mul nuw nsw i64 %ru64, %px64
-  %iv0_64 = zext nneg i32 %iv0 to i64
-  %iu0_64 = zext nneg i32 %iu0 to i64
-  %r0_off = mul nuw nsw i64 %iv0_64, %row_b
-  %u0_off = mul nuw nsw i64 %iu0_64, %px64
-  %o00 = add nuw nsw i64 %r0_off, %u0_off
-  %o10 = add nuw nsw i64 %o00, %px64
-  %o01 = add nuw nsw i64 %o00, %row_b
-  %o11 = add nuw nsw i64 %o01, %px64
-  %fp00 = getelementptr inbounds i8, ptr %data, i64 %o00
-  %fp10 = getelementptr inbounds i8, ptr %data, i64 %o10
-  %fp01 = getelementptr inbounds i8, ptr %data, i64 %o01
-  %fp11 = getelementptr inbounds i8, ptr %data, i64 %o11
-  %fr = call float @ptex_bilerp_chan(ptr %fp00, ptr %fp10, ptr %fp01, ptr %fp11, i32 %dt, i64 0, float %w00, float %w10, float %w01, float %w11)
-  %fg_is1 = icmp eq i32 %nc, 1
-  br i1 %fg_is1, label %fast_grid_1, label %fast_grid_multi
-
-fast_grid_1:
-  %fg1_v = call %struct.LmlVec3f @lml_vec3_make(float %fr, float %fr, float %fr)
-  ret %struct.LmlVec3f %fg1_v
-
-fast_grid_multi:
-  %fg = call float @ptex_bilerp_chan(ptr %fp00, ptr %fp10, ptr %fp01, ptr %fp11, i32 %dt, i64 1, float %w00, float %w10, float %w01, float %w11)
-  %fg_ge3 = icmp sge i32 %nc, 3
-  br i1 %fg_ge3, label %fast_grid_3, label %fast_grid_2
-
-fast_grid_3:
-  %fb = call float @ptex_bilerp_chan(ptr %fp00, ptr %fp10, ptr %fp01, ptr %fp11, i32 %dt, i64 2, float %w00, float %w10, float %w01, float %w11)
-  %fg3_v = call %struct.LmlVec3f @lml_vec3_make(float %fr, float %fg, float %fb)
-  ret %struct.LmlVec3f %fg3_v
-
-fast_grid_2:
-  %fg2_v = call %struct.LmlVec3f @lml_vec3_make(float %fr, float %fg, float 0.0)
-  ret %struct.LmlVec3f %fg2_v
-
-slow_path:
+  br i1 %pn, label %ret_z, label %do_eval
+do_eval:
   %p0 = getelementptr inbounds [3 x float], ptr %rgb, i64 0, i64 0
   %p1 = getelementptr inbounds [3 x float], ptr %rgb, i64 0, i64 1
   %p2 = getelementptr inbounds [3 x float], ptr %rgb, i64 0, i64 2
@@ -2920,153 +5611,12 @@ entry:
   %val_a = alloca float, align 4
   %pn = icmp eq ptr %ptex, null
   br i1 %pn, label %ret_z, label %chk_nc
-
 chk_nc:
   %p_nc = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 5
   %nc = load i32, ptr %p_nc, align 4
   %is1 = icmp eq i32 %nc, 1
-  br i1 %is1, label %ch1_chk, label %multi_ch
-
-ch1_chk:
-  %p_nf = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 7
-  %nf = load i32, ptr %p_nf, align 4
-  %fid_ok = icmp ult i32 %faceid, %nf
-  %p_mt = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 2
-  %mt = load i32, ptr %p_mt, align 4
-  %is_quad = icmp eq i32 %mt, 1
-  %u_ge0 = fcmp oge float %u, 0.0
-  %u_lt1 = fcmp olt float %u, 1.0
-  %v_ge0 = fcmp oge float %v, 0.0
-  %v_lt1 = fcmp olt float %v, 1.0
-  %uv0 = and i1 %u_ge0, %u_lt1
-  %uv1 = and i1 %v_ge0, %v_lt1
-  %uv_in = and i1 %uv0, %uv1
-  %c0 = and i1 %fid_ok, %is_quad
-  %c1 = and i1 %c0, %uv_in
-  %c1_exp = call i1 @llvm.expect.i1(i1 %c1, i1 true)
-  br i1 %c1_exp, label %ch1_res, label %ch1_slow
-
-ch1_res:
-  %p_fi = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 12
-  %fi = load ptr, ptr %p_fi, align 8
-  %fi_ok = icmp ne ptr %fi, null
-  br i1 %fi_ok, label %ch1_dims, label %ret_z
-
-ch1_dims:
-  %f64 = zext nneg i32 %faceid to i64
-  %up_fi = getelementptr inbounds %struct.LmlPtexFaceInfo, ptr %fi, i64 %f64, i32 0
-  %vp_fi = getelementptr inbounds %struct.LmlPtexFaceInfo, ptr %fi, i64 %f64, i32 1
-  %ul8 = load i8, ptr %up_fi, align 1
-  %vl8 = load i8, ptr %vp_fi, align 1
-  %ul_lo = icmp uge i8 %ul8, 1
-  %ul_hi = icmp ule i8 %ul8, 20
-  %vl_lo = icmp uge i8 %vl8, 1
-  %vl_hi = icmp ule i8 %vl8, 20
-  %ul_ok = and i1 %ul_lo, %ul_hi
-  %vl_ok = and i1 %vl_lo, %vl_hi
-  %res_ok = and i1 %ul_ok, %vl_ok
-  br i1 %res_ok, label %ch1_coords, label %ch1_slow
-
-ch1_coords:
-  %ul32 = zext i8 %ul8 to i32
-  %vl32 = zext i8 %vl8 to i32
-  %resu = shl nuw nsw i32 1, %ul32
-  %resv = shl nuw nsw i32 1, %vl32
-  %ruf = uitofp i32 %resu to float
-  %rvf = uitofp i32 %resv to float
-  %au1 = call float @llvm.fabs.f32(float %du1)
-  %au2 = call float @llvm.fabs.f32(float %du2)
-  %av1 = call float @llvm.fabs.f32(float %dv1)
-  %av2 = call float @llvm.fabs.f32(float %dv2)
-  %uw_d = fadd float %au1, %au2
-  %vw_d = fadd float %av1, %av2
-  %tu_w = fmul float %uw_d, %ruf
-  %tv_w = fmul float %vw_d, %rvf
-  %sm_u = fcmp ole float %tu_w, 1.0
-  %sm_v = fcmp ole float %tv_w, 1.0
-  %sm_ok = and i1 %sm_u, %sm_v
-  br i1 %sm_ok, label %ch1_tap_chk, label %ch1_slow
-
-ch1_tap_chk:
-  %fu = call contract nsz float @llvm.fmuladd.f32(float %u, float %ruf, float -0.5)
-  %fv = call contract nsz float @llvm.fmuladd.f32(float %v, float %rvf, float -0.5)
-  %fu_fl = call float @lml_floorf(float %fu)
-  %fv_fl = call float @lml_floorf(float %fv)
-  %iu0 = fptosi float %fu_fl to i32
-  %iv0 = fptosi float %fv_fl to i32
-  %iu1 = add nsw i32 %iu0, 1
-  %iv1 = add nsw i32 %iv0, 1
-  %in_u0 = icmp sge i32 %iu0, 0
-  %in_u1 = icmp slt i32 %iu1, %resu
-  %in_v0 = icmp sge i32 %iv0, 0
-  %in_v1 = icmp slt i32 %iv1, %resv
-  %in_u = and i1 %in_u0, %in_u1
-  %in_v = and i1 %in_v0, %in_v1
-  %in_all = and i1 %in_u, %in_v
-  %in_exp = call i1 @llvm.expect.i1(i1 %in_all, i1 true)
-  br i1 %in_exp, label %ch1_face, label %ch1_slow
-
-ch1_face:
-  %p_faces = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 18
-  %faces = load ptr, ptr %p_faces, align 8
-  %ep = getelementptr inbounds %struct.LmlPtexFaceData, ptr %faces, i64 %f64
-  %st_p = getelementptr inbounds %struct.LmlPtexFaceData, ptr %ep, i64 0, i32 5
-  %st = load atomic i8, ptr %st_p acquire, align 1
-  %st2 = icmp eq i8 %st, 2
-  %st3 = icmp eq i8 %st, 3
-  %rdy = or i1 %st2, %st3
-  %rdy_exp = call i1 @llvm.expect.i1(i1 %rdy, i1 true)
-  br i1 %rdy_exp, label %ch1_eval, label %ch1_load_face
-
-ch1_load_face:
-  %fd_l = call ptr @ptex_load_face(ptr %ptex, i32 %faceid)
-  %fd_bad = icmp eq ptr %fd_l, null
-  br i1 %fd_bad, label %ret_z, label %ch1_eval
-
-ch1_eval:
-  %p_dt = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 3
-  %p_px = getelementptr inbounds %struct.LmlPtex, ptr %ptex, i64 0, i32 8
-  %dt = load i32, ptr %p_dt, align 4
-  %pxsz = load i32, ptr %p_px, align 4
-  %dp = getelementptr inbounds %struct.LmlPtexFaceData, ptr %ep, i64 0, i32 0
-  %cp = getelementptr inbounds %struct.LmlPtexFaceData, ptr %ep, i64 0, i32 4
-  %data = load ptr, ptr %dp, align 8
-  %isc = load i8, ptr %cp, align 1
-  %is_const = icmp ne i8 %isc, 0
-  br i1 %is_const, label %ch1_const, label %ch1_grid
-
-ch1_const:
-  %cv = call float @ptex_load_chan(ptr %data, i32 %dt, i64 0)
-  ret float %cv
-
-ch1_grid:
-  %du = fsub contract nsz float %fu, %fu_fl
-  %dv = fsub contract nsz float %fv, %fv_fl
-  %omdu = fsub contract nsz float 1.0, %du
-  %omdv = fsub contract nsz float 1.0, %dv
-  %w00 = fmul contract nsz float %omdu, %omdv
-  %w10 = fmul contract nsz float %du, %omdv
-  %w01 = fmul contract nsz float %omdu, %dv
-  %w11 = fmul contract nsz float %du, %dv
-  %px64 = zext nneg i32 %pxsz to i64
-  %ru64 = zext nneg i32 %resu to i64
-  %row_b = mul nuw nsw i64 %ru64, %px64
-  %iv0_64 = zext nneg i32 %iv0 to i64
-  %iu0_64 = zext nneg i32 %iu0 to i64
-  %r0_off = mul nuw nsw i64 %iv0_64, %row_b
-  %u0_off = mul nuw nsw i64 %iu0_64, %px64
-  %o00 = add nuw nsw i64 %r0_off, %u0_off
-  %o10 = add nuw nsw i64 %o00, %px64
-  %o01 = add nuw nsw i64 %o00, %row_b
-  %o11 = add nuw nsw i64 %o01, %px64
-  %fp00 = getelementptr inbounds i8, ptr %data, i64 %o00
-  %fp10 = getelementptr inbounds i8, ptr %data, i64 %o10
-  %fp01 = getelementptr inbounds i8, ptr %data, i64 %o01
-  %fp11 = getelementptr inbounds i8, ptr %data, i64 %o11
-  %gv = call float @ptex_bilerp_chan(ptr %fp00, ptr %fp10, ptr %fp01, ptr %fp11, i32 %dt, i64 0, float %w00, float %w10, float %w01, float %w11)
-  ret float %gv
-
-ch1_slow:
+  br i1 %is1, label %ch1, label %multi_ch
+ch1:
   store float 0.0, ptr %val_a, align 4
   %ok = call i32 @lml_ptex_eval_filtered(ptr %ptex, i32 %faceid, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2, i32 0, i32 1, ptr %val_a)
   %ok_b = icmp ne i32 %ok, 0
@@ -3074,7 +5624,6 @@ ch1_slow:
 ch1_emit:
   %sv = load float, ptr %val_a, align 4
   ret float %sv
-
 multi_ch:
   %rgb_m = call %struct.LmlVec3f @lml_ptex_eval_rgb(ptr %ptex, i32 %faceid, float %u, float %v, float %du1, float %dv1, float %du2, float %dv2)
   %mr = extractvalue %struct.LmlVec3f %rgb_m, 0
@@ -3084,7 +5633,6 @@ multi_ch:
   %ms1 = fadd float %ms0, %mb
   %mavg = fdiv float %ms1, 3.0
   ret float %mavg
-
 ret_z:
   ret float 0.0
 }
