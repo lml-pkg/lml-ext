@@ -272,7 +272,7 @@ entry:
 }
 
 ; Input is a disposable copy of a simple polygon in boundary order.
-; Write exactly n-2 triangles; fall back to fan split if no nondegenerate ear exists.
+; Write exactly n-2 triangles; fall back to diagonal/fan split for degenerate quads (n==4), or fail for degenerate n>4 rings.
 define internal i1 @ply_clip(ptr captures(none) %p, ptr captures(none) %ring, i64 %n, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %triangle = icmp eq i64 %n, 3
@@ -314,8 +314,11 @@ project:
   %signed = extractelement <3 x double> %total, i32 %axis
   %ccw = fcmp ogt double %signed, 0.0
   %sign = select i1 %ccw, double 1.0, double -1.0
+  %is_quad = icmp eq i64 %n, 4
   %nonzero = fcmp one double %signed, 0.0
-  br i1 %nonzero, label %search, label %fan_fallback
+  br i1 %nonzero, label %search, label %chk_quad_proj
+chk_quad_proj:
+  br i1 %is_quad, label %fan_fallback, label %fail
 search:
   %size = phi i64 [ %n, %project ], [ %reduced, %remove ]
   %dst = phi ptr [ %out, %project ], [ %next_dst, %remove ]
@@ -369,10 +372,14 @@ test:
   br i1 %inside, label %reject, label %scan
 reject:
   %retry = icmp ult i64 %i1, %size
-  br i1 %retry, label %candidate, label %fan_fallback
+  br i1 %retry, label %candidate, label %chk_quad_rej
+chk_quad_rej:
+  br i1 %is_quad, label %fan_fallback, label %fail
+fail:
+  ret i1 false
 fan_fallback:
-  %rem_size = phi i64 [ %n, %project ], [ %size, %reject ]
-  %fan_dst0 = phi ptr [ %out, %project ], [ %dst, %reject ]
+  %rem_size = phi i64 [ %n, %chk_quad_proj ], [ %size, %chk_quad_rej ]
+  %fan_dst0 = phi ptr [ %out, %chk_quad_proj ], [ %dst, %chk_quad_rej ]
   %fan_v0 = load i32, ptr %ring, align 4
   %fan_lim = sub i64 %rem_size, 1
   br label %fan_loop
