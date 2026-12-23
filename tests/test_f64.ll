@@ -278,10 +278,21 @@ entry:
   call void @lml_xform_look_at_compensated_f64(%struct.LmlVec3d { double 0.0, double 0.0, double 0.0 }, %struct.LmlVec3d { double 0.0, double 0.0, double 1.0 }, %struct.LmlVec3d { double 0.0, double 1.0, double 0.0 }, ptr %xf2)
   %nrm = call %struct.LmlVec3d @lml_xform_apply_normal_f64(ptr %xf2, %struct.LmlVec3d { double 0.0, double 1.0, double 0.0 })
   %xb = call %struct.LmlBounds3d @lml_xform_apply_bounds_f64(ptr %xf0, %struct.LmlBounds3d %bu)
+  %empty_b = call %struct.LmlBounds3d @lml_bounds3_empty_f64()
+  %xb_eid = call %struct.LmlBounds3d @lml_xform_apply_bounds_f64(ptr %xf0, %struct.LmlBounds3d %empty_b)
+  %xb_ep = call %struct.LmlBounds3d @lml_xform_apply_bounds_f64(ptr %xf1, %struct.LmlBounds3d %empty_b)
+  %eid_x0 = extractvalue %struct.LmlBounds3d %xb_eid, 0, 0
+  %eid_x1 = extractvalue %struct.LmlBounds3d %xb_eid, 1, 0
+  %ep_x0 = extractvalue %struct.LmlBounds3d %xb_ep, 0, 0
+  %ep_x1 = extractvalue %struct.LmlBounds3d %xb_ep, 1, 0
+  %ok_eid = fcmp ogt double %eid_x0, %eid_x1
+  %ok_ep = fcmp ogt double %ep_x0, %ep_x1
   %nrmy = extractvalue %struct.LmlVec3d %nrm, 1
   %ok_nrm = fcmp ogt double %nrmy, 0.9999
   %xb_a = call double @lml_bounds3_surface_area_f64(%struct.LmlBounds3d %xb)
-  %ok_xb = fcmp ogt double %xb_a, 51.0
+  %ok_xb0 = fcmp ogt double %xb_a, 51.0
+  %ok_xb1 = and i1 %ok_eid, %ok_ep
+  %ok_xb = and i1 %ok_xb0, %ok_xb1
 
   %pn = call double @lml_perlin_noise3_f64(double 1.0, double 2.0, double 3.0)
   %ok_pn = fcmp oeq double %pn, 0.0

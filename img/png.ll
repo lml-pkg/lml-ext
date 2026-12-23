@@ -1051,7 +1051,7 @@ c_idat_chk:
   %sum = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %ilen, i64 %cl64)
   %total = extractvalue { i64, i1 } %sum, 0
   %overflow = extractvalue { i64, i1 } %sum, 1
-  %over_cap = icmp ugt i64 %total, 268435456
+  %over_cap = icmp ugt i64 %total, 269484160
   %bad_total = or i1 %overflow, %over_cap
   %first = icmp eq i64 %ilen, 0
   %first_ptr = select i1 %first, ptr %cdata, ptr %first_ip
@@ -1942,11 +1942,14 @@ chk_meta:
 
 calc_sz:
   %is1 = icmp eq i32 %ch0, 1
+  %is2 = icmp eq i32 %ch0, 2
   %is4 = icmp sge i32 %ch0, 4
   %out_ch0 = select i1 %is4, i32 4, i32 3
-  %out_ch = select i1 %is1, i32 1, i32 %out_ch0
+  %out_ch1 = select i1 %is2, i32 2, i32 %out_ch0
+  %out_ch = select i1 %is1, i32 1, i32 %out_ch1
   %ctype0 = select i1 %is4, i8 6, i8 2
-  %ctype = select i1 %is1, i8 0, i8 %ctype0
+  %ctype1 = select i1 %is2, i8 4, i8 %ctype0
+  %ctype = select i1 %is1, i8 0, i8 %ctype1
 
   %w64 = zext i32 %w to i64
   %h64 = zext i32 %h to i64
@@ -1967,12 +1970,10 @@ calc_sz:
   br i1 %bad_size, label %fail, label %alloc_raw
 
 alloc_raw:
-  ; Allow stored-block overhead up to the same IDAT cap as the decoder.
+  ; Allow full zlib stored-block overhead even for incompressible 256 MiB raw streams.
   %pad = lshr i64 %raw_sz, 8
   %padded = add i64 %raw_sz, %pad
-  %bound = add i64 %padded, 128
-  %large = icmp ugt i64 %bound, 268435456
-  %zcap = select i1 %large, i64 268435456, i64 %bound
+  %zcap = add i64 %padded, 128
   %raw = call ptr @lml_alloc(i64 %raw_sz)
   %raw_null = icmp eq ptr %raw, null
   br i1 %raw_null, label %fail, label %chk_fast_u8
@@ -1980,8 +1981,12 @@ alloc_raw:
 chk_fast_u8:
   ; Preserve U8 samples and signal their transfer function in the header.
   %f_u8 = icmp eq i32 %fmt, 0
-  %linear = icmp eq i32 %enc, 0
-  %linear_u8 = and i1 %f_u8, %linear
+  %enc_lin = icmp eq i32 %enc, 0
+  %enc_srgb = icmp eq i32 %enc, 1
+  %linear_u8 = and i1 %f_u8, %enc_lin
+  %not_u8 = xor i1 %f_u8, true
+  %emit_srgb = or i1 %not_u8, %enc_srgb
+  %has_color_chunk = or i1 %linear_u8, %emit_srgb
   %f_ch = icmp eq i32 %ch0, %out_ch
   %is_fast_u8 = and i1 %f_u8, %f_ch
   br i1 %is_fast_u8, label %fast_yloop, label %alloc_row
@@ -2018,8 +2023,13 @@ xloop:
 cloop:
   %c = phi i32 [ 0, %xloop ], [ %c1, %cloop ]
   %fv = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 %c, i32 1)
-  %is_alpha = icmp eq i32 %c, 3
-  %keep_linear = or i1 %is_alpha, %linear_u8
+  %is_ga = icmp eq i32 %out_ch, 2
+  %is_c1 = icmp eq i32 %c, 1
+  %ga_a = and i1 %is_ga, %is_c1
+  %is_c3 = icmp eq i32 %c, 3
+  %is_alpha = or i1 %ga_a, %is_c3
+  %no_srgb_enc = xor i1 %emit_srgb, true
+  %keep_linear = or i1 %is_alpha, %no_srgb_enc
   %use_srgb = select i1 %keep_linear, i32 0, i32 1
   %b8 = call i8 @png_f32_to_u8(float %fv, i32 %use_srgb)
   %x64 = zext i32 %x to i64
@@ -2069,8 +2079,9 @@ do_compress:
   br i1 %z_ok, label %emit_png, label %fail_z
 
 emit_png:
-  ; 8-byte signature + four chunk envelopes + 13-byte IHDR + gAMA or sRGB.
-  %overhead = select i1 %linear_u8, i64 73, i64 70
+  ; 8-byte signature + chunk envelopes + 13-byte IHDR + optional gAMA(16B) or sRGB(13B).
+  %oh_color = select i1 %linear_u8, i64 73, i64 70
+  %overhead = select i1 %has_color_chunk, i64 %oh_color, i64 57
   %total = add i64 %zl64, %overhead
   %png = call ptr @lml_alloc(i64 %total)
   %no_png = icmp eq ptr %png, null
@@ -2097,10 +2108,17 @@ emit_ihdr:
   store i8 0, ptr %ih12, align 1
   %start = getelementptr i8, ptr %png, i64 8
   %color = call ptr @png_write_chunk(ptr %start, ptr @c_ihdr, ptr %ih0, i64 13)
+  br i1 %has_color_chunk, label %emit_color, label %emit_idat
+
+emit_color:
   %tag = select i1 %linear_u8, ptr @c_gama, ptr @c_srgb
   %value = select i1 %linear_u8, ptr @c_linear, ptr @c_intent
   %size = select i1 %linear_u8, i64 4, i64 1
-  %idat = call ptr @png_write_chunk(ptr %color, ptr %tag, ptr %value, i64 %size)
+  %idat_c = call ptr @png_write_chunk(ptr %color, ptr %tag, ptr %value, i64 %size)
+  br label %emit_idat
+
+emit_idat:
+  %idat = phi ptr [ %color, %emit_ihdr ], [ %idat_c, %emit_color ]
   %iend = call ptr @png_write_chunk(ptr %idat, ptr @c_idat, ptr %zbuf, i64 %zl64)
   call void @lml_free(ptr %zbuf)
   call ptr @png_write_chunk(ptr %iend, ptr @c_iend, ptr null, i64 0)

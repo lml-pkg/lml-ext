@@ -217,6 +217,8 @@ entry:
   call void @lml_test_record(ptr @t_mixed, i32 %mixed)
   %ears = call i32 @test_pentagon()
   call void @lml_test_record(ptr @t_ears, i32 %ears)
+  %dq = call i32 @test_degen_quad()
+  call void @lml_test_record(ptr @t_degen_quad, i32 %dq)
   call void @test_sample_geometry()
   call void @test_image_contracts()
   call void @test_f64_all()
@@ -242,6 +244,9 @@ entry:
 @t_derivative = private constant [18 x i8] c"linalg/derivative\00"
 @t_mixed = private constant [10 x i8] c"ply/mixed\00"
 @t_ears = private constant [9 x i8] c"ply/ears\00"
+@t_degen_quad = private unnamed_addr constant [20 x i8] c"ply/degenerate_quad\00", align 1
+@ply_collinear = private constant [188 x i8] c"ply\0Aformat ascii 1.0\0Aelement vertex 4\0Aproperty float x\0Aproperty float y\0Aproperty float z\0Aelement face 1\0Aproperty list uchar int vertex_indices\0Aend_header\0A0 0 0\0A1 0 0\0A2 0 0\0A3 0 0\0A4 0 1 2 3\0A"
+@ply_bowtie = private constant [188 x i8] c"ply\0Aformat ascii 1.0\0Aelement vertex 4\0Aproperty float x\0Aproperty float y\0Aproperty float z\0Aelement face 1\0Aproperty list uchar int vertex_indices\0Aend_header\0A0 0 0\0A2 2 0\0A2 0 0\0A0 2 0\0A4 0 1 2 3\0A"
 
 %struct.LmlVec3f = type { float, float, float }
 %struct.LmlBounds3f = type { %struct.LmlVec3f, %struct.LmlVec3f }
@@ -595,6 +600,44 @@ cleanup:
   %ok = icmp eq i32 %area2, 12
   %rc = zext i1 %ok to i32
   ret i32 %rc
+}
+
+define internal i32 @test_degen_quad() nounwind {
+entry:
+  %tm0 = alloca %struct.LmlPlyMesh, align 8
+  %tm1 = alloca %struct.LmlPlyMesh, align 8
+  %qm = alloca %struct.LmlPlyTriQuadMesh, align 8
+  store %struct.LmlPlyMesh zeroinitializer, ptr %tm0, align 8
+  store %struct.LmlPlyMesh zeroinitializer, ptr %tm1, align 8
+  store %struct.LmlPlyTriQuadMesh zeroinitializer, ptr %qm, align 8
+  %r0 = call i32 @lml_ply_read_buf(ptr @ply_collinear, i64 188, ptr %tm0)
+  %n0p = getelementptr %struct.LmlPlyMesh, ptr %tm0, i64 0, i32 1
+  %n0 = load i32, ptr %n0p, align 4
+  call void @lml_ply_free(ptr %tm0)
+  %r1 = call i32 @lml_ply_read_buf(ptr @ply_bowtie, i64 188, ptr %tm1)
+  %n1p = getelementptr %struct.LmlPlyMesh, ptr %tm1, i64 0, i32 1
+  %n1 = load i32, ptr %n1p, align 4
+  call void @lml_ply_free(ptr %tm1)
+  %rq = call i32 @lml_ply_triquad_read_buf(ptr @ply_collinear, i64 188, ptr %qm)
+  %rt = call i32 @lml_ply_triquad_triangulate_inplace(ptr %qm)
+  %nqp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %qm, i64 0, i32 5
+  %nq = load i32, ptr %nqp, align 4
+  call void @lml_ply_triquad_free(ptr %qm)
+  %k0 = icmp eq i32 %r0, 1
+  %k1 = icmp eq i32 %n0, 2
+  %k2 = icmp eq i32 %r1, 1
+  %k3 = icmp eq i32 %n1, 2
+  %k4 = icmp eq i32 %rq, 1
+  %k5 = icmp eq i32 %rt, 1
+  %k6 = icmp eq i32 %nq, 6
+  %a0 = and i1 %k0, %k1
+  %a1 = and i1 %k2, %k3
+  %a2 = and i1 %k4, %k5
+  %a01 = and i1 %a0, %a1
+  %a26 = and i1 %a2, %k6
+  %all = and i1 %a01, %a26
+  %res = zext i1 %all to i32
+  ret i32 %res
 }
 
 @t_comp = private unnamed_addr constant [28 x i8] c"linalg/compensated binary32\00"

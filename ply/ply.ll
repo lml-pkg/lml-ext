@@ -272,7 +272,7 @@ entry:
 }
 
 ; Input is a disposable copy of a simple polygon in boundary order.
-; Write exactly n-2 triangles or fail if no nondegenerate ear exists.
+; Write exactly n-2 triangles; fall back to fan split if no nondegenerate ear exists.
 define internal i1 @ply_clip(ptr captures(none) %p, ptr captures(none) %ring, i64 %n, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %triangle = icmp eq i64 %n, 3
@@ -315,7 +315,7 @@ project:
   %ccw = fcmp ogt double %signed, 0.0
   %sign = select i1 %ccw, double 1.0, double -1.0
   %nonzero = fcmp one double %signed, 0.0
-  br i1 %nonzero, label %search, label %fail
+  br i1 %nonzero, label %search, label %fan_fallback
 search:
   %size = phi i64 [ %n, %project ], [ %reduced, %remove ]
   %dst = phi ptr [ %out, %project ], [ %next_dst, %remove ]
@@ -369,9 +369,29 @@ test:
   br i1 %inside, label %reject, label %scan
 reject:
   %retry = icmp ult i64 %i1, %size
-  br i1 %retry, label %candidate, label %fail
-fail:
-  ret i1 false
+  br i1 %retry, label %candidate, label %fan_fallback
+fan_fallback:
+  %rem_size = phi i64 [ %n, %project ], [ %size, %reject ]
+  %fan_dst0 = phi ptr [ %out, %project ], [ %dst, %reject ]
+  %fan_v0 = load i32, ptr %ring, align 4
+  %fan_lim = sub i64 %rem_size, 1
+  br label %fan_loop
+fan_loop:
+  %fi = phi i64 [ 1, %fan_fallback ], [ %fi1, %fan_loop ]
+  %fan_dst = phi ptr [ %fan_dst0, %fan_fallback ], [ %fan_next_dst, %fan_loop ]
+  %fi1 = add i64 %fi, 1
+  %fp1 = getelementptr i32, ptr %ring, i64 %fi
+  %fp2 = getelementptr i32, ptr %ring, i64 %fi1
+  %fv1 = load i32, ptr %fp1, align 4
+  %fv2 = load i32, ptr %fp2, align 4
+  %fd1 = getelementptr i32, ptr %fan_dst, i64 1
+  %fd2 = getelementptr i32, ptr %fan_dst, i64 2
+  store i32 %fan_v0, ptr %fan_dst, align 4
+  store i32 %fv1, ptr %fd1, align 4
+  store i32 %fv2, ptr %fd2, align 4
+  %fan_next_dst = getelementptr i32, ptr %fan_dst, i64 3
+  %fan_more = icmp ult i64 %fi1, %fan_lim
+  br i1 %fan_more, label %fan_loop, label %done
 emit:
   %dst1 = getelementptr i32, ptr %dst, i64 1
   %dst2 = getelementptr i32, ptr %dst, i64 2

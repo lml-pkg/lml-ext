@@ -225,6 +225,28 @@ Pass index-space (x,y,z,pad), one initialized private accessor and matching vali
 - [Implementation](../../nanovdb/nanovdb.ll#L2342): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_nanovdb.ll#L205)
 
+## lml_nanovdb_sample_trilinear_prevalidated_f64
+
+```llvm
+declare double @lml_nanovdb_sample_trilinear_prevalidated_f64(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, double %x, double %y, double %z)
+```
+
+FP64: Supply scalar double index coordinates with an initialized private accessor, validated float grid and matching backing span. No repeated validation.
+
+- [Implementation](../../nanovdb/nanovdb.ll): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_nanovdb.ll)
+
+## lml_nanovdb_sample_trilinear_prevalidated_f64x4
+
+```llvm
+declare double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x double> %xyz_pad)
+```
+
+FP64: Pass double index-space (x,y,z,pad), one initialized private accessor and matching validated float-grid bytes and length. Returns one double sample.
+
+- [Implementation](../../nanovdb/nanovdb.ll): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_nanovdb.ll)
+
 ## lml_nanovdb_sample_trilinear_world
 
 ```llvm

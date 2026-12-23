@@ -33,6 +33,13 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 @t_img_pfm_hdr = private unnamed_addr constant [25 x i8] c"img/pfm_hdr_roundtrip_ok\00", align 1
 @t_img_guard = private unnamed_addr constant [23 x i8] c"img/invalid_and_bounds\00", align 1
 @t_png_force_lin = private unnamed_addr constant [21 x i8] c"img/png_force_linear\00", align 1
+@t_png_ga_enc = private unnamed_addr constant [18 x i8] c"img/png_ga_encode\00", align 1
+@t_exr_dwa_tiles = private unnamed_addr constant [28 x i8] c"img/exr_dwa_nonraw_and_tile\00", align 1
+declare i32 @lml_exr_decompress_block(i32, ptr, i64, ptr, i64, ptr, i32, i32, i32)
+@s_ch_y = private unnamed_addr constant [2 x i8] c"Y\00", align 1
+@c_exr_tiled_decy = private constant [433 x i8] c"\76\2F\31\01\02\02\00\00\63\68\61\6E\6E\65\6C\73\00\63\68\6C\69\73\74\00\13\00\00\00\59\00\02\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\00\63\6F\6D\70\72\65\73\73\69\6F\6E\00\63\6F\6D\70\72\65\73\73\69\6F\6E\00\01\00\00\00\00\64\61\74\61\57\69\6E\64\6F\77\00\62\6F\78\32\69\00\10\00\00\00\00\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\64\69\73\70\6C\61\79\57\69\6E\64\6F\77\00\62\6F\78\32\69\00\10\00\00\00\00\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\6C\69\6E\65\4F\72\64\65\72\00\6C\69\6E\65\4F\72\64\65\72\00\01\00\00\00\01\70\69\78\65\6C\41\73\70\65\63\74\52\61\74\69\6F\00\66\6C\6F\61\74\00\04\00\00\00\00\00\80\3F\73\63\72\65\65\6E\57\69\6E\64\6F\77\43\65\6E\74\65\72\00\76\32\66\00\08\00\00\00\00\00\00\00\00\00\00\00\73\63\72\65\65\6E\57\69\6E\64\6F\77\57\69\64\74\68\00\66\6C\6F\61\74\00\04\00\00\00\00\00\80\3F\74\69\6C\65\73\00\74\69\6C\65\64\65\73\63\00\09\00\00\00\01\00\00\00\01\00\00\00\00\00\51\01\00\00\00\00\00\00\69\01\00\00\00\00\00\00\81\01\00\00\00\00\00\00\99\01\00\00\00\00\00\00\00\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\40\40\01\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\80\40\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\80\3F\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\00\40", align 1
+@c_exr_tiled_rndy = private constant [433 x i8] c"\76\2F\31\01\02\02\00\00\63\68\61\6E\6E\65\6C\73\00\63\68\6C\69\73\74\00\13\00\00\00\59\00\02\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\00\63\6F\6D\70\72\65\73\73\69\6F\6E\00\63\6F\6D\70\72\65\73\73\69\6F\6E\00\01\00\00\00\00\64\61\74\61\57\69\6E\64\6F\77\00\62\6F\78\32\69\00\10\00\00\00\00\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\64\69\73\70\6C\61\79\57\69\6E\64\6F\77\00\62\6F\78\32\69\00\10\00\00\00\00\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\6C\69\6E\65\4F\72\64\65\72\00\6C\69\6E\65\4F\72\64\65\72\00\01\00\00\00\02\70\69\78\65\6C\41\73\70\65\63\74\52\61\74\69\6F\00\66\6C\6F\61\74\00\04\00\00\00\00\00\80\3F\73\63\72\65\65\6E\57\69\6E\64\6F\77\43\65\6E\74\65\72\00\76\32\66\00\08\00\00\00\00\00\00\00\00\00\00\00\73\63\72\65\65\6E\57\69\6E\64\6F\77\57\69\64\74\68\00\66\6C\6F\61\74\00\04\00\00\00\00\00\80\3F\74\69\6C\65\73\00\74\69\6C\65\64\65\73\63\00\09\00\00\00\01\00\00\00\01\00\00\00\00\00\51\01\00\00\00\00\00\00\69\01\00\00\00\00\00\00\81\01\00\00\00\00\00\00\99\01\00\00\00\00\00\00\01\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\80\40\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\80\3F\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\00\40\00\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\40\40", align 1
+@c_exr_tiled_dup = private constant [433 x i8] c"\76\2F\31\01\02\02\00\00\63\68\61\6E\6E\65\6C\73\00\63\68\6C\69\73\74\00\13\00\00\00\59\00\02\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\00\63\6F\6D\70\72\65\73\73\69\6F\6E\00\63\6F\6D\70\72\65\73\73\69\6F\6E\00\01\00\00\00\00\64\61\74\61\57\69\6E\64\6F\77\00\62\6F\78\32\69\00\10\00\00\00\00\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\64\69\73\70\6C\61\79\57\69\6E\64\6F\77\00\62\6F\78\32\69\00\10\00\00\00\00\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\6C\69\6E\65\4F\72\64\65\72\00\6C\69\6E\65\4F\72\64\65\72\00\01\00\00\00\02\70\69\78\65\6C\41\73\70\65\63\74\52\61\74\69\6F\00\66\6C\6F\61\74\00\04\00\00\00\00\00\80\3F\73\63\72\65\65\6E\57\69\6E\64\6F\77\43\65\6E\74\65\72\00\76\32\66\00\08\00\00\00\00\00\00\00\00\00\00\00\73\63\72\65\65\6E\57\69\6E\64\6F\77\57\69\64\74\68\00\66\6C\6F\61\74\00\04\00\00\00\00\00\80\3F\74\69\6C\65\73\00\74\69\6C\65\64\65\73\63\00\09\00\00\00\01\00\00\00\01\00\00\00\00\00\51\01\00\00\00\00\00\00\69\01\00\00\00\00\00\00\81\01\00\00\00\00\00\00\99\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\80\3F\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\80\3F\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\00\40\00\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\40\40", align 1
 @t_img_c1 = private unnamed_addr constant [26 x i8] c"img/c1_png_overflow_guard\00", align 1
 @t_img_c2 = private unnamed_addr constant [27 x i8] c"img/c2_init_overflow_guard\00", align 1
 @t_img_h1 = private unnamed_addr constant [27 x i8] c"img/h1_bounded_slice_parse\00", align 1
@@ -2044,6 +2051,10 @@ entry:
   call void @lml_test_record(ptr @t_mip_srgb_nl, i32 %ms)
   %flin = call i32 @test_png_force_linear()
   call void @lml_test_record(ptr @t_png_force_lin, i32 %flin)
+  %pga = call i32 @test_png_ga_encode()
+  call void @lml_test_record(ptr @t_png_ga_enc, i32 %pga)
+  %exr_dt = call i32 @test_exr_dwa_and_tiles()
+  call void @lml_test_record(ptr @t_exr_dwa_tiles, i32 %exr_dt)
 
   ret void
 }
@@ -2995,6 +3006,173 @@ chk4:
   %c23 = and i1 %c2, %c3
   %c0123 = and i1 %c01, %c23
   %all = and i1 %c0123, %ke4
+  %res = zext i1 %all to i32
+  ret i32 %res
+fail:
+  ret i32 0
+}
+
+; ISS-48: 2-channel Gray+Alpha PNG encode preserves ctype=4 and linear alpha.
+define internal i32 @test_png_ga_encode() nounwind {
+entry:
+  %src = alloca %struct.LmlImage, align 8
+  %dst = alloca %struct.LmlImage, align 8
+  %buf = alloca ptr, align 8
+  %len = alloca i64, align 8
+  %i0 = call i32 @lml_img_init(ptr %src, i32 2, i32 1, i32 2, i32 2, i32 0)
+  %ok_i0 = icmp ne i32 %i0, 0
+  br i1 %ok_i0, label %f32_fill, label %fail
+f32_fill:
+  call void @lml_img_set_channel(ptr %src, i32 0, i32 0, i32 0, float 0.5)
+  call void @lml_img_set_channel(ptr %src, i32 0, i32 0, i32 1, float 0.25)
+  call void @lml_img_set_channel(ptr %src, i32 1, i32 0, i32 0, float 0.125)
+  call void @lml_img_set_channel(ptr %src, i32 1, i32 0, i32 1, float 0.75)
+  %e0 = call i32 @lml_img_encode(ptr %src, i32 0, ptr %buf, ptr %len)
+  call void @lml_img_free(ptr %src)
+  %ok_e0 = icmp ne i32 %e0, 0
+  br i1 %ok_e0, label %f32_dec, label %fail
+f32_dec:
+  %bp0 = load ptr, ptr %buf, align 8
+  %bl0 = load i64, ptr %len, align 8
+  %ctp0 = getelementptr i8, ptr %bp0, i64 25
+  %ct0 = load i8, ptr %ctp0, align 1
+  %k_ct0 = icmp eq i8 %ct0, 4
+  %d0 = call i32 @lml_png_decode(ptr %bp0, i64 %bl0, ptr %dst)
+  call void @lml_free(ptr %bp0)
+  %ok_d0 = icmp ne i32 %d0, 0
+  %ok_hdr0 = and i1 %k_ct0, %ok_d0
+  br i1 %ok_hdr0, label %f32_chk, label %fail
+f32_chk:
+  %chp0 = getelementptr %struct.LmlImage, ptr %dst, i64 0, i32 2
+  %ch0 = load i32, ptr %chp0, align 4
+  %g0 = call float @lml_img_get_channel(ptr %dst, i32 0, i32 0, i32 0, i32 1)
+  %a0 = call float @lml_img_get_channel(ptr %dst, i32 0, i32 0, i32 3, i32 1)
+  %g1 = call float @lml_img_get_channel(ptr %dst, i32 1, i32 0, i32 0, i32 1)
+  %a1 = call float @lml_img_get_channel(ptr %dst, i32 1, i32 0, i32 3, i32 1)
+  call void @lml_img_free(ptr %dst)
+  %kc0 = icmp eq i32 %ch0, 4
+  %kg0 = call i1 @img_near(float %g0, float 0.5, float 0x3F847AE140000000)
+  %ka0 = call i1 @img_near(float %a0, float 0.25, float 0x3F847AE140000000)
+  %kg1 = call i1 @img_near(float %g1, float 0.125, float 0x3F847AE140000000)
+  %ka1 = call i1 @img_near(float %a1, float 0.75, float 0x3F847AE140000000)
+  %p0 = and i1 %kc0, %kg0
+  %p1 = and i1 %ka0, %kg1
+  %p2 = and i1 %p0, %p1
+  %ok0 = and i1 %p2, %ka1
+  %i1 = call i32 @lml_img_init(ptr %src, i32 2, i32 1, i32 2, i32 0, i32 0)
+  %ok_i1 = icmp ne i32 %i1, 0
+  br i1 %ok_i1, label %u8_fill, label %fail
+u8_fill:
+  %pxp = getelementptr %struct.LmlImage, ptr %src, i64 0, i32 6
+  %px = load ptr, ptr %pxp, align 8
+  store i8 64, ptr %px, align 1
+  %px1 = getelementptr i8, ptr %px, i64 1
+  store i8 192, ptr %px1, align 1
+  %e1 = call i32 @lml_img_encode(ptr %src, i32 0, ptr %buf, ptr %len)
+  call void @lml_img_free(ptr %src)
+  %ok_e1 = icmp ne i32 %e1, 0
+  br i1 %ok_e1, label %u8_dec, label %fail
+u8_dec:
+  %bp1 = load ptr, ptr %buf, align 8
+  %bl1 = load i64, ptr %len, align 8
+  %ctp1 = getelementptr i8, ptr %bp1, i64 25
+  %ct1 = load i8, ptr %ctp1, align 1
+  %k_ct1 = icmp eq i8 %ct1, 4
+  %d1 = call i32 @lml_png_decode(ptr %bp1, i64 %bl1, ptr %dst)
+  call void @lml_free(ptr %bp1)
+  %ok_d1 = icmp ne i32 %d1, 0
+  %ok_hdr1 = and i1 %k_ct1, %ok_d1
+  br i1 %ok_hdr1, label %u8_chk, label %fail
+u8_chk:
+  %chp1 = getelementptr %struct.LmlImage, ptr %dst, i64 0, i32 2
+  %ch1 = load i32, ptr %chp1, align 4
+  %dpxp = getelementptr %struct.LmlImage, ptr %dst, i64 0, i32 6
+  %dpx = load ptr, ptr %dpxp, align 8
+  %dg = load i8, ptr %dpx, align 1
+  %dpa = getelementptr i8, ptr %dpx, i64 3
+  %da = load i8, ptr %dpa, align 1
+  call void @lml_img_free(ptr %dst)
+  %kc1 = icmp eq i32 %ch1, 4
+  %kdg = icmp eq i8 %dg, 64
+  %kda = icmp eq i8 %da, -64
+  %q0 = and i1 %kc1, %kdg
+  %q1 = and i1 %q0, %kda
+  %all = and i1 %ok0, %q1
+  %res = zext i1 %all to i32
+  ret i32 %res
+fail:
+  ret i32 0
+}
+
+; ISS-48: DWAA/DWAB must not take raw-block shortcut; DECREASING_Y/RANDOM_Y tiled EXRs decode; duplicate tiles fail.
+define internal i32 @test_exr_dwa_and_tiles() nounwind {
+entry:
+  %src = alloca [16 x i8], align 4
+  %dst = alloca [16 x i8], align 4
+  %ch = alloca %struct.LmlExrChannelDesc, align 8
+  %w = alloca i32, align 4
+  %h = alloca i32, align 4
+  %nc = alloca i32, align 4
+  %fmt = alloca i32, align 4
+  %pix = alloca ptr, align 8
+  store [16 x i8] zeroinitializer, ptr %src, align 4
+  store [16 x i8] zeroinitializer, ptr %dst, align 4
+  %ch0 = getelementptr %struct.LmlExrChannelDesc, ptr %ch, i64 0, i32 0
+  %ch1 = getelementptr %struct.LmlExrChannelDesc, ptr %ch, i64 0, i32 1
+  %ch2 = getelementptr %struct.LmlExrChannelDesc, ptr %ch, i64 0, i32 2
+  store ptr @s_ch_y, ptr %ch0, align 8
+  store i32 1, ptr %ch1, align 4
+  store i32 0, ptr %ch2, align 4
+  %d8 = call i32 @lml_exr_decompress_block(i32 8, ptr %src, i64 16, ptr %dst, i64 16, ptr %ch, i32 1, i32 4, i32 2)
+  %d9 = call i32 @lml_exr_decompress_block(i32 9, ptr %src, i64 16, ptr %dst, i64 16, ptr %ch, i32 1, i32 4, i32 2)
+  %k8 = icmp eq i32 %d8, 0
+  %k9 = icmp eq i32 %d9, 0
+  %r_dec = call i32 @lml_exr_decode_interleaved_f32_alloc(ptr @c_exr_tiled_decy, i64 433, ptr %w, ptr %h, ptr %nc, ptr %fmt, ptr %pix)
+  %ok_dec = icmp eq i32 %r_dec, 1
+  br i1 %ok_dec, label %chk_dec, label %fail
+chk_dec:
+  %p_dec = load ptr, ptr %pix, align 8
+  %v0 = load float, ptr %p_dec, align 4
+  %p1 = getelementptr float, ptr %p_dec, i64 1
+  %p2 = getelementptr float, ptr %p_dec, i64 2
+  %p3 = getelementptr float, ptr %p_dec, i64 3
+  %v1 = load float, ptr %p1, align 4
+  %v2 = load float, ptr %p2, align 4
+  %v3 = load float, ptr %p3, align 4
+  call void @lml_free(ptr %p_dec)
+  %kd0 = fcmp oeq float %v0, 1.0
+  %kd1 = fcmp oeq float %v1, 2.0
+  %kd2 = fcmp oeq float %v2, 3.0
+  %kd3 = fcmp oeq float %v3, 4.0
+  %kd01 = and i1 %kd0, %kd1
+  %kd23 = and i1 %kd2, %kd3
+  %kd = and i1 %kd01, %kd23
+  %r_rnd = call i32 @lml_exr_decode_interleaved_f32_alloc(ptr @c_exr_tiled_rndy, i64 433, ptr %w, ptr %h, ptr %nc, ptr %fmt, ptr %pix)
+  %ok_rnd = icmp eq i32 %r_rnd, 1
+  br i1 %ok_rnd, label %chk_rnd, label %fail
+chk_rnd:
+  %p_rnd = load ptr, ptr %pix, align 8
+  %rv0 = load float, ptr %p_rnd, align 4
+  %rp1 = getelementptr float, ptr %p_rnd, i64 1
+  %rp2 = getelementptr float, ptr %p_rnd, i64 2
+  %rp3 = getelementptr float, ptr %p_rnd, i64 3
+  %rv1 = load float, ptr %rp1, align 4
+  %rv2 = load float, ptr %rp2, align 4
+  %rv3 = load float, ptr %rp3, align 4
+  call void @lml_free(ptr %p_rnd)
+  %kr0 = fcmp oeq float %rv0, 1.0
+  %kr1 = fcmp oeq float %rv1, 2.0
+  %kr2 = fcmp oeq float %rv2, 3.0
+  %kr3 = fcmp oeq float %rv3, 4.0
+  %kr01 = and i1 %kr0, %kr1
+  %kr23 = and i1 %kr2, %kr3
+  %kr = and i1 %kr01, %kr23
+  %r_dup = call i32 @lml_exr_decode_interleaved_f32_alloc(ptr @c_exr_tiled_dup, i64 433, ptr %w, ptr %h, ptr %nc, ptr %fmt, ptr %pix)
+  %kdup = icmp eq i32 %r_dup, 0
+  %a0 = and i1 %k8, %k9
+  %a1 = and i1 %kd, %kr
+  %a2 = and i1 %a0, %a1
+  %all = and i1 %a2, %kdup
   %res = zext i1 %all to i32
   ret i32 %res
 fail:

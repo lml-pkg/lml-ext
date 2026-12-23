@@ -571,7 +571,12 @@ calc_blines:
   %is_raw0 = icmp eq i32 %comp, 0
   br i1 %is_raw0, label %blk_raw_chk, label %chk_raw_eq
 chk_raw_eq:
-  %is_raw1 = icmp eq i64 %psize, %uncomp_sz
+  %is_dwa8 = icmp eq i32 %comp, 8
+  %is_dwa9 = icmp eq i32 %comp, 9
+  %is_dwa = or i1 %is_dwa8, %is_dwa9
+  %not_dwa = xor i1 %is_dwa, true
+  %eq_raw1 = icmp eq i64 %psize, %uncomp_sz
+  %is_raw1 = and i1 %eq_raw1, %not_dwa
   br i1 %is_raw1, label %blk_raw, label %chk_rle
 
 blk_raw_chk:

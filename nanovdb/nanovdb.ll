@@ -48,6 +48,10 @@ declare float @llvm.fmuladd.f32(float, float, float)
 declare <2 x float> @llvm.fmuladd.v2f32(<2 x float>, <2 x float>, <2 x float>)
 declare <4 x float> @llvm.fmuladd.v4f32(<4 x float>, <4 x float>, <4 x float>)
 declare <4 x float> @llvm.fabs.v4f32(<4 x float>)
+declare double @llvm.fmuladd.f64(double, double, double)
+declare <2 x double> @llvm.fmuladd.v2f64(<2 x double>, <2 x double>, <2 x double>)
+declare <4 x double> @llvm.fmuladd.v4f64(<4 x double>, <4 x double>, <4 x double>)
+declare <4 x double> @llvm.fabs.v4f64(<4 x double>)
 declare float @llvm.maxnum.f32(float, float)
 declare <2 x float> @llvm.maxnum.v2f32(<2 x float>, <2 x float>)
 declare <4 x float> @llvm.maxnum.v4f32(<4 x float>, <4 x float>)
@@ -2527,108 +2531,684 @@ ret0:
 }
 
 ; ============================================================================
-; FP64 Thin Wrappers over NanoVDB Float Grid APIs
+; True FP64 NanoVDB Transform & Trilinear Sampling APIs
 ; ============================================================================
 
 %struct.LmlVec3d = type { double, double, double }
 
-; API: FP64: Map a double world-space position into continuous index space.
-define dso_local %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr captures(address_is_null) %grid, %struct.LmlVec3d %p) nounwind memory(argmem: read) {
+define internal i1 @nvdb_has_dmap(ptr captures(none) %grid, ptr %data, i64 %dsz) nounwind memory(read) alwaysinline {
 entry:
+  %d_nn = icmp ne ptr %data, null
+  %sz_ok = icmp uge i64 %dsz, 560
+  %ok = and i1 %d_nn, %sz_ok
+  br i1 %ok, label %check_nz, label %ret_false
+check_nz:
+  %p0 = getelementptr i8, ptr %data, i64 456
+  %p1 = getelementptr i8, ptr %data, i64 464
+  %p2 = getelementptr i8, ptr %data, i64 472
+  %p3 = getelementptr i8, ptr %data, i64 480
+  %p4 = getelementptr i8, ptr %data, i64 488
+  %p5 = getelementptr i8, ptr %data, i64 496
+  %p6 = getelementptr i8, ptr %data, i64 504
+  %p7 = getelementptr i8, ptr %data, i64 512
+  %p8 = getelementptr i8, ptr %data, i64 520
+  %v0 = load i64, ptr %p0, align 1
+  %v1 = load i64, ptr %p1, align 1
+  %v2 = load i64, ptr %p2, align 1
+  %v3 = load i64, ptr %p3, align 1
+  %v4 = load i64, ptr %p4, align 1
+  %v5 = load i64, ptr %p5, align 1
+  %v6 = load i64, ptr %p6, align 1
+  %v7 = load i64, ptr %p7, align 1
+  %v8 = load i64, ptr %p8, align 1
+  %m0 = and i64 %v0, 9223372036854775807
+  %m1 = and i64 %v1, 9223372036854775807
+  %m2 = and i64 %v2, 9223372036854775807
+  %m3 = and i64 %v3, 9223372036854775807
+  %m4 = and i64 %v4, 9223372036854775807
+  %m5 = and i64 %v5, 9223372036854775807
+  %m6 = and i64 %v6, 9223372036854775807
+  %m7 = and i64 %v7, 9223372036854775807
+  %m8 = and i64 %v8, 9223372036854775807
+  %o01 = or i64 %m0, %m1
+  %o23 = or i64 %m2, %m3
+  %o45 = or i64 %m4, %m5
+  %o67 = or i64 %m6, %m7
+  %o03 = or i64 %o01, %o23
+  %o47 = or i64 %o45, %o67
+  %o07 = or i64 %o03, %o47
+  %oall = or i64 %o07, %m8
+  %nz = icmp ne i64 %oall, 0
+  ret i1 %nz
+ret_false:
+  ret i1 false
+}
+
+; API: FP64: Map a double world-space position into continuous index space.
+define dso_local %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr captures(address_is_null) %grid, %struct.LmlVec3d %p) nounwind memory(read) {
+entry:
+  %gn = icmp eq ptr %grid, null
+  br i1 %gn, label %ret_z, label %load_meta
+ret_z:
+  ret %struct.LmlVec3d zeroinitializer
+load_meta:
   %px = extractvalue %struct.LmlVec3d %p, 0
   %py = extractvalue %struct.LmlVec3d %p, 1
   %pz = extractvalue %struct.LmlVec3d %p, 2
-  %xf = fptrunc double %px to float
-  %yf = fptrunc double %py to float
-  %zf = fptrunc double %pz to float
-  %v0 = insertvalue %struct.LmlVec3f poison, float %xf, 0
-  %v1 = insertvalue %struct.LmlVec3f %v0, float %yf, 1
-  %v2 = insertvalue %struct.LmlVec3f %v1, float %zf, 2
-  %rf = call %struct.LmlVec3f @lml_nanovdb_world_to_index_point(ptr %grid, %struct.LmlVec3f %v2)
-  %rx = extractvalue %struct.LmlVec3f %rf, 0
-  %ry = extractvalue %struct.LmlVec3f %rf, 1
-  %rz = extractvalue %struct.LmlVec3f %rf, 2
-  %xd = fpext float %rx to double
-  %yd = fpext float %ry to double
-  %zd = fpext float %rz to double
-  %d0 = insertvalue %struct.LmlVec3d poison, double %xd, 0
-  %d1 = insertvalue %struct.LmlVec3d %d0, double %yd, 1
-  %d2 = insertvalue %struct.LmlVec3d %d1, double %zd, 2
+  %dp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 0
+  %dsp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 1
+  %data = load ptr, ptr %dp, align 8
+  %dsz = load i64, ptr %dsp, align 8
+  %use_d = call i1 @nvdb_has_dmap(ptr %grid, ptr %data, i64 %dsz)
+  br i1 %use_d, label %ld_dmap, label %ld_fmap
+ld_dmap:
+  %dv0p = getelementptr i8, ptr %data, i64 528
+  %dv1p = getelementptr i8, ptr %data, i64 536
+  %dv2p = getelementptr i8, ptr %data, i64 544
+  %dvx = load double, ptr %dv0p, align 1
+  %dvy = load double, ptr %dv1p, align 1
+  %dvz = load double, ptr %dv2p, align 1
+  %dm0p = getelementptr i8, ptr %data, i64 456
+  %dm1p = getelementptr i8, ptr %data, i64 464
+  %dm2p = getelementptr i8, ptr %data, i64 472
+  %dm3p = getelementptr i8, ptr %data, i64 480
+  %dm4p = getelementptr i8, ptr %data, i64 488
+  %dm5p = getelementptr i8, ptr %data, i64 496
+  %dm6p = getelementptr i8, ptr %data, i64 504
+  %dm7p = getelementptr i8, ptr %data, i64 512
+  %dm8p = getelementptr i8, ptr %data, i64 520
+  %dm0 = load double, ptr %dm0p, align 1
+  %dm1 = load double, ptr %dm1p, align 1
+  %dm2 = load double, ptr %dm2p, align 1
+  %dm3 = load double, ptr %dm3p, align 1
+  %dm4 = load double, ptr %dm4p, align 1
+  %dm5 = load double, ptr %dm5p, align 1
+  %dm6 = load double, ptr %dm6p, align 1
+  %dm7 = load double, ptr %dm7p, align 1
+  %dm8 = load double, ptr %dm8p, align 1
+  br label %compute
+ld_fmap:
+  %fv0p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 8, i64 0
+  %fv1p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 8, i64 1
+  %fv2p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 8, i64 2
+  %fvx0 = load float, ptr %fv0p, align 4
+  %fvy0 = load float, ptr %fv1p, align 4
+  %fvz0 = load float, ptr %fv2p, align 4
+  %fvx = fpext float %fvx0 to double
+  %fvy = fpext float %fvy0 to double
+  %fvz = fpext float %fvz0 to double
+  %fm0p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 0
+  %fm1p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 1
+  %fm2p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 2
+  %fm3p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 3
+  %fm4p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 4
+  %fm5p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 5
+  %fm6p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 6
+  %fm7p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 7
+  %fm8p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 8
+  %fm0_ = load float, ptr %fm0p, align 4
+  %fm1_ = load float, ptr %fm1p, align 4
+  %fm2_ = load float, ptr %fm2p, align 4
+  %fm3_ = load float, ptr %fm3p, align 4
+  %fm4_ = load float, ptr %fm4p, align 4
+  %fm5_ = load float, ptr %fm5p, align 4
+  %fm6_ = load float, ptr %fm6p, align 4
+  %fm7_ = load float, ptr %fm7p, align 4
+  %fm8_ = load float, ptr %fm8p, align 4
+  %fm0 = fpext float %fm0_ to double
+  %fm1 = fpext float %fm1_ to double
+  %fm2 = fpext float %fm2_ to double
+  %fm3 = fpext float %fm3_ to double
+  %fm4 = fpext float %fm4_ to double
+  %fm5 = fpext float %fm5_ to double
+  %fm6 = fpext float %fm6_ to double
+  %fm7 = fpext float %fm7_ to double
+  %fm8 = fpext float %fm8_ to double
+  br label %compute
+compute:
+  %vx = phi double [ %dvx, %ld_dmap ], [ %fvx, %ld_fmap ]
+  %vy = phi double [ %dvy, %ld_dmap ], [ %fvy, %ld_fmap ]
+  %vz = phi double [ %dvz, %ld_dmap ], [ %fvz, %ld_fmap ]
+  %m0 = phi double [ %dm0, %ld_dmap ], [ %fm0, %ld_fmap ]
+  %m1 = phi double [ %dm1, %ld_dmap ], [ %fm1, %ld_fmap ]
+  %m2 = phi double [ %dm2, %ld_dmap ], [ %fm2, %ld_fmap ]
+  %m3 = phi double [ %dm3, %ld_dmap ], [ %fm3, %ld_fmap ]
+  %m4 = phi double [ %dm4, %ld_dmap ], [ %fm4, %ld_fmap ]
+  %m5 = phi double [ %dm5, %ld_dmap ], [ %fm5, %ld_fmap ]
+  %m6 = phi double [ %dm6, %ld_dmap ], [ %fm6, %ld_fmap ]
+  %m7 = phi double [ %dm7, %ld_dmap ], [ %fm7, %ld_fmap ]
+  %m8 = phi double [ %dm8, %ld_dmap ], [ %fm8, %ld_fmap ]
+  %x = fsub double %px, %vx
+  %y = fsub double %py, %vy
+  %z = fsub double %pz, %vz
+  %zm2 = fmul double %z, %m2
+  %rx0 = call double @llvm.fmuladd.f64(double %y, double %m1, double %zm2)
+  %rx = call double @llvm.fmuladd.f64(double %x, double %m0, double %rx0)
+  %zm5 = fmul double %z, %m5
+  %ry0 = call double @llvm.fmuladd.f64(double %y, double %m4, double %zm5)
+  %ry = call double @llvm.fmuladd.f64(double %x, double %m3, double %ry0)
+  %zm8 = fmul double %z, %m8
+  %rz0 = call double @llvm.fmuladd.f64(double %y, double %m7, double %zm8)
+  %rz = call double @llvm.fmuladd.f64(double %x, double %m6, double %rz0)
+  %d0 = insertvalue %struct.LmlVec3d poison, double %rx, 0
+  %d1 = insertvalue %struct.LmlVec3d %d0, double %ry, 1
+  %d2 = insertvalue %struct.LmlVec3d %d1, double %rz, 2
   ret %struct.LmlVec3d %d2
 }
 
 ; API: FP64: Map a double world-space direction vector into index space ignoring translation.
-define dso_local %struct.LmlVec3d @lml_nanovdb_world_to_index_vector_f64(ptr captures(address_is_null) %grid, %struct.LmlVec3d %v) nounwind memory(argmem: read) {
+define dso_local %struct.LmlVec3d @lml_nanovdb_world_to_index_vector_f64(ptr captures(address_is_null) %grid, %struct.LmlVec3d %v) nounwind memory(read) {
 entry:
-  %px = extractvalue %struct.LmlVec3d %v, 0
-  %py = extractvalue %struct.LmlVec3d %v, 1
-  %pz = extractvalue %struct.LmlVec3d %v, 2
-  %xf = fptrunc double %px to float
-  %yf = fptrunc double %py to float
-  %zf = fptrunc double %pz to float
-  %v0 = insertvalue %struct.LmlVec3f poison, float %xf, 0
-  %v1 = insertvalue %struct.LmlVec3f %v0, float %yf, 1
-  %v2 = insertvalue %struct.LmlVec3f %v1, float %zf, 2
-  %rf = call %struct.LmlVec3f @lml_nanovdb_world_to_index_vector(ptr %grid, %struct.LmlVec3f %v2)
-  %rx = extractvalue %struct.LmlVec3f %rf, 0
-  %ry = extractvalue %struct.LmlVec3f %rf, 1
-  %rz = extractvalue %struct.LmlVec3f %rf, 2
-  %xd = fpext float %rx to double
-  %yd = fpext float %ry to double
-  %zd = fpext float %rz to double
-  %d0 = insertvalue %struct.LmlVec3d poison, double %xd, 0
-  %d1 = insertvalue %struct.LmlVec3d %d0, double %yd, 1
-  %d2 = insertvalue %struct.LmlVec3d %d1, double %zd, 2
+  %gn = icmp eq ptr %grid, null
+  br i1 %gn, label %ret_z, label %load_meta
+ret_z:
+  ret %struct.LmlVec3d zeroinitializer
+load_meta:
+  %x = extractvalue %struct.LmlVec3d %v, 0
+  %y = extractvalue %struct.LmlVec3d %v, 1
+  %z = extractvalue %struct.LmlVec3d %v, 2
+  %dp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 0
+  %dsp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 1
+  %data = load ptr, ptr %dp, align 8
+  %dsz = load i64, ptr %dsp, align 8
+  %use_d = call i1 @nvdb_has_dmap(ptr %grid, ptr %data, i64 %dsz)
+  br i1 %use_d, label %ld_dmap, label %ld_fmap
+ld_dmap:
+  %dm0p = getelementptr i8, ptr %data, i64 456
+  %dm1p = getelementptr i8, ptr %data, i64 464
+  %dm2p = getelementptr i8, ptr %data, i64 472
+  %dm3p = getelementptr i8, ptr %data, i64 480
+  %dm4p = getelementptr i8, ptr %data, i64 488
+  %dm5p = getelementptr i8, ptr %data, i64 496
+  %dm6p = getelementptr i8, ptr %data, i64 504
+  %dm7p = getelementptr i8, ptr %data, i64 512
+  %dm8p = getelementptr i8, ptr %data, i64 520
+  %dm0 = load double, ptr %dm0p, align 1
+  %dm1 = load double, ptr %dm1p, align 1
+  %dm2 = load double, ptr %dm2p, align 1
+  %dm3 = load double, ptr %dm3p, align 1
+  %dm4 = load double, ptr %dm4p, align 1
+  %dm5 = load double, ptr %dm5p, align 1
+  %dm6 = load double, ptr %dm6p, align 1
+  %dm7 = load double, ptr %dm7p, align 1
+  %dm8 = load double, ptr %dm8p, align 1
+  br label %compute
+ld_fmap:
+  %fm0p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 0
+  %fm1p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 1
+  %fm2p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 2
+  %fm3p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 3
+  %fm4p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 4
+  %fm5p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 5
+  %fm6p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 6
+  %fm7p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 7
+  %fm8p = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 7, i64 8
+  %fm0_ = load float, ptr %fm0p, align 4
+  %fm1_ = load float, ptr %fm1p, align 4
+  %fm2_ = load float, ptr %fm2p, align 4
+  %fm3_ = load float, ptr %fm3p, align 4
+  %fm4_ = load float, ptr %fm4p, align 4
+  %fm5_ = load float, ptr %fm5p, align 4
+  %fm6_ = load float, ptr %fm6p, align 4
+  %fm7_ = load float, ptr %fm7p, align 4
+  %fm8_ = load float, ptr %fm8p, align 4
+  %fm0 = fpext float %fm0_ to double
+  %fm1 = fpext float %fm1_ to double
+  %fm2 = fpext float %fm2_ to double
+  %fm3 = fpext float %fm3_ to double
+  %fm4 = fpext float %fm4_ to double
+  %fm5 = fpext float %fm5_ to double
+  %fm6 = fpext float %fm6_ to double
+  %fm7 = fpext float %fm7_ to double
+  %fm8 = fpext float %fm8_ to double
+  br label %compute
+compute:
+  %m0 = phi double [ %dm0, %ld_dmap ], [ %fm0, %ld_fmap ]
+  %m1 = phi double [ %dm1, %ld_dmap ], [ %fm1, %ld_fmap ]
+  %m2 = phi double [ %dm2, %ld_dmap ], [ %fm2, %ld_fmap ]
+  %m3 = phi double [ %dm3, %ld_dmap ], [ %fm3, %ld_fmap ]
+  %m4 = phi double [ %dm4, %ld_dmap ], [ %fm4, %ld_fmap ]
+  %m5 = phi double [ %dm5, %ld_dmap ], [ %fm5, %ld_fmap ]
+  %m6 = phi double [ %dm6, %ld_dmap ], [ %fm6, %ld_fmap ]
+  %m7 = phi double [ %dm7, %ld_dmap ], [ %fm7, %ld_fmap ]
+  %m8 = phi double [ %dm8, %ld_dmap ], [ %fm8, %ld_fmap ]
+  %zm2 = fmul double %z, %m2
+  %rx0 = call double @llvm.fmuladd.f64(double %y, double %m1, double %zm2)
+  %rx = call double @llvm.fmuladd.f64(double %x, double %m0, double %rx0)
+  %zm5 = fmul double %z, %m5
+  %ry0 = call double @llvm.fmuladd.f64(double %y, double %m4, double %zm5)
+  %ry = call double @llvm.fmuladd.f64(double %x, double %m3, double %ry0)
+  %zm8 = fmul double %z, %m8
+  %rz0 = call double @llvm.fmuladd.f64(double %y, double %m7, double %zm8)
+  %rz = call double @llvm.fmuladd.f64(double %x, double %m6, double %rz0)
+  %d0 = insertvalue %struct.LmlVec3d poison, double %rx, 0
+  %d1 = insertvalue %struct.LmlVec3d %d0, double %ry, 1
+  %d2 = insertvalue %struct.LmlVec3d %d1, double %rz, 2
   ret %struct.LmlVec3d %d2
 }
 
-; API: FP64: Trilinearly sample a NanoVDB grid at double world-space coordinates.
-define dso_local double @lml_nanovdb_sample_trilinear_world_f64(ptr %grid, %struct.LmlVec3d %world_p) nounwind {
+define internal double @nvdb_lerp_f64(double %a, double %b, double %w) nounwind memory(none) alwaysinline {
 entry:
-  %px = extractvalue %struct.LmlVec3d %world_p, 0
-  %py = extractvalue %struct.LmlVec3d %world_p, 1
-  %pz = extractvalue %struct.LmlVec3d %world_p, 2
-  %xf = fptrunc double %px to float
-  %yf = fptrunc double %py to float
-  %zf = fptrunc double %pz to float
-  %v0 = insertvalue %struct.LmlVec3f poison, float %xf, 0
-  %v1 = insertvalue %struct.LmlVec3f %v0, float %yf, 1
-  %v2 = insertvalue %struct.LmlVec3f %v1, float %zf, 2
-  %rf = call float @lml_nanovdb_sample_trilinear_world(ptr %grid, %struct.LmlVec3f %v2)
-  %rd = fpext float %rf to double
-  ret double %rd
+  %d = fsub double %b, %a
+  %r = call double @llvm.fmuladd.f64(double %w, double %d, double %a)
+  ret double %r
 }
 
-; API: FP64: Trilinearly sample a NanoVDB grid at double index-space coordinates.
-define dso_local double @lml_nanovdb_sample_trilinear_index_f64(ptr %grid, %struct.LmlVec3d %idx_xyz) nounwind {
+define internal preserve_mostcc double @nvdb_trilinear_multi_slow_f64(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck, double %ux, double %uy, double %uz) nounwind cold noinline {
 entry:
-  %px = extractvalue %struct.LmlVec3d %idx_xyz, 0
-  %py = extractvalue %struct.LmlVec3d %idx_xyz, 1
-  %pz = extractvalue %struct.LmlVec3d %idx_xyz, 2
-  %xf = fptrunc double %px to float
-  %yf = fptrunc double %py to float
-  %zf = fptrunc double %pz to float
-  %v0 = insertvalue %struct.LmlVec3f poison, float %xf, 0
-  %v1 = insertvalue %struct.LmlVec3f %v0, float %yf, 1
-  %v2 = insertvalue %struct.LmlVec3f %v1, float %zf, 2
-  %rf = call float @lml_nanovdb_sample_trilinear_index(ptr %grid, %struct.LmlVec3f %v2)
-  %rd = fpext float %rf to double
-  ret double %rd
+  %ci1 = add i32 %ci, 1
+  %cj1 = add i32 %cj, 1
+  %ck1 = add i32 %ck, 1
+  %f000 = call float @nvdb_voxel_checked(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck)
+  %f001 = call float @nvdb_voxel_checked(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck1)
+  %v000 = fpext float %f000 to double
+  %v001 = fpext float %f001 to double
+  %vy0 = call double @nvdb_lerp_f64(double %v000, double %v001, double %uz)
+  %f011 = call float @nvdb_voxel_checked(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj1, i32 %ck1)
+  %f010 = call float @nvdb_voxel_checked(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj1, i32 %ck)
+  %v011 = fpext float %f011 to double
+  %v010 = fpext float %f010 to double
+  %vy1 = call double @nvdb_lerp_f64(double %v010, double %v011, double %uz)
+  %vx0 = call double @nvdb_lerp_f64(double %vy0, double %vy1, double %uy)
+  %f110 = call float @nvdb_voxel_checked(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci1, i32 %cj1, i32 %ck)
+  %f111 = call float @nvdb_voxel_checked(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci1, i32 %cj1, i32 %ck1)
+  %v110 = fpext float %f110 to double
+  %v111 = fpext float %f111 to double
+  %vy1_b = call double @nvdb_lerp_f64(double %v110, double %v111, double %uz)
+  %f101 = call float @nvdb_voxel_checked(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci1, i32 %cj, i32 %ck1)
+  %f100 = call float @nvdb_voxel_checked(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci1, i32 %cj, i32 %ck)
+  %v101 = fpext float %f101 to double
+  %v100 = fpext float %f100 to double
+  %vy0_b = call double @nvdb_lerp_f64(double %v100, double %v101, double %uz)
+  %vx1 = call double @nvdb_lerp_f64(double %vy0_b, double %vy1_b, double %uy)
+  %res = call double @nvdb_lerp_f64(double %vx0, double %vx1, double %ux)
+  ret double %res
+}
+
+define internal preserve_mostcc double @nvdb_trilinear_boundary_slow_f64(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x i32> %vi, <4 x i32> %vl, <4 x double> %vu) nounwind cold noinline {
+entry:
+  %ci = extractelement <4 x i32> %vi, i32 0
+  %cj = extractelement <4 x i32> %vi, i32 1
+  %ck = extractelement <4 x i32> %vi, i32 2
+  %lx = extractelement <4 x i32> %vl, i32 0
+  %ly = extractelement <4 x i32> %vl, i32 1
+  %lz = extractelement <4 x i32> %vl, i32 2
+  %ux = extractelement <4 x double> %vu, i32 0
+  %uy = extractelement <4 x double> %vu, i32 1
+  %uz = extractelement <4 x double> %vu, i32 2
+  %x7 = icmp eq i32 %lx, 7
+  %y7 = icmp eq i32 %ly, 7
+  %z7 = icmp eq i32 %lz, 7
+  %bx = zext i1 %x7 to i32
+  %by = zext i1 %y7 to i32
+  %bz = zext i1 %z7 to i32
+  %c_xy = add nuw nsw i32 %bx, %by
+  %c_all = add nuw nsw i32 %c_xy, %bz
+  %is_1ax = icmp eq i32 %c_all, 1
+  br i1 %is_1ax, label %fast_2leaf, label %multi_slow
+
+fast_2leaf:
+  %pr0 = call %struct.NanoLeafVals @nvdb_probe_leaf_inline(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck)
+  %ni = add i32 %ci, %bx
+  %nj = add i32 %cj, %by
+  %nk = add i32 %ck, %bz
+  %pr1 = call %struct.NanoLeafVals @nvdb_probe_leaf_inline(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ni, i32 %nj, i32 %nk)
+  %vb0 = extractvalue %struct.NanoLeafVals %pr0, 0
+  %c0f = extractvalue %struct.NanoLeafVals %pr0, 1
+  %vb1 = extractvalue %struct.NanoLeafVals %pr1, 0
+  %c1f = extractvalue %struct.NanoLeafVals %pr1, 1
+  %c0 = fpext float %c0f to double
+  %c1 = fpext float %c1f to double
+  %n0 = icmp eq ptr %vb0, null
+  %n1 = icmp eq ptr %vb1, null
+  %both_c = and i1 %n0, %n1
+  br i1 %both_c, label %c2_const, label %c2_dispatch
+
+c2_const:
+  %w_yz = select i1 %y7, double %uy, double %uz
+  %w_2c = select i1 %x7, double %ux, double %w_yz
+  %r_2c = call double @nvdb_lerp_f64(double %c0, double %c1, double %w_2c)
+  ret double %r_2c
+
+c2_dispatch:
+  br i1 %x7, label %c2_x, label %c2_chk_y
+c2_chk_y:
+  br i1 %y7, label %c2_y, label %c2_z
+
+c2_x:
+  %ly3_x = shl i32 %ly, 3
+  %lyz_x = or i32 %ly3_x, %lz
+  br i1 %n0, label %c2_x0_c, label %c2_x0_l
+c2_x0_c:
+  %s0_x = insertelement <4 x double> poison, double %c0, i32 0
+  %vx0_xc = shufflevector <4 x double> %s0_x, <4 x double> poison, <4 x i32> zeroinitializer
+  br label %c2_x1_chk
+c2_x0_l:
+  %idx0_x = or i32 448, %lyz_x
+  %idx0_x64 = zext i32 %idx0_x to i64
+  %bp0_x = getelementptr float, ptr %vb0, i64 %idx0_x64
+  %p01_x = getelementptr float, ptr %bp0_x, i64 8
+  %q00_x = load <2 x float>, ptr %bp0_x, align 1
+  %q01_x = load <2 x float>, ptr %p01_x, align 1
+  %vx0_xlf = shufflevector <2 x float> %q00_x, <2 x float> %q01_x, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %vx0_xl = fpext <4 x float> %vx0_xlf to <4 x double>
+  br label %c2_x1_chk
+c2_x1_chk:
+  %vx0_x = phi <4 x double> [ %vx0_xc, %c2_x0_c ], [ %vx0_xl, %c2_x0_l ]
+  br i1 %n1, label %c2_x1_c, label %c2_x1_l
+c2_x1_c:
+  %s1_x = insertelement <4 x double> poison, double %c1, i32 0
+  %vx1_xc = shufflevector <4 x double> %s1_x, <4 x double> poison, <4 x i32> zeroinitializer
+  br label %c2_x_done
+c2_x1_l:
+  %lyz_x64 = zext i32 %lyz_x to i64
+  %bp1_x = getelementptr float, ptr %vb1, i64 %lyz_x64
+  %p11_x = getelementptr float, ptr %bp1_x, i64 8
+  %q10_x = load <2 x float>, ptr %bp1_x, align 1
+  %q11_x = load <2 x float>, ptr %p11_x, align 1
+  %vx1_xlf = shufflevector <2 x float> %q10_x, <2 x float> %q11_x, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %vx1_xl = fpext <4 x float> %vx1_xlf to <4 x double>
+  br label %c2_x_done
+c2_x_done:
+  %vx1_x = phi <4 x double> [ %vx1_xc, %c2_x1_c ], [ %vx1_xl, %c2_x1_l ]
+  br label %tri_simd
+
+c2_y:
+  %lx6_y = shl i32 %lx, 6
+  %lxz_y = or i32 %lx6_y, %lz
+  br i1 %n0, label %c2_y0_c, label %c2_y0_l
+c2_y0_c:
+  %s0_y = insertelement <2 x double> poison, double %c0, i32 0
+  %q0_yc = shufflevector <2 x double> %s0_y, <2 x double> poison, <2 x i32> zeroinitializer
+  br label %c2_y1_chk
+c2_y0_l:
+  %idx0_y = or i32 %lxz_y, 56
+  %idx0_y64 = zext i32 %idx0_y to i64
+  %bp0_y = getelementptr float, ptr %vb0, i64 %idx0_y64
+  %p10_y = getelementptr float, ptr %bp0_y, i64 64
+  %q00_ylf = load <2 x float>, ptr %bp0_y, align 1
+  %q10_ylf = load <2 x float>, ptr %p10_y, align 1
+  %q00_yl = fpext <2 x float> %q00_ylf to <2 x double>
+  %q10_yl = fpext <2 x float> %q10_ylf to <2 x double>
+  br label %c2_y1_chk
+c2_y1_chk:
+  %q00_y = phi <2 x double> [ %q0_yc, %c2_y0_c ], [ %q00_yl, %c2_y0_l ]
+  %q10_y = phi <2 x double> [ %q0_yc, %c2_y0_c ], [ %q10_yl, %c2_y0_l ]
+  br i1 %n1, label %c2_y1_c, label %c2_y1_l
+c2_y1_c:
+  %s1_y = insertelement <2 x double> poison, double %c1, i32 0
+  %q1_yc = shufflevector <2 x double> %s1_y, <2 x double> poison, <2 x i32> zeroinitializer
+  br label %c2_y_done
+c2_y1_l:
+  %lxz_y64 = zext i32 %lxz_y to i64
+  %bp1_y = getelementptr float, ptr %vb1, i64 %lxz_y64
+  %p11_y = getelementptr float, ptr %bp1_y, i64 64
+  %q01_ylf = load <2 x float>, ptr %bp1_y, align 1
+  %q11_ylf = load <2 x float>, ptr %p11_y, align 1
+  %q01_yl = fpext <2 x float> %q01_ylf to <2 x double>
+  %q11_yl = fpext <2 x float> %q11_ylf to <2 x double>
+  br label %c2_y_done
+c2_y_done:
+  %q01_y = phi <2 x double> [ %q1_yc, %c2_y1_c ], [ %q01_yl, %c2_y1_l ]
+  %q11_y = phi <2 x double> [ %q1_yc, %c2_y1_c ], [ %q11_yl, %c2_y1_l ]
+  %vx0_y = shufflevector <2 x double> %q00_y, <2 x double> %q01_y, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %vx1_y = shufflevector <2 x double> %q10_y, <2 x double> %q11_y, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  br label %tri_simd
+
+c2_z:
+  %lx6_z = shl i32 %lx, 6
+  %ly3_z = shl i32 %ly, 3
+  %lxy_z = or i32 %lx6_z, %ly3_z
+  br i1 %n0, label %c2_z0_c, label %c2_z0_l
+c2_z0_c:
+  br label %c2_z1_chk
+c2_z0_l:
+  %idx0_z = or i32 %lxy_z, 7
+  %idx0_z64 = zext i32 %idx0_z to i64
+  %bp0_z = getelementptr float, ptr %vb0, i64 %idx0_z64
+  %p0_z01 = getelementptr float, ptr %bp0_z, i64 8
+  %p0_z10 = getelementptr float, ptr %bp0_z, i64 64
+  %p0_z11 = getelementptr float, ptr %bp0_z, i64 72
+  %z0_00f = load float, ptr %bp0_z, align 1
+  %z0_01f = load float, ptr %p0_z01, align 1
+  %z0_10f = load float, ptr %p0_z10, align 1
+  %z0_11f = load float, ptr %p0_z11, align 1
+  %z0_00l = fpext float %z0_00f to double
+  %z0_01l = fpext float %z0_01f to double
+  %z0_10l = fpext float %z0_10f to double
+  %z0_11l = fpext float %z0_11f to double
+  br label %c2_z1_chk
+c2_z1_chk:
+  %z0_00 = phi double [ %c0, %c2_z0_c ], [ %z0_00l, %c2_z0_l ]
+  %z0_01 = phi double [ %c0, %c2_z0_c ], [ %z0_01l, %c2_z0_l ]
+  %z0_10 = phi double [ %c0, %c2_z0_c ], [ %z0_10l, %c2_z0_l ]
+  %z0_11 = phi double [ %c0, %c2_z0_c ], [ %z0_11l, %c2_z0_l ]
+  br i1 %n1, label %c2_z1_c, label %c2_z1_l
+c2_z1_c:
+  br label %c2_z_done
+c2_z1_l:
+  %lxy_z64 = zext i32 %lxy_z to i64
+  %bp1_z = getelementptr float, ptr %vb1, i64 %lxy_z64
+  %p1_z01 = getelementptr float, ptr %bp1_z, i64 8
+  %p1_z10 = getelementptr float, ptr %bp1_z, i64 64
+  %p1_z11 = getelementptr float, ptr %bp1_z, i64 72
+  %z1_00f = load float, ptr %bp1_z, align 1
+  %z1_01f = load float, ptr %p1_z01, align 1
+  %z1_10f = load float, ptr %p1_z10, align 1
+  %z1_11f = load float, ptr %p1_z11, align 1
+  %z1_00l = fpext float %z1_00f to double
+  %z1_01l = fpext float %z1_01f to double
+  %z1_10l = fpext float %z1_10f to double
+  %z1_11l = fpext float %z1_11f to double
+  br label %c2_z_done
+c2_z_done:
+  %z1_00 = phi double [ %c1, %c2_z1_c ], [ %z1_00l, %c2_z1_l ]
+  %z1_01 = phi double [ %c1, %c2_z1_c ], [ %z1_01l, %c2_z1_l ]
+  %z1_10 = phi double [ %c1, %c2_z1_c ], [ %z1_10l, %c2_z1_l ]
+  %z1_11 = phi double [ %c1, %c2_z1_c ], [ %z1_11l, %c2_z1_l ]
+  %vz0_a = insertelement <4 x double> poison, double %z0_00, i32 0
+  %vz0_b = insertelement <4 x double> %vz0_a, double %z1_00, i32 1
+  %vz0_c = insertelement <4 x double> %vz0_b, double %z0_01, i32 2
+  %vx0_z = insertelement <4 x double> %vz0_c, double %z1_01, i32 3
+  %vz1_a = insertelement <4 x double> poison, double %z0_10, i32 0
+  %vz1_b = insertelement <4 x double> %vz1_a, double %z1_10, i32 1
+  %vz1_c = insertelement <4 x double> %vz1_b, double %z0_11, i32 2
+  %vx1_z = insertelement <4 x double> %vz1_c, double %z1_11, i32 3
+  br label %tri_simd
+
+tri_simd:
+  %vx0_4 = phi <4 x double> [ %vx0_x, %c2_x_done ], [ %vx0_y, %c2_y_done ], [ %vx0_z, %c2_z_done ]
+  %vx1_4 = phi <4 x double> [ %vx1_x, %c2_x_done ], [ %vx1_y, %c2_y_done ], [ %vx1_z, %c2_z_done ]
+  %vz0_4 = shufflevector <4 x double> %vx0_4, <4 x double> %vx1_4, <4 x i32> <i32 0, i32 2, i32 4, i32 6>
+  %vz1_4 = shufflevector <4 x double> %vx0_4, <4 x double> %vx1_4, <4 x i32> <i32 1, i32 3, i32 5, i32 7>
+  %uz0 = insertelement <4 x double> poison, double %uz, i32 0
+  %vuz = shufflevector <4 x double> %uz0, <4 x double> poison, <4 x i32> zeroinitializer
+  %dz4 = fsub <4 x double> %vz1_4, %vz0_4
+  %fz4 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %vuz, <4 x double> %dz4, <4 x double> %vz0_4)
+  %cy0 = shufflevector <4 x double> %fz4, <4 x double> poison, <2 x i32> <i32 0, i32 2>
+  %cy1 = shufflevector <4 x double> %fz4, <4 x double> poison, <2 x i32> <i32 1, i32 3>
+  %uy0 = insertelement <2 x double> poison, double %uy, i32 0
+  %vuy = shufflevector <2 x double> %uy0, <2 x double> poison, <2 x i32> zeroinitializer
+  %dy2 = fsub <2 x double> %cy1, %cy0
+  %fy2 = call <2 x double> @llvm.fmuladd.v2f64(<2 x double> %vuy, <2 x double> %dy2, <2 x double> %cy0)
+  %cx0 = extractelement <2 x double> %fy2, i32 0
+  %cx1 = extractelement <2 x double> %fy2, i32 1
+  %fres = call double @nvdb_lerp_f64(double %cx0, double %cx1, double %ux)
+  ret double %fres
+
+multi_slow:
+  %mres = call preserve_mostcc double @nvdb_trilinear_multi_slow_f64(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci, i32 %cj, i32 %ck, double %ux, double %uy, double %uz)
+  ret double %mres
+}
+
+; API: FP64: Pass double index-space (x,y,z,pad), one initialized private accessor and matching validated float-grid bytes and length. Returns one double sample.
+define dso_local double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x double> %xyz_pad) nounwind alwaysinline {
+entry:
+  %vxyz = insertelement <4 x double> %xyz_pad, double 0.0, i32 3
+  %vabs = call <4 x double> @llvm.fabs.v4f64(<4 x double> %vxyz)
+  %vok = fcmp ole <4 x double> %vabs, <double 0x41DFFFFFFF800000, double 0x41DFFFFFFF800000, double 0x41DFFFFFFF800000, double 0x41DFFFFFFF800000>
+  %vok_bits = bitcast <4 x i1> %vok to i4
+  %ok_xyz0 = icmp eq i4 %vok_bits, -1
+  %ok_xyz = call i1 @llvm.expect.i1(i1 %ok_xyz0, i1 true)
+  br i1 %ok_xyz, label %do_tri, label %do_bg_fb
+
+do_bg_fb:
+  %bgp_fb = getelementptr inbounds %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 6
+  %bgv_fbf = load float, ptr %bgp_fb, align 4
+  %bgv_fb = fpext float %bgv_fbf to double
+  ret double %bgv_fb
+
+do_tri:
+  %trunc = fptosi <4 x double> %vxyz to <4 x i32>
+  %tf = sitofp <4 x i32> %trunc to <4 x double>
+  %below = fcmp ogt <4 x double> %tf, %vxyz
+  %adj = sext <4 x i1> %below to <4 x i32>
+  %vi = add <4 x i32> %trunc, %adj
+  %vf = sitofp <4 x i32> %vi to <4 x double>
+  %vu = fsub <4 x double> %vxyz, %vf
+  %vl = and <4 x i32> %vi, <i32 7, i32 7, i32 7, i32 0>
+
+  %v7 = icmp eq <4 x i32> %vl, <i32 7, i32 7, i32 7, i32 7>
+  %v7_bits = bitcast <4 x i1> %v7 to i4
+  %is_in0 = icmp eq i4 %v7_bits, 0
+  %is_in = call i1 @llvm.expect.i1(i1 %is_in0, i1 true)
+  br i1 %is_in, label %fast_leaf, label %boundary_slow
+
+fast_leaf:
+  %vlk = and <4 x i32> %vi, <i32 -8, i32 -8, i32 -8, i32 0>
+  %a1 = getelementptr inbounds %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 1
+  %vc_raw = load <4 x i32>, ptr %a1, align 8
+  %veq = icmp eq <4 x i32> %vlk, %vc_raw
+  %veq_b = bitcast <4 x i1> %veq to i4
+  %veq_3 = and i4 %veq_b, 7
+  %l_hit0 = icmp eq i4 %veq_3, 7
+  %l_hit = call i1 @llvm.expect.i1(i1 %l_hit0, i1 true)
+  br i1 %l_hit, label %leaf_hit, label %leaf_miss
+
+leaf_hit:
+  %a11 = getelementptr inbounds %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 11
+  %vb_hit = load ptr, ptr %a11, align 8
+  br label %fast_interp
+
+leaf_miss:
+  %ci_m = extractelement <4 x i32> %vi, i32 0
+  %cj_m = extractelement <4 x i32> %vi, i32 1
+  %ck_m = extractelement <4 x i32> %vi, i32 2
+  %lkx = extractelement <4 x i32> %vlk, i32 0
+  %lky = extractelement <4 x i32> %vlk, i32 1
+  %lkz = extractelement <4 x i32> %vlk, i32 2
+  %pr = call preserve_mostcc %struct.NanoLeafVals @nvdb_probe_leaf_vals_slow(ptr %acc, ptr %grid, ptr %data, i64 %dsz, i32 %ci_m, i32 %cj_m, i32 %ck_m, i32 %lkx, i32 %lky, i32 %lkz)
+  %vb_miss = extractvalue %struct.NanoLeafVals %pr, 0
+  %is_const = icmp eq ptr %vb_miss, null
+  br i1 %is_const, label %fast_const, label %fast_interp
+
+fast_const:
+  %cvalf = extractvalue %struct.NanoLeafVals %pr, 1
+  %cval = fpext float %cvalf to double
+  ret double %cval
+
+fast_interp:
+  %vbase = phi ptr [ %vb_hit, %leaf_hit ], [ %vb_miss, %leaf_miss ]
+  %lx = extractelement <4 x i32> %vl, i32 0
+  %ly = extractelement <4 x i32> %vl, i32 1
+  %lz = extractelement <4 x i32> %vl, i32 2
+  %lx6 = shl nuw nsw i32 %lx, 6
+  %ly3 = shl nuw nsw i32 %ly, 3
+  %lxy = or i32 %lx6, %ly3
+  %lidx = or i32 %lxy, %lz
+  %lidx64 = zext nneg i32 %lidx to i64
+  %bp = getelementptr inbounds float, ptr %vbase, i64 %lidx64
+  %p01 = getelementptr inbounds float, ptr %bp, i64 8
+  %p10 = getelementptr inbounds float, ptr %bp, i64 64
+  %p11 = getelementptr inbounds float, ptr %bp, i64 72
+  %q00 = load <2 x float>, ptr %bp, align 1
+  %q01 = load <2 x float>, ptr %p01, align 1
+  %q10 = load <2 x float>, ptr %p10, align 1
+  %q11 = load <2 x float>, ptr %p11, align 1
+  %vx0_4f = shufflevector <2 x float> %q00, <2 x float> %q01, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %vx1_4f = shufflevector <2 x float> %q10, <2 x float> %q11, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %vx0_4 = fpext <4 x float> %vx0_4f to <4 x double>
+  %vx1_4 = fpext <4 x float> %vx1_4f to <4 x double>
+  %vz0_4 = shufflevector <4 x double> %vx0_4, <4 x double> %vx1_4, <4 x i32> <i32 0, i32 2, i32 4, i32 6>
+  %vz1_4 = shufflevector <4 x double> %vx0_4, <4 x double> %vx1_4, <4 x i32> <i32 1, i32 3, i32 5, i32 7>
+  %vuz = shufflevector <4 x double> %vu, <4 x double> poison, <4 x i32> <i32 2, i32 2, i32 2, i32 2>
+  %dz4 = fsub <4 x double> %vz1_4, %vz0_4
+  %fz4 = call <4 x double> @llvm.fmuladd.v4f64(<4 x double> %vuz, <4 x double> %dz4, <4 x double> %vz0_4)
+  %cy0 = shufflevector <4 x double> %fz4, <4 x double> poison, <2 x i32> <i32 0, i32 2>
+  %cy1 = shufflevector <4 x double> %fz4, <4 x double> poison, <2 x i32> <i32 1, i32 3>
+  %vuy = shufflevector <4 x double> %vu, <4 x double> poison, <2 x i32> <i32 1, i32 1>
+  %dy2 = fsub <2 x double> %cy1, %cy0
+  %fy2 = call <2 x double> @llvm.fmuladd.v2f64(<2 x double> %vuy, <2 x double> %dy2, <2 x double> %cy0)
+  %ux = extractelement <4 x double> %vu, i32 0
+  %cx0 = extractelement <2 x double> %fy2, i32 0
+  %cx1 = extractelement <2 x double> %fy2, i32 1
+  %fres = call double @nvdb_lerp_f64(double %cx0, double %cx1, double %ux)
+  ret double %fres
+
+boundary_slow:
+  %bres = call preserve_mostcc double @nvdb_trilinear_boundary_slow_f64(ptr %acc, ptr %grid, ptr %data, i64 %dsz, <4 x i32> %vi, <4 x i32> %vl, <4 x double> %vu)
+  ret double %bres
+}
+
+; API: FP64: Supply scalar double index coordinates with an initialized private accessor, validated float grid and matching backing span. No repeated validation.
+define dso_local double @lml_nanovdb_sample_trilinear_prevalidated_f64(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, double %x, double %y, double %z) nounwind alwaysinline {
+entry:
+  %v0 = insertelement <4 x double> zeroinitializer, double %x, i32 0
+  %v1 = insertelement <4 x double> %v0, double %y, i32 1
+  %vxyz = insertelement <4 x double> %v1, double %z, i32 2
+  %r = call double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr %acc, ptr %grid, ptr %data, i64 %dsz, <4 x double> %vxyz)
+  ret double %r
 }
 
 ; API: FP64: Trilinearly sample a NanoVDB grid at double index-space coordinates using an accessor.
 define dso_local double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr captures(address_is_null) %acc, %struct.LmlVec3d %idx_xyz) nounwind {
 entry:
-  %px = extractvalue %struct.LmlVec3d %idx_xyz, 0
-  %py = extractvalue %struct.LmlVec3d %idx_xyz, 1
-  %pz = extractvalue %struct.LmlVec3d %idx_xyz, 2
-  %xf = fptrunc double %px to float
-  %yf = fptrunc double %py to float
-  %zf = fptrunc double %pz to float
-  %v0 = insertvalue %struct.LmlVec3f poison, float %xf, 0
-  %v1 = insertvalue %struct.LmlVec3f %v0, float %yf, 1
-  %v2 = insertvalue %struct.LmlVec3f %v1, float %zf, 2
-  %rf = call float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr %acc, %struct.LmlVec3f %v2)
-  %rd = fpext float %rf to double
-  ret double %rd
+  %an = icmp eq ptr %acc, null
+  br i1 %an, label %ret_zero, label %ld_grid
+ld_grid:
+  %gp = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 0
+  %grid = load ptr, ptr %gp, align 8
+  %gn = icmp eq ptr %grid, null
+  br i1 %gn, label %ret_zero, label %chk_grid
+chk_grid:
+  %dp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 0
+  %dsp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 1
+  %gtp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 3
+  %data = load ptr, ptr %dp, align 8
+  %dsz = load i64, ptr %dsp, align 8
+  %gtype = load i32, ptr %gtp, align 4
+  %ok_d = icmp ne ptr %data, null
+  %ok_t = icmp eq i32 %gtype, 1
+  %ok_g = and i1 %ok_d, %ok_t
+  br i1 %ok_g, label %do_fast, label %ret_zero
+do_fast:
+  %x = extractvalue %struct.LmlVec3d %idx_xyz, 0
+  %y = extractvalue %struct.LmlVec3d %idx_xyz, 1
+  %z = extractvalue %struct.LmlVec3d %idx_xyz, 2
+  %res = call double @lml_nanovdb_sample_trilinear_prevalidated_f64(ptr %acc, ptr %grid, ptr %data, i64 %dsz, double %x, double %y, double %z)
+  ret double %res
+ret_zero:
+  ret double 0.0
+}
+
+; API: FP64: Trilinearly sample a NanoVDB grid at double index-space coordinates.
+define dso_local double @lml_nanovdb_sample_trilinear_index_f64(ptr %grid, %struct.LmlVec3d %idx_xyz) nounwind {
+entry:
+  %acc = alloca %struct.LmlNanoVDBAccessor, align 8
+  call void @lml_nanovdb_accessor_init(ptr %acc, ptr %grid)
+  %v = call double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr %acc, %struct.LmlVec3d %idx_xyz)
+  ret double %v
+}
+
+; API: FP64: Trilinearly sample a NanoVDB grid at double world-space coordinates.
+define dso_local double @lml_nanovdb_sample_trilinear_world_f64(ptr %grid, %struct.LmlVec3d %world_p) nounwind {
+entry:
+  %gn = icmp eq ptr %grid, null
+  br i1 %gn, label %ret0, label %go
+go:
+  %idx = call %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr %grid, %struct.LmlVec3d %world_p)
+  %v = call double @lml_nanovdb_sample_trilinear_index_f64(ptr %grid, %struct.LmlVec3d %idx)
+  ret double %v
+ret0:
+  ret double 0.0
 }

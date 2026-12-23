@@ -3802,9 +3802,14 @@ entry:
   br i1 %nn_ok, label %chk_raw, label %fail
 
 chk_raw:
-  ; Raw block shortcut (only for validated compression IDs): comp == 0 OR src_len == dst_len
+  ; Raw block shortcut (only for validated non-DWA compression IDs): comp == 0 OR src_len == dst_len
   %is_none = icmp eq i32 %comp, 0
-  %is_same = icmp eq i64 %src_len, %dst_len
+  %is_dwa8 = icmp eq i32 %comp, 8
+  %is_dwa9 = icmp eq i32 %comp, 9
+  %is_dwa_r = or i1 %is_dwa8, %is_dwa9
+  %not_dwa_r = xor i1 %is_dwa_r, true
+  %eq_same = icmp eq i64 %src_len, %dst_len
+  %is_same = and i1 %eq_same, %not_dwa_r
   %is_raw = or i1 %is_none, %is_same
   br i1 %is_raw, label %do_raw, label %chk_rle
 
@@ -4555,9 +4560,24 @@ setup_chunks:
   %max_blk = mul i64 %max_b0, %bpp1
   %raw_blk = call ptr @lml_alloc_zero(i64 %max_blk)
   %rb_ok = icmp ne ptr %raw_blk, null
-  br i1 %rb_ok, label %ck_init, label %fail
+  br i1 %rb_ok, label %alloc_seen_chk, label %fail
+
+alloc_seen_chk:
+  br i1 %is_tiled, label %alloc_seen, label %ck_init
+
+alloc_seen:
+  %n_ck_pad = add i64 %n_chunks64, 7
+  %seen_bytes = lshr i64 %n_ck_pad, 3
+  %seen_alloc = call ptr @lml_alloc_zero(i64 %seen_bytes)
+  %seen_ok = icmp ne ptr %seen_alloc, null
+  br i1 %seen_ok, label %ck_init, label %fail_raw_only
+
+fail_raw_only:
+  call void @lml_free(ptr %raw_blk)
+  br label %fail
 
 ck_init:
+  %seen = phi ptr [ null, %alloc_seen_chk ], [ %seen_alloc, %alloc_seen ]
   %chs0 = getelementptr [64 x %struct.LmlExrChannelDesc], ptr %chs, i64 0, i64 0
   br label %ck_loop
 
@@ -4619,13 +4639,27 @@ ck_tile_rd:
   %l0_a = and i1 %lx0, %ly0
   %tx64 = sext i32 %tx to i64
   %ty64 = sext i32 %ty to i64
-  %expected_x = urem i64 %ck64, %nx_t64
-  %expected_y = udiv i64 %ck64, %nx_t64
-  %tx_ok = icmp eq i64 %tx64, %expected_x
-  %ty_ok = icmp eq i64 %ty64, %expected_y
+  %tx_ok = icmp ult i64 %tx64, %nx_t64
+  %ty_ok = icmp ult i64 %ty64, %ny_t64
   %txy_ok = and i1 %tx_ok, %ty_ok
   %l0 = and i1 %l0_a, %txy_ok
-  br i1 %l0, label %ck_tile_ok, label %fail_free
+  br i1 %l0, label %ck_tile_seen, label %fail_free
+ck_tile_seen:
+  %ty_nx = mul i64 %ty64, %nx_t64
+  %tidx = add i64 %ty_nx, %tx64
+  %tbyte = lshr i64 %tidx, 3
+  %tbit64 = and i64 %tidx, 7
+  %tbit = trunc i64 %tbit64 to i8
+  %tmask = shl i8 1, %tbit
+  %seen_p = getelementptr i8, ptr %seen, i64 %tbyte
+  %seen_b = load i8, ptr %seen_p, align 1
+  %seen_and = and i8 %seen_b, %tmask
+  %is_dup = icmp ne i8 %seen_and, 0
+  br i1 %is_dup, label %fail_free, label %ck_tile_mark
+ck_tile_mark:
+  %seen_new = or i8 %seen_b, %tmask
+  store i8 %seen_new, ptr %seen_p, align 1
+  br label %ck_tile_ok
 ck_tile_ok:
   %tx0_64 = mul i64 %tx64, %bw64
   %ty0_64 = mul i64 %ty64, %bh64
@@ -4786,9 +4820,11 @@ ck_next:
   br label %ck_loop
 
 decode_ok:
+  call void @lml_free(ptr %seen)
   call void @lml_free(ptr %raw_blk)
   ret i32 1
 fail_free:
+  call void @lml_free(ptr %seen)
   call void @lml_free(ptr %raw_blk)
   br label %fail
 fail:

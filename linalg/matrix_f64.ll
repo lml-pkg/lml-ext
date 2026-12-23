@@ -924,6 +924,15 @@ entry:
   %x1 = extractvalue %struct.LmlBounds3d %b, 1, 0
   %y1 = extractvalue %struct.LmlBounds3d %b, 1, 1
   %z1 = extractvalue %struct.LmlBounds3d %b, 1, 2
+  %empty_x = fcmp olt double %x1, %x0
+  %empty_y = fcmp olt double %y1, %y0
+  %empty_z = fcmp olt double %z1, %z0
+  %empty_xy = or i1 %empty_x, %empty_y
+  %empty = or i1 %empty_xy, %empty_z
+  br i1 %empty, label %ret_empty, label %prepare
+ret_empty:
+  ret %struct.LmlBounds3d %b0
+prepare:
   %wxp = getelementptr double, ptr %m, i64 12
   %wyp = getelementptr double, ptr %m, i64 13
   %wzp = getelementptr double, ptr %m, i64 14
@@ -934,10 +943,10 @@ entry:
   %wt = load double, ptr %wtp, align 8
   br label %corner
 corner:
-  %i = phi i32 [ 0, %entry ], [ %next, %project ]
-  %bounds = phi %struct.LmlBounds3d [ %b0, %entry ], [ %updated, %project ]
-  %nonpos = phi i1 [ false, %entry ], [ %has_lo, %project ]
-  %nonneg = phi i1 [ false, %entry ], [ %has_hi, %project ]
+  %i = phi i32 [ 0, %prepare ], [ %next, %project ]
+  %bounds = phi %struct.LmlBounds3d [ %b0, %prepare ], [ %updated, %project ]
+  %nonpos = phi i1 [ false, %prepare ], [ %has_lo, %project ]
+  %nonneg = phi i1 [ false, %prepare ], [ %has_hi, %project ]
   %bitx = and i32 %i, 1
   %highx = icmp ne i32 %bitx, 0
   %x = select i1 %highx, double %x1, double %x0

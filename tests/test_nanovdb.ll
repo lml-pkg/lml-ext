@@ -16,6 +16,14 @@ declare void @lml_test_record(ptr, i32)
 @t_cache = private unnamed_addr constant [36 x i8] c"nanovdb/leaf reuse and SIMD padding\00", align 1
 @t_zyx = private unnamed_addr constant [28 x i8] c"nanovdb/trilinear zyx order\00", align 1
 @t_ymm = private unnamed_addr constant [35 x i8] c"nanovdb/boundary preserves ymm f64\00", align 1
+@t_f64 = private unnamed_addr constant [33 x i8] c"nanovdb/f64 transform and sample\00", align 1
+%struct.LmlVec3d = type { double, double, double }
+declare %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr, %struct.LmlVec3d)
+declare %struct.LmlVec3d @lml_nanovdb_world_to_index_vector_f64(ptr, %struct.LmlVec3d)
+declare double @lml_nanovdb_sample_trilinear_world_f64(ptr, %struct.LmlVec3d)
+declare double @lml_nanovdb_sample_trilinear_index_f64(ptr, %struct.LmlVec3d)
+declare double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr, %struct.LmlVec3d)
+declare double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr, ptr, ptr, i64, <4 x double>)
 
 define dso_local void @test_nanovdb_all() nounwind {
 entry:
@@ -31,6 +39,8 @@ entry:
   call void @lml_test_record(ptr @t_zyx, i32 %zyx)
   %ymm = call i32 @test_boundary_preserves_ymm()
   call void @lml_test_record(ptr @t_ymm, i32 %ymm)
+  %f64 = call i32 @test_nanovdb_f64()
+  call void @lml_test_record(ptr @t_f64, i32 %f64)
   ret void
 }
 
@@ -322,6 +332,76 @@ go:
   %status = zext i1 %good to i32
   call void @lml_nanovdb_free(ptr %grid)
   ret i32 %status
+fail:
+  ret i32 0
+}
+
+; ISS-46: Verify true FP64 mInvMatD/mVecD transforms and FP64 trilinear sampling
+; at large world coordinates (1000000.0 + 2^-10) where FP32 loses the fraction.
+define internal i32 @test_nanovdb_f64() nounwind {
+entry:
+  %grid = alloca [14 x i64], align 8
+  %acc = alloca [9 x i64], align 8
+  %opened = call i32 @lml_nanovdb_read_mem(ptr @leaf_file, i64 628, ptr @density, ptr %grid)
+  %ok = icmp eq i32 %opened, 1
+  br i1 %ok, label %go, label %fail
+go:
+  call void @lml_nanovdb_accessor_init(ptr %acc, ptr %grid)
+  %data = load ptr, ptr %grid, align 8
+  %len_p = getelementptr i64, ptr %grid, i64 1
+  %len = load i64, ptr %len_p, align 8
+  %dm0 = getelementptr i8, ptr %data, i64 456
+  %dm4 = getelementptr i8, ptr %data, i64 488
+  %dm8 = getelementptr i8, ptr %data, i64 520
+  %dvz = getelementptr i8, ptr %data, i64 544
+  store double 1.0, ptr %dm0, align 1
+  store double 1.0, ptr %dm4, align 1
+  store double 1.0, ptr %dm8, align 1
+  store double 1000000.0, ptr %dvz, align 1
+  %wp_h = insertvalue %struct.LmlVec3d zeroinitializer, double 1000000.5, 2
+  %ip_h = call %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr %grid, %struct.LmlVec3d %wp_h)
+  %ip_hz = extractvalue %struct.LmlVec3d %ip_h, 2
+  %ok_iph = fcmp oeq double %ip_hz, 0.5
+  ; World z = 1000000.0 + 2^-10 -> index z = 2^-10 (vanishes in FP32, exact in FP64)
+  %wp_t = insertvalue %struct.LmlVec3d zeroinitializer, double 0x412E848000800000, 2
+  %ip_t = call %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr %grid, %struct.LmlVec3d %wp_t)
+  %ip_tz = extractvalue %struct.LmlVec3d %ip_t, 2
+  %ok_ipt = fcmp oeq double %ip_tz, 0x3F50000000000000
+  %vec = call %struct.LmlVec3d @lml_nanovdb_world_to_index_vector_f64(ptr %grid, %struct.LmlVec3d %wp_t)
+  %vec_z = extractvalue %struct.LmlVec3d %vec, 2
+  %ok_vec = fcmp oeq double %vec_z, 0x412E848000800000
+  ; Trilinear world sample at tiny offset: 0.25 + 2^-10 * (0.75 - 0.25) = 0.25 + 2^-11
+  %sw = call double @lml_nanovdb_sample_trilinear_world_f64(ptr %grid, %struct.LmlVec3d %wp_t)
+  %si = call double @lml_nanovdb_sample_trilinear_index_f64(ptr %grid, %struct.LmlVec3d %ip_t)
+  %sa = call double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr %acc, %struct.LmlVec3d %ip_t)
+  %sp = call double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x double> <double 0.0, double 0.0, double 0x3F50000000000000, double 0x7FF8000000000000>)
+  %ok_sw = fcmp oeq double %sw, 0x3FD0080000000000
+  %ok_si = fcmp oeq double %si, 0x3FD0080000000000
+  %ok_sa = fcmp oeq double %sa, 0x3FD0080000000000
+  %ok_sp = fcmp oeq double %sp, 0x3FD0080000000000
+  %sb = call double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x double> <double 0.0, double 0.0, double 7.25, double 0.0>)
+  %ok_sb = fcmp oeq double %sb, 0.0
+  ; Fallback when mInvMatD is zero: uses fpext(inv_mat_f, vec_f)
+  store double 0.0, ptr %dm0, align 1
+  store double 0.0, ptr %dm4, align 1
+  store double 0.0, ptr %dm8, align 1
+  %tzp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i32 0, i32 8, i32 2
+  store float 4.0, ptr %tzp, align 4
+  %wp_fb = insertvalue %struct.LmlVec3d zeroinitializer, double 4.5, 2
+  %ip_fb = call %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr %grid, %struct.LmlVec3d %wp_fb)
+  %ip_fbz = extractvalue %struct.LmlVec3d %ip_fb, 2
+  %ok_fb = fcmp oeq double %ip_fbz, 0.5
+  call void @lml_nanovdb_free(ptr %grid)
+  %a0 = and i1 %ok_iph, %ok_ipt
+  %a1 = and i1 %ok_vec, %ok_sw
+  %a2 = and i1 %ok_si, %ok_sa
+  %a3 = and i1 %ok_sp, %ok_sb
+  %a01 = and i1 %a0, %a1
+  %a23 = and i1 %a2, %a3
+  %a03 = and i1 %a01, %a23
+  %all = and i1 %a03, %ok_fb
+  %res = zext i1 %all to i32
+  ret i32 %res
 fail:
   ret i32 0
 }
