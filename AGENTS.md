@@ -43,4 +43,3 @@ lml test
 
 - Cross-compile all `.ll` modules with `clang -x ir -O0` and `-O2` across their supported target triples (`x86_64`/`aarch64` Windows & Linux, `arm64` macOS) with zero warnings or errors.
 - Verify static zero-libc `test_ext` + `test_img` binaries (`llvm-readobj --needed-libs` shows empty `NeededLibraries`) and dynamic Linux desktop tests (`test_linux_dyn`) at both `-O0` and `-O2`.
-- Never commit personal paths or machine-specific references.
