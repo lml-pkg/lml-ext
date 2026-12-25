@@ -466,6 +466,12 @@ format:
 direct:
   ; The library already builds Half and Float pyramids in linear FP32.
   %r = call i32 @lml_mipmap_build_linear(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, float %max_aniso, i1 %sequential)
+  %r_ok = icmp ne i32 %r, 0
+  %is_half = icmp eq i32 %fmt, 1
+  %reencode_half = and i1 %high, %is_half
+  %go_storage = and i1 %r_ok, %reencode_half
+  br i1 %go_storage, label %storage, label %direct_ret
+direct_ret:
   ret i32 %r
 
 init:

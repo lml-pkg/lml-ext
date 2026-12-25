@@ -2467,6 +2467,13 @@ entry:
 @impulse_image = private constant %struct.LmlImage { i32 3, i32 3, i32 1, i32 2, i32 0, i32 1, ptr @impulse, i64 36 }
 @u8_codes = private constant [16 x i8] c"\01\01\00\00\00\00\00\00\01\01\00\00\00\00\00\00"
 @u8_image = private constant %struct.LmlImage { i32 4, i32 4, i32 1, i32 0, i32 0, i32 1, ptr @u8_codes, i64 16 }
+@half_pot_vals = private constant [16 x i16] [
+  i16 15360, i16 15360, i16 16384, i16 16384,
+  i16 15360, i16 15360, i16 16384, i16 16384,
+  i16 15360, i16 15360, i16 16384, i16 16384,
+  i16 15360, i16 15360, i16 16384, i16 16384
+] ; 1.0 on left half, 2.0 on right half => top level mean 1.5
+@half_pot_image = private constant %struct.LmlImage { i32 4, i32 4, i32 1, i32 1, i32 0, i32 1, ptr @half_pot_vals, i64 32 }
 
 declare i32 @lml_img_resize_ceil_pow2(ptr, i32, i32, ptr)
 declare i32 @lml_img_resize_lanczos(ptr, i32, i32, i32, ptr)
@@ -2508,9 +2515,29 @@ levels:
   %code = call float @lml_img_get_channel(ptr %top, i32 0, i32 0, i32 0, i32 1)
   %zero = fcmp oeq float %code, 0.0
   call void @lml_mipmap_free(ptr %mm)
+  ; POT Half image with high-precision flag must re-encode all pyramid levels back to Half (fmt == 1)
+  %mh = call i32 @lml_mipmap_init_with_flags(ptr %mm, ptr @half_pot_image, i32 2, i32 2, float 8.0, i32 3)
+  %hbuilt = icmp ne i32 %mh, 0
+  br i1 %hbuilt, label %half_chk, label %fail
+half_chk:
+  %hlp = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 4
+  %hbase = load ptr, ptr %hlp, align 8
+  %hf0p = getelementptr %struct.LmlImage, ptr %hbase, i64 0, i32 3
+  %hf0 = load i32, ptr %hf0p, align 4
+  %htop = getelementptr %struct.LmlImage, ptr %hbase, i64 2
+  %hf2p = getelementptr %struct.LmlImage, ptr %htop, i64 0, i32 3
+  %hf2 = load i32, ptr %hf2p, align 4
+  %hmean = call float @lml_img_get_channel(ptr %htop, i32 0, i32 0, i32 0, i32 1)
+  call void @lml_mipmap_free(ptr %mm)
+  %hf0_ok = icmp eq i32 %hf0, 1
+  %hf2_ok = icmp eq i32 %hf2, 1
+  %hval_ok = fcmp oeq float %hmean, 1.5
+  %h_ok0 = and i1 %hf0_ok, %hf2_ok
+  %h_ok = and i1 %h_ok0, %hval_ok
   %p = and i1 %reject, %tail
   %q = and i1 %correct, %zero
-  %r = and i1 %p, %q
+  %r0 = and i1 %p, %q
+  %r = and i1 %r0, %h_ok
   %z = zext i1 %r to i32
   ret i32 %z
 fail:
