@@ -285,7 +285,14 @@ entry:
   %sc = bitcast <8 x i32> %sb to <8 x float>
   %res0 = fmul <8 x float> %ep4, %sc
   %valid = and <8 x i1> %pos, %ok_y
-  %res = select <8 x i1> %valid, <8 x float> %res0, <8 x float> zeroinitializer
+  %res1 = select <8 x i1> %valid, <8 x float> %res0, <8 x float> zeroinitializer
+  %x_zero = fcmp oeq <8 x float> %x, zeroinitializer
+  %p_zero = fcmp oeq <8 x float> %p, zeroinitializer
+  %zero_pow_zero = and <8 x i1> %x_zero, %p_zero
+  %res2 = select <8 x i1> %zero_pow_zero, <8 x float> %ones, <8 x float> %res1
+  %is_nan = fcmp uno <8 x float> %x, %p
+  %qnan = fadd <8 x float> %x, %p
+  %res = select <8 x i1> %is_nan, <8 x float> %qnan, <8 x float> %res2
   ret <8 x float> %res
 }
 
