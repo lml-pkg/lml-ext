@@ -24,10 +24,10 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | [ply](ply.md) | 11 |
 | [portal](portal.md) | 11 |
 | [ptex](ptex.md) | 17 |
-| [sampling](sampling.md) | 73 |
+| [sampling](sampling.md) | 75 |
 | [secret](secret.md) | 3 |
 | [tray](tray.md) | 13 |
 | [wayland](wayland.md) | 2 |
 | [win](win.md) | 18 |
 | [window](window.md) | 5 |
-| **Total** | **503** |
+| **Total** | **505** |

@@ -69,6 +69,8 @@ declare double @lml_perlin_noise3_f64(double, double, double)
 declare %struct.LmlVec3d @lml_eval_cubic_bezier_f64(ptr, double, ptr)
 
 ; lml-ext/sampling FP64
+declare double @lml_sampling_asin_f64(double) nounwind memory(none)
+declare double @lml_sampling_log_f64(double) nounwind memory(none)
 declare { double, double } @lml_sampling_sincos_f64(double)
 declare double @lml_balance_heuristic_f64(i32, double, i32, double)
 declare %struct.LmlVec2d @lml_sample_uniform_disk_polar_f64(%struct.LmlVec2d)
@@ -423,7 +425,19 @@ entry:
   %distance = call double @lml_sample_exponential_f64(double 0x3FEAF3234AD72BCD, double 1.0)
   %distance_ok = fcmp oeq double %distance, 0x3FFD8A7171B3629D
   %zero_ex2 = fcmp oeq double %ex2, 0.0
-  %ok_ex2 = and i1 %zero_ex2, %distance_ok
+  %exp_ok = and i1 %zero_ex2, %distance_ok
+  %log0 = call double @lml_sampling_log_f64(double 0.0)
+  %is_inf = fcmp oeq double %log0, 0xFFF0000000000000
+  %log1 = call double @lml_sampling_log_f64(double 1.0)
+  %is_zero = fcmp oeq double %log1, 0.0
+  %log_ok = and i1 %is_inf, %is_zero
+  %chord = call double @lml_sampling_asin_f64(double 0x3FCF8DFEC576E73C)
+  %chord_ok = fcmp oeq double %chord, 0x3FCFE22323E08C9F
+  %end = call double @lml_sampling_asin_f64(double -1.0)
+  %end_ok = fcmp oeq double %end, 0xBFF921FB54442D18
+  %asin_ok = and i1 %end_ok, %chord_ok
+  %kernels_ok = and i1 %log_ok, %asin_ok
+  %ok_ex2 = and i1 %exp_ok, %kernels_ok
   %lp = call double @lml_linear_pdf_f64(double 0.5, double 1.0, double 1.0)
   %ls = call double @lml_sample_linear_f64(double 0.5, double 1.0, double 1.0)
   %li = call double @lml_invert_linear_sample_f64(double 0.5, double 1.0, double 1.0)

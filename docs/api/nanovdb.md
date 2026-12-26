@@ -179,7 +179,7 @@ declare double @lml_nanovdb_sample_trilinear_index_f64(ptr %grid, %struct.LmlVec
 FP64: Trilinearly sample a NanoVDB grid at double index-space coordinates.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L3195): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L552)
+- [Direct test](../../tests/test_f64.ll#L582)
 
 ## lml_nanovdb_sample_trilinear_index_with_accessor
 
@@ -201,7 +201,7 @@ declare double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr capture
 FP64: Trilinearly sample a NanoVDB grid at double index-space coordinates using an accessor.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L3164): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L553)
+- [Direct test](../../tests/test_f64.ll#L583)
 
 ## lml_nanovdb_sample_trilinear_prevalidated_f32
 
@@ -267,7 +267,7 @@ declare double @lml_nanovdb_sample_trilinear_world_f64(ptr %grid, %struct.LmlVec
 FP64: Trilinearly sample a NanoVDB grid at double world-space coordinates.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L3204): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L551)
+- [Direct test](../../tests/test_f64.ll#L581)
 
 ## lml_nanovdb_string_hash
 
@@ -322,7 +322,7 @@ declare %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr captures(addr
 FP64: Map a double world-space position into continuous index space.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L2588): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L549)
+- [Direct test](../../tests/test_f64.ll#L579)
 
 ## lml_nanovdb_world_to_index_vector
 
@@ -344,4 +344,4 @@ declare %struct.LmlVec3d @lml_nanovdb_world_to_index_vector_f64(ptr captures(add
 FP64: Map a double world-space direction vector into index space ignoring translation.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L2700): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L550)
+- [Direct test](../../tests/test_f64.ll#L580)
