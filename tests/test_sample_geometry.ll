@@ -246,7 +246,29 @@ entry:
   %pc3 = fcmp oeq float %ac3, 0x3FED53FD00000000
   %pa3 = and i1 %ps3, %pc3
   %okaz3 = and i1 %pa3, %okaz2
-  %pass8 = and i1 %pass7, %okaz3
+  ; A spherical triangle can sample a partial angle sum between 2pi and 3pi.
+  %az4 = call {float, float} @lml_sampling_sincosf(float 0x401921FB80000000)
+  %as4 = extractvalue {float, float} %az4, 0
+  %ac4 = extractvalue {float, float} %az4, 1
+  %ps4 = fcmp oeq float %as4, 0x3EA5DDE980000000
+  %pc4 = fcmp oeq float %ac4, 0x3FF0000000000000
+  %pa4 = and i1 %ps4, %pc4
+  %okaz4 = and i1 %pa4, %okaz3
+  %az5 = call {float, float} @lml_sampling_sincosf(float 0x401A2B03A0000000)
+  %as5 = extractvalue {float, float} %az5, 0
+  %ac5 = extractvalue {float, float} %az5, 1
+  %ps5 = fcmp oeq float %as5, 0x3FD0615520000000
+  %pc5 = fcmp oeq float %ac5, 0x3FEEEF2520000000
+  %pa5 = and i1 %ps5, %pc5
+  %okaz5 = and i1 %pa5, %okaz4
+  %az6 = call {float, float} @lml_sampling_sincosf(float 0x4022D97C80000000)
+  %as6 = extractvalue {float, float} %az6, 0
+  %ac6 = extractvalue {float, float} %az6, 1
+  %ps6 = fcmp oeq float %as6, 0xBE599BC5C0000000
+  %pc6 = fcmp oeq float %ac6, 0xBFF0000000000000
+  %pa6 = and i1 %ps6, %pc6
+  %okaz6 = and i1 %pa6, %okaz5
+  %pass8 = and i1 %pass7, %okaz6
   ; A rim sample can have positive density after FP32 rounding. Check both sides.
   %ra = call %struct.LmlVec3f @lml_sample_cosine_hemisphere(%struct.LmlVec2f {float 0.0068359375, float 0.0})
   %rb = call %struct.LmlVec3f @lml_sample_cosine_hemisphere(%struct.LmlVec2f {float 0.0556640625, float 0.0})
