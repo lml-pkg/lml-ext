@@ -106,7 +106,17 @@ Dynamic Linux executables linked via `clang` (`"allowCrt": true`, including any 
 
 `i32 lml_img_resize_bilinear(src,w,h,wrap,dst)` and `lml_img_resize_lanczos` with the same arguments produce an owned linear FP32 image preserving channel count and color-space tag. Use a fresh, distinct destination; free successful outputs with `lml_img_free`. The latter is for enlargement (or equal dimensions): four taps per axis, radius and tau 2, signed intermediate values, nonnegative final samples. `lml_img_resize_ceil_pow2(src,wrap,filter,dst)` rounds each dimension up, using 0 for bilinear or 1 for Lanczos. All use the existing synchronous imgproc parallel hook.
 
-`i32 lml_mipmap_init_with_flags(mm,src,wrap,filter_mode,max_aniso,flags)` adds one i32 to `lml_mipmap_init`. Bit 0 selects Lanczos enlargement of NPOT images; bit 1 builds U8 reductions in linear FP32 before encoding finished levels (including linear alpha). Use 3 for both; 0 preserves the legacy path. Other bits are invalid. With Lanczos, a resized Half source is reduced in FP32 and the finished levels are stored as Half; an unresized Half source retains the original builder’s FP32 storage. Storage ownership, lookup/LOD semantics and `lml_mipmap_free` are unchanged. All return 1 on success, 0 on failure.
+`i32 lml_mipmap_init_with_flags(mm,src,wrap,filter_mode,max_aniso,flags)` adds one i32 to `lml_mipmap_init`. Bit 0 selects Lanczos enlargement for non-power-of-two images. Bit 1 enables linear FP32 reductions for U8 inputs (including linear alpha) before encoding the finished levels. For Half inputs, it preserves the original storage format at every level. Use `3` for both; `0` preserves the legacy path. Other bits are invalid.
+
+For **Half (FP16) inputs**, all reductions use linear FP32. The builder finishes the entire pyramid before converting any level to Half, so storage rounding never feeds the next reduction.
+
+| `flags` | Both dimensions are powers of two | At least one dimension is not a power of two |
+| --- | --- | --- |
+| `0` | FP32 | FP32 |
+| `1` | FP32 | Half (after Lanczos enlargement) |
+| `2` or `3` | Half | Half |
+
+`lml_mipmap_init_f32` uses the storage policy of `flags=3` with sequential FP32 reduction. The `_f32` suffix describes arithmetic precision, not the storage format. Storage ownership, lookup/LOD semantics and `lml_mipmap_free` are unchanged. All initializers return 1 on success, 0 on failure.
 
 ### EXR part-zero metadata
 
