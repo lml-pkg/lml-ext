@@ -1,0 +1,298 @@
+%struct.LmlIVec2 = type { i32, i32 }
+%struct.LmlClipRect = type { i32, i32, i32, i32 }
+%struct.LmlFrameBuffer = type { i32, i32, ptr, i32, %struct.LmlClipRect }
+%struct.LmlBakedGlyph = type { i32, i8, i8, i8, i8, i8, i8, i16, i32 }
+%struct.LmlBitmap = type { ptr, ptr, ptr, ptr }
+%struct.LmlIVec3 = type { i32, i32, i32 }
+%struct.LmlHexField = type { i32, i32, i32, i32, ptr, ptr, ptr, ptr, i32, i32 }
+
+declare void @lml_audio_mix_s16(ptr %mix, ptr %eng, ptr captures(address_is_null) %out_i16, i32 %frames, i32 %out_rate, i32 %channels) nounwind
+declare float @lml_audio_sample_linear(ptr captures(address_is_null) %data, i32 %len, double %pos, i1 %wrap) nounwind memory(argmem: read)
+declare ptr @lml_audio_start(ptr %mix_cb, ptr %user_ctx, i32 %rate, i32 %channels) nounwind
+declare void @lml_audio_stop(ptr %handle) nounwind
+declare double @lml_audio_wrap_position(double %x, double %m) nounwind memory(none)
+declare i32 @lml_bitmap_draw(ptr captures(none) %table, i32 %scale, ptr captures(none) %fb, i32 %cx, i32 %y, i32 %cp, i32 %xrgb) nounwind
+declare ptr @lml_bitmap_lookup(ptr captures(none) %table, i32 %cp) nounwind memory(read)
+declare i32 @lml_bitmap_width(ptr %lookup, ptr %ctx, ptr captures(address_is_null) %text, i32 %len) nounwind memory(read)
+declare void @lml_bitmap_wrap(ptr %lookup, ptr %fa, ptr %cdata, i32 %clen, i32 %limit, i32 %space_width, ptr %emit, ptr %out_strlist) nounwind
+declare %struct.LmlClipRect @lml_clip_intersect(%struct.LmlClipRect %a, %struct.LmlClipRect %b) nounwind memory(none)
+declare void @lml_fb_blit_rgba(ptr captures(none) %fb, ptr captures(none) %rgba, i32 %w, i32 %h, i32 %dx, i32 %dy, i32 %scale) nounwind
+declare void @lml_fb_blit_rgba_silhouette(ptr captures(none) %fb, ptr captures(none) %rgba, i32 %w, i32 %h, i32 %dx, i32 %dy, i32 %scale, i32 %xrgb) nounwind
+declare void @lml_fb_clear(ptr captures(none) %fb, i32 %xrgb) nounwind
+declare void @lml_fb_draw_hline(ptr captures(none) %fb, i32 %x, i32 %y, i32 %len, i32 %xrgb) nounwind
+declare void @lml_fb_draw_line(ptr captures(none) %fb, i32 %x0, i32 %y0, i32 %x1, i32 %y1, i32 %xrgb) nounwind
+declare void @lml_fb_draw_line_dashed(ptr captures(none) %fb, i32 %x0, i32 %y0, i32 %x1, i32 %y1, i32 %on, i32 %off, i32 %xrgb) nounwind
+declare void @lml_fb_draw_rect_outline(ptr captures(none) %fb, i32 %x, i32 %y, i32 %w, i32 %h, i32 %xrgb) nounwind
+declare void @lml_fb_draw_vline(ptr captures(none) %fb, i32 %x, i32 %y, i32 %len, i32 %xrgb) nounwind
+declare void @lml_fb_fill_polygon(ptr captures(none) %fb, ptr captures(none) %pts_ivec2, i32 %n, i32 %xrgb) nounwind
+declare void @lml_fb_fill_rect(ptr captures(none) %fb, i32 %x, i32 %y, i32 %w, i32 %h, i32 %xrgb) nounwind
+declare void @lml_fb_fill_rect_checker(ptr captures(none) %fb, i32 %x, i32 %y, i32 %w, i32 %h, i32 %xrgb) nounwind
+declare void @lml_fb_fill_rect_dither(ptr captures(none) %fb, i32 %x, i32 %y, i32 %w, i32 %h, i32 %a_xrgb, i32 %b_xrgb, float %t, i32 %ox, i32 %oy) nounwind
+declare void @lml_fb_free(ptr captures(none) %fb) nounwind
+declare i32 @lml_fb_get_pixel(ptr captures(none) %fb, i32 %x, i32 %y) nounwind memory(read)
+declare void @lml_fb_init(ptr captures(none) %fb, i32 %w, i32 %h) nounwind
+declare void @lml_fb_put_pixel(ptr captures(none) %fb, i32 %x, i32 %y, i32 %xrgb) nounwind
+declare void @lml_fb_resize(ptr captures(none) %fb, i32 %w, i32 %h) nounwind
+declare void @lml_fb_set_clip(ptr captures(none) %fb, ptr captures(address_is_null) %rect_or_null) nounwind
+declare i32 @lml_hex_area(i32 %cx, i32 %cy, i32 %radius, ptr captures(address_is_null) %out_buf, i32 %out_cap) nounwind memory(argmem: write)
+declare void @lml_hex_back_dirs(i32 %facing, ptr captures(none) %out3) nounwind memory(argmem: write)
+declare i32 @lml_hex_direction(i32 %fx, i32 %fy, i32 %tx, i32 %ty) nounwind memory(read)
+declare i32 @lml_hex_distance(i32 %ax, i32 %ay, i32 %bx, i32 %by) nounwind memory(none)
+declare i32 @lml_hex_field_cost_to(ptr captures(none) %f, i32 %cx, i32 %cy) nounwind memory(read)
+declare void @lml_hex_field_free(ptr captures(none) %f) nounwind
+declare i32 @lml_hex_field_has(ptr captures(none) %f, i32 %cx, i32 %cy) nounwind memory(read)
+declare void @lml_hex_field_init(ptr captures(none) %f, i32 %sx, i32 %sy) nounwind memory(argmem: write)
+declare i32 @lml_hex_field_path_to(ptr captures(none) %f, i32 %gx, i32 %gy, ptr captures(address_is_null) %out_buf, i32 %out_cap) nounwind
+declare void @lml_hex_flood(i32 %sx, i32 %sy, i32 %budget, ptr %step_cost_fn, ptr %ctx, i32 %gx, i32 %gy, ptr captures(none) %out_field) nounwind
+declare i32 @lml_hex_floor_div(i32 %a, i32 %b) nounwind memory(none)
+declare %struct.LmlIVec2 @lml_hex_from_axial(i32 %q, i32 %r) nounwind memory(none)
+declare %struct.LmlIVec2 @lml_hex_from_cube(i32 %x, i32 %y, i32 %z) nounwind memory(none)
+declare void @lml_hex_front_dirs(i32 %facing, ptr captures(none) %out3) nounwind memory(argmem: write)
+declare i32 @lml_hex_is_adjacent(i32 %ax, i32 %ay, i32 %bx, i32 %by) nounwind memory(none)
+declare i32 @lml_hex_is_back(i32 %fx, i32 %fy, i32 %facing, i32 %tx, i32 %ty) nounwind memory(read)
+declare i32 @lml_hex_is_front(i32 %fx, i32 %fy, i32 %facing, i32 %tx, i32 %ty) nounwind memory(read)
+declare i32 @lml_hex_line(i32 %ax, i32 %ay, i32 %bx, i32 %by, i32 %side, ptr captures(address_is_null) %out_buf, i32 %out_cap) nounwind memory(argmem: write)
+declare %struct.LmlIVec2 @lml_hex_neighbor(i32 %cx, i32 %cy, i32 %dir, i32 %steps) nounwind memory(read)
+declare void @lml_hex_neighbors(i32 %cx, i32 %cy, ptr captures(none) %out6) nounwind
+declare i32 @lml_hex_opposite(i32 %dir) nounwind memory(none)
+declare i32 @lml_hex_path_cost(i32 %fx, i32 %fy, ptr captures(none) %path, i32 %path_len, ptr %step_cost_fn, ptr %ctx) nounwind
+declare i32 @lml_hex_rem_euclid(i32 %a, i32 %b) nounwind memory(none)
+declare i32 @lml_hex_ring(i32 %cx, i32 %cy, i32 %radius, ptr captures(address_is_null) %out_buf, i32 %out_cap) nounwind memory(argmem: readwrite)
+declare i32 @lml_hex_rotate(i32 %dir, i32 %steps) nounwind memory(none)
+declare %struct.LmlIVec2 @lml_hex_to_axial(i32 %cx, i32 %cy) nounwind memory(none)
+declare %struct.LmlIVec3 @lml_hex_to_cube(i32 %cx, i32 %cy) nounwind memory(none)
+declare i32 @lml_hex_turn_steps(i32 %from_dir, i32 %to_dir) nounwind memory(none)
+declare void @lml_test_record(ptr %name, i32 %ok) nounwind
+declare void @lml_window_close(ptr %win) nounwind
+declare ptr @lml_window_open(ptr captures(address_is_null) %title, i32 %init_w, i32 %init_h, i32 %min_w, i32 %min_h) nounwind
+declare i32 @lml_window_poll_event(ptr %win, i32 %timeout_ms, ptr captures(none) %out_ev) nounwind
+declare i32 @lml_window_present(ptr %win, ptr captures(none) %xrgb_u32, i32 %w, i32 %h) nounwind
+declare void @lml_window_size(ptr %win, ptr captures(none) %out_w, ptr captures(none) %out_h) nounwind
+
+@a_native = private unnamed_addr constant [27 x i8] c"native: device guard paths\00"
+@a_mix = private unnamed_addr constant [42 x i8] c"native: interleaved PCM and interpolation\00"
+@a_font = private unnamed_addr constant [43 x i8] c"native: scaled fallback glyph and wrapping\00"
+@a_raster = private unnamed_addr constant [31 x i8] c"native: clip, polygon and RGBA\00"
+@a_hex = private unnamed_addr constant [49 x i8] c"native: odd rows, rotation and axial coordinates\00"
+@a_path = private unnamed_addr constant [40 x i8] c"native: cost field, path, disk and ring\00"
+@text = private unnamed_addr constant [4 x i8] c"A A\00"
+
+@one = private constant i32 1
+@bits = private constant i8 -1
+@glyph = private constant %struct.LmlBakedGlyph { i32 65, i8 1, i8 1, i8 0, i8 0, i8 2, i8 0, i16 0, i32 0 }
+@table = private constant %struct.LmlBitmap { ptr @glyph, ptr @one, ptr @glyph, ptr @bits }
+@samples = private constant [2 x float] [float 0.0, float 1.0]
+@triangle = private constant [6 x i32] [i32 1,i32 1,i32 6,i32 1,i32 4,i32 6]
+@pixel = private constant [4 x i8] [i8 1,i8 2,i8 3,i8 -1]
+
+define internal void @mix_pair(ptr %ctx, ptr %samples, i32 %count, i32 %rate, i32 %ch) nounwind {
+entry:
+  store float 2.0, ptr %samples, align 4
+  %right = getelementptr float, ptr %samples, i64 1
+  store float -2.0, ptr %right, align 4
+  ret void
+}
+
+define internal void @count_line(ptr %ctx, ptr %line) nounwind {
+entry:
+  %n = load i32, ptr %ctx, align 4
+  %next = add i32 %n, 1
+  store i32 %next, ptr %ctx, align 4
+  ret void
+}
+
+define internal i32 @large_cost(i32 %x, i32 %y, i32 %nx, i32 %ny, ptr %ctx) nounwind memory(none) {
+entry:
+  ret i32 2147483647
+}
+
+define internal i32 @unit_cost(i32 %x, i32 %y, i32 %nx, i32 %ny, ptr %ctx) nounwind memory(none) {
+entry:
+  ret i32 1
+}
+
+define dso_local void @test_native() nounwind {
+entry:
+  %ev = alloca [56 x i8], align 8
+  %w = alloca i32, align 4
+  %h = alloca i32, align 4
+  %out = alloca [2 x i16], align 4
+  %fb = alloca %struct.LmlFrameBuffer, align 8
+  %clip = alloca %struct.LmlClipRect, align 4
+  %cells = alloca [8 x %struct.LmlIVec2], align 8
+  %field = alloca %struct.LmlHexField, align 8
+  %win = call ptr @lml_window_open(ptr @text, i32 0, i32 0, i32 0, i32 0)
+  call void @lml_window_size(ptr %win, ptr %w, ptr %h)
+  %evrc = call i32 @lml_window_poll_event(ptr %win, i32 0, ptr %ev)
+  %prc = call i32 @lml_window_present(ptr %win, ptr @pixel, i32 1, i32 1)
+  call void @lml_window_close(ptr %win)
+  %audio = call ptr @lml_audio_start(ptr null, ptr null, i32 0, i32 0)
+  call void @lml_audio_stop(ptr %audio)
+  %wa = icmp eq ptr %win, null
+  %aa = icmp eq ptr %audio, null
+  %ps = icmp eq i32 %prc, 0
+  %es = icmp slt i32 %evrc, 1
+  %native0 = and i1 true, %wa
+  %native1 = and i1 %native0, %aa
+  %native2 = and i1 %native1, %ps
+  %native3 = and i1 %native2, %es
+  %nativeok = zext i1 %native3 to i32
+  call void @lml_test_record(ptr @a_native, i32 %nativeok)
+
+  %pos = call double @lml_audio_wrap_position(double -0.5, double 2.0)
+  %sample = call float @lml_audio_sample_linear(ptr @samples, i32 2, double %pos, i1 true)
+  call void @lml_audio_mix_s16(ptr @mix_pair, ptr null, ptr %out, i32 1, i32 48000, i32 2)
+  %left = load i16, ptr %out, align 2
+  %rightptr = getelementptr i16, ptr %out, i64 1
+  %right = load i16, ptr %rightptr, align 2
+  %sa = fcmp oeq float %sample, 0.5
+  %sl = icmp eq i16 %left, 32767
+  %sr = icmp eq i16 %right, -32767
+  %mix0 = and i1 true, %sa
+  %mix1 = and i1 %mix0, %sl
+  %mix2 = and i1 %mix1, %sr
+  %mixok = zext i1 %mix2 to i32
+  call void @lml_test_record(ptr @a_mix, i32 %mixok)
+
+  call void @lml_fb_init(ptr %fb, i32 65536, i32 65536)
+  %empty = load i32, ptr %fb, align 4
+  %rejected = icmp eq i32 %empty, 0
+  call void @lml_fb_free(ptr %fb)
+  call void @lml_fb_init(ptr %fb, i32 4, i32 4)
+  call void @lml_fb_resize(ptr %fb, i32 8, i32 8)
+  call void @lml_fb_clear(ptr %fb, i32 0)
+  %fallback = call ptr @lml_bitmap_lookup(ptr @table, i32 66)
+  %pen = call i32 @lml_bitmap_draw(ptr @table, i32 2, ptr %fb, i32 2, i32 3, i32 65, i32 123)
+  call void @lml_fb_resize(ptr %fb, i32 65536, i32 65536)
+  %ink = call i32 @lml_fb_get_pixel(ptr %fb, i32 3, i32 4)
+  %width = call i32 @lml_bitmap_width(ptr @lml_bitmap_lookup, ptr @table, ptr @text, i32 3)
+  store i32 0, ptr %w, align 4
+  call void @lml_bitmap_wrap(ptr @lml_bitmap_lookup, ptr @table, ptr @text, i32 3, i32 2, i32 2, ptr @count_line, ptr %w)
+  %lines = load i32, ptr %w, align 4
+  %fa = icmp eq ptr %fallback, @glyph
+  %fw = icmp eq i32 %width, 6
+  %fl = icmp eq i32 %lines, 2
+  %fi = icmp eq i32 %ink, 123
+  %fp = icmp eq i32 %pen, 6
+  %font0 = and i1 %rejected, %fa
+  %font1 = and i1 %font0, %fw
+  %font2 = and i1 %font1, %fl
+  %font3 = and i1 %font2, %fi
+  %font4 = and i1 %font3, %fp
+  %fontok = zext i1 %font4 to i32
+  call void @lml_test_record(ptr @a_font, i32 %fontok)
+
+  %rect = call %struct.LmlClipRect @lml_clip_intersect(%struct.LmlClipRect {i32 1,i32 1,i32 6,i32 6}, %struct.LmlClipRect {i32 0,i32 0,i32 8,i32 8})
+  store %struct.LmlClipRect %rect, ptr %clip, align 4
+  call void @lml_fb_set_clip(ptr %fb, ptr %clip)
+  call void @lml_fb_fill_rect(ptr %fb, i32 0, i32 0, i32 8, i32 8, i32 7)
+  call void @lml_fb_fill_rect_checker(ptr %fb, i32 0, i32 0, i32 8, i32 8, i32 4)
+  call void @lml_fb_fill_rect_dither(ptr %fb, i32 0, i32 0, i32 8, i32 8, i32 1, i32 2, float 0.5, i32 0, i32 0)
+  call void @lml_fb_draw_hline(ptr %fb, i32 0, i32 0, i32 8, i32 7)
+  call void @lml_fb_draw_vline(ptr %fb, i32 0, i32 0, i32 8, i32 7)
+  call void @lml_fb_draw_rect_outline(ptr %fb, i32 0, i32 0, i32 8, i32 8, i32 7)
+  call void @lml_fb_draw_line(ptr %fb, i32 0, i32 0, i32 7, i32 7, i32 8)
+  call void @lml_fb_draw_line_dashed(ptr %fb, i32 0, i32 0, i32 6, i32 6, i32 1, i32 1, i32 3)
+  call void @lml_fb_fill_polygon(ptr %fb, ptr @triangle, i32 3, i32 16)
+  call void @lml_fb_put_pixel(ptr %fb, i32 0, i32 0, i32 9)
+  call void @lml_fb_blit_rgba(ptr %fb, ptr @pixel, i32 1, i32 1, i32 1, i32 1, i32 1)
+  call void @lml_fb_blit_rgba_silhouette(ptr %fb, ptr @pixel, i32 1, i32 1, i32 2, i32 2, i32 1, i32 99)
+  %outside = call i32 @lml_fb_get_pixel(ptr %fb, i32 0, i32 0)
+  %rgba = call i32 @lml_fb_get_pixel(ptr %fb, i32 1, i32 1)
+  %tint = call i32 @lml_fb_get_pixel(ptr %fb, i32 2, i32 2)
+  %inside = call i32 @lml_fb_get_pixel(ptr %fb, i32 4, i32 3)
+  call void @lml_fb_free(ptr %fb)
+  %ra = icmp eq i32 %outside, 0
+  %rb = icmp eq i32 %rgba, 66051
+  %rc = icmp eq i32 %tint, 99
+  %rd = icmp eq i32 %inside, 16
+  %raster0 = and i1 true, %ra
+  %raster1 = and i1 %raster0, %rb
+  %raster2 = and i1 %raster1, %rc
+  %raster3 = and i1 %raster2, %rd
+  %rasterok = zext i1 %raster3 to i32
+  call void @lml_test_record(ptr @a_raster, i32 %rasterok)
+
+  %rem = call i32 @lml_hex_rem_euclid(i32 -1, i32 6)
+  %div = call i32 @lml_hex_floor_div(i32 -1, i32 2)
+  %ax = call %struct.LmlIVec2 @lml_hex_to_axial(i32 1, i32 -1)
+  %q = extractvalue %struct.LmlIVec2 %ax, 0
+  %a = call %struct.LmlIVec2 @lml_hex_from_axial(i32 %q, i32 -1)
+  %cx = extractvalue %struct.LmlIVec2 %a, 0
+  %cube = call %struct.LmlIVec3 @lml_hex_to_cube(i32 1, i32 -1)
+  %x = extractvalue %struct.LmlIVec3 %cube, 0
+  %y = extractvalue %struct.LmlIVec3 %cube, 1
+  %z = extractvalue %struct.LmlIVec3 %cube, 2
+  %b = call %struct.LmlIVec2 @lml_hex_from_cube(i32 %x, i32 %y, i32 %z)
+  %bx = extractvalue %struct.LmlIVec2 %b, 0
+  %rot = call i32 @lml_hex_rotate(i32 1, i32 -1)
+  %opp = call i32 @lml_hex_opposite(i32 %rot)
+  %ts = call i32 @lml_hex_turn_steps(i32 0, i32 %opp)
+  %n = call %struct.LmlIVec2 @lml_hex_neighbor(i32 0, i32 1, i32 0, i32 1)
+  %nx = extractvalue %struct.LmlIVec2 %n, 0
+  call void @lml_hex_neighbors(i32 0, i32 1, ptr %cells)
+  %first = load i32, ptr %cells, align 4
+  %dist = call i32 @lml_hex_distance(i32 0, i32 1, i32 %nx, i32 1)
+  %adj = call i32 @lml_hex_is_adjacent(i32 0, i32 1, i32 %nx, i32 1)
+  %dir = call i32 @lml_hex_direction(i32 0, i32 1, i32 %nx, i32 1)
+  %front = call i32 @lml_hex_is_front(i32 0, i32 1, i32 0, i32 1, i32 1)
+  %back = call i32 @lml_hex_is_back(i32 0, i32 1, i32 0, i32 -1, i32 1)
+  call void @lml_hex_front_dirs(i32 0, ptr %cells)
+  call void @lml_hex_back_dirs(i32 0, ptr %cells)
+  %hex0eq = icmp eq i32 %rem, 5
+  %hex0 = and i1 true, %hex0eq
+  %hex1eq = icmp eq i32 %div, -1
+  %hex1 = and i1 %hex0, %hex1eq
+  %hex2eq = icmp eq i32 %cx, 1
+  %hex2 = and i1 %hex1, %hex2eq
+  %hex3eq = icmp eq i32 %bx, 1
+  %hex3 = and i1 %hex2, %hex3eq
+  %hex4eq = icmp eq i32 %ts, 3
+  %hex4 = and i1 %hex3, %hex4eq
+  %hex5eq = icmp eq i32 %first, 1
+  %hex5 = and i1 %hex4, %hex5eq
+  %hex6eq = icmp eq i32 %dist, 1
+  %hex6 = and i1 %hex5, %hex6eq
+  %hex7eq = icmp eq i32 %adj, 1
+  %hex7 = and i1 %hex6, %hex7eq
+  %hex8eq = icmp eq i32 %dir, 0
+  %hex8 = and i1 %hex7, %hex8eq
+  %hex9eq = icmp eq i32 %front, 1
+  %hex9 = and i1 %hex8, %hex9eq
+  %hex10eq = icmp eq i32 %back, 1
+  %hex10 = and i1 %hex9, %hex10eq
+  %hexok = zext i1 %hex10 to i32
+  call void @lml_test_record(ptr @a_hex, i32 %hexok)
+
+  %line = call i32 @lml_hex_line(i32 0, i32 0, i32 2, i32 0, i32 0, ptr %cells, i32 8)
+  %area = call i32 @lml_hex_area(i32 0, i32 0, i32 1, ptr %cells, i32 8)
+  %ring = call i32 @lml_hex_ring(i32 0, i32 0, i32 1, ptr %cells, i32 8)
+  call void @lml_hex_field_init(ptr %field, i32 0, i32 0)
+  call void @lml_hex_field_free(ptr %field)
+  call void @lml_hex_flood(i32 0, i32 0, i32 3, ptr @unit_cost, ptr null, i32 2, i32 0, ptr %field)
+  %has = call i32 @lml_hex_field_has(ptr %field, i32 2, i32 0)
+  %cost = call i32 @lml_hex_field_cost_to(ptr %field, i32 2, i32 0)
+  %len = call i32 @lml_hex_field_path_to(ptr %field, i32 2, i32 0, ptr %cells, i32 8)
+  %overflow = call i32 @lml_hex_path_cost(i32 0, i32 0, ptr %cells, i32 %len, ptr @large_cost, ptr null)
+  %overflow_ok = icmp eq i32 %overflow, -1
+  %price = call i32 @lml_hex_path_cost(i32 0, i32 0, ptr %cells, i32 %len, ptr @unit_cost, ptr null)
+  call void @lml_hex_field_free(ptr %field)
+  %path0eq = icmp eq i32 %line, 3
+  %path0 = and i1 %overflow_ok, %path0eq
+  %path1eq = icmp eq i32 %area, 7
+  %path1 = and i1 %path0, %path1eq
+  %path2eq = icmp eq i32 %ring, 6
+  %path2 = and i1 %path1, %path2eq
+  %path3eq = icmp eq i32 %has, 1
+  %path3 = and i1 %path2, %path3eq
+  %path4eq = icmp eq i32 %cost, 2
+  %path4 = and i1 %path3, %path4eq
+  %path5eq = icmp eq i32 %len, 2
+  %path5 = and i1 %path4, %path5eq
+  %path6eq = icmp eq i32 %price, 2
+  %path6 = and i1 %path5, %path6eq
+  %pathok = zext i1 %path6 to i32
+  call void @lml_test_record(ptr @a_path, i32 %pathok)
+
+  ret void
+}

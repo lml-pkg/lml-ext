@@ -1,0 +1,16 @@
+{
+  "name": "lml-ext/hex",
+  "version": "0.0.1",
+  "description": "Odd-row hex grids, cube and axial coordinates, weighted movement fields",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core"
+  },
+  "sources": [
+    "hex.ll"
+  ]
+}

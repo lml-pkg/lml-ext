@@ -1,0 +1,36 @@
+{
+  "name": "lml-ext/window",
+  "version": "0.0.1",
+  "description": "Native XRGB window and input events (X11, Win32; unavailable on macOS)",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/thread": "github:lml-pkg/lml-std@main#thread",
+    "lml/cli": "github:lml-pkg/lml-std@main#cli"
+  },
+  "targets": {
+    "linux": {
+      "sources": [
+        "window_linux.ll"
+      ]
+    },
+    "windows": {
+      "sources": [
+        "window_win.ll"
+      ],
+      "winLibs": [
+        "user32.lib",
+        "gdi32.lib"
+      ]
+    },
+    "macos": {
+      "sources": [
+        "window_macos.ll"
+      ]
+    }
+  }
+}

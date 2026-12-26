@@ -25,7 +25,11 @@ Omit `--write` to check for drift and missing direct tests.
 | [`lml-ext/nanovdb`](nanovdb/README.md) | Windows, Linux, macOS | NanoVDB 32.x sparse grids, ZIP, read accessors and trilinear interpolation. |
 | [`lml-ext/ptex`](ptex/README.md) | Windows, Linux, macOS | Ptex v1 quad/triangle textures, lazy tile decoding and UV filters. |
 | [`lml-ext/mesh`](mesh/README.md) | Windows, Linux, macOS | Loop subdivision, smooth normals, longest-edge refinement and image displacement. |
-| [`lml-ext/gfx`](gfx/README.md) | Windows, Linux, macOS | Zero-CRT software SDF 2D canvas & placement math (`gfx_canvas`, `gfx_place`); Windows GDI DIB double-buffer & multi-DPI font cache (`gfx_win`) |
+| [`lml-ext/window`](window/) | Windows, Linux | XRGB display and input events via Win32/GDI or a local X11 connection. |
+| [`lml-ext/audio`](audio/) | Windows, Linux, macOS | PCM mixing and interpolation; output via WinMM or Linux player pipes, no macOS output. |
+| [`lml-ext/bitmap`](bitmap/) | Windows, Linux, macOS | Packed monochrome glyphs and UTF-8 word wrapping. |
+| [`lml-ext/hex`](hex/) | Windows, Linux, macOS | Odd-row hex maps, lines, rings and weighted paths. |
+| [`lml-ext/gfx`](gfx/README.md) | Windows, Linux, macOS | Clipped XRGB rasterization, zero-CRT software SDF 2D canvas & placement math (`gfx_canvas`, `gfx_place`); Windows GDI DIB double-buffer & multi-DPI font cache (`gfx_win`) |
 | [`lml-ext/img`](img/README.md) | Windows, Linux, macOS | Zero-CRT pure-IR image buffer and PNG, QOI, PFM, and Radiance RGBE (`.hdr`) codecs |
 | [`lml-ext/cairo`](cairo/README.md) | Linux | Cairo HiDPI backing surface (paired with `lml-ext/gfx`) & PangoCairo UTF-8/UTF-16 text measurement and drawing |
 | [`lml-ext/win`](win/README.md) | Windows | Zero-CRT Windows desktop helpers: single-instance mutex, DPI, monitors, theme/accent, DWM, startup, foreground |

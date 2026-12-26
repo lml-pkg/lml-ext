@@ -25,7 +25,7 @@ declare void @lml_canvas_clear(ptr %c, i32 %rgb)
 Fill the canvas with a packed RGB color. The backing array belongs to the caller.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L522): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L110)
+- [Direct test](../../tests/test_ext.ll#L111)
 
 ## lml_canvas_fill_circle
 
@@ -47,7 +47,7 @@ declare void @lml_canvas_fill_rect(ptr %c, float %rl, float %rt, float %rr, floa
 Fill a rectangle in canvas pixels with the supplied RGB and opacity, respecting clipping.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L567): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L94)
+- [Direct test](../../tests/test_ext.ll#L95)
 
 ## lml_canvas_fill_rrect
 
@@ -69,7 +69,7 @@ declare void @lml_canvas_init(ptr captures(none) %c, ptr %pixels, i32 %w, i32 %h
 Borrow caller-owned writable 32-bit pixels. Stride is in pixels, not bytes. Keep storage live until drawing stops.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L455): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L109)
+- [Direct test](../../tests/test_ext.ll#L110)
 
 ## lml_canvas_reset_clip
 
@@ -91,7 +91,7 @@ declare void @lml_canvas_set_clip(ptr captures(none) %c, i32 %l, i32 %t, i32 %r,
 Set the clipping rectangle in pixel coordinates constrained by canvas bounds. Does not push a stack entry.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L489): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L93)
+- [Direct test](../../tests/test_ext.ll#L94)
 
 ## lml_canvas_stroke_circle
 
@@ -113,7 +113,18 @@ declare void @lml_canvas_stroke_rrect(ptr %c, float %rl, float %rt, float %rr, f
 Draw a rounded outline with radius and stroke width in pixels, subject to the current clip.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L896): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L111)
+- [Direct test](../../tests/test_ext.ll#L112)
+
+## lml_clip_intersect
+
+```llvm
+declare %struct.LmlClipRect @lml_clip_intersect(%struct.LmlClipRect %a, %struct.LmlClipRect %b)
+```
+
+Intersect two half-open rectangles in pixel coordinates, clamping empty extents to zero.
+
+- [Implementation](../../gfx/raster.ll#L108): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L185)
 
 ## lml_color_over
 
@@ -124,7 +135,7 @@ declare i32 @lml_color_over(i32 %fg_rgb, float %fg_a, i32 %bg_rgb)
 Composite foreground RGB at the supplied alpha over opaque background RGB. Not a pair of premultiplied inputs.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L226): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L62)
+- [Direct test](../../tests/test_ext.ll#L63)
 
 ## lml_color_scaled
 
@@ -135,7 +146,7 @@ declare i32 @lml_color_scaled(i32 %rgb, float %factor)
 Scale packed RGB channels by a factor. The result is packed color, not a floating vector.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L194): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L61)
+- [Direct test](../../tests/test_ext.ll#L62)
 
 ## lml_color_to_colorref
 
@@ -146,7 +157,7 @@ declare i32 @lml_color_to_colorref(i32 %rgb)
 Convert packed RGB to Win32 COLORREF channel order, not an alpha-bearing pixel.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L179): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L60)
+- [Direct test](../../tests/test_ext.ll#L61)
 
 ## lml_dib_begin_canvas
 
@@ -213,6 +224,204 @@ Draw one i16 character in the pixel rectangle, not an arbitrary Unicode string. 
 
 - [Implementation](../../gfx/gfx_win.ll#L640): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_win.ll#L98)
+
+## lml_fb_blit_rgba
+
+```llvm
+declare void @lml_fb_blit_rgba(ptr captures(none) %fb, ptr captures(none) %rgba, i32 %w, i32 %h, i32 %dx, i32 %dy, i32 %scale)
+```
+
+Draw tightly packed RGBA8 texels with integer magnification and alpha masking.
+
+- [Implementation](../../gfx/raster.ll#L953): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L198)
+
+## lml_fb_blit_rgba_silhouette
+
+```llvm
+declare void @lml_fb_blit_rgba_silhouette(ptr captures(none) %fb, ptr captures(none) %rgba, i32 %w, i32 %h, i32 %dx, i32 %dy, i32 %scale, i32 %xrgb)
+```
+
+Replace visible RGBA8 texels by a flat XRGB tint at positive integer scale.
+
+- [Implementation](../../gfx/raster.ll#L1064): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L199)
+
+## lml_fb_clear
+
+```llvm
+declare void @lml_fb_clear(ptr captures(none) %fb, i32 %xrgb)
+```
+
+Overwrite the entire pixel storage with a packed XRGB value, ignoring clipping.
+
+- [Implementation](../../gfx/raster.ll#L344): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L163)
+
+## lml_fb_draw_hline
+
+```llvm
+declare void @lml_fb_draw_hline(ptr captures(none) %fb, i32 %x, i32 %y, i32 %len, i32 %xrgb)
+```
+
+Draw a clipped horizontal run starting at x,y with a positive pixel count.
+
+- [Implementation](../../gfx/raster.ll#L634): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L191)
+
+## lml_fb_draw_line
+
+```llvm
+declare void @lml_fb_draw_line(ptr captures(none) %fb, i32 %x0, i32 %y0, i32 %x1, i32 %y1, i32 %xrgb)
+```
+
+Draw a clipped integer segment including both endpoints.
+
+- [Implementation](../../gfx/raster.ll#L685): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L194)
+
+## lml_fb_draw_line_dashed
+
+```llvm
+declare void @lml_fb_draw_line_dashed(ptr captures(none) %fb, i32 %x0, i32 %y0, i32 %x1, i32 %y1, i32 %on, i32 %off, i32 %xrgb)
+```
+
+Draw a clipped segment alternating positive on and off pixel counts.
+
+- [Implementation](../../gfx/raster.ll#L725): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L195)
+
+## lml_fb_draw_rect_outline
+
+```llvm
+declare void @lml_fb_draw_rect_outline(ptr captures(none) %fb, i32 %x, i32 %y, i32 %w, i32 %h, i32 %xrgb)
+```
+
+Stroke the inside edge of a rectangle with a one pixel line.
+
+- [Implementation](../../gfx/raster.ll#L658): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L193)
+
+## lml_fb_draw_vline
+
+```llvm
+declare void @lml_fb_draw_vline(ptr captures(none) %fb, i32 %x, i32 %y, i32 %len, i32 %xrgb)
+```
+
+Draw a clipped vertical run starting at x,y with a positive pixel count.
+
+- [Implementation](../../gfx/raster.ll#L646): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L192)
+
+## lml_fb_fill_polygon
+
+```llvm
+declare void @lml_fb_fill_polygon(ptr captures(none) %fb, ptr captures(none) %pts_ivec2, i32 %n, i32 %xrgb)
+```
+
+Scan-convert n contiguous signed coordinate pairs; supply at least three vertices.
+
+- [Implementation](../../gfx/raster.ll#L780): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L196)
+
+## lml_fb_fill_rect
+
+```llvm
+declare void @lml_fb_fill_rect(ptr captures(none) %fb, i32 %x, i32 %y, i32 %w, i32 %h, i32 %xrgb)
+```
+
+Paint a clipped rectangle specified by origin and positive extents.
+
+- [Implementation](../../gfx/raster.ll#L453): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L188)
+
+## lml_fb_fill_rect_checker
+
+```llvm
+declare void @lml_fb_fill_rect_checker(ptr captures(none) %fb, i32 %x, i32 %y, i32 %w, i32 %h, i32 %xrgb)
+```
+
+Paint alternate pixels of a clipped rectangle, leaving remaining pixels untouched.
+
+- [Implementation](../../gfx/raster.ll#L506): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L189)
+
+## lml_fb_fill_rect_dither
+
+```llvm
+declare void @lml_fb_fill_rect_dither(ptr captures(none) %fb, i32 %x, i32 %y, i32 %w, i32 %h, i32 %a_xrgb, i32 %b_xrgb, float %t, i32 %ox, i32 %oy)
+```
+
+Fill a clipped rectangle using a 4 by 4 ordered threshold matrix, blend in [0,1] and phase offset.
+
+- [Implementation](../../gfx/raster.ll#L566): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L190)
+
+## lml_fb_free
+
+```llvm
+declare void @lml_fb_free(ptr captures(none) %fb)
+```
+
+Release the pixel allocation and clear the framebuffer fields.
+
+- [Implementation](../../gfx/raster.ll#L202): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L160)
+
+## lml_fb_get_pixel
+
+```llvm
+declare i32 @lml_fb_get_pixel(ptr captures(none) %fb, i32 %x, i32 %y)
+```
+
+Read an XRGB pixel by coordinates, returning zero outside the framebuffer.
+
+- [Implementation](../../gfx/raster.ll#L419): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L167)
+
+## lml_fb_init
+
+```llvm
+declare void @lml_fb_init(ptr captures(none) %fb, i32 %w, i32 %h)
+```
+
+Initialize fresh LmlFrameBuffer storage and allocate zeroed XRGB pixels. Free once after use.
+
+- [Implementation](../../gfx/raster.ll#L159): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L157)
+
+## lml_fb_put_pixel
+
+```llvm
+declare void @lml_fb_put_pixel(ptr captures(none) %fb, i32 %x, i32 %y, i32 %xrgb)
+```
+
+Set a single in-bounds pixel inside the current clip.
+
+- [Implementation](../../gfx/raster.ll#L376): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L197)
+
+## lml_fb_resize
+
+```llvm
+declare void @lml_fb_resize(ptr captures(none) %fb, i32 %w, i32 %h)
+```
+
+Resize an initialized framebuffer and reset its clip. Pixel storage can move.
+
+- [Implementation](../../gfx/raster.ll#L225): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L162)
+
+## lml_fb_set_clip
+
+```llvm
+declare void @lml_fb_set_clip(ptr captures(none) %fb, ptr captures(address_is_null) %rect_or_null)
+```
+
+Limit subsequent drawing to the intersection with a pixel rectangle. Pass null to reset.
+
+- [Implementation](../../gfx/raster.ll#L320): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L187)
 
 ## lml_font_cache_borrow
 
@@ -289,7 +498,7 @@ declare float @lml_gfx_srgb24_relative_luminance(i32 %rgb)
 Linearize packed sRGB channels and return relative luminance. Not a mean of gamma-encoded bytes.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L412): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L196)
+- [Direct test](../../tests/test_ext.ll#L197)
 
 ## lml_gfx_srgb_u8_to_linear_clamped
 
@@ -300,7 +509,7 @@ declare float @lml_gfx_srgb_u8_to_linear_clamped(i32 %c)
 Clamp the integer input to 0–255 before the table lookup. Returns a normalized linear float.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L403): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L78)
+- [Direct test](../../tests/test_ext.ll#L79)
 
 ## lml_icon_font_family
 
@@ -322,7 +531,7 @@ declare void @lml_place_center(ptr captures(none) %wa, i32 %w, i32 %h, ptr captu
 Compute the centered window origin for the work area. Write x and y to separate slots; no OS operation.
 
 - [Implementation](../../gfx/gfx_place.ll#L87): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L133)
+- [Direct test](../../tests/test_ext.ll#L134)
 
 ## lml_place_near_point
 
@@ -333,7 +542,7 @@ declare void @lml_place_near_point(ptr captures(none) %wa, i32 %ax, i32 %ay, i32
 Compute a window origin near an anchor with gap and margins. Output slots receive coordinates, not dimensions.
 
 - [Implementation](../../gfx/gfx_place.ll#L117): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L134)
+- [Direct test](../../tests/test_ext.ll#L135)
 
 ## lml_place_shift_into
 
@@ -344,7 +553,7 @@ declare void @lml_place_shift_into(ptr captures(none) %wa, i32 %x, i32 %y, i32 %
 Adjust requested window origin against a work area and margin. Writes two coordinates and does not move the OS window.
 
 - [Implementation](../../gfx/gfx_place.ll#L52): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L135)
+- [Direct test](../../tests/test_ext.ll#L136)
 
 ## lml_point_in_rect
 
@@ -355,7 +564,7 @@ declare i32 @lml_point_in_rect(i32 %x, i32 %y, ptr captures(none) %rect)
 Test a point against the supplied integer rectangle. Use coordinates in the same space as the rectangle.
 
 - [Implementation](../../gfx/gfx_place.ll#L12): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L144)
+- [Direct test](../../tests/test_ext.ll#L145)
 
 ## lml_rounded_box_sdf
 

@@ -1,0 +1,17 @@
+{
+  "name": "lml-ext/bitmap",
+  "version": "0.0.1",
+  "description": "Packed glyphs, scaled XRGB rendering and callback-based UTF-8 line layout",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml-ext/gfx": "path:../gfx"
+  },
+  "sources": [
+    "font.ll"
+  ]
+}

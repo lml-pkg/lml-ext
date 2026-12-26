@@ -1,7 +1,11 @@
 {
   "name": "lml-ext",
   "version": "0.0.1",
-  "platforms": ["windows", "linux", "macos"],
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
   "testSources": [
     "tests/test_ext.ll",
     "tests/test_image_contracts.ll",
@@ -11,7 +15,8 @@
     "tests/test_ptex.ll",
     "tests/test_mesh.ll",
     "tests/test_img.ll",
-    "tests/test_f64.ll"
+    "tests/test_f64.ll",
+    "tests/test_native.ll"
   ],
   "devDependencies": {
     "lml/core": "github:lml-pkg/lml-std@main#core",
@@ -29,7 +34,13 @@
     "lml-ext/exr": "path:exr",
     "lml-ext/linalg": "path:linalg",
     "lml-ext/ply": "path:ply",
-    "lml-ext/imgproc": "path:imgproc"
+    "lml-ext/imgproc": "path:imgproc",
+    "lml-ext/window": "path:window",
+    "lml-ext/audio": "path:audio",
+    "lml-ext/bitmap": "path:bitmap",
+    "lml-ext/hex": "path:hex",
+    "lml/cli": "github:lml-pkg/lml-std@main#cli",
+    "lml/thread": "github:lml-pkg/lml-std@main#thread"
   },
   "targets": {
     "windows": {

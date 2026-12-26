@@ -9,6 +9,7 @@ declare void @test_sample_geometry()
 declare void @test_image_contracts()
 declare void @test_f64_all()
 declare void @lml_test_reset()
+declare void @test_native()
 declare void @lml_test_record(ptr, i32)
 declare i32 @lml_test_finish()
 
@@ -207,6 +208,7 @@ entry:
 define dso_local i32 @ext_test_run() nounwind {
 entry:
   call void @lml_test_reset()
+  call void @test_native()
   call void @test_gfx()
   call void @test_linalg()
   %axes = call i32 @test_axes()

@@ -12,7 +12,7 @@ declare void @lml_ply_free(ptr captures(address_is_null) %mesh)
 Release fields in a triangle-only LmlPlyMesh. Not for mixed meshes or the descriptor itself.
 
 - [Implementation](../../ply/ply.ll#L127): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L481)
+- [Direct test](../../tests/test_ext.ll#L483)
 
 ## lml_ply_read_buf
 
@@ -23,7 +23,7 @@ declare i32 @lml_ply_read_buf(ptr %data, i64 %len, ptr captures(address_is_null)
 Parse borrowed PLY bytes into a triangle-only LmlPlyMesh. Check status before use, then release with `lml_ply_free`.
 
 - [Implementation](../../ply/ply.ll#L1924): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L453)
+- [Direct test](../../tests/test_ext.ll#L455)
 
 ## lml_ply_read_file
 
@@ -45,7 +45,7 @@ declare i32 @lml_ply_triangle_mesh_compute_smooth_normals(ptr captures(address_i
 Update normals in a writable triangle-only LmlPlyMesh. Do not pass the mixed layout even though both use ptr.
 
 - [Implementation](../../ply/ply.ll#L2775): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L459)
+- [Direct test](../../tests/test_ext.ll#L461)
 
 ## lml_ply_triquad_compute_smooth_normals
 
@@ -56,7 +56,7 @@ declare i32 @lml_ply_triquad_compute_smooth_normals(ptr captures(address_is_null
 Update normals in a writable LmlPlyTriQuadMesh with separate triangle and quad fields. Not a triangle-only descriptor.
 
 - [Implementation](../../ply/ply.ll#L2731): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L458)
+- [Direct test](../../tests/test_ext.ll#L460)
 
 ## lml_ply_triquad_free
 
@@ -67,7 +67,7 @@ declare void @lml_ply_triquad_free(ptr captures(address_is_null) %mesh)
 Release fields in a mixed LmlPlyTriQuadMesh. Do not substitute the triangle-only destructor.
 
 - [Implementation](../../ply/ply.ll#L151): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L480)
+- [Direct test](../../tests/test_ext.ll#L482)
 
 ## lml_ply_triquad_read_buf
 
@@ -78,7 +78,7 @@ declare i32 @lml_ply_triquad_read_buf(ptr %data, i64 %len, ptr captures(address_
 Parse borrowed PLY bytes into a mixed LmlPlyTriQuadMesh. Check status before use, then release with `lml_ply_triquad_free`.
 
 - [Implementation](../../ply/ply.ll#L1954): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L452)
+- [Direct test](../../tests/test_ext.ll#L454)
 
 ## lml_ply_triquad_read_file
 
@@ -89,7 +89,7 @@ declare i32 @lml_ply_triquad_read_file(ptr %path, ptr captures(address_is_null) 
 Parse a PLY path into a mixed LmlPlyTriQuadMesh. Check status before use, then release with `lml_ply_triquad_free`.
 
 - [Implementation](../../ply/ply.ll#L1961): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L511)
+- [Direct test](../../tests/test_ext.ll#L513)
 
 ## lml_ply_triquad_triangulate_inplace
 
@@ -100,7 +100,7 @@ declare i32 @lml_ply_triquad_triangulate_inplace(ptr captures(address_is_null) %
 Replace mixed index arrays with triangles. Retain the LmlPlyTriQuadMesh layout; reload pointers and use its destructor.
 
 - [Implementation](../../ply/ply.ll#L2457): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L520)
+- [Direct test](../../tests/test_ext.ll#L522)
 
 ## lml_ply_triquad_write_file
 
@@ -111,7 +111,7 @@ declare i32 @lml_ply_triquad_write_file(ptr %path, ptr captures(address_is_null)
 Serialize a mixed LmlPlyTriQuadMesh to the specified path. The caller retains ownership of the mesh and its buffers.
 
 - [Implementation](../../ply/ply.ll#L2419): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L509)
+- [Direct test](../../tests/test_ext.ll#L511)
 
 ## lml_ply_write_file
 

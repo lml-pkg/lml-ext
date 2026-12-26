@@ -1,0 +1,38 @@
+{
+  "name": "lml-ext/audio",
+  "version": "0.0.1",
+  "description": "PCM output (Linux player pipe, WinMM; unavailable on macOS) and float mixer callbacks",
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml/thread": "github:lml-pkg/lml-std@main#thread",
+    "lml/math": "github:lml-pkg/lml-std@main#math"
+  },
+  "sources": [
+    "mix.ll"
+  ],
+  "targets": {
+    "linux": {
+      "sources": [
+        "audio_linux.ll"
+      ]
+    },
+    "windows": {
+      "sources": [
+        "audio_win.ll"
+      ],
+      "winLibs": [
+        "winmm.lib"
+      ]
+    },
+    "macos": {
+      "sources": [
+        "audio_macos.ll"
+      ]
+    }
+  }
+}

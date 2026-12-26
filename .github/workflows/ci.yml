@@ -118,6 +118,7 @@ jobs:
               "mesh\loop_f64.ll",
               "mesh\displace.ll",
               "tests\test_mesh.ll",
+              "_lml-std\core\slice.ll", "gfx\raster.ll", "hex\hex.ll", "bitmap\font.ll", "audio\mix.ll", "tests\test_native.ll", "audio\audio_win.ll", "window\window_win.ll", "_lml-std\thread\thread_win.ll",
               "tests\test_ext.ll", "tests\test_image_contracts.ll", "tests\test_sample_geometry.ll", "tests\test_img.ll", "tests\test_f64.ll", "tests\test_win.ll"
             )
             $objs = @()
@@ -140,7 +141,7 @@ jobs:
               "/OUT:$outExe", "/LIBPATH:$sdkLib"
             ) + $objs + @(
               "kernel32.lib", "user32.lib", "gdi32.lib", "advapi32.lib",
-              "shell32.lib", "shcore.lib", "dwmapi.lib"
+              "shell32.lib", "shcore.lib", "dwmapi.lib", "winmm.lib"
             )
             lld-link @args
             if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($Arch $OptFlag)" }
@@ -148,7 +149,7 @@ jobs:
             $imports = @(llvm-readobj --coff-imports $outExe)
             if ($LASTEXITCODE -ne 0) { throw "llvm-readobj failed for $outExe" }
             $allowed = @("kernel32.dll", "user32.dll", "gdi32.dll", "advapi32.dll",
-                         "shell32.dll", "shcore.dll", "dwmapi.dll",
+                         "shell32.dll", "shcore.dll", "dwmapi.dll", "winmm.dll",
                          "api-ms-win-shcore-scaling-l1-1-1.dll")
             $blocks = @($imports -match '^(Delay)?Import \{$')
             $names = @($imports -match '^  Name: ')
@@ -249,13 +250,13 @@ jobs:
           clang --version
           opt --version
           ld.lld --version
-          for dir in cairo mesh ptex nanovdb sampling color exr gfx img imgproc linalg linux ply portal secret tests tray wayland win; do
+          for dir in audio bitmap hex window cairo mesh ptex nanovdb sampling color exr gfx img imgproc linalg linux ply portal secret tests tray wayland win; do
             for f in "$dir"/*.ll; do
               opt -passes=verify -disable-output "$f"
             done
           done
           sh _lml/bootstrap.sh
-          for dir in cairo mesh ptex nanovdb sampling color exr gfx img imgproc linalg linux ply portal secret tests tray wayland win; do
+          for dir in audio bitmap hex window cairo mesh ptex nanovdb sampling color exr gfx img imgproc linalg linux ply portal secret tests tray wayland win; do
             ./_lml/build/lml lint "$dir"
           done
 
@@ -274,7 +275,7 @@ jobs:
             mkdir -p "build/obj-${arch}-${opt_tag}"
             local objs=""
             local idx=0
-            for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_linux.ll "$core_arch" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/math/interval.ll _lml-std/compress/deflate.ll _lml-std/fs/path.ll _lml-std/fs/fs_linux.ll _lml-std/fs/path_posix.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll exr/exr.ll exr/exr_dwa.ll linalg/vecmath.ll linalg/matrix.ll linalg/noise_splines.ll linalg/vecmath_f64.ll linalg/matrix_f64.ll linalg/noise_splines_f64.ll ply/ply.ll imgproc/flip.ll imgproc/mipmap.ll imgproc/img_ops.ll imgproc/resize.ll imgproc/mipmap_f64.ll color/color.ll color/color_f64.ll sampling/sampling.ll sampling/sequences.ll sampling/sampling_f64.ll sampling/sequences_f64.ll tests/test_sampling.ll nanovdb/nanovdb.ll tests/test_nanovdb.ll ptex/ptex.ll tests/test_ptex.ll mesh/loop.ll mesh/loop_f64.ll mesh/displace.ll tests/test_mesh.ll tests/test_ext.ll tests/test_image_contracts.ll tests/test_sample_geometry.ll tests/test_img.ll tests/test_f64.ll tests/test_linux.ll "$test_arch"; do
+            for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_linux.ll "$core_arch" _lml-std/core/slice.ll gfx/raster.ll hex/hex.ll bitmap/font.ll audio/mix.ll tests/test_native.ll audio/audio_linux.ll window/window_linux.ll _lml-std/thread/thread_linux.ll _lml-std/cli/input_linux.ll "${core_arch/core_linux/io_linux}" "${core_arch/core\/core_linux/thread\/thread_linux}" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/math/interval.ll _lml-std/compress/deflate.ll _lml-std/fs/path.ll _lml-std/fs/fs_linux.ll _lml-std/fs/path_posix.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll exr/exr.ll exr/exr_dwa.ll linalg/vecmath.ll linalg/matrix.ll linalg/noise_splines.ll linalg/vecmath_f64.ll linalg/matrix_f64.ll linalg/noise_splines_f64.ll ply/ply.ll imgproc/flip.ll imgproc/mipmap.ll imgproc/img_ops.ll imgproc/resize.ll imgproc/mipmap_f64.ll color/color.ll color/color_f64.ll sampling/sampling.ll sampling/sequences.ll sampling/sampling_f64.ll sampling/sequences_f64.ll tests/test_sampling.ll nanovdb/nanovdb.ll tests/test_nanovdb.ll ptex/ptex.ll tests/test_ptex.ll mesh/loop.ll mesh/loop_f64.ll mesh/displace.ll tests/test_mesh.ll tests/test_ext.ll tests/test_image_contracts.ll tests/test_sample_geometry.ll tests/test_img.ll tests/test_f64.ll tests/test_linux.ll "$test_arch"; do
               if [ "$opt_flag" = "-O0" ]; then
                 local obj="build/obj-${arch}-${opt_tag}/${idx}_$(basename "$src" .ll).o"
                 clang -Werror -target "$triple" "$opt_flag" -fno-stack-protector -Wno-override-module -c "$src" -o "$obj"
@@ -414,7 +415,7 @@ jobs:
             mkdir -p "build/obj-macos-${arch}-${opt_tag}"
             local objs=""
             local idx=0
-            for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_macos.ll "$core_arch" _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/math/interval.ll _lml-std/compress/deflate.ll _lml-std/fs/path.ll _lml-std/fs/fs_macos.ll _lml-std/fs/path_posix.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll exr/exr.ll exr/exr_dwa.ll linalg/vecmath.ll linalg/matrix.ll linalg/noise_splines.ll linalg/vecmath_f64.ll linalg/matrix_f64.ll linalg/noise_splines_f64.ll ply/ply.ll imgproc/flip.ll imgproc/mipmap.ll imgproc/img_ops.ll imgproc/resize.ll imgproc/mipmap_f64.ll color/color.ll color/color_f64.ll sampling/sampling.ll sampling/sequences.ll sampling/sampling_f64.ll sampling/sequences_f64.ll tests/test_sampling.ll nanovdb/nanovdb.ll tests/test_nanovdb.ll ptex/ptex.ll tests/test_ptex.ll mesh/loop.ll mesh/loop_f64.ll mesh/displace.ll tests/test_mesh.ll tests/test_ext.ll tests/test_image_contracts.ll tests/test_sample_geometry.ll tests/test_img.ll tests/test_f64.ll tests/test_macos.ll; do
+            for src in _lml-std/core/core.ll _lml-std/core/fmt.ll _lml-std/core/arena.ll _lml-std/core/hash.ll _lml-std/core/rng.ll _lml-std/core/core_macos.ll "$core_arch" _lml-std/core/slice.ll gfx/raster.ll hex/hex.ll bitmap/font.ll audio/mix.ll tests/test_native.ll audio/audio_macos.ll window/window_macos.ll _lml-std/math/libm_f64.ll _lml-std/math/libm_f32.ll _lml-std/math/float_bits.ll _lml-std/math/interval.ll _lml-std/compress/deflate.ll _lml-std/fs/path.ll _lml-std/fs/fs_macos.ll _lml-std/fs/path_posix.ll _lml-std/test/test.ll gfx/gfx_canvas.ll gfx/gfx_place.ll img/img.ll img/png.ll img/pfm_qoi_hdr.ll exr/exr.ll exr/exr_dwa.ll linalg/vecmath.ll linalg/matrix.ll linalg/noise_splines.ll linalg/vecmath_f64.ll linalg/matrix_f64.ll linalg/noise_splines_f64.ll ply/ply.ll imgproc/flip.ll imgproc/mipmap.ll imgproc/img_ops.ll imgproc/resize.ll imgproc/mipmap_f64.ll color/color.ll color/color_f64.ll sampling/sampling.ll sampling/sequences.ll sampling/sampling_f64.ll sampling/sequences_f64.ll tests/test_sampling.ll nanovdb/nanovdb.ll tests/test_nanovdb.ll ptex/ptex.ll tests/test_ptex.ll mesh/loop.ll mesh/loop_f64.ll mesh/displace.ll tests/test_mesh.ll tests/test_ext.ll tests/test_image_contracts.ll tests/test_sample_geometry.ll tests/test_img.ll tests/test_f64.ll tests/test_macos.ll; do
               if [ "$opt_flag" = "-O0" ]; then
                 local obj="build/obj-macos-${arch}-${opt_tag}/${idx}_$(basename "$src" .ll).o"
                 clang -Werror -target "$triple" "$opt_flag" -fno-stack-protector -Wno-override-module -c "$src" -o "$obj"
