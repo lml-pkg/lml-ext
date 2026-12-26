@@ -140,19 +140,6 @@ entry:
   ret %struct.LmlVec2f %p1
 }
 
-; A baseline x86 target has no fused instruction and must not import fmaf.
-; Compute the exact product of two binary32 operands and round the sum once
-; to binary32. Here the addends are bounded disk coordinates or angles.
-define internal float @disk_madd(float %a, float %b, float %c) alwaysinline nounwind memory(none) {
-entry:
-  %ad = fpext float %a to double
-  %bd = fpext float %b to double
-  %cd = fpext float %c to double
-  %sum = call double @llvm.fmuladd.f64(double %ad, double %bd, double %cd)
-  %r = fptrunc double %sum to float
-  ret float %r
-}
-
 ; Sampling angles within a turn, including the concentric transform.
 ; Use a single reduction and round the polynomial results to float before
 ; multiplying by the radius. A final bit here determines support at the rim.
@@ -222,7 +209,8 @@ case_x:
   br label %finish
 case_y:
   %q2 = fdiv float %uox, %uoy
-  %th2 = call float @disk_madd(float 0xBFE921FB60000000, float %q2, float 0x3FF921FB60000000) ; pi/2 - pi/4 * (uox/uoy)
+  %p2 = fmul float 0x3FE921FB60000000, %q2
+  %th2 = fsub float 0x3FF921FB60000000, %p2
   br label %finish
 finish:
   %r = phi float [ %uox, %case_x ], [ %uoy, %case_y ]
@@ -244,10 +232,11 @@ entry:
   %dx = extractvalue %struct.LmlVec2f %d, 0
   %dy = extractvalue %struct.LmlVec2f %d, 1
   ; Preserve (1 - x*x) - y*y rather than 1 - (x*x + y*y).
-  %nx = fneg float %dx
-  %ny = fneg float %dy
-  %one_minus_x2 = call float @disk_madd(float %nx, float %dx, float 1.0)
-  %rem = call float @disk_madd(float %ny, float %dy, float %one_minus_x2)
+  ; Separate rounding of the angle and each square determines PDF support at the rim.
+  %x2 = fmul float %dx, %dx
+  %y2 = fmul float %dy, %dy
+  %one_minus_x2 = fsub float 1.0, %x2
+  %rem = fsub float %one_minus_x2, %y2
   %z = call float @lml_safe_sqrtf(float %rem)
   %r = call %struct.LmlVec3f @lml_vec3_make(float %dx, float %dy, float %z)
   ret %struct.LmlVec3f %r
