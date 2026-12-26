@@ -23,6 +23,7 @@ declare %struct.LmlVec3d @lml_nanovdb_world_to_index_vector_f64(ptr, %struct.Lml
 declare double @lml_nanovdb_sample_trilinear_world_f64(ptr, %struct.LmlVec3d)
 declare double @lml_nanovdb_sample_trilinear_index_f64(ptr, %struct.LmlVec3d)
 declare double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr, %struct.LmlVec3d)
+declare double @lml_nanovdb_sample_trilinear_prevalidated_f64(ptr, ptr, ptr, i64, double, double, double)
 declare double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr, ptr, ptr, i64, <4 x double>)
 
 define dso_local void @test_nanovdb_all() nounwind {
@@ -374,11 +375,14 @@ go:
   %sw = call double @lml_nanovdb_sample_trilinear_world_f64(ptr %grid, %struct.LmlVec3d %wp_t)
   %si = call double @lml_nanovdb_sample_trilinear_index_f64(ptr %grid, %struct.LmlVec3d %ip_t)
   %sa = call double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr %acc, %struct.LmlVec3d %ip_t)
+  %scalar = call double @lml_nanovdb_sample_trilinear_prevalidated_f64(ptr %acc, ptr %grid, ptr %data, i64 %len, double 0.0, double 0.0, double 0x3F50000000000000)
   %sp = call double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x double> <double 0.0, double 0.0, double 0x3F50000000000000, double 0x7FF8000000000000>)
   %ok_sw = fcmp oeq double %sw, 0x3FD0080000000000
   %ok_si = fcmp oeq double %si, 0x3FD0080000000000
   %ok_sa = fcmp oeq double %sa, 0x3FD0080000000000
-  %ok_sp = fcmp oeq double %sp, 0x3FD0080000000000
+  %ok_scalar = fcmp oeq double %scalar, 0x3FD0080000000000
+  %same = fcmp oeq double %sp, %scalar
+  %ok_sp = and i1 %ok_scalar, %same
   %sb = call double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x double> <double 0.0, double 0.0, double 7.25, double 0.0>)
   %ok_sb = fcmp oeq double %sb, 0.0
   ; Fallback when mInvMatD is zero: uses fpext(inv_mat_f, vec_f)

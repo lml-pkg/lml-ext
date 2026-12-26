@@ -18,7 +18,7 @@ declare i16 @lml_f32_to_half(float)
 declare float @lml_linear_to_srgb(float)
 
 declare i32 @lml_png_decode(ptr, i64, ptr)
-declare i32 @lml_png_decode_ex(ptr, i64, ptr, i32)
+declare i32 @lml_png_decode_with_flags(ptr, i64, ptr, i32)
 declare i32 @lml_png_encode(ptr, ptr, ptr)
 declare i32 @lml_qoi_decode(ptr, i64, ptr)
 declare i32 @lml_qoi_encode(ptr, ptr, ptr)
@@ -856,8 +856,11 @@ ret_done:
 
 ; Magic-byte format detection & decode (PNG, QOI, PFM, Radiance HDR).
 ; Returns 1 on success, 0 on unsupported/invalid input.
+; Preserve the original ABI for callers that still declare the old symbol.
+@lml_img_decode_ex = alias i32 (ptr, i64, ptr, i32), ptr @lml_img_decode_with_flags
+
 ; API: Decode the selected image format bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
-define dso_local i32 @lml_img_decode_ex(ptr %data, i64 %len, ptr %out_img, i32 %force_linear) nounwind {
+define dso_local i32 @lml_img_decode_with_flags(ptr %data, i64 %len, ptr %out_img, i32 %force_linear) nounwind {
 entry:
   %null_d = icmp eq ptr %data, null
   %null_o = icmp eq ptr %out_img, null
@@ -886,7 +889,7 @@ peek:
   %is_png = and i1 %pa, %pb
   br i1 %is_png, label %do_png, label %chk_qoi
 do_png:
-  %rp = call i32 @lml_png_decode_ex(ptr %data, i64 %len, ptr %out_img, i32 %force_linear)
+  %rp = call i32 @lml_png_decode_with_flags(ptr %data, i64 %len, ptr %out_img, i32 %force_linear)
   ret i32 %rp
 
 chk_qoi:
@@ -941,7 +944,7 @@ fail:
 ; API: Decode the selected image format bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 define dso_local i32 @lml_img_decode(ptr %data, i64 %len, ptr %out_img) nounwind {
 entry:
-  %r = call i32 @lml_img_decode_ex(ptr %data, i64 %len, ptr %out_img, i32 0)
+  %r = call i32 @lml_img_decode_with_flags(ptr %data, i64 %len, ptr %out_img, i32 0)
   ret i32 %r
 }
 

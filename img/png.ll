@@ -858,8 +858,11 @@ pack:
   ret i16 %half
 }
 
+; Preserve the original ABI for callers that still declare the old symbol.
+@lml_png_decode_ex = alias i32 (ptr, i64, ptr, i32), ptr @lml_png_decode_with_flags
+
 ; API: Decode PNG bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
-define dso_local i32 @lml_png_decode_ex(ptr %buf, i64 %len, ptr %out_img, i32 %force_linear) nounwind {
+define dso_local i32 @lml_png_decode_with_flags(ptr %buf, i64 %len, ptr %out_img, i32 %force_linear) nounwind {
 entry:
   %interlace = alloca i8, align 1
   %gamma = alloca i32, align 4
@@ -1906,7 +1909,7 @@ done:
 ; API: Decode PNG bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 define dso_local i32 @lml_png_decode(ptr %buf, i64 %len, ptr %out_img) nounwind {
 entry:
-  %r = call i32 @lml_png_decode_ex(ptr %buf, i64 %len, ptr %out_img, i32 0)
+  %r = call i32 @lml_png_decode_with_flags(ptr %buf, i64 %len, ptr %out_img, i32 0)
   ret i32 %r
 }
 

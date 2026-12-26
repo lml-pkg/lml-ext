@@ -12,9 +12,11 @@ declare i32 @lml_img_remap_coords(i32, i32, i32, i32, i32, ptr, ptr)
 declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
 declare void @lml_img_set_channel(ptr, i32, i32, i32, float)
 declare i32 @lml_img_decode(ptr, i64, ptr)
+declare i32 @lml_img_decode_with_flags(ptr, i64, ptr, i32)
 declare i32 @lml_img_decode_ex(ptr, i64, ptr, i32)
 declare i32 @lml_img_encode(ptr, i32, ptr, ptr)
 declare i32 @lml_png_decode(ptr, i64, ptr)
+declare i32 @lml_png_decode_with_flags(ptr, i64, ptr, i32)
 declare i32 @lml_png_decode_ex(ptr, i64, ptr, i32)
 declare i32 @lml_crc32(ptr, i64, i32)
 declare i32 @lml_qoi_decode(ptr, i64, ptr)
@@ -2974,7 +2976,8 @@ fail:
 }
 
 ; Verify force_linear overrides missing gAMA=100000 before 16-bit sRGB->linear
-; conversion and tags 8-bit PNG output encoding as Linear (0).
+; conversion and tags 8-bit PNG output encoding as Linear (0). Exercise
+; both legacy aliases as well as the canonical decode_with_flags entry points.
 define internal i32 @test_png_force_linear() nounwind {
 entry:
   %im = alloca %struct.LmlImage, align 8
@@ -2987,7 +2990,7 @@ chk0:
   call void @lml_img_free(ptr %im)
   %kr0 = call i1 @img_near(float %r0, float 0x3FCB645A20000000, float 0x3F847AE140000000)
   %ka0 = call i1 @img_near(float %a0, float 0.5, float 0x3F847AE140000000)
-  %p1 = call i32 @lml_png_decode_ex(ptr @c_png_16_rgba, i64 69, ptr %im, i32 1)
+  %p1 = call i32 @lml_png_decode_with_flags(ptr @c_png_16_rgba, i64 69, ptr %im, i32 1)
   %ok1 = icmp ne i32 %p1, 0
   br i1 %ok1, label %chk1, label %fail
 chk1:
@@ -2999,7 +3002,7 @@ chk1:
   %ke1 = icmp eq i32 %e1, 0
   %kr1 = call i1 @img_near(float %r1, float 0.5, float 0x3F847AE140000000)
   %ka1 = call i1 @img_near(float %a1, float 0.5, float 0x3F847AE140000000)
-  %p2 = call i32 @lml_img_decode_ex(ptr @c_png_16_rgba, i64 69, ptr %im, i32 1)
+  %p2 = call i32 @lml_img_decode_with_flags(ptr @c_png_16_rgba, i64 69, ptr %im, i32 1)
   %ok2 = icmp ne i32 %p2, 0
   br i1 %ok2, label %chk2, label %fail
 chk2:
@@ -3017,7 +3020,7 @@ chk3:
   %e3 = load i32, ptr %ep3, align 4
   call void @lml_img_free(ptr %im)
   %ke3 = icmp eq i32 %e3, 0
-  %p4 = call i32 @lml_img_decode_ex(ptr @c_png_ga8, i64 70, ptr %im, i32 0)
+  %p4 = call i32 @lml_img_decode_with_flags(ptr @c_png_ga8, i64 70, ptr %im, i32 0)
   %ok4 = icmp ne i32 %p4, 0
   br i1 %ok4, label %chk4, label %fail
 chk4:

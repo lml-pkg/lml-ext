@@ -14,7 +14,7 @@ declare i32 @lml_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov)
 Composite RGB using opacity times coverage; zero effective alpha preserves the existing destination pixel.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L280): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L321)
+- [Direct test](../../tests/test_image_contracts.ll#L340)
 
 ## lml_canvas_clear
 
@@ -80,7 +80,7 @@ declare void @lml_canvas_reset_clip(ptr captures(none) %c)
 Restore the entire canvas as the active clip. Does not undo previous drawing.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L511): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L317)
+- [Direct test](../../tests/test_image_contracts.ll#L336)
 
 ## lml_canvas_set_clip
 
@@ -366,4 +366,4 @@ declare float @lml_rounded_box_sdf(float %dx, float %dy, float %radius)
 Compute the rounded-corner signed distance from box-relative offsets and radius; negative is inside.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L435): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L325)
+- [Direct test](../../tests/test_image_contracts.ll#L344)

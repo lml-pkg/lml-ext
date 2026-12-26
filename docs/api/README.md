@@ -12,12 +12,12 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | [color](color.md) | 11 |
 | [exr](exr.md) | 20 |
 | [gfx](gfx.md) | 33 |
-| [img](img.md) | 20 |
+| [img](img.md) | 22 |
 | [imgproc](imgproc.md) | 36 |
 | [linalg](linalg.md) | 111 |
 | [linux](linux.md) | 7 |
 | [mesh](mesh.md) | 6 |
-| [nanovdb](nanovdb.md) | 29 |
+| [nanovdb](nanovdb.md) | 31 |
 | [ply](ply.md) | 11 |
 | [portal](portal.md) | 11 |
 | [ptex](ptex.md) | 17 |
@@ -26,4 +26,4 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | [tray](tray.md) | 13 |
 | [wayland](wayland.md) | 2 |
 | [win](win.md) | 18 |
-| **Total** | **434** |
+| **Total** | **438** |
