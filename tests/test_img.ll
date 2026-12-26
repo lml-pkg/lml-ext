@@ -2039,6 +2039,7 @@ entry:
   call void @lml_test_record(ptr @t_mip_u8l_4ch, i32 %m4)
   %resize = call i32 @test_resize()
   call void @lml_test_record(ptr @t_resize, i32 %resize)
+  call void @test_half_storage()
   %f32_bilerp = call i32 @test_bilerp_f32()
   call void @lml_test_record(ptr @t_bilerp_f32, i32 %f32_bilerp)
   %fp32_ewa = call i32 @test_fp32_ewa()
@@ -2055,7 +2056,6 @@ entry:
   call void @lml_test_record(ptr @t_png_ga_enc, i32 %pga)
   %exr_dt = call i32 @test_exr_dwa_and_tiles()
   call void @lml_test_record(ptr @t_exr_dwa_tiles, i32 %exr_dt)
-
   ret void
 }
 
@@ -3204,4 +3204,106 @@ chk_rnd:
   ret i32 %res
 fail:
   ret i32 0
+}
+
+@t_half_pot = private unnamed_addr constant [25 x i8] c"imgproc/Half storage POT\00"
+@t_half_npot = private unnamed_addr constant [26 x i8] c"imgproc/Half storage NPOT\00"
+@t_half_f32 = private unnamed_addr constant [25 x i8] c"imgproc/Half storage f32\00"
+
+; Three 2x2 blocks average to 1 + 2^-12; the fourth is 0.5 + 2^-11.
+; The FP32 mean 0.87530517578125 rounds to 0.87548828125 in Half.
+; Feeding the stored Half blocks back into the reduction gives 0.875 instead.
+@half_round_pixels = private constant [16 x i16] [
+  i16 15361, i16 15360, i16 15361, i16 15360,
+  i16 15360, i16 15360, i16 15360, i16 15360,
+  i16 15361, i16 15360, i16 14337, i16 14337,
+  i16 15360, i16 15360, i16 14337, i16 14337
+]
+@half_round = private constant %struct.LmlImage { i32 4, i32 4, i32 1, i32 1, i32 0, i32 1, ptr @half_round_pixels, i64 32 }
+; Only the width needs enlargement. A constant image isolates storage from filtering.
+@half_npot_pixels = private constant [12 x i16] [
+  i16 15360, i16 15360, i16 15360, i16 15360, i16 15360, i16 15360,
+  i16 15360, i16 15360, i16 15360, i16 15360, i16 15360, i16 15360
+]
+@half_npot = private constant %struct.LmlImage { i32 3, i32 4, i32 1, i32 1, i32 0, i32 1, ptr @half_npot_pixels, i64 24 }
+
+define internal i1 @check_half_chain(ptr %src, i32 %flags, i1 %use_f32, i32 %format, float %middle, float %mean) nounwind {
+entry:
+  %mm = alloca %struct.LmlMIPMap, align 8
+  br i1 %use_f32, label %f32, label %flagged
+f32:
+  %a = call i32 @lml_mipmap_init_f32(ptr %mm, ptr %src, i32 1, i32 2, float 8.0)
+  br label %built
+flagged:
+  %b = call i32 @lml_mipmap_init_with_flags(ptr %mm, ptr %src, i32 1, i32 2, float 8.0, i32 %flags)
+  br label %built
+built:
+  %rc = phi i32 [ %a, %f32 ], [ %b, %flagged ]
+  %ok = icmp eq i32 %rc, 1
+  br i1 %ok, label %check, label %fail
+check:
+  %n = load i32, ptr %mm, align 4
+  %lp = getelementptr %struct.LmlMIPMap, ptr %mm, i32 0, i32 4
+  %levels = load ptr, ptr %lp, align 8
+  %three = icmp eq i32 %n, 3
+  %present = icmp ne ptr %levels, null
+  %valid = and i1 %three, %present
+  br i1 %valid, label %formats, label %free
+formats:
+  %i = phi i32 [ 0, %check ], [ %next, %advance ]
+  %fp = getelementptr %struct.LmlImage, ptr %levels, i32 %i, i32 3
+  %fmt = load i32, ptr %fp, align 4
+  %match = icmp eq i32 %fmt, %format
+  br i1 %match, label %advance, label %free
+advance:
+  %next = add i32 %i, 1
+  %done = icmp eq i32 %next, 3
+  br i1 %done, label %samples, label %formats
+samples:
+  %mid = getelementptr %struct.LmlImage, ptr %levels, i32 1
+  %top = getelementptr %struct.LmlImage, ptr %levels, i32 2
+  %m = call float @lml_img_get_channel(ptr %mid, i32 0, i32 0, i32 0, i32 1)
+  %t = call float @lml_img_get_channel(ptr %top, i32 0, i32 0, i32 0, i32 1)
+  %mid_ok = fcmp oeq float %m, %middle
+  %top_ok = fcmp oeq float %t, %mean
+  %both = and i1 %mid_ok, %top_ok
+  br label %free
+free:
+  %pass = phi i1 [ false, %check ], [ false, %formats ], [ %both, %samples ]
+  call void @lml_mipmap_free(ptr %mm)
+  ret i1 %pass
+fail:
+  ret i1 false
+}
+
+define internal void @test_half_storage() nounwind {
+entry:
+  ; POT: only bit 1 selects Half storage (format 1 instead of FP32 format 2).
+  %p0 = call i1 @check_half_chain(ptr @half_round, i32 0, i1 false, i32 2, float 1.000244140625, float 0.87530517578125)
+  %p1 = call i1 @check_half_chain(ptr @half_round, i32 1, i1 false, i32 2, float 1.000244140625, float 0.87530517578125)
+  %p2 = call i1 @check_half_chain(ptr @half_round, i32 2, i1 false, i32 1, float 1.0, float 0.87548828125)
+  %p3 = call i1 @check_half_chain(ptr @half_round, i32 3, i1 false, i32 1, float 1.0, float 0.87548828125)
+  %p01 = and i1 %p0, %p1
+  %p23 = and i1 %p2, %p3
+  %pot = and i1 %p01, %p23
+  %pr = zext i1 %pot to i32
+  call void @lml_test_record(ptr @t_half_pot, i32 %pr)
+
+  ; NPOT: Lanczos enlargement also restores the original format.
+  %n0 = call i1 @check_half_chain(ptr @half_npot, i32 0, i1 false, i32 2, float 1.0, float 1.0)
+  %n1 = call i1 @check_half_chain(ptr @half_npot, i32 1, i1 false, i32 1, float 1.0, float 1.0)
+  %n2 = call i1 @check_half_chain(ptr @half_npot, i32 2, i1 false, i32 1, float 1.0, float 1.0)
+  %n3 = call i1 @check_half_chain(ptr @half_npot, i32 3, i1 false, i32 1, float 1.0, float 1.0)
+  %n01 = and i1 %n0, %n1
+  %n23 = and i1 %n2, %n3
+  %npot = and i1 %n01, %n23
+  %nr = zext i1 %npot to i32
+  call void @lml_test_record(ptr @t_half_npot, i32 %nr)
+
+  %fp = call i1 @check_half_chain(ptr @half_round, i32 3, i1 true, i32 1, float 1.0, float 0.87548828125)
+  %fn = call i1 @check_half_chain(ptr @half_npot, i32 3, i1 true, i32 1, float 1.0, float 1.0)
+  %both = and i1 %fp, %fn
+  %fr = zext i1 %both to i32
+  call void @lml_test_record(ptr @t_half_f32, i32 %fr)
+  ret void
 }
