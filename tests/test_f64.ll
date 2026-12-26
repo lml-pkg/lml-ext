@@ -387,7 +387,20 @@ entry:
   %ok_dc = fcmp oeq double %dcx, 0.0
   %ch = call %struct.LmlVec3d @lml_sample_cosine_hemisphere_f64(%struct.LmlVec2d { double 0.5, double 0.5 })
   %chz = extractvalue %struct.LmlVec3d %ch, 2
-  %ok_ch = fcmp oeq double %chz, 1.0
+  ; Mirrored disk edges: a one-bit azimuth error creates a positive PDF.
+  %rim0d = call %struct.LmlVec3d @lml_sample_cosine_hemisphere_f64(%struct.LmlVec2d { double 0x3FEB100000000000, double 0.0 })
+  %rim0z = extractvalue %struct.LmlVec3d %rim0d, 2
+  %rim0ok = fcmp oeq double %rim0z, 0.0
+  %rim1d = call %struct.LmlVec3d @lml_sample_cosine_hemisphere_f64(%struct.LmlVec2d { double 0x3FC3C00000000000, double 1.0 })
+  %rim1z = extractvalue %struct.LmlVec3d %rim1d, 2
+  %rim1ok = fcmp oeq double %rim1z, 0.0
+  %rim_edges = and i1 %rim0ok, %rim1ok
+  %rim_phase = call { double, double } @lml_sampling_sincos_f64(double 0x40076A9E9C21D70B)
+  %rim_cos = extractvalue { double, double } %rim_phase, 1
+  %rim_angle = fcmp oeq double %rim_cos, 0xBFEF443506D9D504
+  %rim_both = and i1 %rim_edges, %rim_angle
+  %center_ok = fcmp oeq double %chz, 1.0
+  %ok_ch = and i1 %center_ok, %rim_both
   %cpdf = call double @lml_cosine_hemisphere_pdf_f64(double 1.0)
   %ok_cpdf = fcmp ogt double %cpdf, 0.318
   %uh = call %struct.LmlVec3d @lml_sample_uniform_hemisphere_f64(%struct.LmlVec2d { double 1.0, double 0.0 })
@@ -407,7 +420,10 @@ entry:
   %ex1 = call double @lml_sample_exponential_with_inv_rate_f64(double 0.0, double 2.0)
   %ex2 = call double @lml_sample_exponential_f64(double 0.0, double 2.0)
   %ok_ex = fcmp oeq double %ex1, 0.0
-  %ok_ex2 = fcmp oeq double %ex2, 0.0
+  %distance = call double @lml_sample_exponential_f64(double 0x3FEAF3234AD72BCD, double 1.0)
+  %distance_ok = fcmp oeq double %distance, 0x3FFD8A7171B3629D
+  %zero_ex2 = fcmp oeq double %ex2, 0.0
+  %ok_ex2 = and i1 %zero_ex2, %distance_ok
   %lp = call double @lml_linear_pdf_f64(double 0.5, double 1.0, double 1.0)
   %ls = call double @lml_sample_linear_f64(double 0.5, double 1.0, double 1.0)
   %li = call double @lml_invert_linear_sample_f64(double 0.5, double 1.0, double 1.0)
