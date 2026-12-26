@@ -13,11 +13,9 @@ declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
 declare void @lml_img_set_channel(ptr, i32, i32, i32, float)
 declare i32 @lml_img_decode(ptr, i64, ptr)
 declare i32 @lml_img_decode_with_flags(ptr, i64, ptr, i32)
-declare i32 @lml_img_decode_ex(ptr, i64, ptr, i32)
 declare i32 @lml_img_encode(ptr, i32, ptr, ptr)
 declare i32 @lml_png_decode(ptr, i64, ptr)
 declare i32 @lml_png_decode_with_flags(ptr, i64, ptr, i32)
-declare i32 @lml_png_decode_ex(ptr, i64, ptr, i32)
 declare i32 @lml_crc32(ptr, i64, i32)
 declare i32 @lml_qoi_decode(ptr, i64, ptr)
 declare i32 @lml_pfm_decode(ptr, i64, ptr)
@@ -2976,12 +2974,11 @@ fail:
 }
 
 ; Verify force_linear overrides missing gAMA=100000 before 16-bit sRGB->linear
-; conversion and tags 8-bit PNG output encoding as Linear (0). Exercise
-; both legacy aliases as well as the canonical decode_with_flags entry points.
+; conversion and tags 8-bit PNG output encoding as Linear (0).
 define internal i32 @test_png_force_linear() nounwind {
 entry:
   %im = alloca %struct.LmlImage, align 8
-  %p0 = call i32 @lml_png_decode_ex(ptr @c_png_16_rgba, i64 69, ptr %im, i32 0)
+  %p0 = call i32 @lml_png_decode_with_flags(ptr @c_png_16_rgba, i64 69, ptr %im, i32 0)
   %ok0 = icmp ne i32 %p0, 0
   br i1 %ok0, label %chk0, label %fail
 chk0:
@@ -3012,7 +3009,7 @@ chk2:
   call void @lml_img_free(ptr %im)
   %ke2 = icmp eq i32 %e2, 0
   %kr2 = call i1 @img_near(float %r2, float 0.5, float 0x3F847AE140000000)
-  %p3 = call i32 @lml_img_decode_ex(ptr @c_png_ga8, i64 70, ptr %im, i32 1)
+  %p3 = call i32 @lml_img_decode_with_flags(ptr @c_png_ga8, i64 70, ptr %im, i32 1)
   %ok3 = icmp ne i32 %p3, 0
   br i1 %ok3, label %chk3, label %fail
 chk3:

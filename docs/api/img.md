@@ -14,7 +14,7 @@ declare i32 @lml_hdr_decode(ptr %buf, i64 %len, ptr %out_img)
 Decode HDR bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
 - [Implementation](../../img/pfm_qoi_hdr.ll#L1056): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L1897)
+- [Direct test](../../tests/test_img.ll#L1895)
 
 ## lml_hdr_encode
 
@@ -36,7 +36,7 @@ declare i64 @lml_img_bytes_per_channel(i32 %fmt)
 Return bytes per channel (U8:1, HALF:2, FLOAT:4). Multiply by channel count for a packed pixel.
 
 - [Implementation](../../img/img.ll#L109): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2699)
+- [Direct test](../../tests/test_img.ll#L2697)
 
 ## lml_img_decode
 
@@ -46,8 +46,8 @@ declare i32 @lml_img_decode(ptr %data, i64 %len, ptr %out_img)
 
 Decode the selected image format bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
-- [Implementation](../../img/img.ll#L945): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L155)
+- [Implementation](../../img/img.ll#L942): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L153)
 
 ## lml_img_decode_with_flags
 
@@ -57,8 +57,8 @@ declare i32 @lml_img_decode_with_flags(ptr %data, i64 %len, ptr %out_img, i32 %f
 
 Decode the selected image format bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
-- [Implementation](../../img/img.ll#L863): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L3005)
+- [Implementation](../../img/img.ll#L860): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L3002)
 
 ## lml_img_encode
 
@@ -68,8 +68,8 @@ declare i32 @lml_img_encode(ptr %img, i32 %fmt_id, ptr %out_buf, ptr %out_len)
 
 Encode a borrowed image as the selected image format. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
-- [Implementation](../../img/img.ll#L954): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L148)
+- [Implementation](../../img/img.ll#L951): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L146)
 
 ## lml_img_free
 
@@ -135,7 +135,7 @@ declare i32 @lml_img_remap_coords(i32 %x_in, i32 %y_in, i32 %w, i32 %h, i32 %wra
 Rewrite pixel coordinates according to wrap mode. Check the result before accessing storage at the remapped location.
 
 - [Implementation](../../img/img.ll#L257): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L1923)
+- [Direct test](../../tests/test_img.ll#L1921)
 
 ## lml_img_set_channel
 
@@ -168,7 +168,7 @@ declare i32 @lml_img_validate(ptr captures(address_is_null) %img)
 Check consistency of dimensions, format, storage and encoding. Does not take ownership or inspect pixel finiteness.
 
 - [Implementation](../../img/img.ll#L159): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2158)
+- [Direct test](../../tests/test_img.ll#L2156)
 
 ## lml_pfm_decode
 
@@ -179,7 +179,7 @@ declare i32 @lml_pfm_decode(ptr %buf, i64 %len, ptr %out_img)
 Decode PFM bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
 - [Implementation](../../img/pfm_qoi_hdr.ll#L96): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L1894)
+- [Direct test](../../tests/test_img.ll#L1892)
 
 ## lml_pfm_encode
 
@@ -200,8 +200,8 @@ declare i32 @lml_png_decode(ptr %buf, i64 %len, ptr %out_img)
 
 Decode PNG bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
-- [Implementation](../../img/png.ll#L1910): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L1875)
+- [Implementation](../../img/png.ll#L1907): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L1873)
 
 ## lml_png_decode_with_flags
 
@@ -211,8 +211,8 @@ declare i32 @lml_png_decode_with_flags(ptr %buf, i64 %len, ptr %out_img, i32 %fo
 
 Decode PNG bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
-- [Implementation](../../img/png.ll#L865): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2993)
+- [Implementation](../../img/png.ll#L862): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L2981)
 
 ## lml_png_encode
 
@@ -222,7 +222,7 @@ declare i32 @lml_png_encode(ptr %img, ptr %out_buf, ptr %out_len)
 
 Encode a borrowed image as PNG. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
-- [Implementation](../../img/png.ll#L1917): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/png.ll#L1914): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_image_contracts.ll#L279)
 
 ## lml_qoi_decode
@@ -234,7 +234,7 @@ declare i32 @lml_qoi_decode(ptr %buf, i64 %len, ptr %out_img)
 Decode QOI bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
 - [Implementation](../../img/pfm_qoi_hdr.ll#L455): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L1989)
+- [Direct test](../../tests/test_img.ll#L1987)
 
 ## lml_qoi_encode
 
@@ -245,4 +245,4 @@ declare i32 @lml_qoi_encode(ptr %img, ptr %out_buf, ptr %out_len)
 Encode a borrowed image as QOI. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
 - [Implementation](../../img/pfm_qoi_hdr.ll#L779): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2255)
+- [Direct test](../../tests/test_img.ll#L2253)

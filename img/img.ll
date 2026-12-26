@@ -856,9 +856,6 @@ ret_done:
 
 ; Magic-byte format detection & decode (PNG, QOI, PFM, Radiance HDR).
 ; Returns 1 on success, 0 on unsupported/invalid input.
-; Preserve the original ABI for callers that still declare the old symbol.
-@lml_img_decode_ex = alias i32 (ptr, i64, ptr, i32), ptr @lml_img_decode_with_flags
-
 ; API: Decode the selected image format bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 define dso_local i32 @lml_img_decode_with_flags(ptr %data, i64 %len, ptr %out_img, i32 %force_linear) nounwind {
 entry:
