@@ -23,11 +23,11 @@ declare %struct.LmlVec3f @lml_vec3_make(float, float, float) memory(none)
 define dso_local { float, float } @lml_sampling_sincosf(float %x) alwaysinline nounwind memory(none) {
 entry:
   %ax = call float @llvm.fabs.f32(float %x)
-  ; In a sampling turn use the same rounding as the concentric map.
+  ; The sampled partial angle sum of a spherical triangle can reach 3pi.
   ; Do not convert nonfinite or unrestricted angles to a quadrant here.
-  %turn = fcmp ole float %ax, 0x401921FB60000000
-  br i1 %turn, label %unit_turn, label %wide_angle
-unit_turn:
+  %bounded = fcmp ole float %ax, 0x4022D97C80000000
+  br i1 %bounded, label %sampling_angle, label %wide_angle
+sampling_angle:
   %sc = call { float, float } @azimuth_sincos(float %x)
   ret { float, float } %sc
 wide_angle:
@@ -140,7 +140,7 @@ entry:
   ret %struct.LmlVec2f %p1
 }
 
-; Sampling angles within a turn, including the concentric transform.
+; Sampling angles through 3pi, including the concentric transform.
 ; Use a single reduction and round the polynomial results to float before
 ; multiplying by the radius. A final bit here determines support at the rim.
 ; Coefficients from Arm optimized-routines math/sincosf_data.c, MIT
