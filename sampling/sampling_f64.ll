@@ -16,11 +16,142 @@ declare double @lml_safe_sqrt_f64(double) memory(none)
 declare i32 @lml_find_interval_f64(i32, ptr, double) memory(read)
 declare %struct.LmlVec3d @lml_vec3_make_f64(double, double, double) memory(none)
 
+; Separate the low product without requiring a hardware FMA on baseline targets.
+; The operands here are bounded by one, so the splitter cannot overflow.
+define internal double @az_tail(double %x, double %y, double %p) alwaysinline nounwind memory(none) {
+entry:
+  %a = fmul double %x, 134217729.0
+  %b = fmul double %y, 134217729.0
+  %da = fsub double %a, %x
+  %db = fsub double %b, %y
+  %xh = fsub double %a, %da
+  %yh = fsub double %b, %db
+  %xl = fsub double %x, %xh
+  %yl = fsub double %y, %yh
+  %hh = fmul double %xh, %yh
+  %hl = fmul double %xh, %yl
+  %lh = fmul double %xl, %yh
+  %ll = fmul double %xl, %yl
+  %d = fsub double %hh, %p
+  %e = fadd double %d, %hl
+  %g = fadd double %e, %lh
+  %r = fadd double %g, %ll
+  ret double %r
+}
+
 ; API: FP64: Return sine and cosine of a radian angle as a double pair.
 define dso_local { double, double } @lml_sampling_sincos_f64(double %x) nounwind memory(none) {
 entry:
   %sp = alloca double, align 8
   %cp = alloca double, align 8
+  ; Partial spherical area can reach 3pi. The general routine also preserves
+  ; signed zeros, tiny angles and non-finite arguments.
+  %ax = call double @llvm.fabs.f64(double %x)
+  %bounded = fcmp ole double %ax, 0x4022D97C7F3321D2
+  %regular = fcmp oge double %ax, 0x3E40000000000000
+  %use = and i1 %bounded, %regular
+  br i1 %use, label %reduce, label %general
+reduce:
+  ; Cody-Waite with three pi/2 limbs, keeping the reduced angle as r + tail.
+  ; The first two products are exact for all seven quadrant magnitudes.
+  %turns = fmul double %x, 0x3FE45F306DC9C883
+  %shift = fadd double %turns, 6755399441055744.0
+  %q = fsub double %shift, 6755399441055744.0
+  %bits = bitcast double %shift to i64
+  %t0 = fmul double %q, 0x3FF921FB54400000
+  %t1 = fmul double %q, 0x3DD0B4611A600000
+  %t2 = fmul double %q, 0x3BA3198A2E037073
+  %a = fsub double %x, %t0
+  %b = fsub double %a, %t1
+  %e = fsub double %a, %b
+  %f = fsub double %e, %t1
+  %g = fsub double %f, %t2
+  %r = fadd double %b, %g
+  %l = fsub double %b, %r
+  %tail = fadd double %l, %g
+  %z = fmul double %r, %r
+  %ze = call double @az_tail(double %r, double %r, double %z)
+  ; Residual series on [-pi/4,pi/4], omitting the leading terms.
+  ; Truncation is bounded by (pi/4)^21/21! for sine, ^22/22! for cosine.
+  %snm17 = fmul double %z, 0xBC62F49B46814157
+  %sn17 = fadd double %snm17, 0x3CE952C77030AD4A
+  %snm15 = fmul double %z, %sn17
+  %sn15 = fadd double %snm15, 0xBD6AE7F3E733B81F
+  %snm13 = fmul double %z, %sn15
+  %sn13 = fadd double %snm13, 0x3DE6124613A86D09
+  %snm11 = fmul double %z, %sn13
+  %sn11 = fadd double %snm11, 0xBE5AE64567F544E4
+  %snm9 = fmul double %z, %sn11
+  %sn9 = fadd double %snm9, 0x3EC71DE3A556C734
+  %snm7 = fmul double %z, %sn9
+  %sn7 = fadd double %snm7, 0xBF2A01A01A01A01A
+  %snm5 = fmul double %z, %sn7
+  %sn5 = fadd double %snm5, 0x3F81111111111111
+  %csm18 = fmul double %z, 0x3C1E542BA4020225
+  %cs18 = fadd double %csm18, 0xBCA6827863B97D97
+  %csm16 = fmul double %z, %cs18
+  %cs16 = fadd double %csm16, 0x3D2AE7F3E733B81F
+  %csm14 = fmul double %z, %cs16
+  %cs14 = fadd double %csm14, 0xBDA93974A8C07C9D
+  %csm12 = fmul double %z, %cs14
+  %cs12 = fadd double %csm12, 0x3E21EED8EFF8D898
+  %csm10 = fmul double %z, %cs12
+  %cs10 = fadd double %csm10, 0xBE927E4FB7789F5C
+  %csm8 = fmul double %z, %cs10
+  %cs8 = fadd double %csm8, 0x3EFA01A01A01A01A
+  %csm6 = fmul double %z, %cs8
+  %cs6 = fadd double %csm6, 0xBF56C16C16C16C17
+  %csm4 = fmul double %z, %cs6
+  %cs4 = fadd double %csm4, 0x3FA5555555555555
+  ; Retain the square and cube residuals through the leading 1/2 and 1/6.
+  %v = fmul double %z, %r
+  %ve0 = call double @az_tail(double %z, double %r, double %v)
+  %ve1 = fmul double %ze, %r
+  %ve = fadd double %ve0, %ve1
+  %sh = fmul double %v, 0xBFC5555555555555
+  %se = call double @az_tail(double %v, double 0xBFC5555555555555, double %sh)
+  %sm = fmul double %ve, 0xBFC5555555555555
+  %sp0 = fmul double %sn5, %z
+  %sp1 = fadd double %sp0, 0xBC65555555555555
+  %sl = fmul double %sp1, %v
+  %ch = fmul double %z, -0.5
+  %ce = fmul double %ze, -0.5
+  %zz = fmul double %z, %z
+  %cl = fmul double %zz, %cs4
+  %sin0 = fadd double %r, %sh
+  %cos0 = fadd double 1.0, %ch
+  ; Recover errors in the leading sums and rotate by the reduction tail.
+  %ds = fsub double %r, %sin0
+  %dc = fsub double 1.0, %cos0
+  %es = fadd double %ds, %sh
+  %ec = fadd double %dc, %ch
+  %st = fadd double %sin0, %sl
+  %ct = fadd double %cos0, %cl
+  %sd = fmul double %tail, %ct
+  %cd = fmul double %tail, %st
+  %s1 = fadd double %es, %se
+  %s2 = fadd double %s1, %sm
+  %s3 = fadd double %s2, %sd
+  %s4 = fadd double %s3, %sl
+  %sr = fadd double %sin0, %s4
+  %c1 = fadd double %ec, %ce
+  %c2 = fsub double %c1, %cd
+  %c3 = fadd double %c2, %cl
+  %cr = fadd double %cos0, %c3
+  %odd = trunc i64 %bits to i1
+  %bit1 = and i64 %bits, 2
+  %neg = icmp ne i64 %bit1, 0
+  %cneg = xor i1 %odd, %neg
+  %u = select i1 %odd, double %cr, double %sr
+  %v0 = select i1 %odd, double %sr, double %cr
+  %un = fneg double %u
+  %vn = fneg double %v0
+  %sin = select i1 %neg, double %un, double %u
+  %cos = select i1 %cneg, double %vn, double %v0
+  %sc0 = insertvalue { double, double } poison, double %sin, 0
+  %sc1 = insertvalue { double, double } %sc0, double %cos, 1
+  ret { double, double } %sc1
+general:
   call void @lml_sincos(double %x, ptr %sp, ptr %cp)
   %s = load double, ptr %sp, align 8
   %c = load double, ptr %cp, align 8
