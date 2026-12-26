@@ -80,7 +80,7 @@ declare void @lml_img_free(ptr %img)
 Release owned image storage, not the caller's descriptor. Existing pixel views become invalid.
 
 - [Implementation](../../img/img.ll#L235): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L629)
+- [Direct test](../../tests/test_f64.ll#L665)
 
 ## lml_img_get_channel
 
@@ -124,7 +124,7 @@ declare i32 @lml_img_init(ptr %img, i32 %w, i32 %h, i32 %ch, i32 %fmt, i32 %enc)
 Allocate storage for a fresh image descriptor. Fill before reading. On success (1) release with `lml_img_free`.
 
 - [Implementation](../../img/img.ll#L193): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L535)
+- [Direct test](../../tests/test_f64.ll#L571)
 
 ## lml_img_remap_coords
 
@@ -146,7 +146,7 @@ declare void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 %c, float %val)
 Store a float at integer pixel coordinates. Use a valid channel; destination format and encoding control quantization.
 
 - [Implementation](../../img/img.ll#L777): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L554)
+- [Direct test](../../tests/test_f64.ll#L590)
 
 ## lml_img_srgb_u8_to_linear
 
