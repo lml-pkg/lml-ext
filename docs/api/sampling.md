@@ -35,7 +35,7 @@ declare float @lml_bilinear_pdf(%struct.LmlVec2f %p, ptr captures(none) %w)
 
 Evaluate the unit-square density with four nonnegative corner weights ordered 00,10,01,11.
 
-- [Implementation](../../sampling/sampling.ll#L527): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L516): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L160)
 
 ## lml_bilinear_pdf_f64
@@ -90,7 +90,7 @@ declare float @lml_cosine_hemisphere_pdf(float %cos_theta)
 
 Return cos_theta/π per steradian. Supply a nonnegative cosine; reject opposite-hemisphere directions separately.
 
-- [Implementation](../../sampling/sampling.ll#L257): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L246): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L203)
 
 ## lml_cosine_hemisphere_pdf_f64
@@ -124,7 +124,7 @@ declare i32 @lml_fast_owen_scramble(i32 %v_in, i32 %seed)
 Apply the FastOwen integer permutation with the supplied seed. Not bit-equivalent to the full Owen algorithm.
 
 - [Implementation](../../sampling/sequences.ll#L899): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L278)
+- [Direct test](../../tests/test_sample_geometry.ll#L283)
 
 ## lml_get_pmj02bn_sample
 
@@ -135,7 +135,7 @@ declare %struct.LmlVec2f @lml_get_pmj02bn_sample(ptr captures(none) %points, i32
 Read a normalized pair from the borrowed PMJ02BN table. Set and sample indices wrap at 5 and 65536.
 
 - [Implementation](../../sampling/sequences.ll#L1159): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L271)
+- [Direct test](../../tests/test_sample_geometry.ll#L276)
 
 ## lml_get_pmj02bn_sample_f64
 
@@ -211,7 +211,7 @@ declare %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f %p, ptr ca
 
 Recover a uniform pair for a sampled point and the same four bilinear weights. Not a density.
 
-- [Implementation](../../sampling/sampling.ll#L616): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L605): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L170)
 
 ## lml_invert_bilinear_sample_f64
@@ -233,7 +233,7 @@ declare float @lml_invert_linear_sample(float %x, float %a, float %b)
 
 Recover the uniform variate for a sample x and the original endpoint weights. Not the probability density.
 
-- [Implementation](../../sampling/sampling.ll#L509): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L498): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L158)
 
 ## lml_invert_linear_sample_f64
@@ -255,7 +255,7 @@ declare float @lml_linear_pdf(float %x, float %a, float %b)
 
 Evaluate the normalized linear density on [0,1] given nonnegative endpoint weights. Outside the interval the density is zero.
 
-- [Implementation](../../sampling/sampling.ll#L448): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L437): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L150)
 
 ## lml_linear_pdf_f64
@@ -278,7 +278,7 @@ declare i32 @lml_owen_scramble(i32 %v_in, i32 %seed)
 Scramble a 32-bit pattern recursively using its prefix and seed. Returns bits, not a normalized float.
 
 - [Implementation](../../sampling/sequences.ll#L907): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L276)
+- [Direct test](../../tests/test_sample_geometry.ll#L281)
 
 ## lml_owen_scrambled_radical_inverse_base3_f32
 
@@ -332,7 +332,7 @@ declare void @lml_pc1d_free(ptr captures(none) %pc)
 
 Release owned CDF and distribution storage after sampling completes. The caller owns the descriptor.
 
-- [Implementation](../../sampling/sampling.ll#L753): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L742): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L118)
 
 ## lml_pc1d_free_f64
@@ -354,7 +354,7 @@ declare i32 @lml_pc1d_init(ptr noalias captures(address_is_null) %pc, ptr noalia
 
 Copy absolute weights over increasing finite bounds to an owned distribution. On success release with `lml_pc1d_free`.
 
-- [Implementation](../../sampling/sampling.ll#L654): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L643): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L111)
 
 ## lml_pc1d_init_f32_sequential
@@ -365,7 +365,7 @@ declare i32 @lml_pc1d_init_f32_sequential(ptr noalias captures(address_is_null) 
 
 Construct the distribution by sequential FP32 accumulation; tiny intervals may collapse. On success call `lml_pc1d_free`.
 
-- [Implementation](../../sampling/sampling.ll#L662): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L651): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L193)
 
 ## lml_pc1d_init_sequential_f64
@@ -387,7 +387,7 @@ declare float @lml_pc1d_sample(ptr noalias captures(none) %pc, float %u, ptr noa
 
 Sample a live distribution with u in [0,1). Output PDF is a density over the domain, not a bin probability.
 
-- [Implementation](../../sampling/sampling.ll#L767): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L756): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L115)
 
 ## lml_pc1d_sample_f64
@@ -410,7 +410,7 @@ declare i32 @lml_permutation_element(i32 %i_in, i32 %l, i32 %p)
 Permute an unsigned index i below a positive length l with a fixed seed. The result stays below l.
 
 - [Implementation](../../sampling/sequences.ll#L175): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L288)
+- [Direct test](../../tests/test_sample_geometry.ll#L293)
 
 ## lml_power_heuristic
 
@@ -475,7 +475,7 @@ declare %struct.LmlVec2f @lml_sample_bilinear(%struct.LmlVec2f %u, ptr captures(
 
 Map a uniform pair to a point using four nonnegative bilinear weights ordered 00,10,01,11.
 
-- [Implementation](../../sampling/sampling.ll#L576): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L565): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L169)
 
 ## lml_sample_bilinear_f64
@@ -497,7 +497,7 @@ declare %struct.LmlVec3f @lml_sample_cosine_hemisphere(%struct.LmlVec2f %u)
 
 Map a unit-square sample to the positive-z hemisphere with density z/π per steradian.
 
-- [Implementation](../../sampling/sampling.ll#L241): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L229): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L193)
 
 ## lml_sample_cosine_hemisphere_f64
@@ -519,7 +519,7 @@ declare float @lml_sample_exponential(float %u, float %a)
 
 Pass the positive rate itself, not its reciprocal. Use a uniform value in [0,1).
 
-- [Implementation](../../sampling/sampling.ll#L434): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L423): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L122)
 
 ## lml_sample_exponential_f64
@@ -541,7 +541,7 @@ declare float @lml_sample_exponential_with_inv_rate(float %u_in, float %inv_sigm
 
 Pass the reciprocal rate. Clamp u below one before multiplying -log(1-u) by the supplied scale.
 
-- [Implementation](../../sampling/sampling.ll#L423): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L412): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L59)
 
 ## lml_sample_exponential_with_inv_rate_f64
@@ -563,7 +563,7 @@ declare float @lml_sample_linear(float %u, float %a, float %b)
 
 Invert a unit-interval CDF with nonnegative endpoint weights. Use the same weights when evaluating its PDF.
 
-- [Implementation](../../sampling/sampling.ll#L473): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L462): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L156)
 
 ## lml_sample_linear_f64
@@ -585,7 +585,7 @@ declare %struct.LmlVec3f @lml_sample_uniform_cone(%struct.LmlVec2f %u, float %co
 
 Uniform solid-angle direction about +z. Pass the cosine of the limiting angle, not radians.
 
-- [Implementation](../../sampling/sampling.ll#L302): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L291): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L194)
 
 ## lml_sample_uniform_cone_f64
@@ -607,7 +607,7 @@ declare %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f %u
 
 Map a unit-square pair to a uniform disk concentrically. The square center maps to the origin.
 
-- [Implementation](../../sampling/sampling.ll#L200): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L187): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L125)
 
 ## lml_sample_uniform_disk_concentric_f64
@@ -651,7 +651,7 @@ declare %struct.LmlVec3f @lml_sample_uniform_hemisphere(%struct.LmlVec2f %u)
 
 Uniform solid-angle direction on the positive-z unit hemisphere, given a uniform unit-square sample.
 
-- [Implementation](../../sampling/sampling.ll#L264): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L253): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L192)
 
 ## lml_sample_uniform_hemisphere_f64
@@ -673,7 +673,7 @@ declare %struct.LmlVec3f @lml_sample_uniform_sphere(%struct.LmlVec2f %u)
 
 Map a uniform unit-square pair to the full sphere. Density is 1/(4π) per steradian.
 
-- [Implementation](../../sampling/sampling.ll#L282): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L271): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L191)
 
 ## lml_sample_uniform_sphere_f64
@@ -695,7 +695,7 @@ declare %struct.LmlVec3f @lml_sample_uniform_triangle_barycentric(%struct.LmlVec
 
 Return barycentric weights, not Cartesian coordinates. Combine them with the triangle vertices.
 
-- [Implementation](../../sampling/sampling.ll#L338): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L327): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L61)
 
 ## lml_sample_uniform_triangle_barycentric_f64
@@ -794,7 +794,7 @@ declare float @lml_uniform_cone_pdf(float %cos_theta_max)
 
 Return reciprocal solid angle for a nondegenerate cone. Pass its limiting cosine in [-1,1).
 
-- [Implementation](../../sampling/sampling.ll#L323): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L312): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L206)
 
 ## lml_uniform_cone_pdf_f64
