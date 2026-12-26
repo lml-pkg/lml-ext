@@ -258,7 +258,12 @@ entry:
   %pb = call float @lml_cosine_hemisphere_pdf(float %zb)
   %ok1 = fcmp ogt float %pa, 0.0
   %ok2 = fcmp oeq float %pb, 0.0
-  %ok3 = fcmp oeq float %zc, 0x3F291425E0000000
+  %rim_cx = extractvalue %struct.LmlVec3f %rc, 0
+  %disk_angle = fcmp oeq float %rim_cx, 0xBFE0121FC0000000
+  %rim_az = fcmp oeq float %za, 0.000244140625
+  %rim_cz = fcmp oeq float %zc, 0.0
+  %rim_sides = and i1 %rim_az, %rim_cz
+  %ok3 = and i1 %disk_angle, %rim_sides
   %ok4 = and i1 %ok1, %ok2
   %rim = and i1 %ok3, %ok4
   %valid = and i1 %rim, %pass8
