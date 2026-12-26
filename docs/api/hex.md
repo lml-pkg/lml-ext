@@ -14,7 +14,7 @@ declare i32 @lml_hex_area(i32 %cx, i32 %cy, i32 %radius, ptr captures(address_is
 Enumerate a disk including its center. Write up to out_cap cell pairs and return the full count.
 
 - [Implementation](../../hex/hex.ll#L503): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L268)
+- [Direct test](../../tests/test_native.ll#L288)
 
 ## lml_hex_back_dirs
 
@@ -25,7 +25,7 @@ declare void @lml_hex_back_dirs(i32 %facing, ptr captures(none) %out3)
 Write the three rear directions to an array of three i32 values.
 
 - [Implementation](../../hex/hex.ll#L369): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L241)
+- [Direct test](../../tests/test_native.ll#L261)
 
 ## lml_hex_direction
 
@@ -36,7 +36,7 @@ declare i32 @lml_hex_direction(i32 %fx, i32 %fy, i32 %tx, i32 %ty)
 Choose a direction from the origin toward a distinct target cell.
 
 - [Implementation](../../hex/hex.ll#L236): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L237)
+- [Direct test](../../tests/test_native.ll#L257)
 
 ## lml_hex_distance
 
@@ -47,7 +47,7 @@ declare i32 @lml_hex_distance(i32 %ax, i32 %ay, i32 %bx, i32 %by)
 Return the minimum number of steps on an unobstructed hex grid.
 
 - [Implementation](../../hex/hex.ll#L206): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L235)
+- [Direct test](../../tests/test_native.ll#L255)
 
 ## lml_hex_field_cost_to
 
@@ -58,7 +58,7 @@ declare i32 @lml_hex_field_cost_to(ptr captures(none) %f, i32 %cx, i32 %cy)
 Retrieve the accumulated cost of a reachable cell, or -1 if absent.
 
 - [Implementation](../../hex/hex.ll#L954): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L274)
+- [Direct test](../../tests/test_native.ll#L298)
 
 ## lml_hex_field_free
 
@@ -69,7 +69,7 @@ declare void @lml_hex_field_free(ptr captures(none) %f)
 Release storage owned by an initialized movement field.
 
 - [Implementation](../../hex/hex.ll#L926): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L271)
+- [Direct test](../../tests/test_native.ll#L291)
 
 ## lml_hex_field_has
 
@@ -80,7 +80,7 @@ declare i32 @lml_hex_field_has(ptr captures(none) %f, i32 %cx, i32 %cy)
 Return 1 if an offset cell has a record in the field, otherwise zero.
 
 - [Implementation](../../hex/hex.ll#L945): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L273)
+- [Direct test](../../tests/test_native.ll#L297)
 
 ## lml_hex_field_init
 
@@ -91,7 +91,7 @@ declare void @lml_hex_field_init(ptr captures(none) %f, i32 %sx, i32 %sy)
 Initialize a fresh empty field at the specified origin, without allocating nodes.
 
 - [Implementation](../../hex/hex.ll#L915): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L270)
+- [Direct test](../../tests/test_native.ll#L290)
 
 ## lml_hex_field_path_to
 
@@ -102,7 +102,18 @@ declare i32 @lml_hex_field_path_to(ptr captures(none) %f, i32 %gx, i32 %gy, ptr 
 Recover a route excluding the source. Use a buffer of out_cap cell pairs. Return zero if absent or at the source.
 
 - [Implementation](../../hex/hex.ll#L971): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L275)
+- [Direct test](../../tests/test_native.ll#L299)
+
+## lml_hex_field_to_grid
+
+```llvm
+declare i32 @lml_hex_field_to_grid(ptr %f, i32 %cols, i32 %rows, ptr %costs, ptr %ox, ptr %oy)
+```
+
+Project a valid field to cols*rows i32 costs (-1 for absent cells) and parallel x/y arrays in visit order. Supply separate arrays with room for all cells. Return count or -1 for invalid dimensions.
+
+- [Implementation](../../hex/hex.ll#L1206): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L293)
 
 ## lml_hex_flood
 
@@ -113,7 +124,7 @@ declare void @lml_hex_flood(i32 %sx, i32 %sy, i32 %budget, ptr %step_cost_fn, pt
 Build a fresh weighted field up to a budget or goal. The step cost callback takes four coordinates and ctx. Negative cost blocks an edge. Free the resulting field.
 
 - [Implementation](../../hex/hex.ll#L1044): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L272)
+- [Direct test](../../tests/test_native.ll#L292)
 
 ## lml_hex_floor_div
 
@@ -124,7 +135,7 @@ declare i32 @lml_hex_floor_div(i32 %a, i32 %b)
 Divide with rounding toward negative infinity for positive divisors.
 
 - [Implementation](../../hex/hex.ll#L79): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L217)
+- [Direct test](../../tests/test_native.ll#L237)
 
 ## lml_hex_from_axial
 
@@ -135,7 +146,7 @@ declare %struct.LmlIVec2 @lml_hex_from_axial(i32 %q, i32 %r)
 Convert axial coordinates to an odd-row offset cell.
 
 - [Implementation](../../hex/hex.ll#L103): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L220)
+- [Direct test](../../tests/test_native.ll#L240)
 
 ## lml_hex_from_cube
 
@@ -146,7 +157,7 @@ declare %struct.LmlIVec2 @lml_hex_from_cube(i32 %x, i32 %y, i32 %z)
 Convert a cube triple summing to zero to an odd-row offset cell.
 
 - [Implementation](../../hex/hex.ll#L127): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L226)
+- [Direct test](../../tests/test_native.ll#L246)
 
 ## lml_hex_front_dirs
 
@@ -157,7 +168,7 @@ declare void @lml_hex_front_dirs(i32 %facing, ptr captures(none) %out3)
 Write the three forward directions to an array of three i32 values.
 
 - [Implementation](../../hex/hex.ll#L354): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L240)
+- [Direct test](../../tests/test_native.ll#L260)
 
 ## lml_hex_is_adjacent
 
@@ -168,7 +179,7 @@ declare i32 @lml_hex_is_adjacent(i32 %ax, i32 %ay, i32 %bx, i32 %by)
 Return 1 if the two cells share an edge, otherwise 0.
 
 - [Implementation](../../hex/hex.ll#L227): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L236)
+- [Direct test](../../tests/test_native.ll#L256)
 
 ## lml_hex_is_back
 
@@ -179,7 +190,7 @@ declare i32 @lml_hex_is_back(i32 %fx, i32 %fy, i32 %facing, i32 %tx, i32 %ty)
 Test whether a target is in the rear half-plane for the given facing.
 
 - [Implementation](../../hex/hex.ll#L338): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L239)
+- [Direct test](../../tests/test_native.ll#L259)
 
 ## lml_hex_is_front
 
@@ -190,7 +201,7 @@ declare i32 @lml_hex_is_front(i32 %fx, i32 %fy, i32 %facing, i32 %tx, i32 %ty)
 Test whether a target is in the forward half-plane for the given facing.
 
 - [Implementation](../../hex/hex.ll#L322): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L238)
+- [Direct test](../../tests/test_native.ll#L258)
 
 ## lml_hex_line
 
@@ -201,7 +212,7 @@ declare i32 @lml_hex_line(i32 %ax, i32 %ay, i32 %bx, i32 %by, i32 %side, ptr cap
 Trace both endpoints with side controlling tie breaks. Write at most out_cap pairs and return the full count.
 
 - [Implementation](../../hex/hex.ll#L427): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L267)
+- [Direct test](../../tests/test_native.ll#L287)
 
 ## lml_hex_neighbor
 
@@ -212,7 +223,7 @@ declare %struct.LmlIVec2 @lml_hex_neighbor(i32 %cx, i32 %cy, i32 %dir, i32 %step
 Move the given number of steps from an offset cell in a direction numbered clockwise from east.
 
 - [Implementation](../../hex/hex.ll#L161): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L231)
+- [Direct test](../../tests/test_native.ll#L251)
 
 ## lml_hex_neighbors
 
@@ -223,7 +234,7 @@ declare void @lml_hex_neighbors(i32 %cx, i32 %cy, ptr captures(none) %out6)
 Write six offset cell pairs, starting at east and proceeding clockwise.
 
 - [Implementation](../../hex/hex.ll#L181): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L233)
+- [Direct test](../../tests/test_native.ll#L253)
 
 ## lml_hex_opposite
 
@@ -234,7 +245,7 @@ declare i32 @lml_hex_opposite(i32 %dir)
 Return the direction three sixth-turns from the input.
 
 - [Implementation](../../hex/hex.ll#L142): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L229)
+- [Direct test](../../tests/test_native.ll#L249)
 
 ## lml_hex_path_cost
 
@@ -245,7 +256,7 @@ declare i32 @lml_hex_path_cost(i32 %fx, i32 %fy, ptr captures(none) %path, i32 %
 Sum step costs along path_len cell pairs from the specified origin. Negative cost indicates a blocked edge.
 
 - [Implementation](../../hex/hex.ll#L1170): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L276)
+- [Direct test](../../tests/test_native.ll#L300)
 
 ## lml_hex_rem_euclid
 
@@ -256,7 +267,7 @@ declare i32 @lml_hex_rem_euclid(i32 %a, i32 %b)
 Compute a nonnegative remainder for a positive divisor.
 
 - [Implementation](../../hex/hex.ll#L64): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L216)
+- [Direct test](../../tests/test_native.ll#L236)
 
 ## lml_hex_ring
 
@@ -267,7 +278,7 @@ declare i32 @lml_hex_ring(i32 %cx, i32 %cy, i32 %radius, ptr captures(address_is
 Enumerate the perimeter at radius. Write up to out_cap cell pairs and return the full count.
 
 - [Implementation](../../hex/hex.ll#L556): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L269)
+- [Direct test](../../tests/test_native.ll#L289)
 
 ## lml_hex_rotate
 
@@ -278,7 +289,7 @@ declare i32 @lml_hex_rotate(i32 %dir, i32 %steps)
 Rotate a direction by signed clockwise sixth-turns, wrapping into 0 through 5.
 
 - [Implementation](../../hex/hex.ll#L134): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L228)
+- [Direct test](../../tests/test_native.ll#L248)
 
 ## lml_hex_to_axial
 
@@ -289,7 +300,7 @@ declare %struct.LmlIVec2 @lml_hex_to_axial(i32 %cx, i32 %cy)
 Convert an odd-row offset cell to axial coordinates.
 
 - [Implementation](../../hex/hex.ll#L93): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L218)
+- [Direct test](../../tests/test_native.ll#L238)
 
 ## lml_hex_to_cube
 
@@ -300,7 +311,7 @@ declare %struct.LmlIVec3 @lml_hex_to_cube(i32 %cx, i32 %cy)
 Convert an odd-row offset cell to a cube triple summing to zero.
 
 - [Implementation](../../hex/hex.ll#L113): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L222)
+- [Direct test](../../tests/test_native.ll#L242)
 
 ## lml_hex_turn_steps
 
@@ -311,4 +322,4 @@ declare i32 @lml_hex_turn_steps(i32 %from_dir, i32 %to_dir)
 Return the smaller unsigned turn count between two directions.
 
 - [Implementation](../../hex/hex.ll#L150): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L230)
+- [Direct test](../../tests/test_native.ll#L250)

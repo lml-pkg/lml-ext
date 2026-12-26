@@ -9,12 +9,12 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | Module | Functions |
 |---|---:|
 | [audio](audio.md) | 5 |
-| [bitmap](bitmap.md) | 4 |
+| [bitmap](bitmap.md) | 7 |
 | [cairo](cairo.md) | 13 |
 | [color](color.md) | 11 |
 | [exr](exr.md) | 20 |
 | [gfx](gfx.md) | 52 |
-| [hex](hex.md) | 28 |
+| [hex](hex.md) | 29 |
 | [img](img.md) | 22 |
 | [imgproc](imgproc.md) | 36 |
 | [linalg](linalg.md) | 111 |
@@ -30,4 +30,4 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | [wayland](wayland.md) | 2 |
 | [win](win.md) | 18 |
 | [window](window.md) | 5 |
-| **Total** | **499** |
+| **Total** | **503** |

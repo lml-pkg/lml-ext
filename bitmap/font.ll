@@ -165,7 +165,9 @@ loop:
   %p_adv = getelementptr %struct.LmlBakedGlyph, ptr %g, i64 0, i32 5
   %advb = load i8, ptr %p_adv, align 1
   %adv = zext i8 %advb to i32
-  %nw = add i32 %w, %adv
+  %sum = add i32 %w, %adv
+  %wrap = icmp slt i32 %sum, 0
+  %nw = select i1 %wrap, i32 2147483647, i32 %sum
   %more = icmp slt i32 %npos, %elen
   br i1 %more, label %loop, label %done
 done:
@@ -343,4 +345,99 @@ para_next:
 cleanup:
   call void @lml_buf_free(ptr %line_buf)
   ret void
+}
+
+; API: Return UTF-8 prefix length in bytes fitting limit pixels at positive integer scale, or zero for invalid bounds. Use the width callback contract.
+define dso_local i32 @lml_bitmap_prefix(ptr %lookup, ptr %ctx, ptr %text, i32 %len, i32 %limit, i32 %scale) nounwind memory(read) {
+entry:
+  %n = call i32 @font_eff_len(ptr %text, i32 %len)
+  %has = icmp sgt i32 %n, 0
+  %pos = icmp sgt i32 %scale, 0
+  %bounds = icmp sge i32 %limit, 0
+  %ok = and i1 %has, %pos
+  %go = and i1 %bounds, %ok
+  br i1 %go, label %setup, label %empty
+empty:
+  ret i32 0
+setup:
+  %budget = udiv i32 %limit, %scale
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %setup ], [ %next, %advance ]
+  %left = phi i32 [ %budget, %setup ], [ %remain, %advance ]
+  %step = call %struct.LmlUtf8Step @lml_utf8_next(ptr %text, i32 %n, i32 %i)
+  %cp = extractvalue %struct.LmlUtf8Step %step, 0
+  %next = extractvalue %struct.LmlUtf8Step %step, 1
+  %g = call ptr %lookup(ptr %ctx, i32 %cp)
+  %p = getelementptr %struct.LmlBakedGlyph, ptr %g, i64 0, i32 5
+  %w = load i8, ptr %p
+  %adv = zext i8 %w to i32
+  %fits = icmp ule i32 %adv, %left
+  br i1 %fits, label %advance, label %stop
+advance:
+  %remain = sub i32 %left, %adv
+  %more = icmp slt i32 %next, %n
+  br i1 %more, label %loop, label %done
+stop:
+  ret i32 %i
+done:
+  ret i32 %n
+}
+
+; API: Return byte length of a fitting prefix and store the number of trailing ASCII dots (0 to 2) for truncation. Negative limits or nonpositive scales return zero with no dots.
+define dso_local i32 @lml_bitmap_fit(ptr %lookup, ptr %ctx, ptr %text, i32 %len, i32 %limit, i32 %scale, ptr captures(none) %dots) nounwind {
+entry:
+  store i32 0, ptr %dots
+  %n = call i32 @font_eff_len(ptr %text, i32 %len)
+  %prefix = call i32 @lml_bitmap_prefix(ptr %lookup, ptr %ctx, ptr %text, i32 %n, i32 %limit, i32 %scale)
+  %cut = icmp slt i32 %prefix, %n
+  %valid = icmp sgt i32 %scale, 0
+  %nonneg = icmp sge i32 %limit, 0
+  %ok = and i1 %nonneg, %valid
+  %go = and i1 %cut, %ok
+  br i1 %go, label %measure, label %done
+measure:
+  %budget = udiv i32 %limit, %scale
+  %g = call ptr %lookup(ptr %ctx, i32 46)
+  %p = getelementptr %struct.LmlBakedGlyph, ptr %g, i64 0, i32 5
+  %w = load i8, ptr %p
+  %adv = zext i8 %w to i32
+  %both = shl i32 %adv, 1
+  %fits = icmp uge i32 %budget, %both
+  br i1 %fits, label %trim, label %tiny
+tiny:
+  %one = icmp uge i32 %budget, %adv
+  %value = zext i1 %one to i32
+  store i32 %value, ptr %dots
+  ret i32 0
+trim:
+  store i32 2, ptr %dots
+  %left = sub i32 %budget, %both
+  %bytes = call i32 @lml_bitmap_prefix(ptr %lookup, ptr %ctx, ptr %text, i32 %n, i32 %left, i32 1)
+  ret i32 %bytes
+done:
+  ret i32 %prefix
+}
+
+; API: Offset within a pixel span for unscaled width and positive scale. Mode 0/1/2 means left/center/right. Invalid or oversized text is left aligned.
+define dso_local i32 @lml_bitmap_align(i32 %span, i32 %width, i32 %scale, i32 %mode) nounwind memory(none) {
+entry:
+  %w = zext i32 %width to i64
+  %s = zext i32 %scale to i64
+  %px = mul i64 %w, %s
+  %max = sext i32 %span to i64
+  %positive = icmp sgt i32 %scale, 0
+  %within = icmp ult i64 %px, %max
+  %room = icmp sgt i32 %span, 0
+  %fits = and i1 %within, %room
+  %valid = and i1 %positive, %fits
+  %len = trunc i64 %px to i32
+  %diff = sub i32 %span, %len
+  %gap = select i1 %valid, i32 %diff, i32 0
+  %half = lshr i32 %gap, 1
+  %center = icmp eq i32 %mode, 1
+  %right = icmp eq i32 %mode, 2
+  %off = select i1 %right, i32 %gap, i32 0
+  %result = select i1 %center, i32 %half, i32 %off
+  ret i32 %result
 }

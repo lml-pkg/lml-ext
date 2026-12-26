@@ -1201,3 +1201,69 @@ done:
 fail:
   ret i32 -1
 }
+
+; API: Project a valid field to cols*rows i32 costs (-1 for absent cells) and parallel x/y arrays in visit order. Supply separate arrays with room for all cells. Return count or -1 for invalid dimensions.
+define dso_local i32 @lml_hex_field_to_grid(ptr %f, i32 %cols, i32 %rows, ptr %costs, ptr %ox, ptr %oy) nounwind {
+entry:
+  %c = zext i32 %cols to i64
+  %r = zext i32 %rows to i64
+  %t64 = mul i64 %c, %r
+  %size = icmp ule i64 %t64, 2147483647
+  %valid = icmp ne i64 %t64, 0
+  %ok = and i1 %size, %valid
+  br i1 %ok, label %init, label %fail
+fail:
+  ret i32 -1
+init:
+  %tb = mul i64 %t64, 4
+  %mz = call ptr @memset(ptr %costs, i32 255, i64 %tb)
+  %flp = getelementptr %struct.LmlHexField, ptr %f, i64 0, i32 2
+  %fop = getelementptr %struct.LmlHexField, ptr %f, i64 0, i32 4
+  %fcp = getelementptr %struct.LmlHexField, ptr %f, i64 0, i32 5
+  %fl = load i32, ptr %flp, align 4
+  %fo = load ptr, ptr %fop, align 8
+  %fc = load ptr, ptr %fcp, align 8
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %init ], [ %ni, %next ]
+  %cnt = phi i32 [ 0, %init ], [ %ncnt, %next ]
+  %lt = icmp slt i32 %i, %fl
+  br i1 %lt, label %body, label %done
+body:
+  %i64 = zext i32 %i to i64
+  %xp = getelementptr %struct.LmlIVec2, ptr %fo, i64 %i64, i32 0
+  %yp = getelementptr %struct.LmlIVec2, ptr %fo, i64 %i64, i32 1
+  %cp = getelementptr i32, ptr %fc, i64 %i64
+  %cx = load i32, ptr %xp, align 4
+  %cy = load i32, ptr %yp, align 4
+  %cv = load i32, ptr %cp, align 4
+  %x0 = icmp sge i32 %cx, 0
+  %y0 = icmp sge i32 %cy, 0
+  %x1 = icmp slt i32 %cx, %cols
+  %y1 = icmp slt i32 %cy, %rows
+  %a0 = and i1 %x0, %y0
+  %a1 = and i1 %x1, %y1
+  %in = and i1 %a0, %a1
+  br i1 %in, label %put, label %skip
+put:
+  %ry = mul i32 %cy, %cols
+  %gi = add i32 %ry, %cx
+  %gi64 = zext i32 %gi to i64
+  %gc = getelementptr i32, ptr %costs, i64 %gi64
+  store i32 %cv, ptr %gc, align 4
+  %c64 = zext i32 %cnt to i64
+  %oxp = getelementptr i32, ptr %ox, i64 %c64
+  %oyp = getelementptr i32, ptr %oy, i64 %c64
+  store i32 %cx, ptr %oxp, align 4
+  store i32 %cy, ptr %oyp, align 4
+  %cnt1 = add i32 %cnt, 1
+  br label %next
+skip:
+  br label %next
+next:
+  %ncnt = phi i32 [ %cnt1, %put ], [ %cnt, %skip ]
+  %ni = add i32 %i, 1
+  br label %loop
+done:
+  ret i32 %cnt
+}

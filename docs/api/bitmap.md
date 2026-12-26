@@ -5,6 +5,17 @@
 
 [Module guide](../../bitmap/README.md)
 
+## lml_bitmap_align
+
+```llvm
+declare i32 @lml_bitmap_align(i32 %span, i32 %width, i32 %scale, i32 %mode)
+```
+
+Offset within a pixel span for unscaled width and positive scale. Mode 0/1/2 means left/center/right. Invalid or oversized text is left aligned.
+
+- [Implementation](../../bitmap/font.ll#L423): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L184)
+
 ## lml_bitmap_draw
 
 ```llvm
@@ -14,7 +25,18 @@ declare i32 @lml_bitmap_draw(ptr captures(none) %table, i32 %scale, ptr captures
 Draw a packed 1-bit glyph on a framebuffer at a positive integer scale. Return the next pen x.
 
 - [Implementation](../../bitmap/font.ll#L57): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L165)
+- [Direct test](../../tests/test_native.ll#L173)
+
+## lml_bitmap_fit
+
+```llvm
+declare i32 @lml_bitmap_fit(ptr %lookup, ptr %ctx, ptr %text, i32 %len, i32 %limit, i32 %scale, ptr captures(none) %dots)
+```
+
+Return byte length of a fitting prefix and store the number of trailing ASCII dots (0 to 2) for truncation. Negative limits or nonpositive scales return zero with no dots.
+
+- [Implementation](../../bitmap/font.ll#L388): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L182)
 
 ## lml_bitmap_lookup
 
@@ -25,7 +47,18 @@ declare ptr @lml_bitmap_lookup(ptr captures(none) %table, i32 %cp)
 Binary-search a sorted bitmap descriptor, returning a borrowed glyph or its fallback.
 
 - [Implementation](../../bitmap/font.ll#L21): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L164)
+- [Direct test](../../tests/test_native.ll#L172)
+
+## lml_bitmap_prefix
+
+```llvm
+declare i32 @lml_bitmap_prefix(ptr %lookup, ptr %ctx, ptr %text, i32 %len, i32 %limit, i32 %scale)
+```
+
+Return UTF-8 prefix length in bytes fitting limit pixels at positive integer scale, or zero for invalid bounds. Use the width callback contract.
+
+- [Implementation](../../bitmap/font.ll#L351): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L181)
 
 ## lml_bitmap_width
 
@@ -36,7 +69,7 @@ declare i32 @lml_bitmap_width(ptr %lookup, ptr %ctx, ptr captures(address_is_nul
 Measure UTF-8 advances using a read-only lookup(ctx,scalar) callback. Negative length selects a C string.
 
 - [Implementation](../../bitmap/font.ll#L151): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L168)
+- [Direct test](../../tests/test_native.ll#L176)
 
 ## lml_bitmap_wrap
 
@@ -46,5 +79,5 @@ declare void @lml_bitmap_wrap(ptr %lookup, ptr %fa, ptr %cdata, i32 %clen, i32 %
 
 Wrap a UTF-8 slice at a positive pixel limit. Emit borrowed C strings to emit(ctx,line) synchronously, including the final line.
 
-- [Implementation](../../bitmap/font.ll#L197): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L170)
+- [Implementation](../../bitmap/font.ll#L199): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_native.ll#L178)

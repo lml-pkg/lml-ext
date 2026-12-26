@@ -1,3 +1,8 @@
+declare i32 @lml_bitmap_prefix(ptr %lookup, ptr %ctx, ptr %text, i32 %len, i32 %limit, i32 %scale) nounwind memory(read)
+declare i32 @lml_bitmap_fit(ptr %lookup, ptr %ctx, ptr %text, i32 %len, i32 %limit, i32 %scale, ptr captures(none) %dots) nounwind
+declare i32 @lml_bitmap_align(i32 %span, i32 %width, i32 %scale, i32 %mode) nounwind memory(none)
+declare i32 @lml_hex_field_to_grid(ptr %f, i32 %cols, i32 %rows, ptr %costs, ptr %ox, ptr %oy) nounwind
+@multi = private constant [5 x i8] c"\E2\82\ACa\00"
 %struct.LmlIVec2 = type { i32, i32 }
 %struct.LmlClipRect = type { i32, i32, i32, i32 }
 %struct.LmlFrameBuffer = type { i32, i32, ptr, i32, %struct.LmlClipRect }
@@ -120,6 +125,9 @@ entry:
   %fb = alloca %struct.LmlFrameBuffer, align 8
   %clip = alloca %struct.LmlClipRect, align 4
   %cells = alloca [8 x %struct.LmlIVec2], align 8
+  %costs = alloca [3 x i32], align 4
+  %xs = alloca [3 x i32], align 4
+  %ys = alloca [3 x i32], align 4
   %field = alloca %struct.LmlHexField, align 8
   %win = call ptr @lml_window_open(ptr @text, i32 0, i32 0, i32 0, i32 0)
   call void @lml_window_size(ptr %win, ptr %w, ptr %h)
@@ -170,7 +178,19 @@ entry:
   call void @lml_bitmap_wrap(ptr @lml_bitmap_lookup, ptr @table, ptr @text, i32 3, i32 2, i32 2, ptr @count_line, ptr %w)
   %lines = load i32, ptr %w, align 4
   %fa = icmp eq ptr %fallback, @glyph
-  %fw = icmp eq i32 %width, 6
+  %pfx = call i32 @lml_bitmap_prefix(ptr @lml_bitmap_lookup, ptr @table, ptr @multi, i32 4, i32 4, i32 2)
+  %fit = call i32 @lml_bitmap_fit(ptr @lml_bitmap_lookup, ptr @table, ptr @text, i32 3, i32 3, i32 1, ptr %w)
+  %dots = load i32, ptr %w
+  %align = call i32 @lml_bitmap_align(i32 20, i32 6, i32 2, i32 1)
+  %font_a = icmp eq i32 %align, 4
+  %font_b = icmp eq i32 %dots, 1
+  %font_c = icmp eq i32 %pfx, 3
+  %font_d = icmp eq i32 %fit, 0
+  %font_e = and i1 %font_a, %font_b
+  %font_f = and i1 %font_c, %font_d
+  %font_g = and i1 %font_e, %font_f
+  %font_h = icmp eq i32 %width, 6
+  %fw = and i1 %font_g, %font_h
   %fl = icmp eq i32 %lines, 2
   %fi = icmp eq i32 %ink, 123
   %fp = icmp eq i32 %pen, 6
@@ -270,6 +290,10 @@ entry:
   call void @lml_hex_field_init(ptr %field, i32 0, i32 0)
   call void @lml_hex_field_free(ptr %field)
   call void @lml_hex_flood(i32 0, i32 0, i32 3, ptr @unit_cost, ptr null, i32 2, i32 0, ptr %field)
+  %count = call i32 @lml_hex_field_to_grid(ptr %field, i32 3, i32 1, ptr %costs, ptr %xs, ptr %ys)
+  %invalid = call i32 @lml_hex_field_to_grid(ptr %field, i32 65536, i32 65536, ptr null, ptr null, ptr null)
+  %endp = getelementptr i32, ptr %costs, i64 2
+  %endcost = load i32, ptr %endp
   %has = call i32 @lml_hex_field_has(ptr %field, i32 2, i32 0)
   %cost = call i32 @lml_hex_field_cost_to(ptr %field, i32 2, i32 0)
   %len = call i32 @lml_hex_field_path_to(ptr %field, i32 2, i32 0, ptr %cells, i32 8)
@@ -278,7 +302,13 @@ entry:
   %price = call i32 @lml_hex_path_cost(i32 0, i32 0, ptr %cells, i32 %len, ptr @unit_cost, ptr null)
   call void @lml_hex_field_free(ptr %field)
   %path0eq = icmp eq i32 %line, 3
-  %path0 = and i1 %overflow_ok, %path0eq
+  %projection = icmp eq i32 %count, 3
+  %bounds = icmp eq i32 %invalid, -1
+  %costok = icmp eq i32 %endcost, 2
+  %bothok = and i1 %projection, %bounds
+  %dense = and i1 %bothok, %costok
+  %pathok0 = and i1 %overflow_ok, %path0eq
+  %path0 = and i1 %pathok0, %dense
   %path1eq = icmp eq i32 %area, 7
   %path1 = and i1 %path0, %path1eq
   %path2eq = icmp eq i32 %ring, 6
