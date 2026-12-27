@@ -19,3 +19,20 @@ set still selects the uniform fallback. The balance heuristic also rescales
 when the sum of the two count-weighted densities would overflow. Both
 exponential entry points use `log1p(-u)` when rounding `1-u` loses part of
 the draw, and the original sampling logarithm for exact complements.
+
+### Reuse a linear distribution
+
+For a single query, use the ordinary three-argument functions. For many
+queries on the same two finite, nonnegative weights, call
+`lml_prepare_linear(dst,left,right)` once. It writes a caller-owned
+`%struct.LmlLinearWeights` (five floats, 20 bytes, alignment 4). Then call:
+
+- `lml_sample_linear_prepared(u,dst)` for a draw `u` in `[0,1)`;
+- `lml_invert_linear_sample_prepared(x,dst)` for the CDF at `x` in `[0,1]`;
+- `lml_linear_pdf_prepared(x,dst)` for the density (zero outside `[0,1]`).
+
+For FP64 append `_f64` to all four functions and use `%struct.LmlLinearWeightsd`
+(five doubles, 40 bytes, alignment 8). The stored endpoints, sum and squares
+are **scaled**, not the input weights. Do not edit them. The object has no
+pointers, requires no release, and can be shared read-only. Prepare it again
+before querying different weights. Two zero weights give a uniform distribution.

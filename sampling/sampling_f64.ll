@@ -4,6 +4,7 @@
 %struct.LmlVec2d = type { double, double }
 %struct.LmlVec3d = type { double, double, double }
 %struct.LmlPiecewiseConstant1Dd = type { ptr, ptr, double, double, double, i32 }
+%struct.LmlLinearWeightsd = type { double, double, double, double, double }
 
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
@@ -1119,7 +1120,7 @@ entry:
 ; Keep the normal path free of normalization work. If sum and t are in
 ; [2^-240, 2^240), even t * (sum/2)^2 fits the normal range. Since
 ; t is a unit variate, 1-t is either zero or at least 2^-53.
-define internal { double, double, double } @linear_weights(double %a, double %b, double %t) nounwind memory(none) alwaysinline {
+define internal %struct.LmlLinearWeightsd @linear_weights(double %a, double %b, double %t) nounwind memory(none) alwaysinline {
 entry:
   %sum = fadd double %a, %b
   %bits = bitcast double %sum to i64
@@ -1144,18 +1145,32 @@ done:
   %aa = phi double [ %a, %entry ], [ %left, %normalize ]
   %bb = phi double [ %b, %entry ], [ %right, %normalize ]
   %ab = phi double [ %sum, %entry ], [ %scaled_sum, %normalize ]
-  %x = insertvalue { double, double, double } poison, double %aa, 0
-  %y = insertvalue { double, double, double } %x, double %bb, 1
-  %z = insertvalue { double, double, double } %y, double %ab, 2
-  ret { double, double, double } %z
+  %x = insertvalue %struct.LmlLinearWeightsd poison, double %aa, 0
+  %y = insertvalue %struct.LmlLinearWeightsd %x, double %bb, 1
+  %z = insertvalue %struct.LmlLinearWeightsd %y, double %ab, 2
+  ; Store squares for repeated draws. The scalar PDF and inverse need
+  ; only the first three fields, so their inlined setup drops both products.
+  %a2 = fmul double %aa, %aa
+  %b2 = fmul double %bb, %bb
+  %wa = insertvalue %struct.LmlLinearWeightsd %z, double %a2, 3
+  %wb = insertvalue %struct.LmlLinearWeightsd %wa, double %b2, 4
+  ret %struct.LmlLinearWeightsd %wb
 }
 
-; API: FP64: Evaluate normalized linear density on [0,1] for nonnegative double endpoint weights.
-define dso_local double @lml_linear_pdf_f64(double %x, double %left, double %right) nounwind memory(none) {
+; Force the scaled path once. The same exact power-of-two scaling works
+; for every subsequent variate, including the smallest positive subnormal.
+; API: FP64: Write caller-owned LmlLinearWeightsd for finite nonnegative endpoints. Reuse read-only; no allocation or release.
+define dso_local void @lml_prepare_linear_f64(ptr captures(none) %dst, double %left, double %right) nounwind memory(argmem: write) {
 entry:
-  %weights = call { double, double, double } @linear_weights(double %left, double %right, double %x)
-  %a = extractvalue { double, double, double } %weights, 0
-  %b = extractvalue { double, double, double } %weights, 1
+  %w = call %struct.LmlLinearWeightsd @linear_weights(double %left, double %right, double 0.0)
+  store %struct.LmlLinearWeightsd %w, ptr %dst, align 8
+  ret void
+}
+
+define internal double @linear_pdf_core(double %x, %struct.LmlLinearWeightsd %weights) nounwind memory(none) alwaysinline {
+entry:
+  %a = extractvalue %struct.LmlLinearWeightsd %weights, 0
+  %b = extractvalue %struct.LmlLinearWeightsd %weights, 1
   %x_lt0 = fcmp ult double %x, 0.0
   %x_gt1 = fcmp ugt double %x, 1.0
   %x_oob = or i1 %x_lt0, %x_gt1
@@ -1163,7 +1178,7 @@ entry:
 ret0:
   ret double 0.0
 chk_ab:
-  %ab = extractvalue { double, double, double } %weights, 2
+  %ab = extractvalue %struct.LmlLinearWeightsd %weights, 2
   %z = fcmp ule double %ab, 0.0
   br i1 %z, label %ret1, label %calc
 ret1:
@@ -1178,13 +1193,27 @@ calc:
   ret double %res
 }
 
-; API: FP64: Invert a unit-interval linear CDF with nonnegative double endpoint weights.
-define dso_local double @lml_sample_linear_f64(double %u, double %left, double %right) nounwind memory(none) {
+; API: FP64: Evaluate normalized linear density on [0,1] for nonnegative double endpoint weights.
+define dso_local double @lml_linear_pdf_f64(double %x, double %left, double %right) nounwind memory(none) {
 entry:
-  %weights = call { double, double, double } @linear_weights(double %left, double %right, double %u)
-  %a = extractvalue { double, double, double } %weights, 0
-  %b = extractvalue { double, double, double } %weights, 1
-  %ab = extractvalue { double, double, double } %weights, 2
+  %weights = call %struct.LmlLinearWeightsd @linear_weights(double %left, double %right, double %x)
+  %r = call double @linear_pdf_core(double %x, %struct.LmlLinearWeightsd %weights)
+  ret double %r
+}
+
+; API: FP64: Evaluate the linear PDF, zero outside [0,1] using weights from lml_prepare_linear_f64.
+define dso_local double @lml_linear_pdf_prepared_f64(double %x, ptr captures(none) %src) nounwind memory(argmem: read) {
+entry:
+  %weights = load %struct.LmlLinearWeightsd, ptr %src, align 8
+  %r = call double @linear_pdf_core(double %x, %struct.LmlLinearWeightsd %weights)
+  ret double %r
+}
+
+define internal double @sample_linear_core(double %u, %struct.LmlLinearWeightsd %weights) nounwind memory(none) alwaysinline {
+entry:
+  %a = extractvalue %struct.LmlLinearWeightsd %weights, 0
+  %b = extractvalue %struct.LmlLinearWeightsd %weights, 1
+  %ab = extractvalue %struct.LmlLinearWeightsd %weights, 2
   %z = fcmp ule double %ab, 0.0
   br i1 %z, label %ret_unif, label %chk_ua
 ret_unif:
@@ -1199,8 +1228,8 @@ chk_ua:
 ret0:
   ret double 0.0
 calc:
-  %a2 = fmul double %a, %a
-  %b2 = fmul double %b, %b
+  %a2 = extractvalue %struct.LmlLinearWeightsd %weights, 3
+  %b2 = extractvalue %struct.LmlLinearWeightsd %weights, 4
   %omu = fsub double 1.0, %u
   %l0 = fmul double %omu, %a2
   %l1 = fmul double %u, %b2
@@ -1217,13 +1246,27 @@ div_ok:
   ret double %res
 }
 
-; API: FP64: Recover the uniform variate for a linear double sample and its endpoint weights.
-define dso_local double @lml_invert_linear_sample_f64(double %x, double %left, double %right) nounwind memory(none) {
+; API: FP64: Invert a unit-interval linear CDF with nonnegative double endpoint weights.
+define dso_local double @lml_sample_linear_f64(double %u, double %left, double %right) nounwind memory(none) {
 entry:
-  %weights = call { double, double, double } @linear_weights(double %left, double %right, double %x)
-  %a = extractvalue { double, double, double } %weights, 0
-  %b = extractvalue { double, double, double } %weights, 1
-  %ab = extractvalue { double, double, double } %weights, 2
+  %weights = call %struct.LmlLinearWeightsd @linear_weights(double %left, double %right, double %u)
+  %r = call double @sample_linear_core(double %u, %struct.LmlLinearWeightsd %weights)
+  ret double %r
+}
+
+; API: FP64: Sample the linear CDF for u in [0,1) using weights from lml_prepare_linear_f64.
+define dso_local double @lml_sample_linear_prepared_f64(double %u, ptr captures(none) %src) nounwind memory(argmem: read) {
+entry:
+  %weights = load %struct.LmlLinearWeightsd, ptr %src, align 8
+  %r = call double @sample_linear_core(double %u, %struct.LmlLinearWeightsd %weights)
+  ret double %r
+}
+
+define internal double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights) nounwind memory(none) alwaysinline {
+entry:
+  %a = extractvalue %struct.LmlLinearWeightsd %weights, 0
+  %b = extractvalue %struct.LmlLinearWeightsd %weights, 1
+  %ab = extractvalue %struct.LmlLinearWeightsd %weights, 2
   %z = fcmp ule double %ab, 0.0
   br i1 %z, label %ret_x, label %calc
 ret_x:
@@ -1236,6 +1279,22 @@ calc:
   %num = fmul double %x, %s
   %res = fdiv double %num, %ab
   ret double %res
+}
+
+; API: FP64: Recover the uniform variate for a linear double sample and its endpoint weights.
+define dso_local double @lml_invert_linear_sample_f64(double %x, double %left, double %right) nounwind memory(none) {
+entry:
+  %weights = call %struct.LmlLinearWeightsd @linear_weights(double %left, double %right, double %x)
+  %r = call double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights)
+  ret double %r
+}
+
+; API: FP64: Recover the uniform variate for x in [0,1] using weights from lml_prepare_linear_f64.
+define dso_local double @lml_invert_linear_sample_prepared_f64(double %x, ptr captures(none) %src) nounwind memory(argmem: read) {
+entry:
+  %weights = load %struct.LmlLinearWeightsd, ptr %src, align 8
+  %r = call double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights)
+  ret double %r
 }
 
 ; Scale the four corners together before either row sum or interpolation.

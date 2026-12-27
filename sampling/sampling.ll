@@ -5,6 +5,7 @@
 %struct.LmlVec2f = type { float, float }
 %struct.LmlVec3f = type { float, float, float }
 %struct.LmlPiecewiseConstant1D = type { ptr, ptr, float, float, float, i32 }
+%struct.LmlLinearWeights = type { float, float, float, float, float }
 
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
@@ -492,7 +493,7 @@ entry:
 ; Keep the normal path free of normalization work. If sum and t are in
 ; [2^-32, 2^32), even t * (sum/2)^2 fits the normal range. Since
 ; t is a unit variate, 1-t is either zero or at least 2^-24.
-define internal { float, float, float } @linear_weights(float %a, float %b, float %t) nounwind memory(none) alwaysinline {
+define internal %struct.LmlLinearWeights @linear_weights(float %a, float %b, float %t) nounwind memory(none) alwaysinline {
 entry:
   %sum = fadd float %a, %b
   %bits = bitcast float %sum to i32
@@ -517,18 +518,32 @@ done:
   %aa = phi float [ %a, %entry ], [ %left, %normalize ]
   %bb = phi float [ %b, %entry ], [ %right, %normalize ]
   %ab = phi float [ %sum, %entry ], [ %scaled_sum, %normalize ]
-  %x = insertvalue { float, float, float } poison, float %aa, 0
-  %y = insertvalue { float, float, float } %x, float %bb, 1
-  %z = insertvalue { float, float, float } %y, float %ab, 2
-  ret { float, float, float } %z
+  %x = insertvalue %struct.LmlLinearWeights poison, float %aa, 0
+  %y = insertvalue %struct.LmlLinearWeights %x, float %bb, 1
+  %z = insertvalue %struct.LmlLinearWeights %y, float %ab, 2
+  ; Store squares for repeated draws. The scalar PDF and inverse need
+  ; only the first three fields, so their inlined setup drops both products.
+  %a2 = fmul float %aa, %aa
+  %b2 = fmul float %bb, %bb
+  %wa = insertvalue %struct.LmlLinearWeights %z, float %a2, 3
+  %wb = insertvalue %struct.LmlLinearWeights %wa, float %b2, 4
+  ret %struct.LmlLinearWeights %wb
 }
 
-; API: Evaluate the normalized linear density on [0,1] given nonnegative endpoint weights. Outside the interval the density is zero.
-define dso_local float @lml_linear_pdf(float %x, float %left, float %right) nounwind memory(none) {
+; Force the scaled path once. The same exact power-of-two scaling works
+; for every subsequent variate, including the smallest positive subnormal.
+; API: Write caller-owned LmlLinearWeights for finite nonnegative endpoints. Reuse read-only; no allocation or release.
+define dso_local void @lml_prepare_linear(ptr captures(none) %dst, float %left, float %right) nounwind memory(argmem: write) {
 entry:
-  %weights = call { float, float, float } @linear_weights(float %left, float %right, float %x)
-  %a = extractvalue { float, float, float } %weights, 0
-  %b = extractvalue { float, float, float } %weights, 1
+  %w = call %struct.LmlLinearWeights @linear_weights(float %left, float %right, float 0.0)
+  store %struct.LmlLinearWeights %w, ptr %dst, align 4
+  ret void
+}
+
+define internal float @linear_pdf_core(float %x, %struct.LmlLinearWeights %weights) nounwind memory(none) alwaysinline {
+entry:
+  %a = extractvalue %struct.LmlLinearWeights %weights, 0
+  %b = extractvalue %struct.LmlLinearWeights %weights, 1
   %x_lt0 = fcmp ult float %x, 0.0
   %x_gt1 = fcmp ugt float %x, 1.0
   %x_oob = or i1 %x_lt0, %x_gt1
@@ -536,7 +551,7 @@ entry:
 ret0:
   ret float 0.0
 chk_ab:
-  %ab = extractvalue { float, float, float } %weights, 2
+  %ab = extractvalue %struct.LmlLinearWeights %weights, 2
   %z = fcmp ule float %ab, 0.0
   br i1 %z, label %ret1, label %calc
 ret1:
@@ -551,13 +566,27 @@ calc:
   ret float %res
 }
 
-; API: Invert a unit-interval CDF with nonnegative endpoint weights. Use the same weights when evaluating its PDF.
-define dso_local float @lml_sample_linear(float %u, float %left, float %right) nounwind memory(none) {
+; API: Evaluate the normalized linear density on [0,1] given nonnegative endpoint weights. Outside the interval the density is zero.
+define dso_local float @lml_linear_pdf(float %x, float %left, float %right) nounwind memory(none) {
 entry:
-  %weights = call { float, float, float } @linear_weights(float %left, float %right, float %u)
-  %a = extractvalue { float, float, float } %weights, 0
-  %b = extractvalue { float, float, float } %weights, 1
-  %ab = extractvalue { float, float, float } %weights, 2
+  %weights = call %struct.LmlLinearWeights @linear_weights(float %left, float %right, float %x)
+  %r = call float @linear_pdf_core(float %x, %struct.LmlLinearWeights %weights)
+  ret float %r
+}
+
+; API: Evaluate the linear PDF, zero outside [0,1] using weights from lml_prepare_linear.
+define dso_local float @lml_linear_pdf_prepared(float %x, ptr captures(none) %src) nounwind memory(argmem: read) {
+entry:
+  %weights = load %struct.LmlLinearWeights, ptr %src, align 4
+  %r = call float @linear_pdf_core(float %x, %struct.LmlLinearWeights %weights)
+  ret float %r
+}
+
+define internal float @sample_linear_core(float %u, %struct.LmlLinearWeights %weights) nounwind memory(none) alwaysinline {
+entry:
+  %a = extractvalue %struct.LmlLinearWeights %weights, 0
+  %b = extractvalue %struct.LmlLinearWeights %weights, 1
+  %ab = extractvalue %struct.LmlLinearWeights %weights, 2
   %z = fcmp ule float %ab, 0.0
   br i1 %z, label %ret_unif, label %chk_ua
 ret_unif:
@@ -572,8 +601,8 @@ chk_ua:
 ret0:
   ret float 0.0
 calc:
-  %a2 = fmul float %a, %a
-  %b2 = fmul float %b, %b
+  %a2 = extractvalue %struct.LmlLinearWeights %weights, 3
+  %b2 = extractvalue %struct.LmlLinearWeights %weights, 4
   %omu = fsub float 1.0, %u
   %l0 = fmul float %omu, %a2
   %l1 = fmul float %u, %b2
@@ -590,13 +619,27 @@ div_ok:
   ret float %res
 }
 
-; API: Recover the uniform variate for a sample x and the original endpoint weights. Not the probability density.
-define dso_local float @lml_invert_linear_sample(float %x, float %left, float %right) nounwind memory(none) {
+; API: Invert a unit-interval CDF with nonnegative endpoint weights. Use the same weights when evaluating its PDF.
+define dso_local float @lml_sample_linear(float %u, float %left, float %right) nounwind memory(none) {
 entry:
-  %weights = call { float, float, float } @linear_weights(float %left, float %right, float %x)
-  %a = extractvalue { float, float, float } %weights, 0
-  %b = extractvalue { float, float, float } %weights, 1
-  %ab = extractvalue { float, float, float } %weights, 2
+  %weights = call %struct.LmlLinearWeights @linear_weights(float %left, float %right, float %u)
+  %r = call float @sample_linear_core(float %u, %struct.LmlLinearWeights %weights)
+  ret float %r
+}
+
+; API: Sample the linear CDF for u in [0,1) using weights from lml_prepare_linear.
+define dso_local float @lml_sample_linear_prepared(float %u, ptr captures(none) %src) nounwind memory(argmem: read) {
+entry:
+  %weights = load %struct.LmlLinearWeights, ptr %src, align 4
+  %r = call float @sample_linear_core(float %u, %struct.LmlLinearWeights %weights)
+  ret float %r
+}
+
+define internal float @invert_linear_sample_core(float %x, %struct.LmlLinearWeights %weights) nounwind memory(none) alwaysinline {
+entry:
+  %a = extractvalue %struct.LmlLinearWeights %weights, 0
+  %b = extractvalue %struct.LmlLinearWeights %weights, 1
+  %ab = extractvalue %struct.LmlLinearWeights %weights, 2
   %z = fcmp ule float %ab, 0.0
   br i1 %z, label %ret_x, label %calc
 ret_x:
@@ -609,6 +652,22 @@ calc:
   %num = fmul float %x, %s
   %res = fdiv float %num, %ab
   ret float %res
+}
+
+; API: Recover the uniform variate for a sample x and the original endpoint weights. Not the probability density.
+define dso_local float @lml_invert_linear_sample(float %x, float %left, float %right) nounwind memory(none) {
+entry:
+  %weights = call %struct.LmlLinearWeights @linear_weights(float %left, float %right, float %x)
+  %r = call float @invert_linear_sample_core(float %x, %struct.LmlLinearWeights %weights)
+  ret float %r
+}
+
+; API: Recover the uniform variate for x in [0,1] using weights from lml_prepare_linear.
+define dso_local float @lml_invert_linear_sample_prepared(float %x, ptr captures(none) %src) nounwind memory(argmem: read) {
+entry:
+  %weights = load %struct.LmlLinearWeights, ptr %src, align 4
+  %r = call float @invert_linear_sample_core(float %x, %struct.LmlLinearWeights %weights)
+  ret float %r
 }
 
 ; Scale the four corners together before either row sum or interpolation.

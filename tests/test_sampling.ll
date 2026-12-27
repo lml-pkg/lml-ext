@@ -7,6 +7,8 @@ declare void @lml_test_record(ptr, i32)
 define dso_local void @test_sampling_all() nounwind {
 entry:
   call void @test_exp_rounding()
+  call void @test_prepared_float()
+  call void @test_prepared_double()
   call void @test_weight_ranges()
   %distributions = call i32 @test_distributions()
   call void @lml_test_record(ptr @t_distributions, i32 %distributions)
@@ -37,6 +39,7 @@ declare float @lml_radical_inverse_with_base_f32(i64, i64, float, i64) nounwind 
 declare void @lml_halton_lut_init() nounwind
 declare float @lml_halton_scrambled_radical_inverse_preinitialized(i32, i64, i32) nounwind
 declare float @lml_halton_scrambled_radical_inverse(i32, i64, i32)
+declare double @lml_halton_scrambled_radical_inverse_f64(i32, i64, i32)
 declare i64 @lml_encode_morton2(i32, i32)
 declare float @lml_sobol_sample(ptr, i64, i32, i32, i32)
 declare void @lml_sobol_prepare8(ptr, ptr, ptr)
@@ -156,10 +159,20 @@ entry:
   %ab = and i1 %a, %b
   %cd = and i1 %c, %d
   %range_and_morton = and i1 %ab, %cd
-  %pass = and i1 %range_and_morton, %direct
+  ; A nonzero seed uses the per-digit path in both precisions.
+  %fp = call float @lml_halton_scrambled_radical_inverse(i32 1, i64 -1, i32 7)
+  %dp = call double @lml_halton_scrambled_radical_inverse_f64(i32 1, i64 -1, i32 7)
+  %ok32 = fcmp oeq float %fp, f0x3F420E30
+  %ok64 = fcmp oeq double %dp, f0x3FE841C52240B876
+  %seeded = and i1 %ok32, %ok64
+  %base = and i1 %range_and_morton, %direct
+  %pass = and i1 %base, %seeded
   %res = zext i1 %pass to i32
   ret i32 %res
 }
+
+declare double @lml_sobol_sample_f64(ptr, i64, i32, i32, i32)
+declare <8 x double> @lml_sobol_sample_prepared_block8_f64(ptr, i64, i32, <8 x i32>, i32)
 
 define internal i32 @test_sobol() nounwind {
 entry:
@@ -175,7 +188,17 @@ entry:
   %y = extractelement <8 x float> %scr, i32 2
   %a = fcmp oeq float %x, 0.5
   %b = fcmp oeq float %y, %v
-  %pass = and i1 %a, %b
+  ; Check the low bits lost in FP32 against a fixed pre-refactor word.
+  %sv = call <8 x double> @lml_sobol_sample_prepared_block8_f64(ptr @reverse, i64 2251799813685248, i32 1, <8 x i32> %seed, i32 1)
+  %sd = extractelement <8 x double> %sv, i32 2
+  %vd = call double @lml_sobol_sample_f64(ptr @dirs, i64 2251799813685248, i32 10, i32 31, i32 2)
+  %c = fcmp oeq double %vd, f0x3FDCCBF3EB000000
+  %d = fcmp oeq double %sd, %vd
+  %e = fcmp oeq float %y, f0x3EE65F9F
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %abcd = and i1 %ab, %cd
+  %pass = and i1 %abcd, %e
   %res = zext i1 %pass to i32
   ret i32 %res
 }
@@ -352,5 +375,93 @@ entry:
   call void @lml_test_record(ptr @range_float, i32 %float_ok)
   %double_ok = call i32 @test_range_double()
   call void @lml_test_record(ptr @range_double, i32 %double_ok)
+  ret void
+}
+
+%struct.LmlLinearWeights = type { float, float, float, float, float }
+@prepared_float = private constant [30 x i8] c"sampling/prepared linear FP32\00"
+declare void @lml_prepare_linear(ptr, float, float)
+declare float @lml_sample_linear_prepared(float, ptr)
+declare float @lml_invert_linear_sample_prepared(float, ptr)
+declare float @lml_linear_pdf_prepared(float, ptr)
+
+define internal void @test_prepared_float() nounwind {
+entry:
+  %w = alloca %struct.LmlLinearWeights, align 4
+  ; Weights 1:3 with an overflowing sum. Reuse the same storage for each query.
+  call void @lml_prepare_linear(ptr %w, float f0x7E800000, float f0x7F400000)
+  %x = call float @lml_sample_linear_prepared(float 0.375, ptr %w)
+  %u = call float @lml_invert_linear_sample_prepared(float %x, ptr %w)
+  %p = call float @lml_linear_pdf_prepared(float 0.25, ptr %w)
+  %outside = call float @lml_linear_pdf_prepared(float 1.5, ptr %w)
+  %a = fcmp oeq float %x, 0.5
+  %b = fcmp oeq float %u, 0.375
+  %c = fcmp oeq float %p, 0.75
+  %d = fcmp oeq float %outside, 0.0
+  ; Reinitializing must replace the squares as well as the endpoints.
+  call void @lml_prepare_linear(ptr %w, float 0.0, float f0x00000001)
+  %r = call float @lml_sample_linear_prepared(float 0.25, ptr %w)
+  %t = call float @lml_sample_linear_prepared(float f0x00000001, ptr %w)
+  %ref = call float @lml_sample_linear(float f0x00000001, float 0.0, float f0x00000001)
+  %e = fcmp oeq float %r, 0.5
+  %f = fcmp oeq float %t, %ref
+  call void @lml_prepare_linear(ptr %w, float 0.0, float 0.0)
+  %z = call float @lml_sample_linear_prepared(float 0.25, ptr %w)
+  %zp = call float @lml_linear_pdf_prepared(float 0.25, ptr %w)
+  %g = fcmp oeq float %z, 0.25
+  %h = fcmp oeq float %zp, 1.0
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %ef = and i1 %e, %f
+  %gh = and i1 %g, %h
+  %large = and i1 %ab, %cd
+  %small = and i1 %ef, %gh
+  %ok = and i1 %large, %small
+  %rc = zext i1 %ok to i32
+  call void @lml_test_record(ptr @prepared_float, i32 %rc)
+  ret void
+}
+
+%struct.LmlLinearWeightsd = type { double, double, double, double, double }
+@prepared_double = private constant [30 x i8] c"sampling/prepared linear FP64\00"
+declare void @lml_prepare_linear_f64(ptr, double, double)
+declare double @lml_sample_linear_prepared_f64(double, ptr)
+declare double @lml_invert_linear_sample_prepared_f64(double, ptr)
+declare double @lml_linear_pdf_prepared_f64(double, ptr)
+
+define internal void @test_prepared_double() nounwind {
+entry:
+  %w = alloca %struct.LmlLinearWeightsd, align 8
+  ; Weights 1:3 with an overflowing sum. Reuse the same storage for each query.
+  call void @lml_prepare_linear_f64(ptr %w, double f0x7FD0000000000000, double f0x7FE8000000000000)
+  %x = call double @lml_sample_linear_prepared_f64(double 0.375, ptr %w)
+  %u = call double @lml_invert_linear_sample_prepared_f64(double %x, ptr %w)
+  %p = call double @lml_linear_pdf_prepared_f64(double 0.25, ptr %w)
+  %outside = call double @lml_linear_pdf_prepared_f64(double 1.5, ptr %w)
+  %a = fcmp oeq double %x, 0.5
+  %b = fcmp oeq double %u, 0.375
+  %c = fcmp oeq double %p, 0.75
+  %d = fcmp oeq double %outside, 0.0
+  ; Reinitializing must replace the squares as well as the endpoints.
+  call void @lml_prepare_linear_f64(ptr %w, double 0.0, double f0x0000000000000001)
+  %r = call double @lml_sample_linear_prepared_f64(double 0.25, ptr %w)
+  %t = call double @lml_sample_linear_prepared_f64(double f0x0000000000000001, ptr %w)
+  %ref = call double @lml_sample_linear_f64(double f0x0000000000000001, double 0.0, double f0x0000000000000001)
+  %e = fcmp oeq double %r, 0.5
+  %f = fcmp oeq double %t, %ref
+  call void @lml_prepare_linear_f64(ptr %w, double 0.0, double 0.0)
+  %z = call double @lml_sample_linear_prepared_f64(double 0.25, ptr %w)
+  %zp = call double @lml_linear_pdf_prepared_f64(double 0.25, ptr %w)
+  %g = fcmp oeq double %z, 0.25
+  %h = fcmp oeq double %zp, 1.0
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %ef = and i1 %e, %f
+  %gh = and i1 %g, %h
+  %large = and i1 %ab, %cd
+  %small = and i1 %ef, %gh
+  %ok = and i1 %large, %small
+  %rc = zext i1 %ok to i32
+  call void @lml_test_record(ptr @prepared_double, i32 %rc)
   ret void
 }

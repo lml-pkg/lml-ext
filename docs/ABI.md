@@ -35,6 +35,8 @@ See [API calling contracts](API.md) for ownership, units, failure modes and exam
 | `lml-ext/exr` | `%struct.LmlExrMetadata` | `{ i32, i32, [4 x i32], [4 x i32], [8 x float], float, i32, float }` ([fields and mask](../exr/README.md#exr-part-zero-metadata)) | 84 B |
 | `lml-ext/color`, `lml-ext/sampling` | `%struct.LmlVec2f` | `{ float, float }` (`x`, `y`) | 8 B |
 | `lml-ext/color` | `%struct.LmlColorSpace` | Four xy pairs followed by two `%struct.LmlMat3` matrices (XYZ from RGB and its inverse) | 104 B |
+| `lml-ext/sampling` | `%struct.LmlLinearWeights` | `{ float, float, float, float, float }` (scaled left, right, sum, left², right²; align 4) | 20 B |
+| `lml-ext/sampling` | `%struct.LmlLinearWeightsd` | `{ double, double, double, double, double }` (same fields; align 8) | 40 B |
 | `lml-ext/sampling` | `%struct.LmlPiecewiseConstant1D` | `{ ptr, ptr, float, float, float, i32 }` (weights, CDF, min, max, integral, count) | 32 B |
 | `lml-ext/nanovdb` | `%struct.LmlNanoVDBGrid` | [Owned grid](../nanovdb/README.md), 8-byte alignment | 112 B |
 | `lml-ext/nanovdb` | `%struct.LmlNanoVDBAccessor` | Per-thread cache borrowing a grid, 8-byte alignment | 72 B |
@@ -205,10 +207,11 @@ Zero-CRT Veltkamp/Dekker `TwoProd` + `TwoSum` (no `llvm.fma.f64` CRT symbol).
   `noise_splines_f64.ll` (`lml_perlin_noise3_f64`, `lml_eval_cubic_bezier_f64`).
 * **sampling:** `sampling_f64.ll` (`%struct.LmlVec2d`, `%struct.LmlPiecewiseConstant1Dd`,
   `lml_sampling_sincos_f64`, `lml_balance_heuristic_f64`, geometric samplers/PDFs,
-  linear/bilinear samplers/inversions, `lml_pc1d_*_f64`) and `sequences_f64.ll`
+  linear/bilinear samplers/inversions, `lml_pc1d_*_f64`), `sequences.ll`
   (`lml_sobol_sample_f64`, `lml_sobol_sample_prepared_block8_f64`,
-  `lml_radical_inverse_indexed_f64`, `lml_owen_scrambled_radical_inverse_indexed_f64`,
-  `lml_halton_scrambled_radical_inverse*_f64`, `lml_get_pmj02bn_sample_f64`,
+  `lml_halton_scrambled_radical_inverse*_f64`) and `sequences_f64.ll`
+  (`lml_radical_inverse_indexed_f64`, `lml_owen_scrambled_radical_inverse_indexed_f64`,
+  `lml_get_pmj02bn_sample_f64`,
   `lml_bluenoise_unorm_f64`).
 * **color:** `color_f64.ll` (`lml_color_matrices_f64`).
 * **imgproc:** `mipmap_f64.ll` (`lml_img_bilerp_{channel,rgb}_f64`,

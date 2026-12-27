@@ -29,7 +29,7 @@ declare i64 @lml_hash_u64(i64, i64) memory(none)
 @g_halton_info2 = internal global [11 x %struct.HaltonBase2Info] zeroinitializer, align 64
 @g_halton_perms2 = internal global [10859 x i16] zeroinitializer, align 64
 
-@g_primes = private constant [1000 x i32] [
+@lml_sequence_primes = hidden constant [1000 x i32] [
   i32 2, i32 3, i32 5, i32 7, i32 11, i32 13, i32 17, i32 19, i32 23, i32 29, i32 31, i32 37, i32 41, i32 43, i32 47, i32 53,
   i32 59, i32 61, i32 67, i32 71, i32 73, i32 79, i32 83, i32 89, i32 97, i32 101, i32 103, i32 107, i32 109, i32 113, i32 127, i32 131,
   i32 137, i32 139, i32 149, i32 151, i32 157, i32 163, i32 167, i32 173, i32 179, i32 181, i32 191, i32 193, i32 197, i32 199, i32 211, i32 223,
@@ -136,7 +136,7 @@ step_b3:
   br label %loop_b3
 gen_init:
   %bi64 = zext i32 %bi to i64
-  %pp = getelementptr [1000 x i32], ptr @g_primes, i64 0, i64 %bi64
+  %pp = getelementptr [1000 x i32], ptr @lml_sequence_primes, i64 0, i64 %bi64
   %base32 = load i32, ptr %pp, align 4
   %base = zext i32 %base32 to i64
   %lim_num = sub i64 9223372036854775807, %base
@@ -242,7 +242,7 @@ define dso_local float @lml_owen_scrambled_radical_inverse_indexed(i32 %base_idx
 entry:
   %bi = urem i32 %base_idx, 1000
   %bi64 = zext i32 %bi to i64
-  %pp = getelementptr [1000 x i32], ptr @g_primes, i64 0, i64 %bi64
+  %pp = getelementptr [1000 x i32], ptr @lml_sequence_primes, i64 0, i64 %bi64
   %base32 = load i32, ptr %pp, align 4
   %base = zext i32 %base32 to i64
   %lim_div = udiv i64 9223372036854775807, %base
@@ -361,7 +361,7 @@ prime_loop:
   %p_done = icmp uge i64 %bi, 128
   br i1 %p_done, label %all_done, label %prime_body
 prime_body:
-  %pp = getelementptr [1000 x i32], ptr @g_primes, i64 0, i64 %bi
+  %pp = getelementptr [1000 x i32], ptr @lml_sequence_primes, i64 0, i64 %bi
   %base32 = load i32, ptr %pp, align 4
   %base = zext i32 %base32 to i64
   %bm1 = sub i32 %base32, 1
@@ -616,7 +616,7 @@ done:
 define internal float @halton_sri_onthefly(i32 %bi, i64 %a_in, i32 %seed) nounwind noinline {
 entry:
   %bi64 = zext i32 %bi to i64
-  %pp = getelementptr [1000 x i32], ptr @g_primes, i64 0, i64 %bi64
+  %pp = getelementptr [1000 x i32], ptr @lml_sequence_primes, i64 0, i64 %bi64
   %base32 = load i32, ptr %pp, align 4
   %base = zext i32 %base32 to i64
   %bm1 = sub i32 %base32, 1
@@ -877,6 +877,60 @@ fallback:
   ret float %fb
 }
 
+; API: FP64: Compute Halton digit-permuted scrambled radical inverse in full double precision.
+define dso_local double @lml_halton_scrambled_radical_inverse_f64(i32 %base_idx, i64 %a_in, i32 %seed) nounwind memory(read) {
+entry:
+  %bi = urem i32 %base_idx, 1000
+  %bi64 = zext i32 %bi to i64
+  %pp = getelementptr [1000 x i32], ptr @lml_sequence_primes, i64 0, i64 %bi64
+  %base32 = load i32, ptr %pp, align 4
+  %base = zext i32 %base32 to i64
+  %bm1 = sub i32 %base32, 1
+  %bd = uitofp i32 %base32 to double
+  %bm1d = uitofp i32 %bm1 to double
+  %inv_b = fdiv double 1.0, %bd
+  %lim_div = udiv i64 -1, %base
+  %limit = sub i64 %lim_div, %base
+  br label %loop
+loop:
+  %a = phi i64 [ %a_in, %entry ], [ %next, %step ]
+  %rev = phi i64 [ 0, %entry ], [ %rev1, %step ]
+  %inv_bm = phi double [ 1.0, %entry ], [ %inv_bm1, %step ]
+  %di = phi i32 [ 0, %entry ], [ %di1, %step ]
+  %bm1_p = fmul double %bm1d, %inv_bm
+  %om_p = fsub double 1.0, %bm1_p
+  %cont0 = fcmp olt double %om_p, 1.0
+  %cont1 = icmp ult i64 %rev, %limit
+  %cont = and i1 %cont0, %cont1
+  br i1 %cont, label %step, label %done
+step:
+  %next = udiv i64 %a, %base
+  %mul_n = mul i64 %next, %base
+  %dig64 = sub i64 %a, %mul_n
+  %dig32 = trunc i64 %dig64 to i32
+  %dseed = call i32 @halton_murmur64a_3x32(i32 %base32, i32 %di, i32 %seed)
+  %pdig32 = call i32 @lml_permutation_element(i32 %dig32, i32 %base32, i32 %dseed)
+  %pdig = zext i32 %pdig32 to i64
+  %rev0 = mul i64 %rev, %base
+  %rev1 = add i64 %rev0, %pdig
+  %inv_bm1 = fmul double %inv_bm, %inv_b
+  %di1 = add nuw nsw i32 %di, 1
+  br label %loop
+done:
+  %rd = uitofp i64 %rev to double
+  %v = fmul double %inv_bm, %rd
+  %over = fcmp ogt double %v, f0x3FEFFFFFFFFFFFFF
+  %res = select i1 %over, double f0x3FEFFFFFFFFFFFFF, double %v
+  ret double %res
+}
+
+; API: FP64: Halton scrambled radical inverse entry point matching the preinitialized signature in double precision.
+define dso_local double @lml_halton_scrambled_radical_inverse_preinitialized_f64(i32 %base_idx, i64 %a_in, i32 %seed) nounwind memory(read) {
+entry:
+  %r = call double @lml_halton_scrambled_radical_inverse_f64(i32 %base_idx, i64 %a_in, i32 %seed)
+  ret double %r
+}
+
 ; Apply FastOwen Laine-Karras mixing to already bit-reversed input (cancels double bitreverse!)
 define internal i32 @fast_owen_reversed(i32 %r0, i32 %seed) nounwind memory(none) alwaysinline {
 entry:
@@ -938,8 +992,8 @@ done:
 ; mode: 0 raw, 1 XOR, 2 FastOwen, 3 Owen.
 ; O(1) fast paths for dim == 0 and dim == 1 (cancelling double bitreverse with FastOwen!)
 ; + hardware cttz sparse loop for dim >= 2.
-; API: Supply a direction table, 52-bit index, dimension modulo 1024 and seed. Mode: 0 raw, 1 XOR, 2 FastOwen, 3 Owen.
-define dso_local float @lml_sobol_sample(ptr captures(none) %directions, i64 %a_in, i32 %dim, i32 %seed, i32 %mode) nounwind memory(read) {
+; The floating-point wrappers share every bit of direction lookup and scrambling.
+define internal i32 @sobol_word(ptr captures(none) %directions, i64 %a_in, i32 %dim, i32 %seed, i32 %mode) nounwind memory(read) alwaysinline {
 entry:
   %a0 = and i64 %a_in, 4503599627370495 ; mask to 52 bits
   %dm = and i32 %dim, 1023 ; wrap dim into [0, 1024)
@@ -952,10 +1006,10 @@ dim0:
   br i1 %scr, label %d0_scr, label %d0_raw
 d0_scr:
   %v0_s = call i32 @fast_owen_reversed(i32 %u0, i32 %seed)
-  br label %to_float
+  br label %scrambled
 d0_raw:
   %v0_r = call i32 @llvm.bitreverse.i32(i32 %u0)
-  br label %to_float
+  br label %scrambled
 
 chk_d1:
   %is_d1 = icmp eq i32 %dm, 1
@@ -984,10 +1038,10 @@ dim1:
   br i1 %scr, label %d1_scr, label %d1_raw
 d1_scr:
   %v1_s = call i32 @fast_owen_reversed(i32 %u1, i32 %seed)
-  br label %to_float
+  br label %scrambled
 d1_raw:
   %v1_r = call i32 @llvm.bitreverse.i32(i32 %u1)
-  br label %to_float
+  br label %scrambled
 
 dim_gen:
   %d64 = zext i32 %dm to i64
@@ -1010,12 +1064,12 @@ loop:
 
 gen_done:
   %vg = phi i32 [ 0, %dim_gen ], [ %v_n, %loop ]
-  br i1 %scr, label %do_scr, label %to_float
+  br i1 %scr, label %do_scr, label %scrambled
 do_scr:
   %vs = call i32 @lml_fast_owen_scramble(i32 %vg, i32 %seed)
-  br label %to_float
+  br label %scrambled
 
-to_float:
+scrambled:
   %word = phi i32 [ %v0_s, %d0_scr ], [ %v0_r, %d0_raw ], [ %v1_s, %d1_scr ], [ %v1_r, %d1_raw ], [ %vg, %gen_done ], [ %vs, %do_scr ]
   switch i32 %mode, label %finish [ i32 1, label %permute  i32 3, label %owen ]
 permute:
@@ -1025,12 +1079,28 @@ owen:
   %vo = call i32 @lml_owen_scramble(i32 %word, i32 %seed)
   br label %finish
 finish:
-  %vf = phi i32 [ %word, %to_float ], [ %vp, %permute ], [ %vo, %owen ]
+  %vf = phi i32 [ %word, %scrambled ], [ %vp, %permute ], [ %vo, %owen ]
+  ret i32 %vf
+}
+
+; API: Supply a direction table, 52-bit index, dimension modulo 1024 and seed. Mode: 0 raw, 1 XOR, 2 FastOwen, 3 Owen.
+define dso_local float @lml_sobol_sample(ptr captures(none) %directions, i64 %a_in, i32 %dim, i32 %seed, i32 %mode) nounwind memory(read) {
+entry:
+  %vf = call i32 @sobol_word(ptr %directions, i64 %a_in, i32 %dim, i32 %seed, i32 %mode)
   %f0 = uitofp i32 %vf to float
   %f = fmul float %f0, f0x2F800000 ; 2^-32
   %over = fcmp ogt float %f, f0x3F7FFFFF
   %res = select i1 %over, float f0x3F7FFFFF, float %f
   ret float %res
+}
+
+; API: FP64: Evaluate Sobol sample returning double with exact 32-bit resolution.
+define dso_local double @lml_sobol_sample_f64(ptr captures(none) %directions, i64 %a_in, i32 %dim, i32 %seed, i32 %mode) nounwind memory(read) {
+entry:
+  %vf = call i32 @sobol_word(ptr %directions, i64 %a_in, i32 %dim, i32 %seed, i32 %mode)
+  %d0 = uitofp i32 %vf to double
+  %d = fmul double %d0, f0x3DF0000000000000
+  ret double %d
 }
 
 ; ============================================================================
@@ -1110,8 +1180,8 @@ entry:
 
 ; Use the transposed, bit-reversed output of lml_sobol_prepare8, not raw directions.
 ; Evaluates 8 consecutive dimensions [((dim_block & 127) * 8) .. +7] in parallel.
-; API: Use reversed data from sobol_prepare8. The block index selects eight consecutive dimensions, with one seed per lane.
-define dso_local <8 x float> @lml_sobol_sample_prepared_block8(ptr captures(none) %reversed, i64 %a_in, i32 %dim_block, <8 x i32> %seeds, i32 %do_scramble) nounwind memory(read) {
+; The floating-point wrappers share every bit of direction lookup and scrambling.
+define internal <8 x i32> @sobol_words8(ptr captures(none) %reversed, i64 %a_in, i32 %dim_block, <8 x i32> %seeds, i32 %do_scramble) nounwind memory(read) alwaysinline {
 entry:
   %a0 = and i64 %a_in, 4503599627370495 ; mask to 52 bits
   %blk = and i32 %dim_block, 127        ; wrap into [0, 128) = dims [0, 1024)
@@ -1139,19 +1209,35 @@ gen_done:
 
 do_scr:
   %vs = call <8 x i32> @fast_owen_reversed8(<8 x i32> %vg, <8 x i32> %seeds)
-  br label %to_float
+  br label %scrambled
 
 do_raw:
   %vr = call <8 x i32> @llvm.bitreverse.v8i32(<8 x i32> %vg)
-  br label %to_float
+  br label %scrambled
 
-to_float:
+scrambled:
   %vf = phi <8 x i32> [ %vs, %do_scr ], [ %vr, %do_raw ]
+  ret <8 x i32> %vf
+}
+
+; API: Use reversed data from sobol_prepare8. The block index selects eight consecutive dimensions, with one seed per lane.
+define dso_local <8 x float> @lml_sobol_sample_prepared_block8(ptr captures(none) %reversed, i64 %a_in, i32 %dim_block, <8 x i32> %seeds, i32 %do_scramble) nounwind memory(read) {
+entry:
+  %vf = call <8 x i32> @sobol_words8(ptr %reversed, i64 %a_in, i32 %dim_block, <8 x i32> %seeds, i32 %do_scramble)
   %f0 = uitofp <8 x i32> %vf to <8 x float>
   %f = fmul <8 x float> %f0, <float f0x2F800000, float f0x2F800000, float f0x2F800000, float f0x2F800000, float f0x2F800000, float f0x2F800000, float f0x2F800000, float f0x2F800000>
   %over = fcmp ogt <8 x float> %f, <float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF>
   %res = select <8 x i1> %over, <8 x float> <float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF>, <8 x float> %f
   ret <8 x float> %res
+}
+
+; API: FP64: Evaluate an eight-wide prepared Sobol block returning eight doubles.
+define dso_local <8 x double> @lml_sobol_sample_prepared_block8_f64(ptr captures(none) %reversed, i64 %a_in, i32 %dim_block, <8 x i32> %seeds, i32 %do_scramble) nounwind memory(read) {
+entry:
+  %vf = call <8 x i32> @sobol_words8(ptr %reversed, i64 %a_in, i32 %dim_block, <8 x i32> %seeds, i32 %do_scramble)
+  %d0 = uitofp <8 x i32> %vf to <8 x double>
+  %d = fmul <8 x double> %d0, splat (double f0x3DF0000000000000)
+  ret <8 x double> %d
 }
 
 ; PMJ02BN lookup: returns (x, y) in [0, 1)^2
@@ -1317,7 +1403,7 @@ define dso_local float @lml_radical_inverse_indexed_f32(i32 %base_idx, i64 %a_in
 entry:
   %bi = urem i32 %base_idx, 1000
   %bi64 = zext i32 %bi to i64
-  %pp = getelementptr [1000 x i32], ptr @g_primes, i64 0, i64 %bi64
+  %pp = getelementptr [1000 x i32], ptr @lml_sequence_primes, i64 0, i64 %bi64
   %base32 = load i32, ptr %pp, align 4
   %base = zext i32 %base32 to i64
   %lim_div = udiv i64 -1, %base
@@ -1333,7 +1419,7 @@ define dso_local float @lml_owen_scrambled_radical_inverse_indexed_f32(i32 %base
 entry:
   %bi = urem i32 %base_idx, 1000
   %bi64 = zext i32 %bi to i64
-  %pp = getelementptr [1000 x i32], ptr @g_primes, i64 0, i64 %bi64
+  %pp = getelementptr [1000 x i32], ptr @lml_sequence_primes, i64 0, i64 %bi64
   %base32 = load i32, ptr %pp, align 4
   %base = zext i32 %base32 to i64
   %lim_div = udiv i64 -1, %base
