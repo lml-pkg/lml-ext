@@ -85,24 +85,26 @@ entry:
   ; Even finite weights can overflow before division. 2^-32 gives
   ; headroom for the sum of two nonnegative signed i32 sample counts.
   %overflow = fcmp oeq float %raw_sum, +inf
-  br i1 %overflow, label %reduce, label %ratio
+  br i1 %overflow, label %reduce, label %finite
+finite:
+  %positive = fcmp ogt float %raw_a, 0.0
+  %valid = fcmp ogt float %raw_sum, 0.0
+  %use = and i1 %positive, %valid
+  %weight = fdiv float %raw_a, %raw_sum
+  %result = select i1 %use, float %weight, float 0.0
+  ret float %result
 reduce:
   %fs = fmul float %fpdf, f0x2F800000
   %gs = fmul float %gpdf, f0x2F800000
   %sa = fmul float %nff, %fs
   %sb = fmul float %ngf, %gs
   %sum = fadd float %sa, %sb
-  br label %ratio
-ratio:
-  %a = phi float [ %raw_a, %entry ], [ %sa, %reduce ]
-  %b = phi float [ %raw_b, %entry ], [ %sb, %reduce ]
-  %den = phi float [ %raw_sum, %entry ], [ %sum, %reduce ]
-  %a_bad = fcmp ule float %a, 0.0
-  %d_bad = fcmp ule float %den, 0.0
+  %a_bad = fcmp ule float %sa, 0.0
+  %d_bad = fcmp ule float %sum, 0.0
   %bad = or i1 %a_bad, %d_bad
-  %a_inf = fcmp oeq float %a, f0x7F800000
-  %b_inf = fcmp oeq float %b, f0x7F800000
-  %q = fdiv float %a, %den
+  %a_inf = fcmp oeq float %sa, f0x7F800000
+  %b_inf = fcmp oeq float %sb, f0x7F800000
+  %q = fdiv float %sa, %sum
   %inf_val = select i1 %b_inf, float 0.5, float 1.0
   %r0 = select i1 %a_inf, float %inf_val, float %q
   %res = select i1 %bad, float 0.0, float %r0
@@ -487,8 +489,19 @@ entry:
   ret { float, float } %y
 }
 
-define internal { float, float } @linear_weights(float %a, float %b) nounwind memory(none) alwaysinline {
+; Keep the normal path free of normalization work. If sum and t are in
+; [2^-32, 2^32), even t * (sum/2)^2 fits the normal range. Since
+; t is a unit variate, 1-t is either zero or at least 2^-24.
+define internal { float, float, float } @linear_weights(float %a, float %b, float %t) nounwind memory(none) alwaysinline {
 entry:
+  %sum = fadd float %a, %b
+  %bits = bitcast float %sum to i32
+  %offset = sub i32 %bits, 796917760
+  %bounded = icmp ult i32 %offset, 536870912
+  %normal_t = fcmp oge float %t, f0x2F800000
+  %fast = and i1 %bounded, %normal_t
+  br i1 %fast, label %done, label %normalize
+normalize:
   %larger = fcmp ogt float %a, %b
   %max = select i1 %larger, float %a, float %b
   %factors = call { float, float } @weight_scale(float %max)
@@ -498,17 +511,24 @@ entry:
   %left = fmul float %lift_a, %scale
   %lift_b = fmul float %b, %lift
   %right = fmul float %lift_b, %scale
-  %x = insertvalue { float, float } poison, float %left, 0
-  %y = insertvalue { float, float } %x, float %right, 1
-  ret { float, float } %y
+  %scaled_sum = fadd float %left, %right
+  br label %done
+done:
+  %aa = phi float [ %a, %entry ], [ %left, %normalize ]
+  %bb = phi float [ %b, %entry ], [ %right, %normalize ]
+  %ab = phi float [ %sum, %entry ], [ %scaled_sum, %normalize ]
+  %x = insertvalue { float, float, float } poison, float %aa, 0
+  %y = insertvalue { float, float, float } %x, float %bb, 1
+  %z = insertvalue { float, float, float } %y, float %ab, 2
+  ret { float, float, float } %z
 }
 
 ; API: Evaluate the normalized linear density on [0,1] given nonnegative endpoint weights. Outside the interval the density is zero.
 define dso_local float @lml_linear_pdf(float %x, float %left, float %right) nounwind memory(none) {
 entry:
-  %weights = call { float, float } @linear_weights(float %left, float %right)
-  %a = extractvalue { float, float } %weights, 0
-  %b = extractvalue { float, float } %weights, 1
+  %weights = call { float, float, float } @linear_weights(float %left, float %right, float %x)
+  %a = extractvalue { float, float, float } %weights, 0
+  %b = extractvalue { float, float, float } %weights, 1
   %x_lt0 = fcmp ult float %x, 0.0
   %x_gt1 = fcmp ugt float %x, 1.0
   %x_oob = or i1 %x_lt0, %x_gt1
@@ -516,7 +536,7 @@ entry:
 ret0:
   ret float 0.0
 chk_ab:
-  %ab = fadd float %a, %b
+  %ab = extractvalue { float, float, float } %weights, 2
   %z = fcmp ule float %ab, 0.0
   br i1 %z, label %ret1, label %calc
 ret1:
@@ -534,10 +554,10 @@ calc:
 ; API: Invert a unit-interval CDF with nonnegative endpoint weights. Use the same weights when evaluating its PDF.
 define dso_local float @lml_sample_linear(float %u, float %left, float %right) nounwind memory(none) {
 entry:
-  %weights = call { float, float } @linear_weights(float %left, float %right)
-  %a = extractvalue { float, float } %weights, 0
-  %b = extractvalue { float, float } %weights, 1
-  %ab = fadd float %a, %b
+  %weights = call { float, float, float } @linear_weights(float %left, float %right, float %u)
+  %a = extractvalue { float, float, float } %weights, 0
+  %b = extractvalue { float, float, float } %weights, 1
+  %ab = extractvalue { float, float, float } %weights, 2
   %z = fcmp ule float %ab, 0.0
   br i1 %z, label %ret_unif, label %chk_ua
 ret_unif:
@@ -573,10 +593,10 @@ div_ok:
 ; API: Recover the uniform variate for a sample x and the original endpoint weights. Not the probability density.
 define dso_local float @lml_invert_linear_sample(float %x, float %left, float %right) nounwind memory(none) {
 entry:
-  %weights = call { float, float } @linear_weights(float %left, float %right)
-  %a = extractvalue { float, float } %weights, 0
-  %b = extractvalue { float, float } %weights, 1
-  %ab = fadd float %a, %b
+  %weights = call { float, float, float } @linear_weights(float %left, float %right, float %x)
+  %a = extractvalue { float, float, float } %weights, 0
+  %b = extractvalue { float, float, float } %weights, 1
+  %ab = extractvalue { float, float, float } %weights, 2
   %z = fcmp ule float %ab, 0.0
   br i1 %z, label %ret_x, label %calc
 ret_x:

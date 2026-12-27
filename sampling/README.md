@@ -12,8 +12,9 @@ Use `lml-ext/linalg` vector layouts (`{float,float}` and `{float,float,float}`).
 
 ### Finite weight range
 
-Linear and bilinear sampling, inversion and density evaluation share a
-power-of-two normalization for finite nonnegative weights. An all-zero
+Linear sampling, inversion and density evaluation skip rescaling for ordinary
+weights and draws. At the extremes they share the same power-of-two
+normalization as bilinear sampling for finite nonnegative weights. An all-zero
 set still selects the uniform fallback. The balance heuristic also rescales
 when the sum of the two count-weighted densities would overflow. Both
 exponential entry points use `log1p(-u)` when rounding `1-u` loses part of

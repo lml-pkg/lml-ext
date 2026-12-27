@@ -852,24 +852,26 @@ entry:
   ; Even finite weights can overflow before division. 2^-32 gives
   ; headroom for the sum of two nonnegative signed i32 sample counts.
   %overflow = fcmp oeq double %raw_sum, +inf
-  br i1 %overflow, label %reduce, label %ratio
+  br i1 %overflow, label %reduce, label %finite
+finite:
+  %positive = fcmp ogt double %raw_a, 0.0
+  %valid = fcmp ogt double %raw_sum, 0.0
+  %use = and i1 %positive, %valid
+  %weight = fdiv double %raw_a, %raw_sum
+  %result = select i1 %use, double %weight, double 0.0
+  ret double %result
 reduce:
   %fs = fmul double %fpdf, f0x3DF0000000000000
   %gs = fmul double %gpdf, f0x3DF0000000000000
   %sa = fmul double %nfd, %fs
   %sb = fmul double %ngd, %gs
   %sum = fadd double %sa, %sb
-  br label %ratio
-ratio:
-  %a = phi double [ %raw_a, %entry ], [ %sa, %reduce ]
-  %b = phi double [ %raw_b, %entry ], [ %sb, %reduce ]
-  %den = phi double [ %raw_sum, %entry ], [ %sum, %reduce ]
-  %a_bad = fcmp ule double %a, 0.0
-  %d_bad = fcmp ule double %den, 0.0
+  %a_bad = fcmp ule double %sa, 0.0
+  %d_bad = fcmp ule double %sum, 0.0
   %bad = or i1 %a_bad, %d_bad
-  %a_inf = fcmp oeq double %a, f0x7FF0000000000000
-  %b_inf = fcmp oeq double %b, f0x7FF0000000000000
-  %q = fdiv double %a, %den
+  %a_inf = fcmp oeq double %sa, f0x7FF0000000000000
+  %b_inf = fcmp oeq double %sb, f0x7FF0000000000000
+  %q = fdiv double %sa, %sum
   %inf_val = select i1 %b_inf, double 0.5, double 1.0
   %r0 = select i1 %a_inf, double %inf_val, double %q
   %res = select i1 %bad, double 0.0, double %r0
@@ -1114,8 +1116,19 @@ entry:
   ret { double, double } %y
 }
 
-define internal { double, double } @linear_weights(double %a, double %b) nounwind memory(none) alwaysinline {
+; Keep the normal path free of normalization work. If sum and t are in
+; [2^-240, 2^240), even t * (sum/2)^2 fits the normal range. Since
+; t is a unit variate, 1-t is either zero or at least 2^-53.
+define internal { double, double, double } @linear_weights(double %a, double %b, double %t) nounwind memory(none) alwaysinline {
 entry:
+  %sum = fadd double %a, %b
+  %bits = bitcast double %sum to i64
+  %offset = sub i64 %bits, 3526318508231098368
+  %bounded = icmp ult i64 %offset, 2161727821137838080
+  %normal_t = fcmp oge double %t, f0x30F0000000000000
+  %fast = and i1 %bounded, %normal_t
+  br i1 %fast, label %done, label %normalize
+normalize:
   %larger = fcmp ogt double %a, %b
   %max = select i1 %larger, double %a, double %b
   %factors = call { double, double } @weight_scale(double %max)
@@ -1125,17 +1138,24 @@ entry:
   %left = fmul double %lift_a, %scale
   %lift_b = fmul double %b, %lift
   %right = fmul double %lift_b, %scale
-  %x = insertvalue { double, double } poison, double %left, 0
-  %y = insertvalue { double, double } %x, double %right, 1
-  ret { double, double } %y
+  %scaled_sum = fadd double %left, %right
+  br label %done
+done:
+  %aa = phi double [ %a, %entry ], [ %left, %normalize ]
+  %bb = phi double [ %b, %entry ], [ %right, %normalize ]
+  %ab = phi double [ %sum, %entry ], [ %scaled_sum, %normalize ]
+  %x = insertvalue { double, double, double } poison, double %aa, 0
+  %y = insertvalue { double, double, double } %x, double %bb, 1
+  %z = insertvalue { double, double, double } %y, double %ab, 2
+  ret { double, double, double } %z
 }
 
 ; API: FP64: Evaluate normalized linear density on [0,1] for nonnegative double endpoint weights.
 define dso_local double @lml_linear_pdf_f64(double %x, double %left, double %right) nounwind memory(none) {
 entry:
-  %weights = call { double, double } @linear_weights(double %left, double %right)
-  %a = extractvalue { double, double } %weights, 0
-  %b = extractvalue { double, double } %weights, 1
+  %weights = call { double, double, double } @linear_weights(double %left, double %right, double %x)
+  %a = extractvalue { double, double, double } %weights, 0
+  %b = extractvalue { double, double, double } %weights, 1
   %x_lt0 = fcmp ult double %x, 0.0
   %x_gt1 = fcmp ugt double %x, 1.0
   %x_oob = or i1 %x_lt0, %x_gt1
@@ -1143,7 +1163,7 @@ entry:
 ret0:
   ret double 0.0
 chk_ab:
-  %ab = fadd double %a, %b
+  %ab = extractvalue { double, double, double } %weights, 2
   %z = fcmp ule double %ab, 0.0
   br i1 %z, label %ret1, label %calc
 ret1:
@@ -1161,10 +1181,10 @@ calc:
 ; API: FP64: Invert a unit-interval linear CDF with nonnegative double endpoint weights.
 define dso_local double @lml_sample_linear_f64(double %u, double %left, double %right) nounwind memory(none) {
 entry:
-  %weights = call { double, double } @linear_weights(double %left, double %right)
-  %a = extractvalue { double, double } %weights, 0
-  %b = extractvalue { double, double } %weights, 1
-  %ab = fadd double %a, %b
+  %weights = call { double, double, double } @linear_weights(double %left, double %right, double %u)
+  %a = extractvalue { double, double, double } %weights, 0
+  %b = extractvalue { double, double, double } %weights, 1
+  %ab = extractvalue { double, double, double } %weights, 2
   %z = fcmp ule double %ab, 0.0
   br i1 %z, label %ret_unif, label %chk_ua
 ret_unif:
@@ -1200,10 +1220,10 @@ div_ok:
 ; API: FP64: Recover the uniform variate for a linear double sample and its endpoint weights.
 define dso_local double @lml_invert_linear_sample_f64(double %x, double %left, double %right) nounwind memory(none) {
 entry:
-  %weights = call { double, double } @linear_weights(double %left, double %right)
-  %a = extractvalue { double, double } %weights, 0
-  %b = extractvalue { double, double } %weights, 1
-  %ab = fadd double %a, %b
+  %weights = call { double, double, double } @linear_weights(double %left, double %right, double %x)
+  %a = extractvalue { double, double, double } %weights, 0
+  %b = extractvalue { double, double, double } %weights, 1
+  %ab = extractvalue { double, double, double } %weights, 2
   %z = fcmp ule double %ab, 0.0
   br i1 %z, label %ret_x, label %calc
 ret_x:
