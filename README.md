@@ -1,6 +1,7 @@
 # lml-pkg/lml-ext
 
 [Full module reference](docs/api/README.md) — signatures, contracts, targets, source and test links.
+[LLVM 23 memory-operation review](docs/MEMORY.md) — fixed copies, fills and inline lowering.
 
 Non-standard ecosystem extension packages for [`lml`](https://github.com/lml-pkg/lml): image and mesh processing, color science, sampling, sparse volumes, graphics, windowing, and desktop integration.
 
