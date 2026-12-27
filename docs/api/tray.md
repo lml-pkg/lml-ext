@@ -46,8 +46,8 @@ declare ptr @lml_tray_linux_create(ptr %id_u8, ptr %title_u8, ptr %on_activate, 
 
 Create a status notifier with UTF-8 ID and title. Null on failure. Retain callbacks and context until tray_linux_destroy.
 
-- [Implementation](../../tray/tray_linux.ll#L1016): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1300)
+- [Implementation](../../tray/tray_linux.ll#L933): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1306)
 
 ## lml_tray_linux_destroy
 
@@ -57,8 +57,8 @@ declare void @lml_tray_linux_destroy(ptr %tray)
 
 Unregister the notifier and release its owned state. No operations may race destruction.
 
-- [Implementation](../../tray/tray_linux.ll#L1294): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1268)
+- [Implementation](../../tray/tray_linux.ll#L1204): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1274)
 
 ## lml_tray_linux_set_icon_argb_be
 
@@ -68,8 +68,8 @@ declare void @lml_tray_linux_set_icon_argb_be(ptr %tray, i32 %w, i32 %h, ptr %pi
 
 Supply width × height pixels in big-endian ARGB byte order. This is not native little-endian u32 memory order.
 
-- [Implementation](../../tray/tray_linux.ll#L1118): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1266)
+- [Implementation](../../tray/tray_linux.ll#L1035): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1272)
 
 ## lml_tray_linux_set_menu
 
@@ -79,7 +79,7 @@ declare void @lml_tray_linux_set_menu(ptr %tray, i32 %count, ptr %items)
 
 Replace the menu using count LmlTrayMenuItem records. Keep callbacks and their targets valid while installed.
 
-- [Implementation](../../tray/tray_linux.ll#L1191): linux-aarch64, linux-x86_64
+- [Implementation](../../tray/tray_linux.ll#L1108): linux-aarch64, linux-x86_64
 - [Direct test](../../tests/test_linux_dyn.ll#L1153)
 
 ## lml_tray_linux_set_scroll_callback
@@ -90,8 +90,8 @@ declare void @lml_tray_linux_set_scroll_callback(ptr %tray, ptr %on_scroll_cb)
 
 Install a scroll callback for the notifier. Keep the callback live for as long as it is registered.
 
-- [Implementation](../../tray/tray_linux.ll#L1281): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1267)
+- [Implementation](../../tray/tray_linux.ll#L1191): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1273)
 
 ## lml_tray_linux_set_tooltip
 
@@ -101,7 +101,7 @@ declare void @lml_tray_linux_set_tooltip(ptr %tray, ptr %tip_u8)
 
 Update a live notifier's tooltip from terminated UTF-8 text. Use the desktop event thread.
 
-- [Implementation](../../tray/tray_linux.ll#L1165): linux-aarch64, linux-x86_64
+- [Implementation](../../tray/tray_linux.ll#L1082): linux-aarch64, linux-x86_64
 - [Direct test](../../tests/test_linux_dyn.ll#L1184)
 
 ## lml_tray_register_taskbar_created_message

@@ -47,7 +47,7 @@ declare void @lml_cairo_draw_text_w(ptr %cr, ptr %family_u8, double %px_size, i3
 Draw terminated UTF-16 text inside pixel bounds. Font family is UTF-8, size is pixels. The drawing context is borrowed.
 
 - [Implementation](../../cairo/cairo.ll#L807): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1415)
+- [Direct test](../../tests/test_linux_dyn.ll#L1421)
 
 ## lml_cairo_measure_text_u8
 

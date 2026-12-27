@@ -113,6 +113,9 @@ declare void @lml_img_set_channel(ptr, i32, i32, i32, float)
 declare void @lml_img_free(ptr)
 declare i32 @lml_mipmap_init(ptr, ptr, i32, i32, float)
 declare void @lml_mipmap_free(ptr)
+declare { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr, float, float, float, float, float, float)
+declare { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr, float, float, float, float, float, float)
+declare float @lml_mipmap_lookup_scalar_f32(ptr, float, float, float, float, float, float)
 declare double @lml_img_bilerp_channel_f64(ptr, double, double, i32, i32)
 declare { double, double, double } @lml_img_bilerp_rgb_f64(ptr, double, double, i32)
 declare { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr, double, double, double, double, double, double)
@@ -593,6 +596,61 @@ entry:
   ret i1 %p4
 }
 
+; Large derivatives select the last texel without evaluating a UV-dependent filter.
+@coarse_pixel = private constant float 0.75, align 4
+@coarse_image = private constant %struct.LmlImage { i32 1, i32 1, i32 1, i32 2, i32 0, i32 0, ptr @coarse_pixel, i64 4 }, align 8
+@coarse_mip = private constant %struct.LmlMIPMap { i32 1, i32 1, i32 1, float 8.0, ptr @coarse_image }, align 8
+@coarse_label = private constant [17 x i8] c"mipmap/coarse_uv\00"
+
+define internal i1 @check_coarse_uv(double %u, double %v, double %expected) nounwind memory(read) {
+entry:
+  %x = fptrunc double %u to float
+  %y = fptrunc double %v to float
+  %want = fptrunc double %expected to float
+  %rgb = call { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr @coarse_mip, float %x, float %y, float 4.0, float 0.0, float 0.0, float 4.0)
+  %ewa = call { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr @coarse_mip, float %x, float %y, float 4.0, float 0.0, float 0.0, float 4.0)
+  %s = call float @lml_mipmap_lookup_scalar_f32(ptr @coarse_mip, float %x, float %y, float 4.0, float 0.0, float 0.0, float 4.0)
+  %r = extractvalue { float, float, float } %rgb, 0
+  %e = extractvalue { float, float, float } %ewa, 0
+  %a = fcmp oeq float %r, %want
+  %b = fcmp oeq float %e, %want
+  %c = fcmp oeq float %s, %want
+  %ab = and i1 %a, %b
+  %f32 = and i1 %ab, %c
+  %rgb64 = call { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr @coarse_mip, double %u, double %v, double 4.0, double 0.0, double 0.0, double 4.0)
+  %ewa64 = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr @coarse_mip, double %u, double %v, double 4.0, double 0.0, double 0.0, double 4.0)
+  %s64 = call double @lml_mipmap_lookup_scalar_f64(ptr @coarse_mip, double %u, double %v, double 4.0, double 0.0, double 0.0, double 4.0)
+  %r64 = extractvalue { double, double, double } %rgb64, 0
+  %e64 = extractvalue { double, double, double } %ewa64, 0
+  %d = fcmp oeq double %r64, %expected
+  %f = fcmp oeq double %e64, %expected
+  %g = fcmp oeq double %s64, %expected
+  %df = and i1 %d, %f
+  %f64 = and i1 %df, %g
+  %ok = and i1 %f32, %f64
+  ret i1 %ok
+}
+
+define internal void @test_coarse_uv() nounwind {
+entry:
+  %finite = call i1 @check_coarse_uv(double 0.5, double 0.5, double 0.75)
+  %u1 = call i1 @check_coarse_uv(double +inf, double 0.5, double 0.0)
+  %v1 = call i1 @check_coarse_uv(double 0.5, double +inf, double 0.0)
+  %u2 = call i1 @check_coarse_uv(double -inf, double 0.5, double 0.0)
+  %v2 = call i1 @check_coarse_uv(double 0.5, double -inf, double 0.0)
+  %u3 = call i1 @check_coarse_uv(double +qnan, double 0.5, double 0.0)
+  %v3 = call i1 @check_coarse_uv(double 0.5, double +qnan, double 0.0)
+  %pos = and i1 %u1, %v1
+  %neg = and i1 %u2, %v2
+  %nan = and i1 %u3, %v3
+  %infs = and i1 %pos, %neg
+  %other = and i1 %nan, %finite
+  %ok = and i1 %infs, %other
+  %result = zext i1 %ok to i32
+  call void @lml_test_record(ptr @coarse_label, i32 %result)
+  ret void
+}
+
 define internal i1 @check_f64_mipmap_high_uv() nounwind {
 entry:
   %img = alloca %struct.LmlImage, align 8
@@ -946,6 +1004,7 @@ define dso_local void @test_f64_all() nounwind {
 entry:
   call void @test_matrix_range()
   call void @test_vector_range()
+  call void @test_coarse_uv()
   %a = call i1 @check_f64_linalg()
   %ra = zext i1 %a to i32
   call void @lml_test_record(ptr @lbl_f64_linalg, i32 %ra)

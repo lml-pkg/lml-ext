@@ -32,7 +32,7 @@ declare ptr @memcpy(ptr, ptr, i64)
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare i32 @lml_str_eq(ptr, ptr)
-declare i32 @lml_str_copy(ptr, i32, ptr)
+declare i32 @lml_str_copy(ptr captures(none), i32, ptr captures(address_is_null)) nounwind memory(argmem: readwrite)
 
 ; GLib / GIO / GDBus imports
 declare ptr @g_dbus_address_get_for_bus_sync(i32, ptr, ptr)
@@ -161,91 +161,8 @@ declare void @g_variant_unref(ptr)
 }, align 8
 
 ; ============================================================================
-; UTF-8 Safe Copy & GVariant Builders
+; GVariant Builders
 ; ============================================================================
-
-; Copies src into dst[0..cap-1] without splitting a multi-byte UTF-8 sequence.
-define internal i32 @utf8_copy_safe(ptr %dst, i32 %cap, ptr %src) nounwind {
-entry:
-  %ok_d = icmp ne ptr %dst, null
-  %ok_c = icmp sgt i32 %cap, 0
-  %ok = and i1 %ok_d, %ok_c
-  br i1 %ok, label %chk_src, label %ret0
-chk_src:
-  %has_s = icmp ne ptr %src, null
-  br i1 %has_s, label %copy_init, label %zero_empty
-zero_empty:
-  store i8 0, ptr %dst, align 1
-  ret i32 0
-copy_init:
-  %max = sub i32 %cap, 1
-  br label %cp_loop
-cp_loop:
-  %i = phi i32 [ 0, %copy_init ], [ %i1, %cp_step ]
-  %at_max = icmp sge i32 %i, %max
-  br i1 %at_max, label %chk_trunc, label %cp_load
-cp_load:
-  %i64 = zext i32 %i to i64
-  %sp = getelementptr i8, ptr %src, i64 %i64
-  %ch = load i8, ptr %sp, align 1
-  %is_nul = icmp eq i8 %ch, 0
-  br i1 %is_nul, label %store_nul, label %cp_step
-cp_step:
-  %dp = getelementptr i8, ptr %dst, i64 %i64
-  store i8 %ch, ptr %dp, align 1
-  %i1 = add i32 %i, 1
-  br label %cp_loop
-chk_trunc:
-  %m64 = zext i32 %max to i64
-  %sp_end = getelementptr i8, ptr %src, i64 %m64
-  %next_ch = load i8, ptr %sp_end, align 1
-  %was_trunc = icmp ne i8 %next_ch, 0
-  br i1 %was_trunc, label %trim_init, label %store_nul
-trim_init:
-  %k0 = sub i32 %max, 1
-  br label %trim_loop
-trim_loop:
-  %k = phi i32 [ %k0, %trim_init ], [ %k1, %trim_cont ]
-  %k_neg = icmp slt i32 %k, 0
-  br i1 %k_neg, label %trim_zero, label %trim_chk
-trim_chk:
-  %k64 = zext i32 %k to i64
-  %kp = getelementptr i8, ptr %dst, i64 %k64
-  %kb = load i8, ptr %kp, align 1
-  %km = and i8 %kb, -64
-  %is_cont = icmp eq i8 %km, -128
-  br i1 %is_cont, label %trim_cont, label %trim_lead
-trim_cont:
-  %k1 = sub i32 %k, 1
-  br label %trim_loop
-trim_lead:
-  %rem = sub i32 %max, %k
-  %m1 = and i8 %kb, -128
-  %is_1 = icmp eq i8 %m1, 0
-  %m2 = and i8 %kb, -32
-  %is_2 = icmp eq i8 %m2, -64
-  %m3 = and i8 %kb, -16
-  %is_3 = icmp eq i8 %m3, -32
-  %m4 = and i8 %kb, -8
-  %is_4 = icmp eq i8 %m4, -16
-  %e3 = select i1 %is_4, i32 4, i32 5
-  %e2 = select i1 %is_3, i32 3, i32 %e3
-  %e1 = select i1 %is_2, i32 2, i32 %e2
-  %exp = select i1 %is_1, i32 1, i32 %e1
-  %incomp = icmp slt i32 %rem, %exp
-  %n_trim = select i1 %incomp, i32 %k, i32 %max
-  br label %store_nul
-trim_zero:
-  br label %store_nul
-store_nul:
-  %n_fin = phi i32 [ %i, %cp_load ], [ %max, %chk_trunc ], [ %n_trim, %trim_lead ], [ 0, %trim_zero ]
-  %nf64 = zext i32 %n_fin to i64
-  %np = getelementptr i8, ptr %dst, i64 %nf64
-  store i8 0, ptr %np, align 1
-  ret i32 %n_fin
-ret0:
-  ret i32 0
-}
 
 ; Validates UTF-8 and guards g_variant_new_string against NULL return (falls back to "").
 define internal ptr @safe_variant_string(ptr %s) nounwind {
@@ -1058,9 +975,9 @@ init_fields:
   store ptr %on_activate, ptr %f7, align 8
   store ptr %on_menu, ptr %f8, align 8
   store ptr %userdata, ptr %f9, align 8
-  %c1 = call i32 @utf8_copy_safe(ptr %f16, i32 128, ptr %id_u8)
-  %c2 = call i32 @utf8_copy_safe(ptr %f17, i32 128, ptr %title_u8)
-  %c3 = call i32 @utf8_copy_safe(ptr %f18, i32 256, ptr %title_u8)
+  %c1 = call i32 @lml_str_copy(ptr %f16, i32 128, ptr %id_u8)
+  %c2 = call i32 @lml_str_copy(ptr %f17, i32 128, ptr %title_u8)
+  %c3 = call i32 @lml_str_copy(ptr %f18, i32 256, ptr %title_u8)
 
   ; Parse introspection XMLs
   %sn = call ptr @g_dbus_node_info_new_for_xml(ptr @s_sni_xml, ptr null)
@@ -1174,7 +1091,7 @@ upd:
   %is_same = icmp ne i32 %same, 0
   br i1 %is_same, label %done, label %store_tip
 store_tip:
-  %c = call i32 @utf8_copy_safe(ptr %tp, i32 256, ptr %tip_u8)
+  %c = call i32 @lml_str_copy(ptr %tp, i32 256, ptr %tip_u8)
   %cp = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 0
   %conn = load ptr, ptr %cp, align 8
   %hc = icmp ne ptr %conn, null
@@ -1229,7 +1146,7 @@ apply:
   %any = icmp sgt i32 %n, 0
   br i1 %any, label %loop, label %bump_rev
 loop:
-  %i = phi i32 [ 0, %apply ], [ %i1, %next ]
+  %i = phi i32 [ 0, %apply ], [ %i1, %loop ]
   %i64 = zext i32 %i to i64
   %s_id = getelementptr %struct.LmlTrayMenuItem, ptr %items, i64 %i64, i32 0
   %s_sep = getelementptr %struct.LmlTrayMenuItem, ptr %items, i64 %i64, i32 1
@@ -1242,15 +1159,8 @@ loop:
   %d_lbl = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 15, i64 %i64, i64 0
   store i32 %idv, ptr %d_id, align 4
   store i32 %sepv, ptr %d_sep, align 4
-  %has_l = icmp ne ptr %lblp, null
-  br i1 %has_l, label %cp_l, label %clr_l
-cp_l:
-  %cl = call i32 @utf8_copy_safe(ptr %d_lbl, i32 128, ptr %lblp)
-  br label %next
-clr_l:
-  store i8 0, ptr %d_lbl, align 1
-  br label %next
-next:
+  ; A null label clears the previous text.
+  call i32 @lml_str_copy(ptr %d_lbl, i32 128, ptr %lblp)
   %i1 = add i32 %i, 1
   %more = icmp slt i32 %i1, %n
   br i1 %more, label %loop, label %bump_rev

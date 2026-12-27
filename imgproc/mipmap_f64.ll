@@ -350,10 +350,13 @@ fallback:
 
 define internal <4 x double> @mipmap_filter_f64(ptr captures(address_is_null) %mm, double %u_in, double %v_in, double %sx, double %tx, double %sy, double %ty, i1 %scalar, i1 %force_ewa) nounwind memory(read) {
 entry:
-  %null = icmp eq ptr %mm, null
-  %uvbad = fcmp uno double %u_in, %v_in
-  %invalid = or i1 %null, %uvbad
-  br i1 %invalid, label %zero, label %validate
+  ; The coarsest-level shortcut fetches a texel without inspecting UV again.
+  %present = icmp ne ptr %mm, null
+  %u_ok = call i1 @llvm.is.fpclass.f64(double %u_in, i32 504)
+  %v_ok = call i1 @llvm.is.fpclass.f64(double %v_in, i32 504)
+  %finite = and i1 %u_ok, %v_ok
+  %valid = and i1 %present, %finite
+  br i1 %valid, label %validate, label %zero
 validate:
   %n = load i32, ptr %mm, align 4
   %p = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 4

@@ -6,7 +6,7 @@
 ; lml/core imports
 declare i32 @lml_str_len(ptr)
 declare i32 @lml_str_eq(ptr, ptr)
-declare i32 @lml_str_copy(ptr, i32, ptr)
+declare i32 @lml_str_copy(ptr captures(none), i32, ptr captures(address_is_null)) nounwind memory(argmem: readwrite)
 
 ; POSIX libc
 declare i32 @usleep(i32)
@@ -181,89 +181,6 @@ open:
   ret ptr %nc
 ret_c:
   ret ptr %c
-}
-
-; Copies src into dst[0..cap-1] without splitting a multi-byte UTF-8 sequence.
-define internal i32 @utf8_copy_safe(ptr %dst, i32 %cap, ptr %src) nounwind {
-entry:
-  %ok_d = icmp ne ptr %dst, null
-  %ok_c = icmp sgt i32 %cap, 0
-  %ok = and i1 %ok_d, %ok_c
-  br i1 %ok, label %chk_src, label %ret0
-chk_src:
-  %has_s = icmp ne ptr %src, null
-  br i1 %has_s, label %copy_init, label %zero_empty
-zero_empty:
-  store i8 0, ptr %dst, align 1
-  ret i32 0
-copy_init:
-  %max = sub i32 %cap, 1
-  br label %cp_loop
-cp_loop:
-  %i = phi i32 [ 0, %copy_init ], [ %i1, %cp_step ]
-  %at_max = icmp sge i32 %i, %max
-  br i1 %at_max, label %chk_trunc, label %cp_load
-cp_load:
-  %i64 = zext i32 %i to i64
-  %sp = getelementptr i8, ptr %src, i64 %i64
-  %ch = load i8, ptr %sp, align 1
-  %is_nul = icmp eq i8 %ch, 0
-  br i1 %is_nul, label %store_nul, label %cp_step
-cp_step:
-  %dp = getelementptr i8, ptr %dst, i64 %i64
-  store i8 %ch, ptr %dp, align 1
-  %i1 = add i32 %i, 1
-  br label %cp_loop
-chk_trunc:
-  %m64 = zext i32 %max to i64
-  %sp_end = getelementptr i8, ptr %src, i64 %m64
-  %next_ch = load i8, ptr %sp_end, align 1
-  %was_trunc = icmp ne i8 %next_ch, 0
-  br i1 %was_trunc, label %trim_init, label %store_nul
-trim_init:
-  %k0 = sub i32 %max, 1
-  br label %trim_loop
-trim_loop:
-  %k = phi i32 [ %k0, %trim_init ], [ %k1, %trim_cont ]
-  %k_neg = icmp slt i32 %k, 0
-  br i1 %k_neg, label %trim_zero, label %trim_chk
-trim_chk:
-  %k64 = zext i32 %k to i64
-  %kp = getelementptr i8, ptr %dst, i64 %k64
-  %kb = load i8, ptr %kp, align 1
-  %km = and i8 %kb, -64
-  %is_cont = icmp eq i8 %km, -128
-  br i1 %is_cont, label %trim_cont, label %trim_lead
-trim_cont:
-  %k1 = sub i32 %k, 1
-  br label %trim_loop
-trim_lead:
-  %rem = sub i32 %max, %k
-  %m1 = and i8 %kb, -128
-  %is_1 = icmp eq i8 %m1, 0
-  %m2 = and i8 %kb, -32
-  %is_2 = icmp eq i8 %m2, -64
-  %m3 = and i8 %kb, -16
-  %is_3 = icmp eq i8 %m3, -32
-  %m4 = and i8 %kb, -8
-  %is_4 = icmp eq i8 %m4, -16
-  %e3 = select i1 %is_4, i32 4, i32 5
-  %e2 = select i1 %is_3, i32 3, i32 %e3
-  %e1 = select i1 %is_2, i32 2, i32 %e2
-  %exp = select i1 %is_1, i32 1, i32 %e1
-  %incomp = icmp slt i32 %rem, %exp
-  %n_trim = select i1 %incomp, i32 %k, i32 %max
-  br label %store_nul
-trim_zero:
-  br label %store_nul
-store_nul:
-  %n_fin = phi i32 [ %i, %cp_load ], [ %max, %chk_trunc ], [ %n_trim, %trim_lead ], [ 0, %trim_zero ]
-  %nf64 = zext i32 %n_fin to i64
-  %np = getelementptr i8, ptr %dst, i64 %nf64
-  store i8 0, ptr %np, align 1
-  ret i32 %n_fin
-ret0:
-  ret i32 0
 }
 
 define internal ptr @safe_variant_string(ptr %s) nounwind {
@@ -1141,13 +1058,13 @@ validate:
 setup:
   %old_conn = load ptr, ptr @g_conn, align 8
   call void @gs_cleanup(ptr %old_conn)
-  %c1 = call i32 @utf8_copy_safe(ptr @g_gs_id, i32 64, ptr %id_u8)
+  %c1 = call i32 @lml_str_copy(ptr @g_gs_id, i32 64, ptr %id_u8)
   %has_d = icmp ne ptr %desc_u8, null
   %use_d = select i1 %has_d, ptr %desc_u8, ptr %id_u8
-  %c2 = call i32 @utf8_copy_safe(ptr @g_gs_desc, i32 128, ptr %use_d)
+  %c2 = call i32 @lml_str_copy(ptr @g_gs_desc, i32 128, ptr %use_d)
   %has_t = icmp ne ptr %trigger_u8, null
   %use_t = select i1 %has_t, ptr %trigger_u8, ptr @s_empty
-  %c3 = call i32 @utf8_copy_safe(ptr @g_gs_trig, i32 64, ptr %use_t)
+  %c3 = call i32 @lml_str_copy(ptr @g_gs_trig, i32 64, ptr %use_t)
   store ptr %on_trigger_cb, ptr @g_gs_cb, align 8
   store ptr %userdata, ptr @g_gs_ud, align 8
 
@@ -1507,14 +1424,7 @@ begin:
   store i32 0, ptr @g_rd_retried, align 4
   store ptr %on_token_cb, ptr @g_rd_tok_cb, align 8
   store ptr %userdata, ptr @g_rd_tok_ud, align 8
-  br i1 %has_t, label %copy, label %clr_tok
-copy:
-  %c = call i32 @utf8_copy_safe(ptr @g_rd_init_tok, i32 256, ptr %restore_token_opt)
-  br label %open_c
-clr_tok:
-  store i8 0, ptr @g_rd_init_tok, align 1
-  br label %open_c
-open_c:
+  call i32 @lml_str_copy(ptr @g_rd_init_tok, i32 256, ptr %restore_token_opt)
   %conn = call ptr @ensure_conn()
   %cok = icmp ne ptr %conn, null
   br i1 %cok, label %sub, label %done

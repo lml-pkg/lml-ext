@@ -529,6 +529,7 @@ entry:
 ; Core Image Sampling (Bilinear Channel & RGB, Point, Float32 + Compact U8)
 ; ============================================================================
 
+declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
 declare i1 @llvm.is.fpclass.f64(double, i32 immarg)
 declare double @llvm.sqrt.f64(double)
 declare double @llvm.fabs.f64(double)
@@ -4258,10 +4259,13 @@ entry:
 ; All derivatives are in UV units here. Convert to texels only inside EWA.
 define internal <4 x float> @mipmap_filter_f32(ptr %mm, float %u, float %v, float %sx, float %tx, float %sy, float %ty, i1 %scalar, i1 %force_ewa) nounwind memory(read) {
 entry:
-  %null = icmp eq ptr %mm, null
-  %uvbad = fcmp uno float %u, %v
-  %invalid = or i1 %null, %uvbad
-  br i1 %invalid, label %zero, label %validate
+  ; The coarsest-level shortcut fetches a texel without inspecting UV again.
+  %present = icmp ne ptr %mm, null
+  %u_ok = call i1 @llvm.is.fpclass.f32(float %u, i32 504)
+  %v_ok = call i1 @llvm.is.fpclass.f32(float %v, i32 504)
+  %finite = and i1 %u_ok, %v_ok
+  %valid = and i1 %present, %finite
+  br i1 %valid, label %validate, label %zero
 validate:
   %n = load i32, ptr %mm, align 4
   %p = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 4

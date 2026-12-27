@@ -1239,6 +1239,11 @@ unref_lgv:
   br label %finish
 
 finish:
+  ; Reuse the same slot with a null label. The old text must be cleared.
+  store ptr null, ptr %it_lbl, align 8
+  call void @lml_tray_linux_set_menu(ptr %tray, i32 1, ptr %item)
+  %cleared = load i8, ptr %tray_lbl
+  %empty = icmp eq i8 %cleared, 0
   %k1 = icmp eq i32 %cnt0, 0
   %k2 = icmp eq i32 %rev0, 1
   %k3 = icmp ne i32 %tip_valid, 0
@@ -1253,7 +1258,8 @@ finish:
   %a12 = and i1 %a1, %a2
   %a34 = and i1 %a3, %a4
   %a14 = and i1 %a12, %a34
-  %ok = and i1 %a14, %lbl_gv_ok
+  %label_ok = and i1 %a14, %lbl_gv_ok
+  %ok = and i1 %label_ok, %empty
   %oki = zext i1 %ok to i32
   call void @lml_test_record(ptr @t_tray_reg, i32 %oki)
   ret void

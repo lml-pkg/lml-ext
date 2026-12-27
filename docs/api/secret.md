@@ -14,7 +14,7 @@ declare i32 @lml_secret_delete(ptr %service_u8, ptr %account_u8)
 Delete the named entry. Returns 1 for deletion or absence, 0 when unavailable or prompting is required.
 
 - [Implementation](../../secret/secret_linux.ll#L557): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1274)
+- [Direct test](../../tests/test_linux_dyn.ll#L1280)
 
 ## lml_secret_load
 
@@ -25,7 +25,7 @@ declare i32 @lml_secret_load(ptr %service_u8, ptr %account_u8, ptr %out_u8, i32 
 Look up service and account into cap bytes. Returns 1 even for an empty stored value, 0 for missing, unavailable or too large.
 
 - [Implementation](../../secret/secret_linux.ll#L302): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1272)
+- [Direct test](../../tests/test_linux_dyn.ll#L1278)
 
 ## lml_secret_save
 
@@ -36,4 +36,4 @@ declare i32 @lml_secret_save(ptr %service_u8, ptr %account_u8, ptr %label_u8, pt
 Store the specified byte length under service and account. Returns 1 on success. Input memory remains caller-owned.
 
 - [Implementation](../../secret/secret_linux.ll#L425): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1273)
+- [Direct test](../../tests/test_linux_dyn.ll#L1279)

@@ -14,7 +14,7 @@ declare i32 @lml_linux_ipc_accept_cmd(i32 %listen_fd, ptr %out_buf, i32 %buf_cap
 Wait on the listener for a bounded UTF-8 command. Timeout is milliseconds; check the result before using output.
 
 - [Implementation](../../linux/linux_app.ll#L671): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1534)
+- [Direct test](../../tests/test_linux_dyn.ll#L1540)
 
 ## lml_linux_ipc_close
 
@@ -25,7 +25,7 @@ declare void @lml_linux_ipc_close(i32 %listen_fd, ptr %sock_path)
 Close the listening descriptor and clean up its socket path. Pass the pair returned by linux_ipc_listen.
 
 - [Implementation](../../linux/linux_app.ll#L789): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1539)
+- [Direct test](../../tests/test_linux_dyn.ll#L1545)
 
 ## lml_linux_ipc_listen
 
@@ -36,7 +36,7 @@ declare i32 @lml_linux_ipc_listen(ptr %app_id, ptr %out_sock_path, i32 %path_cap
 Create the local listener and copy its path to caller storage. Keep both for linux_ipc_close after use.
 
 - [Implementation](../../linux/linux_app.ll#L535): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1477)
+- [Direct test](../../tests/test_linux_dyn.ll#L1483)
 
 ## lml_linux_ipc_sock_path
 
@@ -47,7 +47,7 @@ declare void @lml_linux_ipc_sock_path(ptr %app_id, ptr %out_path, i32 %cap)
 Construct the application socket pathname in caller storage of cap bytes. Does not open the socket.
 
 - [Implementation](../../linux/linux_app.ll#L335): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1475)
+- [Direct test](../../tests/test_linux_dyn.ll#L1481)
 
 ## lml_linux_ipc_try_send
 
@@ -58,7 +58,7 @@ declare i32 @lml_linux_ipc_try_send(ptr %app_id, ptr %cmd_u8)
 Attempt delivery of one UTF-8 command to the named local application. Check status; this is not an application-level acknowledgement.
 
 - [Implementation](../../linux/linux_app.ll#L460): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1478)
+- [Direct test](../../tests/test_linux_dyn.ll#L1484)
 
 ## lml_linux_startup_is_enabled
 
@@ -80,4 +80,4 @@ declare i32 @lml_linux_startup_set_enabled(ptr %app_id, ptr %app_name, i32 %enab
 Change the user's autostart entry for the application. Use a valid ID and display name and check the result.
 
 - [Implementation](../../linux/linux_app.ll#L1114): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1608)
+- [Direct test](../../tests/test_linux_dyn.ll#L1614)
