@@ -325,6 +325,8 @@ entry:
   call void @lml_test_record(ptr @a_path, i32 %pathok)
   call void @test_audio_loop()
   call void @test_wrap_width()
+  call void @test_hex_arithmetic()
+  call void @test_hex_prefix()
 
   ret void
 }
@@ -398,5 +400,80 @@ entry:
   %ok = and i1 %bound, %whole
   %result = zext i1 %ok to i32
   call void @lml_test_record(ptr @wrap_name, i32 %result)
+  ret void
+}
+
+@hex_arithmetic_name = private constant [15 x i8] c"hex/arithmetic\00"
+
+define internal void @test_hex_arithmetic() nounwind {
+entry:
+  %q = call i32 @lml_hex_floor_div(i32 -2147483648, i32 3)
+  %r = call i32 @lml_hex_rotate(i32 5, i32 2147483647)
+  %o = call i32 @lml_hex_opposite(i32 2147483647)
+  %t = call i32 @lml_hex_turn_steps(i32 -2147483648, i32 2147483647)
+  %d = call i32 @lml_hex_distance(i32 0, i32 0, i32 1073741824, i32 0)
+  %max = call i32 @lml_hex_distance(i32 -2147483648, i32 0, i32 2147483647, i32 0)
+  %east = call i32 @lml_hex_direction(i32 0, i32 0, i32 1073741824, i32 0)
+  %f = call i32 @lml_hex_is_front(i32 -2147483648, i32 0, i32 0, i32 2147483647, i32 0)
+  %b = call i32 @lml_hex_is_back(i32 2147483647, i32 0, i32 0, i32 -2147483648, i32 0)
+  %qok = icmp eq i32 %q, -715827883
+  %rok = icmp eq i32 %r, 0
+  %ook = icmp eq i32 %o, 4
+  %tok = icmp eq i32 %t, 3
+  %dok = icmp eq i32 %d, 1073741824
+  %mok = icmp eq i32 %max, 2147483647
+  %eok = icmp eq i32 %east, 0
+  %fok = icmp eq i32 %f, 1
+  %bok = icmp eq i32 %b, 1
+  %a = and i1 %qok, %rok
+  %c = and i1 %ook, %tok
+  %dist = and i1 %dok, %mok
+  %half = and i1 %fok, %bok
+  %angles = and i1 %a, %c
+  %grid = and i1 %dist, %half
+  %correct = and i1 %grid, %eok
+  %ok = and i1 %angles, %correct
+  %result = zext i1 %ok to i32
+  call void @lml_test_record(ptr @hex_arithmetic_name, i32 %result)
+  ret void
+}
+
+@hex_prefix_name = private constant [11 x i8] c"hex/prefix\00"
+
+define internal void @test_hex_prefix() nounwind {
+entry:
+  %cells = alloca [6 x i32], align 4
+  %x1 = getelementptr i32, ptr %cells, i32 2
+  %guard = getelementptr i32, ptr %cells, i32 4
+  store i32 99, ptr %guard, align 4
+  %n = call i32 @lml_hex_line(i32 0, i32 0, i32 2147483646, i32 0, i32 0, ptr %cells, i32 2)
+  %x = load i32, ptr %x1, align 4
+  %a = call i32 @lml_hex_area(i32 0, i32 0, i32 26754, ptr null, i32 0)
+  %r = call i32 @lml_hex_ring(i32 0, i32 0, i32 357913941, ptr %cells, i32 1)
+  %prefix = load i32, ptr %cells, align 4
+  %end = load i32, ptr %guard, align 4
+  %bad_line = call i32 @lml_hex_line(i32 0, i32 0, i32 2147483647, i32 0, i32 0, ptr %cells, i32 1)
+  %bad_disk = call i32 @lml_hex_area(i32 0, i32 0, i32 26755, ptr %cells, i32 1)
+  %bad_ring = call i32 @lml_hex_ring(i32 0, i32 0, i32 357913942, ptr %cells, i32 1)
+  %after = load i32, ptr %cells, align 4
+  %line = icmp eq i32 %n, 2147483647
+  %second = icmp eq i32 %x, 1
+  %disk = icmp eq i32 %a, 2147409811
+  %ring = icmp eq i32 %r, 2147483646
+  %first = icmp eq i32 %prefix, -178956971
+  %sentinel = icmp eq i32 %end, 99
+  %preserved = icmp eq i32 %after, %prefix
+  %bad = or i32 %bad_line, %bad_disk
+  %any = or i32 %bad, %bad_ring
+  %rejected = icmp eq i32 %any, 0
+  %b0 = and i1 %line, %second
+  %b1 = and i1 %disk, %ring
+  %b2 = and i1 %first, %sentinel
+  %b3 = and i1 %preserved, %rejected
+  %counts = and i1 %b0, %b1
+  %writes = and i1 %b2, %b3
+  %ok = and i1 %counts, %writes
+  %result = zext i1 %ok to i32
+  call void @lml_test_record(ptr @hex_prefix_name, i32 %result)
   ret void
 }

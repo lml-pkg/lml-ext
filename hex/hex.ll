@@ -4,26 +4,20 @@
 %struct.LmlIVec3 = type { i32, i32, i32 }
 %struct.LmlHexField = type { i32, i32, i32, i32, ptr, ptr, ptr, ptr, i32, i32 }
 %struct.LmlHexBucket = type { ptr, i32, i32 }
+%HexCube = type { i64, i64, i64 }
 
 declare ptr @lml_alloc(i64) nounwind
 declare ptr @lml_realloc(ptr, i64) nounwind
 declare void @lml_free(ptr) nounwind
 declare ptr @memset(ptr, i32, i64) nounwind
+declare i32 @llvm.smin.i32(i32, i32) nounwind memory(none)
+declare i64 @llvm.abs.i64(i64, i1 immarg) nounwind memory(none)
+declare i64 @llvm.umax.i64(i64, i64) nounwind memory(none)
+declare i64 @llvm.umin.i64(i64, i64) nounwind memory(none)
 declare double @llvm.fabs.f64(double) nounwind memory(none)
 
 @g_hex_ax_dx = private unnamed_addr constant [6 x i32] [ i32 1, i32 0, i32 -1, i32 -1, i32 0, i32 1 ], align 4
 @g_hex_ax_dy = private unnamed_addr constant [6 x i32] [ i32 0, i32 1, i32 1, i32 0, i32 -1, i32 -1 ], align 4
-@g_hex_cb_dx = private unnamed_addr constant [6 x i32] [ i32 1, i32 0, i32 -1, i32 -1, i32 0, i32 1 ], align 4
-@g_hex_cb_dy = private unnamed_addr constant [6 x i32] [ i32 -1, i32 -1, i32 0, i32 1, i32 1, i32 0 ], align 4
-@g_hex_cb_dz = private unnamed_addr constant [6 x i32] [ i32 0, i32 1, i32 1, i32 0, i32 -1, i32 -1 ], align 4
-
-define internal i32 @hex_abs_i32(i32 %x) nounwind memory(none) {
-entry:
-  %neg = sub i32 0, %x
-  %is_neg = icmp slt i32 %x, 0
-  %r = select i1 %is_neg, i32 %neg, i32 %x
-  ret i32 %r
-}
 
 define internal double @hex_round(double %x) nounwind memory(none) {
 entry:
@@ -83,16 +77,19 @@ entry:
 ret0:
   ret i32 0
 calc:
-  %r = call i32 @lml_hex_rem_euclid(i32 %a, i32 %b)
-  %num = sub i32 %a, %r
-  %q = sdiv i32 %num, %b
+  ; Correct the truncating quotient, without subtracting from INT_MIN.
+  %trunc = sdiv i32 %a, %b
+  %r = srem i32 %a, %b
+  %neg = icmp slt i32 %r, 0
+  %adjust = sext i1 %neg to i32
+  %q = add i32 %trunc, %adjust
   ret i32 %q
 }
 
 ; API: Convert an odd-row offset cell to axial coordinates.
 define dso_local %struct.LmlIVec2 @lml_hex_to_axial(i32 %cx, i32 %cy) nounwind memory(none) {
 entry:
-  %f = call i32 @lml_hex_floor_div(i32 %cy, i32 2)
+  %f = ashr i32 %cy, 1
   %q = sub i32 %cx, %f
   %s0 = insertvalue %struct.LmlIVec2 poison, i32 %q, 0
   %s1 = insertvalue %struct.LmlIVec2 %s0, i32 %cy, 1
@@ -102,24 +99,58 @@ entry:
 ; API: Convert axial coordinates to an odd-row offset cell.
 define dso_local %struct.LmlIVec2 @lml_hex_from_axial(i32 %q, i32 %r) nounwind memory(none) {
 entry:
-  %f = call i32 @lml_hex_floor_div(i32 %r, i32 2)
+  %f = ashr i32 %r, 1
   %cx = add i32 %q, %f
   %s0 = insertvalue %struct.LmlIVec2 poison, i32 %cx, 0
   %s1 = insertvalue %struct.LmlIVec2 %s0, i32 %r, 1
   ret %struct.LmlIVec2 %s1
 }
 
+; Even an individual cube coordinate can exceed i32. Keep the entire
+; displacement wide for distance, orientation and interpolation.
+define internal %HexCube @hex_cube(i32 %cx, i32 %cy) nounwind memory(none) {
+entry:
+  %col = sext i32 %cx to i64
+  %z = sext i32 %cy to i64
+  %half = ashr i64 %z, 1
+  %x = sub i64 %col, %half
+  %neg = sub i64 0, %x
+  %y = sub i64 %neg, %z
+  %a = insertvalue %HexCube poison, i64 %x, 0
+  %b = insertvalue %HexCube %a, i64 %y, 1
+  %c = insertvalue %HexCube %b, i64 %z, 2
+  ret %HexCube %c
+}
+
+define internal %HexCube @hex_delta(i32 %ax, i32 %ay, i32 %bx, i32 %by) nounwind memory(none) {
+entry:
+  %a = call %HexCube @hex_cube(i32 %ax, i32 %ay)
+  %b = call %HexCube @hex_cube(i32 %bx, i32 %by)
+  %x0 = extractvalue %HexCube %a, 0
+  %z0 = extractvalue %HexCube %a, 2
+  %x1 = extractvalue %HexCube %b, 0
+  %z1 = extractvalue %HexCube %b, 2
+  %x = sub i64 %x1, %x0
+  %z = sub i64 %z1, %z0
+  %neg = sub i64 0, %x
+  %y = sub i64 %neg, %z
+  %d0 = insertvalue %HexCube poison, i64 %x, 0
+  %d1 = insertvalue %HexCube %d0, i64 %y, 1
+  %d2 = insertvalue %HexCube %d1, i64 %z, 2
+  ret %HexCube %d2
+}
+
 ; API: Convert an odd-row offset cell to a cube triple summing to zero.
 define dso_local %struct.LmlIVec3 @lml_hex_to_cube(i32 %cx, i32 %cy) nounwind memory(none) {
 entry:
-  %a = call %struct.LmlIVec2 @lml_hex_to_axial(i32 %cx, i32 %cy)
-  %q = extractvalue %struct.LmlIVec2 %a, 0
-  %r = extractvalue %struct.LmlIVec2 %a, 1
-  %nq = sub i32 0, %q
-  %y = sub i32 %nq, %r
+  %wide = call %HexCube @hex_cube(i32 %cx, i32 %cy)
+  %x64 = extractvalue %HexCube %wide, 0
+  %y64 = extractvalue %HexCube %wide, 1
+  %q = trunc i64 %x64 to i32
+  %y = trunc i64 %y64 to i32
   %c0 = insertvalue %struct.LmlIVec3 poison, i32 %q, 0
   %c1 = insertvalue %struct.LmlIVec3 %c0, i32 %y, 1
-  %c2 = insertvalue %struct.LmlIVec3 %c1, i32 %r, 2
+  %c2 = insertvalue %struct.LmlIVec3 %c1, i32 %cy, 2
   ret %struct.LmlIVec3 %c2
 }
 
@@ -130,27 +161,41 @@ entry:
   ret %struct.LmlIVec2 %res
 }
 
+; Reduce after adding or subtracting the two signed inputs in i64.
+define internal i32 @hex_wrap(i64 %n) nounwind memory(none) {
+entry:
+  %r = srem i64 %n, 6
+  %small = trunc i64 %r to i32
+  %neg = icmp slt i32 %small, 0
+  %plus = add i32 %small, 6
+  %out = select i1 %neg, i32 %plus, i32 %small
+  ret i32 %out
+}
+
 ; API: Rotate a direction by signed clockwise sixth-turns, wrapping into 0 through 5.
 define dso_local i32 @lml_hex_rotate(i32 %dir, i32 %steps) nounwind memory(none) {
 entry:
-  %s = add i32 %dir, %steps
-  %r = call i32 @lml_hex_rem_euclid(i32 %s, i32 6)
+  %a = sext i32 %dir to i64
+  %b = sext i32 %steps to i64
+  %s = add i64 %a, %b
+  %r = call i32 @hex_wrap(i64 %s)
   ret i32 %r
 }
 
 ; API: Return the direction three sixth-turns from the input.
 define dso_local i32 @lml_hex_opposite(i32 %dir) nounwind memory(none) {
 entry:
-  %s = add i32 %dir, 3
-  %r = call i32 @lml_hex_rem_euclid(i32 %s, i32 6)
+  %r = call i32 @lml_hex_rotate(i32 %dir, i32 3)
   ret i32 %r
 }
 
 ; API: Return the smaller unsigned turn count between two directions.
 define dso_local i32 @lml_hex_turn_steps(i32 %from_dir, i32 %to_dir) nounwind memory(none) {
 entry:
-  %diff = sub i32 %to_dir, %from_dir
-  %d = call i32 @lml_hex_rem_euclid(i32 %diff, i32 6)
+  %a = sext i32 %from_dir to i64
+  %b = sext i32 %to_dir to i64
+  %diff = sub i64 %b, %a
+  %d = call i32 @hex_wrap(i64 %diff)
   %inv = sub i32 6, %d
   %lt = icmp slt i32 %d, %inv
   %res = select i1 %lt, i32 %d, i32 %inv
@@ -202,24 +247,28 @@ done:
   ret void
 }
 
-; API: Return the minimum number of steps on an unobstructed hex grid.
+; Cube deltas sum to zero, so the largest absolute component is the
+; distance. This avoids forming twice the distance in the result type.
+define internal i64 @hex_length(%HexCube %d) nounwind memory(none) {
+entry:
+  %x = extractvalue %HexCube %d, 0
+  %y = extractvalue %HexCube %d, 1
+  %z = extractvalue %HexCube %d, 2
+  %ax = call i64 @llvm.abs.i64(i64 %x, i1 false)
+  %ay = call i64 @llvm.abs.i64(i64 %y, i1 false)
+  %az = call i64 @llvm.abs.i64(i64 %z, i1 false)
+  %xy = call i64 @llvm.umax.i64(i64 %ax, i64 %ay)
+  %len = call i64 @llvm.umax.i64(i64 %xy, i64 %az)
+  ret i64 %len
+}
+
+; API: Return the minimum number of steps on an unobstructed hex grid, capped at INT_MAX.
 define dso_local i32 @lml_hex_distance(i32 %ax, i32 %ay, i32 %bx, i32 %by) nounwind memory(none) {
 entry:
-  %aa = call %struct.LmlIVec2 @lml_hex_to_axial(i32 %ax, i32 %ay)
-  %ab = call %struct.LmlIVec2 @lml_hex_to_axial(i32 %bx, i32 %by)
-  %qa = extractvalue %struct.LmlIVec2 %aa, 0
-  %ra = extractvalue %struct.LmlIVec2 %aa, 1
-  %qb = extractvalue %struct.LmlIVec2 %ab, 0
-  %rb = extractvalue %struct.LmlIVec2 %ab, 1
-  %dx = sub i32 %qb, %qa
-  %dy = sub i32 %rb, %ra
-  %dz = add i32 %dx, %dy
-  %adx = call i32 @hex_abs_i32(i32 %dx)
-  %ady = call i32 @hex_abs_i32(i32 %dy)
-  %adz = call i32 @hex_abs_i32(i32 %dz)
-  %s1 = add i32 %adx, %ady
-  %s2 = add i32 %s1, %adz
-  %out = ashr i32 %s2, 1
+  %d = call %HexCube @hex_delta(i32 %ax, i32 %ay, i32 %bx, i32 %by)
+  %len = call i64 @hex_length(%HexCube %d)
+  %capped = call i64 @llvm.umin.i64(i64 %len, i64 2147483647)
+  %out = trunc i64 %capped to i32
   ret i32 %out
 }
 
@@ -232,6 +281,27 @@ entry:
   ret i32 %res
 }
 
+; The axial direction tables already give cube components x and z.
+; With y = -x-z the dot product is (dx-dy)*x + (dz-dy)*z.
+define internal i64 @hex_dot(%HexCube %delta, i64 %dir) nounwind memory(read) {
+entry:
+  %x = extractvalue %HexCube %delta, 0
+  %y = extractvalue %HexCube %delta, 1
+  %z = extractvalue %HexCube %delta, 2
+  %a = sub i64 %x, %y
+  %b = sub i64 %z, %y
+  %px = getelementptr [6 x i32], ptr @g_hex_ax_dx, i64 0, i64 %dir
+  %pz = getelementptr [6 x i32], ptr @g_hex_ax_dy, i64 0, i64 %dir
+  %cx = load i32, ptr %px, align 4
+  %cz = load i32, ptr %pz, align 4
+  %ux = sext i32 %cx to i64
+  %uz = sext i32 %cz to i64
+  %ax = mul i64 %a, %ux
+  %bz = mul i64 %b, %uz
+  %dot = add i64 %ax, %bz
+  ret i64 %dot
+}
+
 ; API: Choose a direction from the origin toward a distinct target cell.
 define dso_local i32 @lml_hex_direction(i32 %fx, i32 %fy, i32 %tx, i32 %ty) nounwind memory(read) {
 entry:
@@ -242,35 +312,15 @@ entry:
 ret_none:
   ret i32 -1
 calc:
-  %cf = call %struct.LmlIVec3 @lml_hex_to_cube(i32 %fx, i32 %fy)
-  %ct = call %struct.LmlIVec3 @lml_hex_to_cube(i32 %tx, i32 %ty)
-  %cfx = extractvalue %struct.LmlIVec3 %cf, 0
-  %cfy = extractvalue %struct.LmlIVec3 %cf, 1
-  %cfz = extractvalue %struct.LmlIVec3 %cf, 2
-  %ctx = extractvalue %struct.LmlIVec3 %ct, 0
-  %cty = extractvalue %struct.LmlIVec3 %ct, 1
-  %ctz = extractvalue %struct.LmlIVec3 %ct, 2
-  %dx = sub i32 %ctx, %cfx
-  %dy = sub i32 %cty, %cfy
-  %dz = sub i32 %ctz, %cfz
+  %delta = call %HexCube @hex_delta(i32 %fx, i32 %fy, i32 %tx, i32 %ty)
   br label %loop
 loop:
   %i = phi i64 [ 0, %calc ], [ %ni, %next ]
   %best = phi i32 [ -1, %calc ], [ %best_n, %next ]
-  %best_dot = phi i32 [ -2147483648, %calc ], [ %best_dot_n, %next ]
-  %px = getelementptr [6 x i32], ptr @g_hex_cb_dx, i64 0, i64 %i
-  %py = getelementptr [6 x i32], ptr @g_hex_cb_dy, i64 0, i64 %i
-  %pz = getelementptr [6 x i32], ptr @g_hex_cb_dz, i64 0, i64 %i
-  %cx = load i32, ptr %px, align 4
-  %cy = load i32, ptr %py, align 4
-  %cz = load i32, ptr %pz, align 4
-  %mx = mul i32 %dx, %cx
-  %my = mul i32 %dy, %cy
-  %mz = mul i32 %dz, %cz
-  %s1 = add i32 %mx, %my
-  %dot = add i32 %s1, %mz
-  %gt = icmp sgt i32 %dot, %best_dot
-  %eq = icmp eq i32 %dot, %best_dot
+  %best_dot = phi i64 [ -9223372036854775808, %calc ], [ %best_dot_n, %next ]
+  %dot = call i64 @hex_dot(%HexCube %delta, i64 %i)
+  %gt = icmp sgt i64 %dot, %best_dot
+  %eq = icmp eq i64 %dot, %best_dot
   %i32v = trunc i64 %i to i32
   %b0 = icmp eq i32 %best, 0
   %i5 = icmp eq i32 %i32v, 5
@@ -279,7 +329,7 @@ loop:
   %take_eq = and i1 %eq, %ok_tie
   %take = or i1 %gt, %take_eq
   %best_n = select i1 %take, i32 %i32v, i32 %best
-  %best_dot_n = select i1 %take, i32 %dot, i32 %best_dot
+  %best_dot_n = select i1 %take, i64 %dot, i64 %best_dot
   br label %next
 next:
   %ni = add i64 %i, 1
@@ -289,33 +339,13 @@ done:
   ret i32 %best_n
 }
 
-define internal i32 @hex_facing_dot(i32 %fx, i32 %fy, i32 %facing, i32 %tx, i32 %ty) nounwind memory(read) {
+define internal i64 @hex_facing_dot(i32 %fx, i32 %fy, i32 %facing, i32 %tx, i32 %ty) nounwind memory(read) {
 entry:
-  %cf = call %struct.LmlIVec3 @lml_hex_to_cube(i32 %fx, i32 %fy)
-  %ct = call %struct.LmlIVec3 @lml_hex_to_cube(i32 %tx, i32 %ty)
-  %cfx = extractvalue %struct.LmlIVec3 %cf, 0
-  %cfy = extractvalue %struct.LmlIVec3 %cf, 1
-  %cfz = extractvalue %struct.LmlIVec3 %cf, 2
-  %ctx = extractvalue %struct.LmlIVec3 %ct, 0
-  %cty = extractvalue %struct.LmlIVec3 %ct, 1
-  %ctz = extractvalue %struct.LmlIVec3 %ct, 2
-  %dx = sub i32 %ctx, %cfx
-  %dy = sub i32 %cty, %cfy
-  %dz = sub i32 %ctz, %cfz
+  %delta = call %HexCube @hex_delta(i32 %fx, i32 %fy, i32 %tx, i32 %ty)
   %idx = call i32 @lml_hex_rem_euclid(i32 %facing, i32 6)
-  %idx64 = zext i32 %idx to i64
-  %px = getelementptr [6 x i32], ptr @g_hex_cb_dx, i64 0, i64 %idx64
-  %py = getelementptr [6 x i32], ptr @g_hex_cb_dy, i64 0, i64 %idx64
-  %pz = getelementptr [6 x i32], ptr @g_hex_cb_dz, i64 0, i64 %idx64
-  %cx = load i32, ptr %px, align 4
-  %cy = load i32, ptr %py, align 4
-  %cz = load i32, ptr %pz, align 4
-  %mx = mul i32 %dx, %cx
-  %my = mul i32 %dy, %cy
-  %mz = mul i32 %dz, %cz
-  %s1 = add i32 %mx, %my
-  %dot = add i32 %s1, %mz
-  ret i32 %dot
+  %dir = zext i32 %idx to i64
+  %dot = call i64 @hex_dot(%HexCube %delta, i64 %dir)
+  ret i64 %dot
 }
 
 ; API: Test whether a target is in the forward half-plane for the given facing.
@@ -328,8 +358,8 @@ entry:
 no:
   ret i32 0
 chk:
-  %d = call i32 @hex_facing_dot(i32 %fx, i32 %fy, i32 %facing, i32 %tx, i32 %ty)
-  %ok = icmp sge i32 %d, 0
+  %d = call i64 @hex_facing_dot(i32 %fx, i32 %fy, i32 %facing, i32 %tx, i32 %ty)
+  %ok = icmp sge i64 %d, 0
   %res = zext i1 %ok to i32
   ret i32 %res
 }
@@ -344,8 +374,8 @@ entry:
 no:
   ret i32 0
 chk:
-  %d = call i32 @hex_facing_dot(i32 %fx, i32 %fy, i32 %facing, i32 %tx, i32 %ty)
-  %ok = icmp slt i32 %d, 0
+  %d = call i64 @hex_facing_dot(i32 %fx, i32 %fy, i32 %facing, i32 %tx, i32 %ty)
+  %ok = icmp slt i64 %d, 0
   %res = zext i1 %ok to i32
   ret i32 %res
 }
@@ -380,7 +410,7 @@ entry:
   ret void
 }
 
-define internal %struct.LmlIVec3 @hex_cube_round(double %x, double %y, double %z) nounwind memory(none) {
+define internal %struct.LmlIVec2 @hex_round_cell(double %x, double %y, double %z) nounwind memory(none) {
 entry:
   %rx0 = call double @hex_round(double %x)
   %ry0 = call double @hex_round(double %y)
@@ -401,71 +431,78 @@ fix_x:
   br label %pack
 chk_y:
   %c2 = fcmp ogt double %dy, %dz
-  br i1 %c2, label %fix_y, label %fix_z
-fix_y:
-  %nx0 = fneg double %rx0
-  %ry1 = fsub double %nx0, %rz0
-  br label %pack
+  ; Correcting y alone leaves both axial coordinates unchanged.
+  br i1 %c2, label %pack, label %fix_z
 fix_z:
   %nx1 = fneg double %rx0
   %rz1 = fsub double %nx1, %ry0
   br label %pack
 pack:
-  %frx = phi double [ %rx1, %fix_x ], [ %rx0, %fix_y ], [ %rx0, %fix_z ]
-  %fry = phi double [ %ry0, %fix_x ], [ %ry1, %fix_y ], [ %ry0, %fix_z ]
-  %frz = phi double [ %rz0, %fix_x ], [ %rz0, %fix_y ], [ %rz1, %fix_z ]
-  %ix = fptosi double %frx to i32
-  %iy = fptosi double %fry to i32
-  %iz = fptosi double %frz to i32
-  %v0 = insertvalue %struct.LmlIVec3 poison, i32 %ix, 0
-  %v1 = insertvalue %struct.LmlIVec3 %v0, i32 %iy, 1
-  %v2 = insertvalue %struct.LmlIVec3 %v1, i32 %iz, 2
-  ret %struct.LmlIVec3 %v2
+  %frx = phi double [ %rx1, %fix_x ], [ %rx0, %chk_y ], [ %rx0, %fix_z ]
+  %frz = phi double [ %rz0, %fix_x ], [ %rz0, %chk_y ], [ %rz1, %fix_z ]
+  %q = fptosi double %frx to i64
+  %r = fptosi double %frz to i64
+  %half = ashr i64 %r, 1
+  %column = add i64 %q, %half
+  %cx = trunc i64 %column to i32
+  %cy = trunc i64 %r to i32
+  %a = insertvalue %struct.LmlIVec2 poison, i32 %cx, 0
+  %cell = insertvalue %struct.LmlIVec2 %a, i32 %cy, 1
+  ret %struct.LmlIVec2 %cell
 }
 
-; API: Trace both endpoints with side controlling tie breaks. Write at most out_cap pairs and return the full count.
+; The count and prefix queries use the same bound for every shape.
+define internal i32 @hex_output_len(i32 %total, ptr captures(address_is_null) %out, i32 %cap) nounwind memory(none) {
+entry:
+  %missing = icmp eq ptr %out, null
+  %bound = call i32 @llvm.smin.i32(i32 %cap, i32 %total)
+  %len = select i1 %missing, i32 0, i32 %bound
+  ret i32 %len
+}
+
+; API: Trace both endpoints with side controlling tie breaks. Write up to out_cap pairs and return the full count, or 0 without writing if it exceeds INT_MAX.
 define dso_local i32 @lml_hex_line(i32 %ax, i32 %ay, i32 %bx, i32 %by, i32 %side, ptr captures(address_is_null) %out_buf, i32 %out_cap) nounwind memory(argmem: write) {
 entry:
-  %n = call i32 @lml_hex_distance(i32 %ax, i32 %ay, i32 %bx, i32 %by)
-  %has_out = icmp ne ptr %out_buf, null
-  %cap_ok0 = icmp sgt i32 %out_cap, 0
-  %w0 = and i1 %has_out, %cap_ok0
-  br i1 %w0, label %write0, label %after0
+  %delta = call %HexCube @hex_delta(i32 %ax, i32 %ay, i32 %bx, i32 %by)
+  %n = call i64 @hex_length(%HexCube %delta)
+  %too_long = icmp uge i64 %n, 2147483647
+  br i1 %too_long, label %invalid, label %count
+invalid:
+  ret i32 0
+count:
+  %n32 = trunc i64 %n to i32
+  %total = add nuw nsw i32 %n32, 1
+  %len = call i32 @hex_output_len(i32 %total, ptr %out_buf, i32 %out_cap)
+  %any = icmp sgt i32 %len, 0
+  br i1 %any, label %write0, label %done
 write0:
-  %p0_x = getelementptr %struct.LmlIVec2, ptr %out_buf, i64 0, i32 0
   %p0_y = getelementptr %struct.LmlIVec2, ptr %out_buf, i64 0, i32 1
-  store i32 %ax, ptr %p0_x, align 4
+  store i32 %ax, ptr %out_buf, align 4
   store i32 %ay, ptr %p0_y, align 4
-  br label %after0
-after0:
-  %n0 = icmp eq i32 %n, 0
-  br i1 %n0, label %done, label %prep
+  %more_cells = icmp sgt i32 %len, 1
+  br i1 %more_cells, label %prep, label %done
 prep:
-  %ca = call %struct.LmlIVec3 @lml_hex_to_cube(i32 %ax, i32 %ay)
-  %cb = call %struct.LmlIVec3 @lml_hex_to_cube(i32 %bx, i32 %by)
-  %cax_i = extractvalue %struct.LmlIVec3 %ca, 0
-  %cay_i = extractvalue %struct.LmlIVec3 %ca, 1
-  %caz_i = extractvalue %struct.LmlIVec3 %ca, 2
-  %cbx_i = extractvalue %struct.LmlIVec3 %cb, 0
-  %cby_i = extractvalue %struct.LmlIVec3 %cb, 1
-  %cbz_i = extractvalue %struct.LmlIVec3 %cb, 2
-  %cax = sitofp i32 %cax_i to double
-  %cay = sitofp i32 %cay_i to double
-  %caz = sitofp i32 %caz_i to double
-  %ddx_i = sub i32 %cbx_i, %cax_i
-  %ddy_i = sub i32 %cby_i, %cay_i
-  %ddz_i = sub i32 %cbz_i, %caz_i
-  %ddx = sitofp i32 %ddx_i to double
-  %ddy = sitofp i32 %ddy_i to double
-  %ddz = sitofp i32 %ddz_i to double
+  %ca = call %HexCube @hex_cube(i32 %ax, i32 %ay)
+  %cax_i = extractvalue %HexCube %ca, 0
+  %cay_i = extractvalue %HexCube %ca, 1
+  %caz_i = extractvalue %HexCube %ca, 2
+  %ddx_i = extractvalue %HexCube %delta, 0
+  %ddy_i = extractvalue %HexCube %delta, 1
+  %ddz_i = extractvalue %HexCube %delta, 2
+  %cax = sitofp i64 %cax_i to double
+  %cay = sitofp i64 %cay_i to double
+  %caz = sitofp i64 %caz_i to double
+  %ddx = sitofp i64 %ddx_i to double
+  %ddy = sitofp i64 %ddy_i to double
+  %ddz = sitofp i64 %ddz_i to double
   %pos_side = icmp sge i32 %side, 0
   %nudge = select i1 %pos_side, double f0x3EB0C6F7A0B5ED8D, double f0xBEB0C6F7A0B5ED8D ; +-1e-6
   %nudge2 = fmul double %nudge, 2.0
   %nudge3 = fmul double %nudge, 3.0
-  %nf = sitofp i32 %n to double
+  %nf = sitofp i64 %n to double
   br label %loop
 loop:
-  %i = phi i32 [ 1, %prep ], [ %ni, %next ]
+  %i = phi i32 [ 1, %prep ], [ %ni, %loop ]
   %if = sitofp i32 %i to double
   %t = fdiv double %if, %nf
   %lx0 = fmul double %ddx, %t
@@ -477,37 +514,34 @@ loop:
   %lz0 = fmul double %ddz, %t
   %lz1 = fadd double %caz, %lz0
   %lz = fsub double %lz1, %nudge3
-  %cr = call %struct.LmlIVec3 @hex_cube_round(double %lx, double %ly, double %lz)
-  %crx = extractvalue %struct.LmlIVec3 %cr, 0
-  %cry = extractvalue %struct.LmlIVec3 %cr, 1
-  %crz = extractvalue %struct.LmlIVec3 %cr, 2
-  %cell = call %struct.LmlIVec2 @lml_hex_from_cube(i32 %crx, i32 %cry, i32 %crz)
-  %cap_ok = icmp slt i32 %i, %out_cap
-  %do_w = and i1 %has_out, %cap_ok
-  br i1 %do_w, label %write_i, label %next
-write_i:
+  %cell = call %struct.LmlIVec2 @hex_round_cell(double %lx, double %ly, double %lz)
   %i64 = zext i32 %i to i64
   %slot = getelementptr %struct.LmlIVec2, ptr %out_buf, i64 %i64
   store %struct.LmlIVec2 %cell, ptr %slot, align 4
-  br label %next
-next:
-  %ni = add i32 %i, 1
-  %more = icmp sle i32 %ni, %n
+  %ni = add nuw nsw i32 %i, 1
+  %more = icmp slt i32 %ni, %len
   br i1 %more, label %loop, label %done
 done:
-  %total = add i32 %n, 1
   ret i32 %total
 }
 
-; API: Enumerate a disk including its center. Write up to out_cap cell pairs and return the full count.
+; API: Enumerate a disk including its center. Write up to out_cap pairs and return the full count, or 0 without writing if it exceeds INT_MAX.
 define dso_local i32 @lml_hex_area(i32 %cx, i32 %cy, i32 %radius, ptr captures(address_is_null) %out_buf, i32 %out_cap) nounwind memory(argmem: write) {
 entry:
-  %neg = icmp slt i32 %radius, 0
-  br i1 %neg, label %ret0, label %init
+  ; 26754 is the largest r for which 1 + 3*r*(r+1) fits i32.
+  %invalid = icmp ugt i32 %radius, 26754
+  br i1 %invalid, label %ret0, label %count
 ret0:
   ret i32 0
+count:
+  %r1 = add i32 %radius, 1
+  %pairs = mul i32 %radius, %r1
+  %around = mul i32 %pairs, 3
+  %total = add i32 %around, 1
+  %len = call i32 @hex_output_len(i32 %total, ptr %out_buf, i32 %out_cap)
+  %any = icmp sgt i32 %len, 0
+  br i1 %any, label %init, label %done
 init:
-  %has_out = icmp ne ptr %out_buf, null
   %c = call %struct.LmlIVec2 @lml_hex_to_axial(i32 %cx, i32 %cy)
   %cq = extractvalue %struct.LmlIVec2 %c, 0
   %cr = extractvalue %struct.LmlIVec2 %c, 1
@@ -515,74 +549,76 @@ init:
   br label %outer
 outer:
   %dr = phi i32 [ %neg_r, %init ], [ %ndr, %outer_end ]
-  %cnt = phi i32 [ 0, %init ], [ %cnt_end, %outer_end ]
+  %cnt = phi i32 [ 0, %init ], [ %nicnt, %outer_end ]
   %t1 = sub i32 %neg_r, %dr
   %gt_min = icmp sgt i32 %neg_r, %t1
   %q_min = select i1 %gt_min, i32 %neg_r, i32 %t1
   %t2 = sub i32 %radius, %dr
   %lt_max = icmp slt i32 %radius, %t2
   %q_max = select i1 %lt_max, i32 %radius, i32 %t2
-  %has_inner = icmp sle i32 %q_min, %q_max
-  br i1 %has_inner, label %inner, label %outer_end
+  br label %inner
 inner:
   %dq = phi i32 [ %q_min, %outer ], [ %ndq, %inner_next ]
   %icnt = phi i32 [ %cnt, %outer ], [ %nicnt, %inner_next ]
   %nq = add i32 %cq, %dq
   %nr = add i32 %cr, %dr
   %cell = call %struct.LmlIVec2 @lml_hex_from_axial(i32 %nq, i32 %nr)
-  %cap_ok = icmp slt i32 %icnt, %out_cap
-  %do_w = and i1 %has_out, %cap_ok
-  br i1 %do_w, label %write_c, label %inner_next
-write_c:
   %idx64 = zext i32 %icnt to i64
   %slot = getelementptr %struct.LmlIVec2, ptr %out_buf, i64 %idx64
   store %struct.LmlIVec2 %cell, ptr %slot, align 4
-  br label %inner_next
+  %nicnt = add nuw nsw i32 %icnt, 1
+  %filled = icmp eq i32 %nicnt, %len
+  br i1 %filled, label %done, label %inner_next
 inner_next:
-  %nicnt = add i32 %icnt, 1
   %ndq = add i32 %dq, 1
   %imore = icmp sle i32 %ndq, %q_max
   br i1 %imore, label %inner, label %outer_end
 outer_end:
-  %cnt_end = phi i32 [ %cnt, %outer ], [ %nicnt, %inner_next ]
   %ndr = add i32 %dr, 1
-  %omore = icmp sle i32 %ndr, %radius
-  br i1 %omore, label %outer, label %done
+  br label %outer
 done:
-  ret i32 %cnt_end
+  ret i32 %total
 }
 
-; API: Enumerate the perimeter at radius. Write up to out_cap cell pairs and return the full count.
+; API: Enumerate the perimeter at radius. Write up to out_cap pairs and return the full count, or 0 without writing if it exceeds INT_MAX.
 define dso_local i32 @lml_hex_ring(i32 %cx, i32 %cy, i32 %radius, ptr captures(address_is_null) %out_buf, i32 %out_cap) nounwind memory(argmem: readwrite) {
 entry:
-  %has_out = icmp ne ptr %out_buf, null
   %le0 = icmp sle i32 %radius, 0
-  br i1 %le0, label %single, label %multi
+  br i1 %le0, label %single, label %check
 single:
-  %ok0 = icmp sgt i32 %out_cap, 0
-  %w0 = and i1 %has_out, %ok0
-  br i1 %w0, label %ws, label %rs
+  %one = call i32 @hex_output_len(i32 1, ptr %out_buf, i32 %out_cap)
+  %write = icmp sgt i32 %one, 0
+  br i1 %write, label %ws, label %rs
 ws:
-  %px = getelementptr %struct.LmlIVec2, ptr %out_buf, i64 0, i32 0
   %py = getelementptr %struct.LmlIVec2, ptr %out_buf, i64 0, i32 1
-  store i32 %cx, ptr %px, align 4
+  store i32 %cx, ptr %out_buf, align 4
   store i32 %cy, ptr %py, align 4
   br label %rs
 rs:
   ret i32 1
+check:
+  ; INT_MAX / 6
+  %too_many = icmp sgt i32 %radius, 357913941
+  br i1 %too_many, label %ret0, label %count
+ret0:
+  ret i32 0
+count:
+  %total = mul i32 %radius, 6
+  %len = call i32 @hex_output_len(i32 %total, ptr %out_buf, i32 %out_cap)
+  %any = icmp sgt i32 %len, 0
+  br i1 %any, label %multi, label %done
 multi:
   %c = call %struct.LmlIVec2 @lml_hex_to_axial(i32 %cx, i32 %cy)
   %cq = extractvalue %struct.LmlIVec2 %c, 0
   %cr = extractvalue %struct.LmlIVec2 %c, 1
   ; DIR_NW = 4 -> axial (0, -1)
-  %sq = add i32 %cq, 0
   %sr = sub i32 %cr, %radius
   br label %dloop
 dloop:
   %d = phi i64 [ 0, %multi ], [ %nd, %dnext ]
-  %aq = phi i32 [ %sq, %multi ], [ %aq_end, %dnext ]
-  %ar = phi i32 [ %sr, %multi ], [ %ar_end, %dnext ]
-  %cnt = phi i32 [ 0, %multi ], [ %cnt_end, %dnext ]
+  %aq = phi i32 [ %cq, %multi ], [ %naq, %dnext ]
+  %ar = phi i32 [ %sr, %multi ], [ %nar, %dnext ]
+  %cnt = phi i32 [ 0, %multi ], [ %nscnt, %dnext ]
   %pdx = getelementptr [6 x i32], ptr @g_hex_ax_dx, i64 0, i64 %d
   %pdy = getelementptr [6 x i32], ptr @g_hex_ax_dy, i64 0, i64 %d
   %dx = load i32, ptr %pdx, align 4
@@ -594,30 +630,23 @@ sloop:
   %sar = phi i32 [ %ar, %dloop ], [ %nar, %snext ]
   %scnt = phi i32 [ %cnt, %dloop ], [ %nscnt, %snext ]
   %cell = call %struct.LmlIVec2 @lml_hex_from_axial(i32 %saq, i32 %sar)
-  %cap_ok = icmp slt i32 %scnt, %out_cap
-  %do_w = and i1 %has_out, %cap_ok
-  br i1 %do_w, label %wcell, label %snext
-wcell:
   %idx64 = zext i32 %scnt to i64
   %slot = getelementptr %struct.LmlIVec2, ptr %out_buf, i64 %idx64
   store %struct.LmlIVec2 %cell, ptr %slot, align 4
-  br label %snext
+  %nscnt = add nuw nsw i32 %scnt, 1
+  %filled = icmp eq i32 %nscnt, %len
+  br i1 %filled, label %done, label %snext
 snext:
   %naq = add i32 %saq, %dx
   %nar = add i32 %sar, %dy
-  %nscnt = add i32 %scnt, 1
   %ns = add i32 %s, 1
   %smore = icmp slt i32 %ns, %radius
   br i1 %smore, label %sloop, label %dnext
 dnext:
-  %aq_end = phi i32 [ %naq, %snext ]
-  %ar_end = phi i32 [ %nar, %snext ]
-  %cnt_end = phi i32 [ %nscnt, %snext ]
   %nd = add i64 %d, 1
-  %dmore = icmp ult i64 %nd, 6
-  br i1 %dmore, label %dloop, label %done
+  br label %dloop
 done:
-  ret i32 %cnt_end
+  ret i32 %total
 }
 
 define internal i32 @hex_field_find(ptr captures(none) %f, i32 %cx, i32 %cy) nounwind memory(read) {
