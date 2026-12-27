@@ -60,7 +60,11 @@ declare <4 x float> @lml_img_get_channels_rgba(ptr, i32, i32, i32) nounwind memo
 define internal double @wrap_uv_f64(double %x, i32 %wrap, i1 %clamp_unit) nounwind memory(none) alwaysinline {
 entry:
   %finite = call i1 @llvm.is.fpclass.f64(double %x, i32 504)
-  br i1 %finite, label %dispatch, label %pass
+  %low = fcmp olt double %x, 0.0
+  %high = fcmp oge double %x, 1.0
+  %outside = or i1 %low, %high
+  %adjust = and i1 %finite, %outside
+  br i1 %adjust, label %dispatch, label %pass
 dispatch:
   %is_rep = icmp eq i32 %wrap, 2
   br i1 %is_rep, label %do_repeat, label %chk_clamp
@@ -72,9 +76,8 @@ chk_clamp:
   %is_clamp = icmp eq i32 %wrap, 1
   br i1 %is_clamp, label %do_clamp, label %pass
 do_clamp:
-  %lo = select i1 %clamp_unit, double 0.0, double -2.0
-  %hi = select i1 %clamp_unit, double 1.0, double 3.0
-  %cl = call double @lml_dclamp(double %x, double %lo, double %hi)
+  %edge = select i1 %low, double 0.0, double 1.0
+  %cl = select i1 %clamp_unit, double %edge, double %x
   ret double %cl
 pass:
   ret double %x
@@ -215,15 +218,114 @@ select:
   ret <4 x double> %s
 }
 
-define internal <4 x double> @ewa_level_f64(ptr %img, i32 %wrap, double %u, double %v, double %ux, double %vx, double %uy, double %vy) nounwind memory(read) {
+; Clamp applies to each tap. Translate a distant center by whole texels,
+; preserving the subtexel phase and leaving every accepted span outside
+; the same edge. A non-finite UV must still fail the ordered bounds check.
+define hidden double @lml_ewa_clamp_axis(double %uv, double %size) nounwind memory(none) {
 entry:
+  %x = fmul double %uv, %size
+  %high = fadd double %size, 64.0
+  %below = fcmp olt double %x, -64.0
+  %above = fcmp ogt double %x, %high
+  %far = or i1 %below, %above
+  %finite = call i1 @llvm.is.fpclass.f64(double %uv, i32 504)
+  %move = and i1 %far, %finite
+  br i1 %move, label %shift, label %pass
+shift:
+  ; A finite UV can overflow on scaling. Such offsets are already integral.
+  %small = call i1 @llvm.is.fpclass.f64(double %x, i32 504)
+  %safe = select i1 %small, double %x, double 0.0
+  %base = call double @lml_floor(double %safe)
+  %phase = fsub double %safe, %base
+  %edge = select i1 %below, double -64.0, double %high
+  %result = fadd double %edge, %phase
+  ret double %result
+pass:
+  ret double %x
+}
+
+; At 1x1, only the origin can contribute under Black wrap. For oversized
+; searches use the Gaussian table integral for the denominator. Both typed
+; filters use 128 bins. Evaluate the determinant as a sum of squares to
+; preserve narrow ellipses and avoid overflowing for finite FP32 radii.
+define hidden double @lml_ewa_black_weight(double %u, double %v, double %ux, double %vx, double %uy, double %vy) nounwind memory(read) {
+entry:
+  %x = fsub double %u, 0.5
+  %y = fsub double %v, 0.5
+  %xx = fmul double %x, %x
+  %yy = fmul double %y, %y
+  %dist = fadd double %xx, %yy
+  %p0 = fmul double %x, %vx
+  %q0 = fmul double %y, %ux
+  %p1 = fmul double %x, %vy
+  %q1 = fmul double %y, %uy
+  %d0 = fsub double %p0, %q0
+  %d1 = fsub double %p1, %q1
+  %sq0 = fmul double %d0, %d0
+  %sq1 = fmul double %d1, %d1
+  %dots = fadd double %sq0, %sq1
+  %num = fadd double %dist, %dots
+  %uv = fmul double %ux, %vy
+  %vu = fmul double %vx, %uy
+  %cross = fsub double %uv, %vu
+  %cross2 = fmul double %cross, %cross
+  %a = fmul double %ux, %ux
+  %b = fmul double %vx, %vx
+  %c = fmul double %uy, %uy
+  %d = fmul double %vy, %vy
+  %ab = fadd double %a, %b
+  %cd = fadd double %c, %d
+  %trace = fadd double %ab, %cd
+  %sum = fadd double %trace, %cross2
+  %det = fadd double %sum, 1.0
+  %r2 = fdiv double %num, %det
+  %inside = fcmp olt double %r2, 1.0
+  br i1 %inside, label %sample, label %zero
+sample:
+  %scaled = fmul double %r2, 128.0
+  %i = fptoui double %scaled to i32
+  %p = getelementptr [128 x double], ptr @g_ewa_weights_f64, i64 0, i32 %i
+  %w = load double, ptr %p, align 8
+  %area = call double @llvm.sqrt.f64(double %det)
+  ; pi * mean(g_ewa_weights_f64)
+  %den = fmul double %area, 0.9363933073678787
+  %weight = fdiv double %w, %den
+  ret double %weight
+zero:
+  ret double 0.0
+}
+
+define internal <4 x double> @ewa_level_f64(ptr %first, ptr %top, i32 %wrap, double %u, double %v, double %ux, double %vx, double %uy, double %vy) nounwind memory(read) {
+entry:
+  %solid = icmp ne i32 %wrap, 0
+  br label %attempt
+attempt:
+  %img = phi ptr [ %first, %entry ], [ %coarser, %retry ]
+  %last = icmp eq ptr %img, %top
+  %constant = and i1 %last, %solid
+  br i1 %constant, label %sole, label %ellipse
+sole:
+  %pixel = call <4 x double> @texel_rgba_f64(ptr %top, i32 0, i32 0, i32 %wrap)
+  ret <4 x double> %pixel
+ellipse:
   %w = load i32, ptr %img, align 4
   %hp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %h = load i32, ptr %hp, align 4
   %wd = sitofp i32 %w to double
   %hd = sitofp i32 %h to double
-  %sx = fmul double %u, %wd
-  %ty = fmul double %v, %hd
+  %clamp = icmp eq i32 %wrap, 1
+  br i1 %clamp, label %bound, label %scale
+bound:
+  %cx = call double @lml_ewa_clamp_axis(double %u, double %wd)
+  %cy = call double @lml_ewa_clamp_axis(double %v, double %hd)
+  br label %center
+scale:
+  %px = fmul double %u, %wd
+  %py = fmul double %v, %hd
+  br label %center
+center:
+  %sx = phi double [ %cx, %bound ], [ %px, %scale ]
+  %ty = phi double [ %cy, %bound ], [ %py, %scale ]
   %s = fsub double %sx, 0.5
   %t = fsub double %ty, 0.5
   %x0 = fmul double %ux, %wd
@@ -275,7 +377,7 @@ entry:
   %oks = and i1 %ok0, %ok1
   %okt = and i1 %ok2, %ok3
   %ok = and i1 %oks, %okt
-  br i1 %ok, label %bounds, label %fallback
+  br i1 %ok, label %bounds, label %oversize
 bounds:
   %sf0 = call double @lml_ceil(double %sl)
   %sf1 = call double @lml_floor(double %sh)
@@ -285,10 +387,24 @@ bounds:
   %s1 = fptosi double %sf1 to i32
   %t0 = fptosi double %tf0 to i32
   %t1 = fptosi double %tf1 to i32
-  %hasx = icmp sle i32 %s0, %s1
-  %hasy = icmp sle i32 %t0, %t1
-  %scan = and i1 %hasx, %hasy
-  br i1 %scan, label %row, label %fallback
+  ; As in the default filter, retry spans over 64 at coarser levels.
+  ; Unsigned comparisons also reject reversed integer bounds.
+  %span_s = sub i32 %s1, %s0
+  %span_t = sub i32 %t1, %t0
+  %fits_s = icmp ule i32 %span_s, 64
+  %fits_t = icmp ule i32 %span_t, 64
+  %scan = and i1 %fits_s, %fits_t
+  br i1 %scan, label %row, label %oversize
+oversize:
+  br i1 %last, label %terminal, label %retry
+retry:
+  %coarser = getelementptr %struct.LmlImage, ptr %img, i64 1
+  br label %attempt
+terminal:
+  %factor = call double @lml_ewa_black_weight(double %u, double %v, double %ux, double %vx, double %uy, double %vy)
+  %value = call <4 x double> @texel_rgba_f64(ptr %top, i32 0, i32 0, i32 0)
+  %weighted = call <4 x double> @scale_rgba_f64(<4 x double> %value, double %factor)
+  ret <4 x double> %weighted
 row:
   %j = phi i32 [ %t0, %bounds ], [ %jn, %next ]
   %row_sum = phi <4 x double> [ zeroinitializer, %bounds ], [ %sum1, %next ]
@@ -329,11 +445,11 @@ advance:
   %sum1 = phi <4 x double> [ %sum, %col ], [ %added, %sample ]
   %w1 = phi double [ %wt, %col ], [ %wadd, %sample ]
   %in = add i32 %i, 1
-  %morex = icmp sle i32 %in, %s1
+  %morex = icmp slt i32 %i, %s1
   br i1 %morex, label %col, label %next
 next:
   %jn = add i32 %j, 1
-  %morey = icmp sle i32 %jn, %t1
+  %morey = icmp slt i32 %j, %t1
   br i1 %morey, label %row, label %finish
 finish:
   %positive = fcmp ogt double %w1, 0.0
@@ -368,21 +484,40 @@ validate:
 dispatch:
   %wp = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 1
   %wrap = load i32, ptr %wp, align 4
-  %u = call double @wrap_uv_f64(double %u_in, i32 %wrap, i1 false)
-  %v = call double @wrap_uv_f64(double %v_in, i32 %wrap, i1 false)
   %last = sub i32 %n, 1
   %top = getelementptr %struct.LmlImage, ptr %levels, i32 %last
   %lastd = sitofp i32 %last to double
   %mp = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 2
   %mode = load i32, ptr %mp, align 4
+  ; Normalize the shorter axis to the longer one. This keeps the original
+  ; log and level offset for square chains, including the FP32 FMA.
+  %bw = load i32, ptr %levels, align 4
+  %bhp = getelementptr %struct.LmlImage, ptr %levels, i64 0, i32 1
+  %bh = load i32, ptr %bhp, align 4
+  %wide = icmp ugt i32 %bw, %bh
+  %major_dim = select i1 %wide, i32 %bw, i32 %bh
+  %minor_dim = select i1 %wide, i32 %bh, i32 %bw
+  %larger = sitofp i32 %major_dim to double
+  %smaller = sitofp i32 %minor_dim to double
+  %aspect = fdiv double %smaller, %larger
+  %us = select i1 %wide, double 1.0, double %aspect
+  %vs = select i1 %wide, double %aspect, double 1.0
+  %ux = fmul double %sx, %us
+  %vx = fmul double %tx, %vs
+  %uy = fmul double %sy, %us
+  %vy = fmul double %ty, %vs
+  %solid = icmp ne i32 %wrap, 0
   %ewa = icmp eq i32 %mode, 3
   %use_ewa = or i1 %force_ewa, %ewa
+  %clamp_unit = xor i1 %use_ewa, true
+  %u = call double @wrap_uv_f64(double %u_in, i32 %wrap, i1 %clamp_unit)
+  %v = call double @wrap_uv_f64(double %v_in, i32 %wrap, i1 %clamp_unit)
   br i1 %use_ewa, label %axes, label %isotropic
 isotropic:
-  %sx_abs = call double @llvm.fabs.f64(double %sx)
-  %tx_abs = call double @llvm.fabs.f64(double %tx)
-  %sy_abs = call double @llvm.fabs.f64(double %sy)
-  %ty_abs = call double @llvm.fabs.f64(double %ty)
+  %sx_abs = call double @llvm.fabs.f64(double %ux)
+  %tx_abs = call double @llvm.fabs.f64(double %vx)
+  %sy_abs = call double @llvm.fabs.f64(double %uy)
+  %ty_abs = call double @llvm.fabs.f64(double %vy)
   %x = call double @llvm.maxnum.f64(double %sx_abs, double %tx_abs)
   %y = call double @llvm.maxnum.f64(double %sy_abs, double %ty_abs)
   %size = call double @llvm.maxnum.f64(double %x, double %y)
@@ -391,9 +526,12 @@ isotropic:
   %lg = call double @lml_log2(double %width)
   %lod = fadd double %lg, %lastd
   %terminal = fcmp uge double %lod, %lastd
-  br i1 %terminal, label %coarse, label %select
+  ; Only non-Black modes can ignore the location at the last level.
+  %shortcut = and i1 %terminal, %solid
+  br i1 %shortcut, label %coarse, label %select
 select:
-  %nonneg = call double @llvm.maxnum.f64(double %lod, double 0.0)
+  %capped = select i1 %terminal, double %lastd, double %lod
+  %nonneg = call double @llvm.maxnum.f64(double %capped, double 0.0)
   %i = fptosi double %nonneg to i32
   %img = getelementptr %struct.LmlImage, ptr %levels, i32 %i
   %point = icmp eq i32 %mode, 0
@@ -420,23 +558,23 @@ texel:
 bilerp:
   %a = call <4 x double> @mip_bilerp_f64(ptr %img, double %u, double %v, i32 %wrap, i1 %scalar)
   %tri = icmp eq i32 %mode, 2
-  %higher = icmp ne i32 %i, 0
-  %blend = and i1 %tri, %higher
+  %base = sitofp i32 %i to double
+  %delta = fsub double %nonneg, %base
+  %fractional = fcmp ogt double %delta, 0.0
+  %blend = and i1 %tri, %fractional
   br i1 %blend, label %trilinear, label %single
 single:
   ret <4 x double> %a
 trilinear:
   %next = getelementptr %struct.LmlImage, ptr %img, i64 1
   %b = call <4 x double> @mip_bilerp_f64(ptr %next, double %u, double %v, i32 %wrap, i1 %scalar)
-  %base = sitofp i32 %i to double
-  %delta = fsub double %lod, %base
   %result = call <4 x double> @lerp_rgba_f64(double %delta, <4 x double> %a, <4 x double> %b)
   ret <4 x double> %result
 axes:
-  %xx = fmul double %sx, %sx
-  %xy = fmul double %tx, %tx
-  %yx = fmul double %sy, %sy
-  %yy = fmul double %ty, %ty
+  %xx = fmul double %ux, %ux
+  %xy = fmul double %vx, %vx
+  %yx = fmul double %uy, %uy
+  %yy = fmul double %vy, %vy
   %len0 = fadd double %xx, %xy
   %len1 = fadd double %yx, %yy
   %swap = fcmp olt double %len0, %len1
@@ -454,7 +592,9 @@ aniso:
   %ap = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 3
   %anf = load float, ptr %ap, align 4
   %an = fpext float %anf to double
-  %aniso_limit = call double @llvm.maxnum.f64(double %an, double 1.0)
+  %aniso_min = call double @llvm.maxnum.f64(double %an, double 1.0)
+  %above_limit = fcmp ogt double %aniso_min, 64.0
+  %aniso_limit = select i1 %above_limit, double 64.0, double %aniso_min
   %limit = fmul double %minor, %aniso_limit
   %adjust = fcmp olt double %limit, %major
   %ratio = fdiv double %major, %limit
@@ -465,26 +605,23 @@ aniso:
   %lg_e = call double @lml_log2(double %radius)
   %level = fadd double %lg_e, %lastd
   %lod_ewa = call double @llvm.maxnum.f64(double %level, double 0.0)
-  %nd = sitofp i32 %n to double
-  %inside = fcmp olt double %lod_ewa, %nd
-  br i1 %inside, label %lower, label %coarse
+  %at_last = fcmp uge double %lod_ewa, %lastd
+  %constant = and i1 %at_last, %solid
+  br i1 %constant, label %coarse, label %lower
 lower:
-  %lo = fptosi double %lod_ewa to i32
+  %clamped = select i1 %at_last, double %lastd, double %lod_ewa
+  %lo = fptosi double %clamped to i32
   %level0 = getelementptr %struct.LmlImage, ptr %levels, i32 %lo
-  %e0 = call <4 x double> @ewa_level_f64(ptr %level0, i32 %wrap, double %u, double %v, double %sx0, double %tx0, double %sx2, double %tx2)
-  %at_last = icmp eq i32 %lo, %last
-  br i1 %at_last, label %terminal_ewa, label %upper
-terminal_ewa:
-  %e_top = call <4 x double> @texel_rgba_f64(ptr %top, i32 0, i32 0, i32 %wrap)
-  br label %weighted
+  %e0 = call <4 x double> @ewa_level_f64(ptr %level0, ptr %top, i32 %wrap, double %u, double %v, double %sx0, double %tx0, double %sx2, double %tx2)
+  %lod_base = sitofp i32 %lo to double
+  %t = fsub double %clamped, %lod_base
+  %interpolate = fcmp ogt double %t, 0.0
+  br i1 %interpolate, label %upper, label %one_level
+one_level:
+  ret <4 x double> %e0
 upper:
   %level1 = getelementptr %struct.LmlImage, ptr %level0, i64 1
-  %e_hi = call <4 x double> @ewa_level_f64(ptr %level1, i32 %wrap, double %u, double %v, double %sx0, double %tx0, double %sx2, double %tx2)
-  br label %weighted
-weighted:
-  %e1 = phi <4 x double> [ %e_top, %terminal_ewa ], [ %e_hi, %upper ]
-  %lod_base = sitofp i32 %lo to double
-  %t = fsub double %lod_ewa, %lod_base
+  %e1 = call <4 x double> @ewa_level_f64(ptr %level1, ptr %top, i32 %wrap, double %u, double %v, double %sx0, double %tx0, double %sx2, double %tx2)
   %filtered = call <4 x double> @lerp_rgba_f64(double %t, <4 x double> %e0, <4 x double> %e1)
   ret <4 x double> %filtered
 fine:

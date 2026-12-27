@@ -24,8 +24,8 @@ declare double @lml_aces_filmic_fit_f64(double %x)
 
 FP64: Apply the Narkowicz ACES filmic scalar curve in double precision.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L553): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L578)
+- [Implementation](../../imgproc/mipmap_f64.ll#L690): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L580)
 
 ## lml_flip_compute
 
@@ -68,8 +68,8 @@ declare float @lml_img_bilerp_channel_f32(ptr %img, float %u, float %v, i32 %c, 
 
 Interpolate one selected channel at normalized UV with explicit wrap and the FP32 rounding path. Not a mip-level lookup.
 
-- [Implementation](../../imgproc/mipmap.ll#L4056): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2920)
+- [Implementation](../../imgproc/mipmap.ll#L4098): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L796)
 
 ## lml_img_bilerp_channel_f64
 
@@ -79,8 +79,8 @@ declare double @lml_img_bilerp_channel_f64(ptr captures(address_is_null) %img, d
 
 FP64: Bilinearly sample one image channel accepting and returning double coordinates and values.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L501): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L573)
+- [Implementation](../../imgproc/mipmap_f64.ll#L638): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L575)
 
 ## lml_img_bilerp_rgb
 
@@ -101,7 +101,7 @@ declare { float, float, float } @lml_img_bilerp_rgb_f32(ptr %img, float %u, floa
 
 Interpolate three RGB components at normalized UV with explicit wrap and the FP32 rounding path. Not a mip-level lookup.
 
-- [Implementation](../../imgproc/mipmap.ll#L4048): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../imgproc/mipmap.ll#L4090): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2919)
 
 ## lml_img_bilerp_rgb_f64
@@ -112,8 +112,8 @@ declare { double, double, double } @lml_img_bilerp_rgb_f64(ptr captures(address_
 
 FP64: Bilinearly sample RGB channels accepting and returning double coordinates and values.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L521): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L574)
+- [Implementation](../../imgproc/mipmap_f64.ll#L658): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L576)
 
 ## lml_img_clone
 
@@ -267,7 +267,7 @@ declare void @lml_mipmap_free(ptr %mm)
 Release the chain after all readers finish. Invalidates level views; the original input image remains caller-owned.
 
 - [Implementation](../../imgproc/mipmap.ll#L2376): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L751)
+- [Direct test](../../tests/test_f64.ll#L1014)
 
 ## lml_mipmap_init
 
@@ -278,7 +278,7 @@ declare i32 @lml_mipmap_init(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode, flo
 Build an owned chain from the borrowed image. Select wrap, filter and anisotropy; on success destroy with `lml_mipmap_free`.
 
 - [Implementation](../../imgproc/mipmap.ll#L2055): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L688)
+- [Direct test](../../tests/test_f64.ll#L787)
 
 ## lml_mipmap_init_f32
 
@@ -310,7 +310,7 @@ declare { float, float, float } @lml_mipmap_lookup_ewa(ptr %mm, float %s, float 
 
 Return an EWA RGB footprint using default arithmetic. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 
-- [Implementation](../../imgproc/mipmap.ll#L3558): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../imgproc/mipmap.ll#L3572): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2956)
 
 ## lml_mipmap_lookup_ewa_f32
@@ -321,8 +321,8 @@ declare { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr %mm, float %u, fl
 
 Return an EWA RGB footprint using the FP32 rounding path. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 
-- [Implementation](../../imgproc/mipmap.ll#L4417): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L611)
+- [Implementation](../../imgproc/mipmap.ll#L4533): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L613)
 
 ## lml_mipmap_lookup_ewa_f64
 
@@ -332,8 +332,8 @@ declare { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr captures(addre
 
 FP64: Lookup EWA-filtered RGB from a live MIPMap accepting and returning double values.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L537): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L576)
+- [Implementation](../../imgproc/mipmap_f64.ll#L674): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L1004)
 
 ## lml_mipmap_lookup_rgb
 
@@ -343,7 +343,7 @@ declare { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm, float %s, float 
 
 Return a filtered RGB footprint using default arithmetic. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 
-- [Implementation](../../imgproc/mipmap.ll#L3671): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../imgproc/mipmap.ll#L3685): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L1022)
 
 ## lml_mipmap_lookup_rgb_f32
@@ -354,8 +354,8 @@ declare { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr %mm, float %u, fl
 
 Return a filtered RGB footprint using the FP32 rounding path. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 
-- [Implementation](../../imgproc/mipmap.ll#L4409): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L610)
+- [Implementation](../../imgproc/mipmap.ll#L4525): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L612)
 
 ## lml_mipmap_lookup_rgb_f64
 
@@ -365,8 +365,8 @@ declare { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr captures(addre
 
 FP64: Lookup filtered RGB from a live MIPMap accepting and returning double values.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L529): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L575)
+- [Implementation](../../imgproc/mipmap_f64.ll#L666): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L577)
 
 ## lml_mipmap_lookup_scalar
 
@@ -376,8 +376,8 @@ declare float @lml_mipmap_lookup_scalar(ptr %mm, float %u, float %v, float %du0,
 
 Return one filtered component using default arithmetic. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 
-- [Implementation](../../imgproc/mipmap.ll#L3862): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L1030)
+- [Implementation](../../imgproc/mipmap.ll#L3876): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L732)
 
 ## lml_mipmap_lookup_scalar_f32
 
@@ -387,8 +387,8 @@ declare float @lml_mipmap_lookup_scalar_f32(ptr %mm, float %u, float %v, float %
 
 Return one filtered component using the FP32 rounding path. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 
-- [Implementation](../../imgproc/mipmap.ll#L4425): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L612)
+- [Implementation](../../imgproc/mipmap.ll#L4541): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L614)
 
 ## lml_mipmap_lookup_scalar_f64
 
@@ -398,5 +398,5 @@ declare double @lml_mipmap_lookup_scalar_f64(ptr captures(address_is_null) %mm, 
 
 FP64: Lookup a filtered scalar channel from a live MIPMap accepting and returning doubles.
 
-- [Implementation](../../imgproc/mipmap_f64.ll#L545): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L577)
+- [Implementation](../../imgproc/mipmap_f64.ll#L682): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L579)

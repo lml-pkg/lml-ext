@@ -115,7 +115,9 @@ declare i32 @lml_mipmap_init(ptr, ptr, i32, i32, float)
 declare void @lml_mipmap_free(ptr)
 declare { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr, float, float, float, float, float, float)
 declare { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr, float, float, float, float, float, float)
+declare float @lml_mipmap_lookup_scalar(ptr, float, float, float, float, float, float)
 declare float @lml_mipmap_lookup_scalar_f32(ptr, float, float, float, float, float, float)
+declare float @lml_img_bilerp_channel_f32(ptr, float, float, i32, i32)
 declare double @lml_img_bilerp_channel_f64(ptr, double, double, i32, i32)
 declare { double, double, double } @lml_img_bilerp_rgb_f64(ptr, double, double, i32)
 declare { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr, double, double, double, double, double, double)
@@ -596,20 +598,20 @@ entry:
   ret i1 %p4
 }
 
-; Large derivatives select the last texel without evaluating a UV-dependent filter.
+; Large derivatives select the last level even when UV lies beyond the image.
 @coarse_pixel = private constant float 0.75, align 4
 @coarse_image = private constant %struct.LmlImage { i32 1, i32 1, i32 1, i32 2, i32 0, i32 0, ptr @coarse_pixel, i64 4 }, align 8
 @coarse_mip = private constant %struct.LmlMIPMap { i32 1, i32 1, i32 1, float 8.0, ptr @coarse_image }, align 8
 @coarse_label = private constant [17 x i8] c"mipmap/coarse_uv\00"
 
-define internal i1 @check_coarse_uv(double %u, double %v, double %expected) nounwind memory(read) {
+define internal i1 @check_coarse_uv(ptr %mm, double %u, double %v, double %expected) nounwind memory(read) {
 entry:
   %x = fptrunc double %u to float
   %y = fptrunc double %v to float
   %want = fptrunc double %expected to float
-  %rgb = call { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr @coarse_mip, float %x, float %y, float 4.0, float 0.0, float 0.0, float 4.0)
-  %ewa = call { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr @coarse_mip, float %x, float %y, float 4.0, float 0.0, float 0.0, float 4.0)
-  %s = call float @lml_mipmap_lookup_scalar_f32(ptr @coarse_mip, float %x, float %y, float 4.0, float 0.0, float 0.0, float 4.0)
+  %rgb = call { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr %mm, float %x, float %y, float 4.0, float 0.0, float 0.0, float 4.0)
+  %ewa = call { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr %mm, float %x, float %y, float 4.0, float 0.0, float 0.0, float 4.0)
+  %s = call float @lml_mipmap_lookup_scalar_f32(ptr %mm, float %x, float %y, float 4.0, float 0.0, float 0.0, float 4.0)
   %r = extractvalue { float, float, float } %rgb, 0
   %e = extractvalue { float, float, float } %ewa, 0
   %a = fcmp oeq float %r, %want
@@ -617,9 +619,9 @@ entry:
   %c = fcmp oeq float %s, %want
   %ab = and i1 %a, %b
   %f32 = and i1 %ab, %c
-  %rgb64 = call { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr @coarse_mip, double %u, double %v, double 4.0, double 0.0, double 0.0, double 4.0)
-  %ewa64 = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr @coarse_mip, double %u, double %v, double 4.0, double 0.0, double 0.0, double 4.0)
-  %s64 = call double @lml_mipmap_lookup_scalar_f64(ptr @coarse_mip, double %u, double %v, double 4.0, double 0.0, double 0.0, double 4.0)
+  %rgb64 = call { double, double, double } @lml_mipmap_lookup_rgb_f64(ptr %mm, double %u, double %v, double 4.0, double 0.0, double 0.0, double 4.0)
+  %ewa64 = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr %mm, double %u, double %v, double 4.0, double 0.0, double 0.0, double 4.0)
+  %s64 = call double @lml_mipmap_lookup_scalar_f64(ptr %mm, double %u, double %v, double 4.0, double 0.0, double 0.0, double 4.0)
   %r64 = extractvalue { double, double, double } %rgb64, 0
   %e64 = extractvalue { double, double, double } %ewa64, 0
   %d = fcmp oeq double %r64, %expected
@@ -633,13 +635,13 @@ entry:
 
 define internal void @test_coarse_uv() nounwind {
 entry:
-  %finite = call i1 @check_coarse_uv(double 0.5, double 0.5, double 0.75)
-  %u1 = call i1 @check_coarse_uv(double +inf, double 0.5, double 0.0)
-  %v1 = call i1 @check_coarse_uv(double 0.5, double +inf, double 0.0)
-  %u2 = call i1 @check_coarse_uv(double -inf, double 0.5, double 0.0)
-  %v2 = call i1 @check_coarse_uv(double 0.5, double -inf, double 0.0)
-  %u3 = call i1 @check_coarse_uv(double +qnan, double 0.5, double 0.0)
-  %v3 = call i1 @check_coarse_uv(double 0.5, double +qnan, double 0.0)
+  %finite = call i1 @check_coarse_uv(ptr @coarse_mip, double 0.5, double 0.5, double 0.75)
+  %u1 = call i1 @check_coarse_uv(ptr @coarse_mip, double +inf, double 0.5, double 0.0)
+  %v1 = call i1 @check_coarse_uv(ptr @coarse_mip, double 0.5, double +inf, double 0.0)
+  %u2 = call i1 @check_coarse_uv(ptr @coarse_mip, double -inf, double 0.5, double 0.0)
+  %v2 = call i1 @check_coarse_uv(ptr @coarse_mip, double 0.5, double -inf, double 0.0)
+  %u3 = call i1 @check_coarse_uv(ptr @coarse_mip, double +qnan, double 0.5, double 0.0)
+  %v3 = call i1 @check_coarse_uv(ptr @coarse_mip, double 0.5, double +qnan, double 0.0)
   %pos = and i1 %u1, %v1
   %neg = and i1 %u2, %v2
   %nan = and i1 %u3, %v3
@@ -648,6 +650,103 @@ entry:
   %ok = and i1 %infs, %other
   %result = zext i1 %ok to i32
   call void @lml_test_record(ptr @coarse_label, i32 %result)
+  ret void
+}
+
+; Two-level chains isolate wrap and level selection from pyramid construction.
+@stripe_pixels = private constant [4 x float] [float 0.0, float 1.0, float 0.0, float 1.0], align 4
+@stripe_mean = private constant float 0.5, align 4
+@wide_levels = private constant [2 x %struct.LmlImage] [
+  %struct.LmlImage { i32 2, i32 1, i32 1, i32 2, i32 0, i32 0, ptr @stripe_pixels, i64 8 },
+  %struct.LmlImage { i32 1, i32 1, i32 1, i32 2, i32 0, i32 0, ptr @stripe_mean, i64 4 }
+], align 8
+@tall_levels = private constant [2 x %struct.LmlImage] [
+  %struct.LmlImage { i32 1, i32 2, i32 1, i32 2, i32 0, i32 0, ptr @stripe_pixels, i64 8 },
+  %struct.LmlImage { i32 1, i32 1, i32 1, i32 2, i32 0, i32 0, ptr @stripe_mean, i64 4 }
+], align 8
+@square_levels = private constant [2 x %struct.LmlImage] [
+  %struct.LmlImage { i32 2, i32 2, i32 1, i32 2, i32 0, i32 0, ptr @stripe_pixels, i64 16 },
+  %struct.LmlImage { i32 1, i32 1, i32 1, i32 2, i32 0, i32 0, ptr @stripe_mean, i64 4 }
+], align 8
+@wide = private constant %struct.LmlMIPMap { i32 2, i32 1, i32 1, float 8.0, ptr @wide_levels }, align 8
+@tall = private constant %struct.LmlMIPMap { i32 2, i32 1, i32 1, float 8.0, ptr @tall_levels }, align 8
+@tri = private constant %struct.LmlMIPMap { i32 2, i32 1, i32 2, float 8.0, ptr @square_levels }, align 8
+@edge = private constant %struct.LmlMIPMap { i32 2, i32 1, i32 3, float 64.0, ptr @square_levels }, align 8
+@budget = private constant %struct.LmlMIPMap { i32 2, i32 2, i32 3, float 64.0, ptr @square_levels }, align 8
+@black = private constant %struct.LmlMIPMap { i32 1, i32 0, i32 1, float 8.0, ptr @coarse_image }, align 8
+@black_point = private constant %struct.LmlMIPMap { i32 1, i32 0, i32 0, float 8.0, ptr @coarse_image }, align 8
+@black_tri = private constant %struct.LmlMIPMap { i32 1, i32 0, i32 2, float 8.0, ptr @coarse_image }, align 8
+@black_ewa = private constant %struct.LmlMIPMap { i32 1, i32 0, i32 3, float 8.0, ptr @coarse_image }, align 8
+
+@black_wrap_label = private constant [18 x i8] c"mipmap/black_wrap\00"
+@ewa_clamp_label = private constant [17 x i8] c"mipmap/ewa_clamp\00"
+@ewa_budget_label = private constant [18 x i8] c"mipmap/ewa_budget\00"
+@rect_lod_label = private constant [16 x i8] c"mipmap/rect_lod\00"
+@tri_lod_label = private constant [15 x i8] c"mipmap/tri_lod\00"
+@large_uv_label = private constant [16 x i8] c"mipmap/large_uv\00"
+
+; The two arithmetic precisions must both land inside the expected interval.
+define internal i1 @check_mip_pair(ptr %mm, float %u, float %v, float %sx, float %ty, double %lo, double %hi) nounwind memory(read) {
+entry:
+  %x = fpext float %u to double
+  %y = fpext float %v to double
+  %dx = fpext float %sx to double
+  %dy = fpext float %ty to double
+  %a = call float @lml_mipmap_lookup_scalar_f32(ptr %mm, float %u, float %v, float %sx, float 0.0, float 0.0, float %ty)
+  %b = call double @lml_mipmap_lookup_scalar_f64(ptr %mm, double %x, double %y, double %dx, double 0.0, double 0.0, double %dy)
+  %d = fpext float %a to double
+  %a0 = fcmp oge double %d, %lo
+  %a1 = fcmp ole double %d, %hi
+  %b0 = fcmp oge double %b, %lo
+  %b1 = fcmp ole double %b, %hi
+  %p = and i1 %a0, %a1
+  %q = and i1 %b0, %b1
+  %ok = and i1 %p, %q
+  ret i1 %ok
+}
+
+define internal void @test_mip_boundaries() nounwind {
+entry:
+  %far = call i1 @check_coarse_uv(ptr @black, double 100.0, double 0.5, double 0.0)
+  %point = call i1 @check_mip_pair(ptr @black_point, float 0.5, float 2.0, float 0.5, float 0.0, double 0.0, double 0.0)
+  %half = call i1 @check_mip_pair(ptr @black, float 0.0, float 0.5, float 0.5, float 0.0, double 0.375, double 0.375)
+  %corner = call i1 @check_mip_pair(ptr @black_tri, float 1.0, float 0.0, float 0.0, float 0.5, double 0.1875, double 0.1875)
+  %outside = call i1 @check_mip_pair(ptr @black_ewa, float 0.5, float -4.0, float 1.5, float 1.5, double 0.0, double 0.0)
+  %p0 = and i1 %far, %point
+  %p1 = and i1 %half, %corner
+  %p2 = and i1 %p0, %p1
+  %p3 = and i1 %p2, %outside
+  %p = zext i1 %p3 to i32
+  call void @lml_test_record(ptr @black_wrap_label, i32 %p)
+
+  ; A vertical radius of 48 texels forces the columns to their mean.
+  %retry = call i1 @check_mip_pair(ptr @budget, float 0.25, float 0.5, float 0.5, float 24.0, double 0.49999, double 0.50001)
+  %huge = call i1 @check_mip_pair(ptr @black_ewa, float 0.5, float 0.5, float 64.0, float 64.0, double 0.00015, double 0.00018)
+  %limited = and i1 %retry, %huge
+  %q = zext i1 %limited to i32
+  call void @lml_test_record(ptr @ewa_budget_label, i32 %q)
+
+  ; Every tap in this wide footprint lies to the right of the last column.
+  %right = call i1 @check_mip_pair(ptr @edge, float 1.0e9, float 0.5, float 6.0, float 0.5, double 0.99999, double 1.00001)
+  %left = call i1 @check_mip_pair(ptr @edge, float -1.0e9, float 0.5, float 6.0, float 0.5, double 0.0, double 0.0)
+  %ref = call float @lml_mipmap_lookup_scalar(ptr @edge, float 1.0e9, float 0.5, float 6.0, float 0.0, float 0.0, float 0.5)
+  %edge_ok = fcmp oeq float %ref, 1.0
+  %sides = and i1 %right, %left
+  %clamped = and i1 %sides, %edge_ok
+  %e = zext i1 %clamped to i32
+  call void @lml_test_record(ptr @ewa_clamp_label, i32 %e)
+
+  ; Half a texel along the short axis must keep the first stripe at level zero.
+  %wide_ok = call i1 @check_mip_pair(ptr @wide, float 0.25, float 0.5, float 0.0, float 0.5, double 0.0, double 0.0)
+  %tall_ok = call i1 @check_mip_pair(ptr @tall, float 0.5, float 0.25, float 0.5, float 0.0, double 0.0, double 0.0)
+  %both = and i1 %wide_ok, %tall_ok
+  %r = zext i1 %both to i32
+  call void @lml_test_record(ptr @rect_lod_label, i32 %r)
+
+  ; 0.5 * log2(1.5) lies strictly between the base and the first reduction.
+  %frac = call i1 @check_mip_pair(ptr @tri, float 0.25, float 0.25, float 0.375, float 0.0, double 0.29248, double 0.29249)
+  %s = zext i1 %frac to i32
+  call void @lml_test_record(ptr @tri_lod_label, i32 %s)
   ret void
 }
 
@@ -692,6 +791,27 @@ build_mm:
   %mm_ok = and i1 %m0_ok, %m1_ok
   br i1 %mm_ok, label %sample, label %cleanup_fail
 sample:
+  ; The four corners contain different colors. Integer Repeat offsets land on
+  ; their average, while Clamp selects the top-right or bottom-left corner.
+  %cr = call float @lml_img_bilerp_channel_f32(ptr %img, float -1.0e9, float 1.0e9, i32 0, i32 1)
+  %rg = call float @lml_img_bilerp_channel_f32(ptr %img, float 1.0e9, float -1.0e9, i32 1, i32 2)
+  %nn = call float @lml_img_bilerp_channel_f32(ptr %img, float +inf, float 0.5, i32 1, i32 1)
+  %cl = call { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr %mm_cl, float 1.0e9, float -1.0e9, float 0.0, float 0.0, float 0.0, float 0.0)
+  %ew = call { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr %mm_rep, float -1.0e9, float 1.0e9, float 0.125, float 0.0, float 0.0, float 0.125)
+  %red = extractvalue { float, float, float } %cl, 0
+  %grn = extractvalue { float, float, float } %ew, 1
+  %c1 = fcmp oeq float %cr, 0.125
+  %c2 = fcmp oeq float %rg, 0.5
+  %c3 = fcmp oeq float %nn, 0.0
+  %c4 = fcmp oeq float %red, 0.875
+  %c5 = fcmp oeq float %grn, 0.5
+  %c12 = and i1 %c1, %c2
+  %c34 = and i1 %c3, %c4
+  %c1234 = and i1 %c12, %c34
+  %cok = and i1 %c1234, %c5
+  %uv = zext i1 %cok to i32
+  call void @lml_test_record(ptr @large_uv_label, i32 %uv)
+
   ; High-offset Repeat UVs: u = 1000000.3125, v = -1000000.1875 == (0.3125, 0.8125) mod 1
   %bc_ref = call double @lml_img_bilerp_channel_f64(ptr %img, double 0.3125, double 0.8125, i32 2, i32 2)
   %bc_hi  = call double @lml_img_bilerp_channel_f64(ptr %img, double 1000000.3125, double -1000000.1875, i32 2, i32 2)
@@ -1005,6 +1125,7 @@ entry:
   call void @test_matrix_range()
   call void @test_vector_range()
   call void @test_coarse_uv()
+  call void @test_mip_boundaries()
   %a = call i1 @check_f64_linalg()
   %ra = zext i1 %a to i32
   call void @lml_test_record(ptr @lbl_f64_linalg, i32 %ra)
