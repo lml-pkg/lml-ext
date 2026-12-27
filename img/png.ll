@@ -1988,7 +1988,13 @@ chk_fast_u8:
   %emit_srgb = or i1 %not_u8, %enc_srgb
   %has_color_chunk = or i1 %linear_u8, %emit_srgb
   %f_ch = icmp eq i32 %ch0, %out_ch
-  %is_fast_u8 = and i1 %f_u8, %f_ch
+  ; Both channels of a generic two-component sRGB image are encoded.
+  ; PNG interprets channel 1 as linear alpha, so use the channel converter.
+  %two = icmp eq i32 %out_ch, 2
+  %ga_srgb = and i1 %two, %enc_srgb
+  %same_encoding = xor i1 %ga_srgb, true
+  %same_layout = and i1 %f_u8, %f_ch
+  %is_fast_u8 = and i1 %same_layout, %same_encoding
   br i1 %is_fast_u8, label %fast_yloop, label %alloc_row
 
 fast_yloop:

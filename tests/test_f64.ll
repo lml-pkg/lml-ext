@@ -944,6 +944,8 @@ fail_sub:
 
 define dso_local void @test_f64_all() nounwind {
 entry:
+  call void @test_matrix_range()
+  call void @test_vector_range()
   %a = call i1 @check_f64_linalg()
   %ra = zext i1 %a to i32
   call void @lml_test_record(ptr @lbl_f64_linalg, i32 %ra)
@@ -962,5 +964,86 @@ entry:
   %e = call i1 @check_f64_loop_subdiv()
   %re = zext i1 %e to i32
   call void @lml_test_record(ptr @lbl_f64_loop, i32 %re)
+  ret void
+}
+
+; Each last row is a copy of the first. Rounded cofactors alone can
+; leave an apparently nonzero determinant. Failure must not publish X.
+@dependent3 = private constant [9 x double] [
+  double f0x3FE999999999999A, double f0x3FE3333333333334, double f0x3FE0000000000000,
+  double f0x3FD3333333333334, double f0x3FD3333333333334, double f0x3FB999999999999A,
+  double f0x3FE999999999999A, double f0x3FE3333333333334, double f0x3FE0000000000000], align 16
+@dependent4 = private constant [16 x double] [
+  double f0x3FE999999999999A, double f0x3FE3333333333334, double f0x3FE0000000000000, double f0x3FD3333333333334,
+  double f0x3FD3333333333334, double f0x3FB999999999999A, double f0x3FE3333333333334, double f0x3FE999999999999A,
+  double f0x3FC999999999999A, double f0x3FE3333333333334, double f0x3FB999999999999A, double f0x3FE6666666666667,
+  double f0x3FE999999999999A, double f0x3FE3333333333334, double f0x3FE0000000000000, double f0x3FD3333333333334], align 16
+@large3 = private constant [9 x double] [
+  double f0x58F0000000000000, double 0.0, double 0.0,
+  double 0.0, double f0x58F0000000000000, double 0.0,
+  double 0.0, double 0.0, double f0x58F0000000000000], align 16
+@reflect4 = private constant [16 x double] [
+  double f0xA6F0000000000000, double 0.0, double 0.0, double 0.0,
+  double 0.0, double f0x26F0000000000000, double 0.0, double 0.0,
+  double 0.0, double 0.0, double f0x26F0000000000000, double 0.0,
+  double 0.0, double 0.0, double 0.0, double f0x26F0000000000000], align 16
+@t_reject = private constant [33 x i8] c"linalg/FP64 compensated singular\00"
+@t_range = private constant [36 x i8] c"linalg/FP64 scaled inverse and sign\00"
+
+define internal void @test_matrix_range() nounwind {
+entry:
+  %out = alloca [16 x double], align 16
+  store double 17.0, ptr %out, align 8
+  %r3 = call i32 @lml_mat3_invert_compensated_f64(ptr @dependent3, ptr %out)
+  %x3 = load double, ptr %out, align 8
+  %keep3 = fcmp oeq double %x3, 17.0
+  %r4 = call i32 @lml_mat4_invert_compensated_f64(ptr @dependent4, ptr %out)
+  %x4 = load double, ptr %out, align 8
+  %keep4 = fcmp oeq double %x4, 17.0
+  %keep = and i1 %keep3, %keep4
+  %either = or i32 %r3, %r4
+  %rejected = icmp eq i32 %either, 0
+  %ok = and i1 %keep, %rejected
+  %pass = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_reject, i32 %pass)
+  %large = call i32 @lml_mat3_invert_compensated_f64(ptr @large3, ptr %out)
+  %a = load double, ptr %out, align 8
+  %small = call i32 @lml_mat4_invert_compensated_f64(ptr @reflect4, ptr %out)
+  %b = load double, ptr %out, align 8
+  %neg = call i32 @lml_mat4_swaps_handedness_f64(ptr @reflect4)
+  %va = fcmp oeq double %a, f0x26F0000000000000
+  %vb = fcmp oeq double %b, f0xD8F0000000000000
+  %values = and i1 %va, %vb
+  %valid = zext i1 %values to i32
+  %both = and i32 %large, %small
+  %sign = and i32 %both, %neg
+  %result = and i32 %sign, %valid
+  call void @lml_test_record(ptr @t_range, i32 %result)
+  ret void
+}
+@t_norm_range = private constant [27 x i8] c"linalg/FP64 scaled lengths\00"
+
+define internal void @test_vector_range() nounwind {
+entry:
+  %tiny = insertvalue %struct.LmlVec3d zeroinitializer, double f0x0000000000000001, 0
+  %huge = insertvalue %struct.LmlVec3d zeroinitializer, double f0x7FEFFFFFFFFFFFFF, 1
+  %pair = insertvalue %struct.LmlVec3d %huge, double f0x7FEFFFFFFFFFFFFF, 0
+  %a = call double @lml_vec3_len_f64(%struct.LmlVec3d %tiny)
+  %b = call double @lml_vec3_len_f64(%struct.LmlVec3d %huge)
+  %an = call %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d %tiny)
+  %bn = call %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d %pair)
+  %x = extractvalue %struct.LmlVec3d %an, 0
+  %y = extractvalue %struct.LmlVec3d %bn, 1
+  %sa = fcmp oeq double %a, f0x0000000000000001
+  %sb = fcmp oeq double %b, f0x7FEFFFFFFFFFFFFF
+  %ux = fcmp oeq double %x, 1.0
+  %lo = fcmp ogt double %y, 0.70703125
+  %hi = fcmp olt double %y, 0.7080078125
+  %uy = and i1 %lo, %hi
+  %lengths = and i1 %sa, %sb
+  %units = and i1 %ux, %uy
+  %passed = and i1 %lengths, %units
+  %rc = zext i1 %passed to i32
+  call void @lml_test_record(ptr @t_norm_range, i32 %rc)
   ret void
 }

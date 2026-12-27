@@ -14,7 +14,7 @@ declare float @lml_aces_filmic_fit(float %x)
 Apply the fitted filmic scalar curve, not a complete ACES color transform.
 
 - [Implementation](../../imgproc/img_ops.ll#L1112): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2705)
+- [Direct test](../../tests/test_img.ll#L2707)
 
 ## lml_aces_filmic_fit_f64
 
@@ -36,7 +36,7 @@ declare i32 @lml_flip_compute(ptr %ref_rgb, ptr %tst_rgb, i32 %w, i32 %h, float 
 Compare equally sized interleaved RGB arrays using pixels per degree, not DPI. Supply error-map and scalar mean storage; check status.
 
 - [Implementation](../../imgproc/flip.ll#L1364): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2447)
+- [Direct test](../../tests/test_img.ll#L2449)
 
 ## lml_img_average
 
@@ -69,7 +69,7 @@ declare float @lml_img_bilerp_channel_f32(ptr %img, float %u, float %v, i32 %c, 
 Interpolate one selected channel at normalized UV with explicit wrap and the FP32 rounding path. Not a mip-level lookup.
 
 - [Implementation](../../imgproc/mipmap.ll#L4055): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2918)
+- [Direct test](../../tests/test_img.ll#L2920)
 
 ## lml_img_bilerp_channel_f64
 
@@ -102,7 +102,7 @@ declare { float, float, float } @lml_img_bilerp_rgb_f32(ptr %img, float %u, floa
 Interpolate three RGB components at normalized UV with explicit wrap and the FP32 rounding path. Not a mip-level lookup.
 
 - [Implementation](../../imgproc/mipmap.ll#L4047): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2917)
+- [Direct test](../../tests/test_img.ll#L2919)
 
 ## lml_img_bilerp_rgb_f64
 
@@ -168,7 +168,7 @@ declare void @lml_img_flip_y_inplace(ptr %img)
 Reverse the rows of a writable image. A middle row in an odd-height image remains in place.
 
 - [Implementation](../../imgproc/img_ops.ll#L386): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2433)
+- [Direct test](../../tests/test_img.ll#L2435)
 
 ## lml_img_gaussian_filter
 
@@ -190,7 +190,7 @@ declare i32 @lml_img_resize_bilinear(ptr %src, i32 %w, i32 %h, i32 %wrap, ptr %d
 Resample to the requested pixel dimensions with bilinear filtering. Borrow src; use fresh dst and on success release with `lml_img_free`.
 
 - [Implementation](../../imgproc/resize.ll#L274): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2501)
+- [Direct test](../../tests/test_img.ll#L2503)
 
 ## lml_img_resize_ceil_pow2
 
@@ -201,7 +201,7 @@ declare i32 @lml_img_resize_ceil_pow2(ptr %src, i32 %wrap, i32 %filter, ptr %dst
 Round each dimension up to a power of two without increasing existing powers of two. Borrow src; use fresh dst and on success release with `lml_img_free`.
 
 - [Implementation](../../imgproc/resize.ll#L380): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2487)
+- [Direct test](../../tests/test_img.ll#L2489)
 
 ## lml_img_resize_lanczos
 
@@ -212,7 +212,7 @@ declare i32 @lml_img_resize_lanczos(ptr %src, i32 %w, i32 %h, i32 %wrap, ptr %ds
 Resample to the requested pixel dimensions with Lanczos filtering. Borrow src; use fresh dst and on success release with `lml_img_free`.
 
 - [Implementation](../../imgproc/resize.ll#L282): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2488)
+- [Direct test](../../tests/test_img.ll#L2490)
 
 ## lml_img_select_channels
 
@@ -234,7 +234,7 @@ declare i32 @lml_imgproc_num_threads()
 Query the installed worker-count policy; defaults to one for serial processing.
 
 - [Implementation](../../imgproc/img_ops.ll#L50): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2690)
+- [Direct test](../../tests/test_img.ll#L2692)
 
 ## lml_imgproc_parallel_for
 
@@ -256,7 +256,7 @@ declare void @lml_imgproc_set_global_parallel_hooks(ptr %parallel_for_fn, ptr %n
 Install shared dispatch and worker-count functions while idle. Pass two nulls to restore serial execution.
 
 - [Implementation](../../imgproc/img_ops.ll#L42): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2689)
+- [Direct test](../../tests/test_img.ll#L2691)
 
 ## lml_mipmap_free
 
@@ -289,7 +289,7 @@ declare i32 @lml_mipmap_init_f32(ptr %mm, ptr %src, i32 %wrap, i32 %filter_mode,
 Build the opt-in FP32 chain with sequential rounding. Check success, use matching f32 lookups and release with `lml_mipmap_free`.
 
 - [Implementation](../../imgproc/resize.ll#L423): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2913)
+- [Direct test](../../tests/test_img.ll#L2915)
 
 ## lml_mipmap_init_with_flags
 
@@ -300,7 +300,7 @@ declare i32 @lml_mipmap_init_with_flags(ptr %mm, ptr %src, i32 %wrap, i32 %filte
 Build an owned chain with explicit storage flags. Check success; free the chain with `lml_mipmap_free`, never the borrowed source.
 
 - [Implementation](../../imgproc/resize.ll#L415): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2508)
+- [Direct test](../../tests/test_img.ll#L2510)
 
 ## lml_mipmap_lookup_ewa
 
@@ -311,7 +311,7 @@ declare { float, float, float } @lml_mipmap_lookup_ewa(ptr %mm, float %s, float 
 Return an EWA RGB footprint using default arithmetic. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 
 - [Implementation](../../imgproc/mipmap.ll#L3557): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2954)
+- [Direct test](../../tests/test_img.ll#L2956)
 
 ## lml_mipmap_lookup_ewa_f32
 
@@ -322,7 +322,7 @@ declare { float, float, float } @lml_mipmap_lookup_ewa_f32(ptr %mm, float %u, fl
 Return an EWA RGB footprint using the FP32 rounding path. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 
 - [Implementation](../../imgproc/mipmap.ll#L4413): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2953)
+- [Direct test](../../tests/test_img.ll#L2955)
 
 ## lml_mipmap_lookup_ewa_f64
 
@@ -355,7 +355,7 @@ declare { float, float, float } @lml_mipmap_lookup_rgb_f32(ptr %mm, float %u, fl
 Return a filtered RGB footprint using the FP32 rounding path. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 
 - [Implementation](../../imgproc/mipmap.ll#L4405): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2919)
+- [Direct test](../../tests/test_img.ll#L2921)
 
 ## lml_mipmap_lookup_rgb_f64
 
@@ -388,7 +388,7 @@ declare float @lml_mipmap_lookup_scalar_f32(ptr %mm, float %u, float %v, float %
 Return one filtered component using the FP32 rounding path. Pass normalized UV and two derivative pairs, not texel offsets. Borrow a live chain.
 
 - [Implementation](../../imgproc/mipmap.ll#L4421): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2955)
+- [Direct test](../../tests/test_img.ll#L2957)
 
 ## lml_mipmap_lookup_scalar_f64
 

@@ -2052,6 +2052,8 @@ entry:
   call void @lml_test_record(ptr @t_mip_srgb_nl, i32 %ms)
   %flin = call i32 @test_png_force_linear()
   call void @lml_test_record(ptr @t_png_force_lin, i32 %flin)
+  %sga = call i32 @test_png_ga_srgb()
+  call void @lml_test_record(ptr @t_ga_srgb, i32 %sga)
   %pga = call i32 @test_png_ga_encode()
   call void @lml_test_record(ptr @t_png_ga_enc, i32 %pga)
   %exr_dt = call i32 @test_exr_dwa_and_tiles()
@@ -3306,4 +3308,45 @@ entry:
   %fr = zext i1 %both to i32
   call void @lml_test_record(ptr @t_half_f32, i32 %fr)
   ret void
+}
+
+
+@t_ga_srgb = private constant [19 x i8] c"png/sRGB GA export\00"
+
+; The generic image accessor decodes both sRGB components, but PNG
+; must carry the second component as linear alpha.
+define internal i32 @test_png_ga_srgb() nounwind {
+entry:
+  %src = alloca %struct.LmlImage, align 8
+  %dst = alloca %struct.LmlImage, align 8
+  %buf = alloca ptr, align 8
+  %len = alloca i64, align 8
+  %init = call i32 @lml_img_init(ptr %src, i32 1, i32 1, i32 2, i32 0, i32 1)
+  %ok = icmp ne i32 %init, 0
+  br i1 %ok, label %encode, label %fail
+encode:
+  call void @lml_img_set_channel(ptr %src, i32 0, i32 0, i32 0, float 0.25)
+  call void @lml_img_set_channel(ptr %src, i32 0, i32 0, i32 1, float 0.5)
+  %e = call i32 @lml_img_encode(ptr %src, i32 0, ptr %buf, ptr %len)
+  call void @lml_img_free(ptr %src)
+  %encoded = icmp ne i32 %e, 0
+  br i1 %encoded, label %decode, label %fail
+decode:
+  %p = load ptr, ptr %buf, align 8
+  %n = load i64, ptr %len, align 8
+  %d = call i32 @lml_png_decode(ptr %p, i64 %n, ptr %dst)
+  call void @lml_free(ptr %p)
+  %decoded = icmp ne i32 %d, 0
+  br i1 %decoded, label %check, label %fail
+check:
+  %g = call float @lml_img_get_channel(ptr %dst, i32 0, i32 0, i32 0, i32 1)
+  %a = call float @lml_img_get_channel(ptr %dst, i32 0, i32 0, i32 3, i32 1)
+  call void @lml_img_free(ptr %dst)
+  %gray = call i1 @img_near(float %g, float 0.25, float 0.00390625)
+  %alpha = call i1 @img_near(float %a, float 0.5, float 0.00390625)
+  %both = and i1 %gray, %alpha
+  %result = zext i1 %both to i32
+  ret i32 %result
+fail:
+  ret i32 0
 }

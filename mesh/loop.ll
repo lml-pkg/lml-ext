@@ -13,8 +13,7 @@ declare %struct.LmlVec3f @lml_vec3_make(float, float, float) memory(none)
 declare %struct.LmlVec3f @lml_vec3_add(%struct.LmlVec3f, %struct.LmlVec3f) memory(none)
 declare %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f, %struct.LmlVec3f) memory(none)
 declare %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f, float) memory(none)
-declare %struct.LmlVec3f @lml_vec3_cross(%struct.LmlVec3f, %struct.LmlVec3f) memory(none)
-declare float @lml_vec3_len(%struct.LmlVec3f) memory(none)
+declare hidden ptr @lml_mesh_normals(ptr, i32, ptr, i32, i1) nounwind
 
 ; ============================================================================
 ; LoopSubdiv: Loop Subdivision Surface Refinement
@@ -747,102 +746,6 @@ finish:
 ; API: Compute packed normals from borrowed positions and triangle indices; ni counts indices. Check null and free results with `lml_free`.
 define dso_local ptr @lml_mesh_smooth_normals_alloc(ptr %verts, i32 %nv, ptr %idx, i32 %ni) nounwind {
 entry:
-  %nv_bad = icmp sle i32 %nv, 0
-  %vp_bad = icmp eq ptr %verts, null
-  %bad = or i1 %nv_bad, %vp_bad
-  br i1 %bad, label %ret_null, label %alloc
-ret_null:
-  ret ptr null
-alloc:
-  %nv64 = sext i32 %nv to i64
-  %nb = mul i64 %nv64, 12
-  %norms = call ptr @lml_alloc_zero(i64 %nb)
-  %norms_n = icmp eq ptr %norms, null
-  br i1 %norms_n, label %ret_null, label %alloc_ok
-alloc_ok:
-  %ip_bad = icmp eq ptr %idx, null
-  %ntri = sdiv i32 %ni, 3
-  %no_t = icmp sle i32 %ntri, 0
-  %skip_t = or i1 %ip_bad, %no_t
-  br i1 %skip_t, label %norm_loop, label %tri_loop
-
-tri_loop:
-  %t = phi i32 [ 0, %alloc_ok ], [ %t1, %tri_next ]
-  %t64_n = sext i32 %t to i64
-  %t3_64 = mul i64 %t64_n, 3
-  %pa = getelementptr i32, ptr %idx, i64 %t3_64
-  %pb = getelementptr i32, ptr %pa, i64 1
-  %pc = getelementptr i32, ptr %pa, i64 2
-  %ia = load i32, ptr %pa, align 4
-  %ib = load i32, ptr %pb, align 4
-  %ic = load i32, ptr %pc, align 4
-  %a0 = icmp sge i32 %ia, 0
-  %a1 = icmp slt i32 %ia, %nv
-  %b0 = icmp sge i32 %ib, 0
-  %b1 = icmp slt i32 %ib, %nv
-  %c0 = icmp sge i32 %ic, 0
-  %c1 = icmp slt i32 %ic, %nv
-  %ab0 = and i1 %a0, %a1
-  %ab1 = and i1 %b0, %b1
-  %ab2 = and i1 %c0, %c1
-  %ab01 = and i1 %ab0, %ab1
-  %ok_tri = and i1 %ab01, %ab2
-  br i1 %ok_tri, label %tri_acc, label %tri_next
-tri_acc:
-  %ia64 = sext i32 %ia to i64
-  %ib64 = sext i32 %ib to i64
-  %ic64 = sext i32 %ic to i64
-  %va_p = getelementptr %struct.LmlVec3f, ptr %verts, i64 %ia64
-  %vb_p = getelementptr %struct.LmlVec3f, ptr %verts, i64 %ib64
-  %vc_p = getelementptr %struct.LmlVec3f, ptr %verts, i64 %ic64
-  %va = load %struct.LmlVec3f, ptr %va_p, align 4
-  %vb = load %struct.LmlVec3f, ptr %vb_p, align 4
-  %vc = load %struct.LmlVec3f, ptr %vc_p, align 4
-  %e1 = call %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %vb, %struct.LmlVec3f %va)
-  %e2 = call %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %vc, %struct.LmlVec3f %va)
-  %fn = call %struct.LmlVec3f @lml_vec3_cross(%struct.LmlVec3f %e1, %struct.LmlVec3f %e2)
-  %na_p = getelementptr %struct.LmlVec3f, ptr %norms, i64 %ia64
-  %nb_p = getelementptr %struct.LmlVec3f, ptr %norms, i64 %ib64
-  %nc_p = getelementptr %struct.LmlVec3f, ptr %norms, i64 %ic64
-  %na0 = load %struct.LmlVec3f, ptr %na_p, align 4
-  %nb0 = load %struct.LmlVec3f, ptr %nb_p, align 4
-  %nc0 = load %struct.LmlVec3f, ptr %nc_p, align 4
-  %na1 = call %struct.LmlVec3f @lml_vec3_add(%struct.LmlVec3f %na0, %struct.LmlVec3f %fn)
-  %nb1 = call %struct.LmlVec3f @lml_vec3_add(%struct.LmlVec3f %nb0, %struct.LmlVec3f %fn)
-  %nc1 = call %struct.LmlVec3f @lml_vec3_add(%struct.LmlVec3f %nc0, %struct.LmlVec3f %fn)
-  store %struct.LmlVec3f %na1, ptr %na_p, align 4
-  store %struct.LmlVec3f %nb1, ptr %nb_p, align 4
-  store %struct.LmlVec3f %nc1, ptr %nc_p, align 4
-  br label %tri_next
-tri_next:
-  %t1 = add i32 %t, 1
-  %tmore = icmp slt i32 %t1, %ntri
-  br i1 %tmore, label %tri_loop, label %norm_loop
-
-norm_loop:
-  %vi = phi i32 [ 0, %alloc_ok ], [ 0, %tri_next ], [ %vi1, %norm_next ]
-  %vdone = icmp sge i32 %vi, %nv
-  br i1 %vdone, label %ret_ok, label %norm_step
-norm_step:
-  %vi64 = sext i32 %vi to i64
-  %np = getelementptr %struct.LmlVec3f, ptr %norms, i64 %vi64
-  %n_raw = load %struct.LmlVec3f, ptr %np, align 4
-  %nl = call float @lml_vec3_len(%struct.LmlVec3f %n_raw)
-  %n_pos = fcmp ogt float %nl, 0.0
-  br i1 %n_pos, label %norm_unit, label %norm_def
-norm_unit:
-  %inv_nl = fdiv float 1.0, %nl
-  %n_u = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %n_raw, float %inv_nl)
-  store %struct.LmlVec3f %n_u, ptr %np, align 4
-  br label %norm_next
-norm_def:
-  %n_fb = call %struct.LmlVec3f @lml_vec3_make(float 0.0, float 0.0, float 1.0)
-  store %struct.LmlVec3f %n_fb, ptr %np, align 4
-  br label %norm_next
-norm_next:
-  %vi1 = add i32 %vi, 1
-  br label %norm_loop
-
-ret_ok:
-  ret ptr %norms
+  %p = call ptr @lml_mesh_normals(ptr %verts, i32 %nv, ptr %idx, i32 %ni, i1 false)
+  ret ptr %p
 }

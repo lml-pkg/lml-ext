@@ -128,30 +128,79 @@ entry:
   ret double %r
 }
 
-; API: FP64: Return the Euclidean length of a double vector.
-define dso_local double @lml_vec3_len_f64(%struct.LmlVec3d %a) nounwind memory(none) {
+define internal %struct.LmlVec3d @divide_components(%struct.LmlVec3d %a, double %d) nounwind memory(none) {
 entry:
-  %sq = call double @lml_vec3_len_sq_f64(%struct.LmlVec3d %a)
-  %l = call double @llvm.sqrt.f64(double %sq)
-  ret double %l
-}
-
-; API: FP64: Normalize a nonzero finite double vector; zero or nonfinite lengths yield zero.
-define dso_local %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d %a) nounwind memory(none) {
-entry:
-  %l = call double @lml_vec3_len_f64(%struct.LmlVec3d %a)
-  %pos = fcmp ogt double %l, 0.0
-  %fin = fcmp olt double %l, f0x7FF0000000000000
-  %ok = and i1 %pos, %fin
-  br i1 %ok, label %norm, label %zero
-norm:
   %x = extractvalue %struct.LmlVec3d %a, 0
   %y = extractvalue %struct.LmlVec3d %a, 1
   %z = extractvalue %struct.LmlVec3d %a, 2
-  %rx = fdiv double %x, %l
-  %ry = fdiv double %y, %l
-  %rz = fdiv double %z, %l
-  %r = call %struct.LmlVec3d @lml_vec3_make_f64(double %rx, double %ry, double %rz)
+  %rx = fdiv double %x, %d
+  %ry = fdiv double %y, %d
+  %rz = fdiv double %z, %d
+  %v = call %struct.LmlVec3d @lml_vec3_make_f64(double %rx, double %ry, double %rz)
+  ret %struct.LmlVec3d %v
+}
+
+; Keep the normal-range dot/sqrt path. Otherwise return v = a / scale
+; and its length separately so normalization never requires 1/|a| or
+; even a representable |a|. Invalid vectors retain their nonfinite length.
+%ScaledNorm = type { %struct.LmlVec3d, double, double }
+define internal %ScaledNorm @scaled_norm(%struct.LmlVec3d %a) nounwind memory(none) alwaysinline {
+entry:
+  %sq = call double @lml_vec3_len_sq_f64(%struct.LmlVec3d %a)
+  %normal = fcmp oge double %sq, f0x0010000000000000
+  %finite = fcmp olt double %sq, +inf
+  %ordinary = and i1 %normal, %finite
+  br i1 %ordinary, label %done, label %check
+check:
+  %x = extractvalue %struct.LmlVec3d %a, 0
+  %y = extractvalue %struct.LmlVec3d %a, 1
+  %z = extractvalue %struct.LmlVec3d %a, 2
+  %ax = call double @llvm.fabs.f64(double %x)
+  %ay = call double @llvm.fabs.f64(double %y)
+  %az = call double @llvm.fabs.f64(double %z)
+  %xy = call double @llvm.maxnum.f64(double %ax, double %ay)
+  %peak = call double @llvm.maxnum.f64(double %xy, double %az)
+  %pos = fcmp ogt double %peak, 0.0
+  %fin = fcmp olt double %peak, +inf
+  %usable = and i1 %pos, %fin
+  br i1 %usable, label %rescale, label %done
+rescale:
+  %scaled = call %struct.LmlVec3d @divide_components(%struct.LmlVec3d %a, double %peak)
+  %small = call double @lml_vec3_len_sq_f64(%struct.LmlVec3d %scaled)
+  br label %done
+done:
+  %v = phi %struct.LmlVec3d [ %a, %entry ], [ %a, %check ], [ %scaled, %rescale ]
+  %s = phi double [ 1.0, %entry ], [ 1.0, %check ], [ %peak, %rescale ]
+  %r = phi double [ %sq, %entry ], [ %sq, %check ], [ %small, %rescale ]
+  %len = call double @llvm.sqrt.f64(double %r)
+  %u = insertvalue %ScaledNorm poison, %struct.LmlVec3d %v, 0
+  %b = insertvalue %ScaledNorm %u, double %len, 1
+  %result = insertvalue %ScaledNorm %b, double %s, 2
+  ret %ScaledNorm %result
+}
+
+; API: FP64: Return the Euclidean length of a double vector.
+define dso_local double @lml_vec3_len_f64(%struct.LmlVec3d %a) nounwind memory(none) {
+entry:
+  %parts = call %ScaledNorm @scaled_norm(%struct.LmlVec3d %a)
+  %l = extractvalue %ScaledNorm %parts, 1
+  %s = extractvalue %ScaledNorm %parts, 2
+  %length = fmul double %s, %l
+  ret double %length
+}
+
+; API: FP64: Normalize a nonzero finite double vector, even if its length overflows. Zero and nonfinite inputs yield zero.
+define dso_local %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d %a) nounwind memory(none) {
+entry:
+  %parts = call %ScaledNorm @scaled_norm(%struct.LmlVec3d %a)
+  %l = extractvalue %ScaledNorm %parts, 1
+  %pos = fcmp ogt double %l, 0.0
+  %fin = fcmp olt double %l, +inf
+  %ok = and i1 %pos, %fin
+  br i1 %ok, label %norm, label %zero
+norm:
+  %v = extractvalue %ScaledNorm %parts, 0
+  %r = call %struct.LmlVec3d @divide_components(%struct.LmlVec3d %v, double %l)
   ret %struct.LmlVec3d %r
 zero:
   ret %struct.LmlVec3d zeroinitializer

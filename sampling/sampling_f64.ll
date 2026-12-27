@@ -1633,11 +1633,27 @@ calc:
   %has_pdf = icmp ne ptr %out_pdf, null
   br i1 %has_pdf, label %st_pdf, label %ret_val
 st_pdf:
+  ; A subnormal integral can be off by a large relative factor. In
+  ; this case use the probability actually assigned by the CDF,
+  ; divided by the bin width, rather than the rounded integral.
+  %tiny = fcmp olt double %fint, f0x0010000000000000
+  %positive = fcmp ogt double %fint, 0.0
+  %use_cdf = and i1 %tiny, %positive
+  br i1 %use_cdf, label %cdf_pdf, label %regular_pdf
+cdf_pdf:
+  %count = sitofp i32 %n to double
+  %mass = fmul double %dc, %count
+  %width = fsub double %max_v, %min_v
+  %density = fdiv double %mass, %width
+  br label %save_pdf
+regular_pdf:
   %fp = getelementptr double, ptr %func, i64 %o64
   %fv = load double, ptr %fp, align 8
-  %pos_fi = fcmp ogt double %fint, 0.0
   %pdf_q = fdiv double %fv, %fint
-  %pdf = select i1 %pos_fi, double %pdf_q, double 0.0
+  %regular = select i1 %positive, double %pdf_q, double 0.0
+  br label %save_pdf
+save_pdf:
+  %pdf = phi double [ %regular, %regular_pdf ], [ %density, %cdf_pdf ]
   store double %pdf, ptr %out_pdf, align 8
   br label %ret_val
 ret_val:

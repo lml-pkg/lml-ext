@@ -307,6 +307,7 @@ entry:
 
 define internal void @test_linalg() nounwind {
 entry:
+  call void @test_matrix_range()
   %ray_box = alloca %struct.LmlBounds3f, align 4
   %out = alloca %struct.LmlMat4, align 16
   %xf = alloca %struct.LmlTransform, align 16
@@ -793,4 +794,59 @@ entry:
   %ok = and i1 %c5, %c6
   %rc = zext i1 %ok to i32
   ret i32 %rc
+}
+
+; Each last row is a copy of the first. Rounded cofactors alone can
+; leave an apparently nonzero determinant. Failure must not publish X.
+@dependent3 = private constant [9 x float] [
+  float f0x3F4CCCCD, float f0x3F19999A, float f0x3F000000,
+  float f0x3E99999A, float f0x3E99999A, float f0x3DCCCCCD,
+  float f0x3F4CCCCD, float f0x3F19999A, float f0x3F000000], align 16
+@dependent4 = private constant [16 x float] [
+  float f0x3F4CCCCD, float f0x3F19999A, float f0x3F000000, float f0x3E99999A,
+  float f0x3E99999A, float f0x3DCCCCCD, float f0x3F19999A, float f0x3F4CCCCD,
+  float f0x3E4CCCCD, float f0x3F19999A, float f0x3DCCCCCD, float f0x3F333333,
+  float f0x3F4CCCCD, float f0x3F19999A, float f0x3F000000, float f0x3E99999A], align 16
+@large3 = private constant [9 x float] [
+  float f0x5D800000, float 0.0, float 0.0,
+  float 0.0, float f0x5D800000, float 0.0,
+  float 0.0, float 0.0, float f0x5D800000], align 16
+@reflect4 = private constant [16 x float] [
+  float f0xA1800000, float 0.0, float 0.0, float 0.0,
+  float 0.0, float f0x21800000, float 0.0, float 0.0,
+  float 0.0, float 0.0, float f0x21800000, float 0.0,
+  float 0.0, float 0.0, float 0.0, float f0x21800000], align 16
+@t_reject = private constant [33 x i8] c"linalg/FP32 compensated singular\00"
+@t_range = private constant [36 x i8] c"linalg/FP32 scaled inverse and sign\00"
+
+define internal void @test_matrix_range() nounwind {
+entry:
+  %out = alloca [16 x float], align 16
+  store float 17.0, ptr %out, align 4
+  %r3 = call i32 @lml_mat3_invert_compensated(ptr @dependent3, ptr %out)
+  %x3 = load float, ptr %out, align 4
+  %keep3 = fcmp oeq float %x3, 17.0
+  %r4 = call i32 @lml_mat4_invert_compensated(ptr @dependent4, ptr %out)
+  %x4 = load float, ptr %out, align 4
+  %keep4 = fcmp oeq float %x4, 17.0
+  %keep = and i1 %keep3, %keep4
+  %either = or i32 %r3, %r4
+  %rejected = icmp eq i32 %either, 0
+  %ok = and i1 %keep, %rejected
+  %pass = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_reject, i32 %pass)
+  %large = call i32 @lml_mat3_invert_compensated(ptr @large3, ptr %out)
+  %a = load float, ptr %out, align 4
+  %small = call i32 @lml_mat4_invert_compensated(ptr @reflect4, ptr %out)
+  %b = load float, ptr %out, align 4
+  %neg = call i32 @lml_mat4_swaps_handedness_compensated(ptr @reflect4)
+  %va = fcmp oeq float %a, f0x21800000
+  %vb = fcmp oeq float %b, f0xDD800000
+  %values = and i1 %va, %vb
+  %valid = zext i1 %values to i32
+  %both = and i32 %large, %small
+  %sign = and i32 %both, %neg
+  %result = and i32 %sign, %valid
+  call void @lml_test_record(ptr @t_range, i32 %result)
+  ret void
 }

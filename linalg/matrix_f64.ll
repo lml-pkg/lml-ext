@@ -174,10 +174,66 @@ done:
   ret void
 }
 
+declare hidden i32 @lml_matrix_checked_copy(ptr captures(none), ptr captures(none), ptr captures(none), i64, i1) nounwind memory(argmem: readwrite)
+declare double @llvm.maxnum.f64(double, double)
+
+; B = D^-1 A. A positive power of two per row protects products and
+; Dekker splits without perturbing ordinary inputs. A 4x4 transform's
+; orientation only needs the upper-left 3x3 (stride=4, n=3).
+define internal void @scale_rows(ptr captures(none) %m, ptr captures(none) %scaled, ptr captures(none) %scales, i64 %stride, i64 %n) nounwind memory(argmem: readwrite) {
+entry:
+  br label %row
+row:
+  %r = phi i64 [ 0, %entry ], [ %rn, %advance ]
+  %in_base = mul i64 %r, %stride
+  %out_base = mul i64 %r, %n
+  br label %peak
+peak:
+  %i = phi i64 [ 0, %row ], [ %in, %peak ]
+  %hi = phi double [ f0x0010000000000000, %row ], [ %max, %peak ]
+  %idx = add i64 %in_base, %i
+  %src = getelementptr double, ptr %m, i64 %idx
+  %v = load double, ptr %src, align 8
+  %a = call double @llvm.fabs.f64(double %v)
+  %max = call double @llvm.maxnum.f64(double %hi, double %a)
+  %in = add i64 %i, 1
+  %more = icmp ult i64 %in, %n
+  br i1 %more, label %peak, label %factor
+factor:
+  %bits = bitcast double %max to i64
+  %exponent = and i64 %bits, 9218868437227405312
+  %scale = bitcast i64 %exponent to double
+  %sp = getelementptr double, ptr %scales, i64 %r
+  store double %scale, ptr %sp, align 8
+  br label %copy
+copy:
+  %c = phi i64 [ 0, %factor ], [ %cn, %copy ]
+  %si = add i64 %in_base, %c
+  %di = add i64 %out_base, %c
+  %p = getelementptr double, ptr %m, i64 %si
+  %q = getelementptr double, ptr %scaled, i64 %di
+  %x = load double, ptr %p, align 8
+  %b = fdiv double %x, %scale
+  store double %b, ptr %q, align 8
+  %cn = add i64 %c, 1
+  %again = icmp ult i64 %cn, %n
+  br i1 %again, label %copy, label %advance
+advance:
+  %rn = add i64 %r, 1
+  %next = icmp ult i64 %rn, %n
+  br i1 %next, label %row, label %done
+done:
+  ret void
+}
+
 ; API: FP64: Invert a 3×3 double matrix with compensated arithmetic. Returns 1 on success.
 define dso_local i32 @lml_mat3_invert_compensated_f64(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
-  %a = load [9 x double], ptr %m, align 8
+  %candidate = alloca [9 x double], align 16
+  %scaled = alloca [9 x double], align 16
+  %scales = alloca [3 x double], align 8
+  call void @scale_rows(ptr %m, ptr %scaled, ptr %scales, i64 3, i64 3)
+  %a = load [9 x double], ptr %scaled, align 8
   %m00 = extractvalue [9 x double] %a, 0
   %m01 = extractvalue [9 x double] %a, 1
   %m02 = extractvalue [9 x double] %a, 2
@@ -196,60 +252,58 @@ solve:
   %scale = fdiv double 1.0, %det
   %v0 = call double @lml_diff_of_products_f64(double %m11, double %m22, double %m12, double %m21)
   %r0 = fmul double %scale, %v0
-  %f0 = call i1 @finite_double(double %r0)
   %v1 = call double @lml_diff_of_products_f64(double %m21, double %m02, double %m22, double %m01)
   %r1 = fmul double %scale, %v1
-  %f1 = call i1 @finite_double(double %r1)
-  %ok1 = and i1 %f0, %f1
   %v2 = call double @lml_diff_of_products_f64(double %m01, double %m12, double %m02, double %m11)
   %r2 = fmul double %scale, %v2
-  %f2 = call i1 @finite_double(double %r2)
-  %ok2 = and i1 %ok1, %f2
   %v3 = call double @lml_diff_of_products_f64(double %m12, double %m20, double %m10, double %m22)
   %r3 = fmul double %scale, %v3
-  %f3 = call i1 @finite_double(double %r3)
-  %ok3 = and i1 %ok2, %f3
   %v4 = call double @lml_diff_of_products_f64(double %m22, double %m00, double %m20, double %m02)
   %r4 = fmul double %scale, %v4
-  %f4 = call i1 @finite_double(double %r4)
-  %ok4 = and i1 %ok3, %f4
   %v5 = call double @lml_diff_of_products_f64(double %m02, double %m10, double %m00, double %m12)
   %r5 = fmul double %scale, %v5
-  %f5 = call i1 @finite_double(double %r5)
-  %ok5 = and i1 %ok4, %f5
   %v6 = call double @lml_diff_of_products_f64(double %m10, double %m21, double %m11, double %m20)
   %r6 = fmul double %scale, %v6
-  %f6 = call i1 @finite_double(double %r6)
-  %ok6 = and i1 %ok5, %f6
   %v7 = call double @lml_diff_of_products_f64(double %m20, double %m01, double %m21, double %m00)
   %r7 = fmul double %scale, %v7
-  %f7 = call i1 @finite_double(double %r7)
-  %ok7 = and i1 %ok6, %f7
   %v8 = call double @lml_diff_of_products_f64(double %m00, double %m11, double %m01, double %m10)
   %r8 = fmul double %scale, %v8
-  %f8 = call i1 @finite_double(double %r8)
-  %ok8 = and i1 %ok7, %f8
-  br i1 %ok8, label %commit, label %fail
-commit:
-  %d0 = getelementptr double, ptr %out, i64 0
-  store double %r0, ptr %d0, align 8
-  %d1 = getelementptr double, ptr %out, i64 1
-  store double %r1, ptr %d1, align 8
-  %d2 = getelementptr double, ptr %out, i64 2
-  store double %r2, ptr %d2, align 8
-  %d3 = getelementptr double, ptr %out, i64 3
-  store double %r3, ptr %d3, align 8
-  %d4 = getelementptr double, ptr %out, i64 4
-  store double %r4, ptr %d4, align 8
-  %d5 = getelementptr double, ptr %out, i64 5
-  store double %r5, ptr %d5, align 8
-  %d6 = getelementptr double, ptr %out, i64 6
-  store double %r6, ptr %d6, align 8
-  %d7 = getelementptr double, ptr %out, i64 7
-  store double %r7, ptr %d7, align 8
-  %d8 = getelementptr double, ptr %out, i64 8
-  store double %r8, ptr %d8, align 8
-  ret i32 1
+  ; A^-1 = B^-1 D^-1: undo row scaling on the columns.
+  %sp0 = getelementptr double, ptr %scales, i64 0
+  %sc0 = load double, ptr %sp0, align 8
+  %sp1 = getelementptr double, ptr %scales, i64 1
+  %sc1 = load double, ptr %sp1, align 8
+  %sp2 = getelementptr double, ptr %scales, i64 2
+  %sc2 = load double, ptr %sp2, align 8
+  %unscaled0 = fdiv double %r0, %sc0
+  %dst0 = getelementptr double, ptr %candidate, i64 0
+  store double %unscaled0, ptr %dst0, align 8
+  %unscaled1 = fdiv double %r1, %sc1
+  %dst1 = getelementptr double, ptr %candidate, i64 1
+  store double %unscaled1, ptr %dst1, align 8
+  %unscaled2 = fdiv double %r2, %sc2
+  %dst2 = getelementptr double, ptr %candidate, i64 2
+  store double %unscaled2, ptr %dst2, align 8
+  %unscaled3 = fdiv double %r3, %sc0
+  %dst3 = getelementptr double, ptr %candidate, i64 3
+  store double %unscaled3, ptr %dst3, align 8
+  %unscaled4 = fdiv double %r4, %sc1
+  %dst4 = getelementptr double, ptr %candidate, i64 4
+  store double %unscaled4, ptr %dst4, align 8
+  %unscaled5 = fdiv double %r5, %sc2
+  %dst5 = getelementptr double, ptr %candidate, i64 5
+  store double %unscaled5, ptr %dst5, align 8
+  %unscaled6 = fdiv double %r6, %sc0
+  %dst6 = getelementptr double, ptr %candidate, i64 6
+  store double %unscaled6, ptr %dst6, align 8
+  %unscaled7 = fdiv double %r7, %sc1
+  %dst7 = getelementptr double, ptr %candidate, i64 7
+  store double %unscaled7, ptr %dst7, align 8
+  %unscaled8 = fdiv double %r8, %sc2
+  %dst8 = getelementptr double, ptr %candidate, i64 8
+  store double %unscaled8, ptr %dst8, align 8
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 3, i1 true)
+  ret i32 %result
 fail:
   ret i32 0
 }
@@ -370,7 +424,11 @@ done:
 ; API: FP64: Invert a 4×4 double matrix with compensated arithmetic. Returns 1 on success.
 define dso_local i32 @lml_mat4_invert_compensated_f64(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
-  %a = load [16 x double], ptr %m, align 8
+  %candidate = alloca [16 x double], align 16
+  %scaled = alloca [16 x double], align 16
+  %scales = alloca [4 x double], align 8
+  call void @scale_rows(ptr %m, ptr %scaled, ptr %scales, i64 4, i64 4)
+  %a = load [16 x double], ptr %scaled, align 8
   %m00 = extractvalue [16 x double] %a, 0
   %m01 = extractvalue [16 x double] %a, 1
   %m02 = extractvalue [16 x double] %a, 2
@@ -411,117 +469,110 @@ solve:
   %negm12 = fneg double %m12
   %v0 = call double @mat_dot3_64(double %m11, double %c5, double %m13, double %c3, double %negm12, double %c4)
   %r0 = fmul double %scale, %v0
-  %f0 = call i1 @finite_double(double %r0)
   %negm01 = fneg double %m01
   %negm03 = fneg double %m03
   %v1 = call double @mat_dot3_64(double %negm01, double %c5, double %m02, double %c4, double %negm03, double %c3)
   %r1 = fmul double %scale, %v1
-  %f1 = call i1 @finite_double(double %r1)
-  %ok1 = and i1 %f0, %f1
   %negm32 = fneg double %m32
   %v2 = call double @mat_dot3_64(double %m31, double %s5, double %m33, double %s3, double %negm32, double %s4)
   %r2 = fmul double %scale, %v2
-  %f2 = call i1 @finite_double(double %r2)
-  %ok2 = and i1 %ok1, %f2
   %negm21 = fneg double %m21
   %negm23 = fneg double %m23
   %v3 = call double @mat_dot3_64(double %negm21, double %s5, double %m22, double %s4, double %negm23, double %s3)
   %r3 = fmul double %scale, %v3
-  %f3 = call i1 @finite_double(double %r3)
-  %ok3 = and i1 %ok2, %f3
   %negm10 = fneg double %m10
   %negm13 = fneg double %m13
   %v4 = call double @mat_dot3_64(double %negm10, double %c5, double %m12, double %c2, double %negm13, double %c1)
   %r4 = fmul double %scale, %v4
-  %f4 = call i1 @finite_double(double %r4)
-  %ok4 = and i1 %ok3, %f4
   %negm02 = fneg double %m02
   %v5 = call double @mat_dot3_64(double %m00, double %c5, double %m03, double %c1, double %negm02, double %c2)
   %r5 = fmul double %scale, %v5
-  %f5 = call i1 @finite_double(double %r5)
-  %ok5 = and i1 %ok4, %f5
   %negm30 = fneg double %m30
   %negm33 = fneg double %m33
   %v6 = call double @mat_dot3_64(double %negm30, double %s5, double %m32, double %s2, double %negm33, double %s1)
   %r6 = fmul double %scale, %v6
-  %f6 = call i1 @finite_double(double %r6)
-  %ok6 = and i1 %ok5, %f6
   %negm22 = fneg double %m22
   %v7 = call double @mat_dot3_64(double %m20, double %s5, double %m23, double %s1, double %negm22, double %s2)
   %r7 = fmul double %scale, %v7
-  %f7 = call i1 @finite_double(double %r7)
-  %ok7 = and i1 %ok6, %f7
   %negm11 = fneg double %m11
   %v8 = call double @mat_dot3_64(double %m10, double %c4, double %m13, double %c0, double %negm11, double %c2)
   %r8 = fmul double %scale, %v8
-  %f8 = call i1 @finite_double(double %r8)
-  %ok8 = and i1 %ok7, %f8
   %negm00 = fneg double %m00
   %v9 = call double @mat_dot3_64(double %negm00, double %c4, double %m01, double %c2, double %negm03, double %c0)
   %r9 = fmul double %scale, %v9
-  %f9 = call i1 @finite_double(double %r9)
-  %ok9 = and i1 %ok8, %f9
   %negm31 = fneg double %m31
   %v10 = call double @mat_dot3_64(double %m30, double %s4, double %m33, double %s0, double %negm31, double %s2)
   %r10 = fmul double %scale, %v10
-  %f10 = call i1 @finite_double(double %r10)
-  %ok10 = and i1 %ok9, %f10
   %negm20 = fneg double %m20
   %v11 = call double @mat_dot3_64(double %negm20, double %s4, double %m21, double %s2, double %negm23, double %s0)
   %r11 = fmul double %scale, %v11
-  %f11 = call i1 @finite_double(double %r11)
-  %ok11 = and i1 %ok10, %f11
   %v12 = call double @mat_dot3_64(double %negm10, double %c3, double %m11, double %c1, double %negm12, double %c0)
   %r12 = fmul double %scale, %v12
-  %f12 = call i1 @finite_double(double %r12)
-  %ok12 = and i1 %ok11, %f12
   %v13 = call double @mat_dot3_64(double %m00, double %c3, double %m02, double %c0, double %negm01, double %c1)
   %r13 = fmul double %scale, %v13
-  %f13 = call i1 @finite_double(double %r13)
-  %ok13 = and i1 %ok12, %f13
   %v14 = call double @mat_dot3_64(double %negm30, double %s3, double %m31, double %s1, double %negm32, double %s0)
   %r14 = fmul double %scale, %v14
-  %f14 = call i1 @finite_double(double %r14)
-  %ok14 = and i1 %ok13, %f14
   %v15 = call double @mat_dot3_64(double %m20, double %s3, double %m22, double %s0, double %negm21, double %s1)
   %r15 = fmul double %scale, %v15
-  %f15 = call i1 @finite_double(double %r15)
-  %ok15 = and i1 %ok14, %f15
-  br i1 %ok15, label %commit, label %fail
-commit:
-  %dst0 = getelementptr double, ptr %out, i64 0
-  store double %r0, ptr %dst0, align 8
-  %dst1 = getelementptr double, ptr %out, i64 1
-  store double %r1, ptr %dst1, align 8
-  %dst2 = getelementptr double, ptr %out, i64 2
-  store double %r2, ptr %dst2, align 8
-  %dst3 = getelementptr double, ptr %out, i64 3
-  store double %r3, ptr %dst3, align 8
-  %dst4 = getelementptr double, ptr %out, i64 4
-  store double %r4, ptr %dst4, align 8
-  %dst5 = getelementptr double, ptr %out, i64 5
-  store double %r5, ptr %dst5, align 8
-  %dst6 = getelementptr double, ptr %out, i64 6
-  store double %r6, ptr %dst6, align 8
-  %dst7 = getelementptr double, ptr %out, i64 7
-  store double %r7, ptr %dst7, align 8
-  %dst8 = getelementptr double, ptr %out, i64 8
-  store double %r8, ptr %dst8, align 8
-  %dst9 = getelementptr double, ptr %out, i64 9
-  store double %r9, ptr %dst9, align 8
-  %dst10 = getelementptr double, ptr %out, i64 10
-  store double %r10, ptr %dst10, align 8
-  %dst11 = getelementptr double, ptr %out, i64 11
-  store double %r11, ptr %dst11, align 8
-  %dst12 = getelementptr double, ptr %out, i64 12
-  store double %r12, ptr %dst12, align 8
-  %dst13 = getelementptr double, ptr %out, i64 13
-  store double %r13, ptr %dst13, align 8
-  %dst14 = getelementptr double, ptr %out, i64 14
-  store double %r14, ptr %dst14, align 8
-  %dst15 = getelementptr double, ptr %out, i64 15
-  store double %r15, ptr %dst15, align 8
-  ret i32 1
+  ; A^-1 = B^-1 D^-1: undo row scaling on the columns.
+  %sp0 = getelementptr double, ptr %scales, i64 0
+  %sc0 = load double, ptr %sp0, align 8
+  %sp1 = getelementptr double, ptr %scales, i64 1
+  %sc1 = load double, ptr %sp1, align 8
+  %sp2 = getelementptr double, ptr %scales, i64 2
+  %sc2 = load double, ptr %sp2, align 8
+  %sp3 = getelementptr double, ptr %scales, i64 3
+  %sc3 = load double, ptr %sp3, align 8
+  %unscaled0 = fdiv double %r0, %sc0
+  %dst0 = getelementptr double, ptr %candidate, i64 0
+  store double %unscaled0, ptr %dst0, align 8
+  %unscaled1 = fdiv double %r1, %sc1
+  %dst1 = getelementptr double, ptr %candidate, i64 1
+  store double %unscaled1, ptr %dst1, align 8
+  %unscaled2 = fdiv double %r2, %sc2
+  %dst2 = getelementptr double, ptr %candidate, i64 2
+  store double %unscaled2, ptr %dst2, align 8
+  %unscaled3 = fdiv double %r3, %sc3
+  %dst3 = getelementptr double, ptr %candidate, i64 3
+  store double %unscaled3, ptr %dst3, align 8
+  %unscaled4 = fdiv double %r4, %sc0
+  %dst4 = getelementptr double, ptr %candidate, i64 4
+  store double %unscaled4, ptr %dst4, align 8
+  %unscaled5 = fdiv double %r5, %sc1
+  %dst5 = getelementptr double, ptr %candidate, i64 5
+  store double %unscaled5, ptr %dst5, align 8
+  %unscaled6 = fdiv double %r6, %sc2
+  %dst6 = getelementptr double, ptr %candidate, i64 6
+  store double %unscaled6, ptr %dst6, align 8
+  %unscaled7 = fdiv double %r7, %sc3
+  %dst7 = getelementptr double, ptr %candidate, i64 7
+  store double %unscaled7, ptr %dst7, align 8
+  %unscaled8 = fdiv double %r8, %sc0
+  %dst8 = getelementptr double, ptr %candidate, i64 8
+  store double %unscaled8, ptr %dst8, align 8
+  %unscaled9 = fdiv double %r9, %sc1
+  %dst9 = getelementptr double, ptr %candidate, i64 9
+  store double %unscaled9, ptr %dst9, align 8
+  %unscaled10 = fdiv double %r10, %sc2
+  %dst10 = getelementptr double, ptr %candidate, i64 10
+  store double %unscaled10, ptr %dst10, align 8
+  %unscaled11 = fdiv double %r11, %sc3
+  %dst11 = getelementptr double, ptr %candidate, i64 11
+  store double %unscaled11, ptr %dst11, align 8
+  %unscaled12 = fdiv double %r12, %sc0
+  %dst12 = getelementptr double, ptr %candidate, i64 12
+  store double %unscaled12, ptr %dst12, align 8
+  %unscaled13 = fdiv double %r13, %sc1
+  %dst13 = getelementptr double, ptr %candidate, i64 13
+  store double %unscaled13, ptr %dst13, align 8
+  %unscaled14 = fdiv double %r14, %sc2
+  %dst14 = getelementptr double, ptr %candidate, i64 14
+  store double %unscaled14, ptr %dst14, align 8
+  %unscaled15 = fdiv double %r15, %sc3
+  %dst15 = getelementptr double, ptr %candidate, i64 15
+  store double %unscaled15, ptr %dst15, align 8
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 4, i1 true)
+  ret i32 %result
 fail:
   ret i32 0
 }
@@ -625,16 +676,19 @@ entry:
 ; API: FP64: Test orientation using the compensated 3×3 determinant of a 4×4 double matrix.
 define dso_local i32 @lml_mat4_swaps_handedness_f64(ptr captures(none) %m) nounwind memory(argmem: read) {
 entry:
-  %a = load [16 x double], ptr %m, align 8
-  %m00 = extractvalue [16 x double] %a, 0
-  %m01 = extractvalue [16 x double] %a, 1
-  %m02 = extractvalue [16 x double] %a, 2
-  %m10 = extractvalue [16 x double] %a, 4
-  %m11 = extractvalue [16 x double] %a, 5
-  %m12 = extractvalue [16 x double] %a, 6
-  %m20 = extractvalue [16 x double] %a, 8
-  %m21 = extractvalue [16 x double] %a, 9
-  %m22 = extractvalue [16 x double] %a, 10
+  %scaled = alloca [9 x double], align 16
+  %scales = alloca [3 x double], align 8
+  call void @scale_rows(ptr %m, ptr %scaled, ptr %scales, i64 4, i64 3)
+  %a = load [9 x double], ptr %scaled, align 16
+  %m00 = extractvalue [9 x double] %a, 0
+  %m01 = extractvalue [9 x double] %a, 1
+  %m02 = extractvalue [9 x double] %a, 2
+  %m10 = extractvalue [9 x double] %a, 3
+  %m11 = extractvalue [9 x double] %a, 4
+  %m12 = extractvalue [9 x double] %a, 5
+  %m20 = extractvalue [9 x double] %a, 6
+  %m21 = extractvalue [9 x double] %a, 7
+  %m22 = extractvalue [9 x double] %a, 8
   %det = call double @mat3_det64(double %m00, double %m01, double %m02, double %m10, double %m11, double %m12, double %m20, double %m21, double %m22)
   %swaps = fcmp olt double %det, 0.0
   %r = zext i1 %swaps to i32

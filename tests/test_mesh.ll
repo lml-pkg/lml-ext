@@ -6,6 +6,10 @@ declare void @lml_test_record(ptr, i32)
 
 define dso_local void @test_mesh_all() nounwind {
 entry:
+  %mixed = call i32 @test_mixed_mesh()
+  call void @lml_test_record(ptr @t_mixed, i32 %mixed)
+  %normal = call i32 @test_normal_range()
+  call void @lml_test_record(ptr @t_normals, i32 %normal)
   %loop = call i32 @test_loop()
   call void @lml_test_record(ptr @t_loop, i32 %loop)
   %refine = call i32 @test_refine()
@@ -148,4 +152,86 @@ define internal i32 @test_displace() nounwind {
 entry:
   %result = call i32 @refine_square(ptr @displace, i64 276, i1 true)
   ret i32 %result
+}
+
+@t_normals = private constant [41 x i8] c"mesh/FP32 weighted normals across scales\00"
+
+; Two perpendicular faces share vertex 0. Areas are in the ratio 1:2.
+@faces = private constant [6 x i32] [i32 0, i32 1, i32 2, i32 0, i32 2, i32 3]
+
+define internal i1 @weighted_normal(float %s) nounwind {
+entry:
+  %verts = alloca [12 x float], align 4
+  store [12 x float] zeroinitializer, ptr %verts, align 4
+  %a = getelementptr float, ptr %verts, i64 4
+  %b = getelementptr float, ptr %verts, i64 8
+  %c = getelementptr float, ptr %verts, i64 9
+  %twice = fmul float %s, 2.0
+  store float %s, ptr %a, align 4
+  store float %s, ptr %b, align 4
+  store float %twice, ptr %c, align 4
+  %p = call ptr @lml_mesh_smooth_normals_alloc(ptr %verts, i32 4, ptr @faces, i32 6)
+  %ok = icmp ne ptr %p, null
+  br i1 %ok, label %check, label %fail
+check:
+  %yp = getelementptr float, ptr %p, i64 1
+  %x = load float, ptr %p, align 4
+  %y = load float, ptr %yp, align 4
+  call void @lml_free(ptr %p)
+  %expected = fmul float %x, 2.0
+  %ratio = fcmp oeq float %y, %expected
+  %lo = fcmp ogt float %x, 0.447021484375
+  %hi = fcmp olt float %x, 0.447265625
+  %unit = and i1 %lo, %hi
+  %valid = and i1 %ratio, %unit
+  ret i1 %valid
+fail:
+  ret i1 false
+}
+
+define internal i32 @test_normal_range() nounwind {
+entry:
+  %small = call i1 @weighted_normal(float f0x0D800000)
+  %big = call i1 @weighted_normal(float f0x71800000)
+  %ok = and i1 %small, %big
+  %rc = zext i1 %ok to i32
+  ret i32 %rc
+}
+
+; Disconnected 2^-900 and 2^900 geometry must not share a scale. The
+; large pair also has different edge exponents but a 1:2 area ratio.
+@mixed_faces = private constant [9 x i32] [i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 3, i32 5, i32 6]
+@mixed_verts = private constant [21 x double] [
+  double 0.0, double 0.0, double 0.0,
+  double 0.0, double f0x07B0000000000000, double 0.0,
+  double 0.0, double 0.0, double f0x07B0000000000000,
+  double 0.0, double 0.0, double 0.0,
+  double 0.0, double f0x7830000000000000, double 0.0,
+  double 0.0, double 0.0, double f0x7830000000000000,
+  double f0x7840000000000000, double 0.0, double 0.0]
+@t_mixed = private constant [29 x i8] c"mesh/FP64 independent scales\00"
+declare ptr @lml_mesh_smooth_normals_alloc_f64(ptr, i32, ptr, i32)
+
+define internal i32 @test_mixed_mesh() nounwind {
+entry:
+  %p = call ptr @lml_mesh_smooth_normals_alloc_f64(ptr @mixed_verts, i32 7, ptr @mixed_faces, i32 9)
+  %ok = icmp ne ptr %p, null
+  br i1 %ok, label %check, label %fail
+check:
+  %xp = getelementptr double, ptr %p, i64 9
+  %yp = getelementptr double, ptr %p, i64 10
+  %small = load double, ptr %p, align 8
+  %x = load double, ptr %xp, align 8
+  %y = load double, ptr %yp, align 8
+  call void @lml_free(ptr %p)
+  %unit = fcmp oeq double %small, 1.0
+  %expected = fmul double %x, 2.0
+  %ratio = fcmp oeq double %y, %expected
+  %positive = fcmp ogt double %x, 0.4375
+  %ab = and i1 %unit, %ratio
+  %pass = and i1 %ab, %positive
+  %rc = zext i1 %pass to i32
+  ret i32 %rc
+fail:
+  ret i32 0
 }

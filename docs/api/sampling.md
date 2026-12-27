@@ -58,7 +58,7 @@ declare i16 @lml_bluenoise_texel_u16(ptr captures(none) %tex, i32 %tex_idx, i32 
 Fetch a raw blue-noise texel. Interpret the i16 as unsigned and keep the table alive.
 
 - [Implementation](../../sampling/sequences.ll#L1274): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L76)
+- [Direct test](../../tests/test_sampling.ll#L77)
 
 ## lml_bluenoise_unorm_f32
 
@@ -69,7 +69,7 @@ declare float @lml_bluenoise_unorm_f32(ptr captures(none) %tex, i32 %t, i32 %x, 
 Return a normalized FP32 blue-noise texel rather than the raw 16-bit pattern.
 
 - [Implementation](../../sampling/sequences.ll#L1292): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L77)
+- [Direct test](../../tests/test_sampling.ll#L78)
 
 ## lml_bluenoise_unorm_f64
 
@@ -113,7 +113,7 @@ declare i64 @lml_encode_morton2(i32 %x, i32 %y)
 Interleave two unsigned 32-bit coordinates into a 64-bit Morton code; not a row-major offset.
 
 - [Implementation](../../sampling/sequences.ll#L1323): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L156)
+- [Direct test](../../tests/test_sampling.ll#L157)
 
 ## lml_fast_owen_scramble
 
@@ -157,7 +157,7 @@ declare void @lml_halton_lut_init()
 Finish one-time digit table initialization before using the preinitialized sampling entry point.
 
 - [Implementation](../../sampling/sequences.ll#L603): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L149)
+- [Direct test](../../tests/test_sampling.ll#L150)
 
 ## lml_halton_scrambled_radical_inverse
 
@@ -168,7 +168,7 @@ declare float @lml_halton_scrambled_radical_inverse(i32 %base_idx, i64 %a_in, i3
 Use a prime index and a seed. This variant retains the lazy table initialization guard.
 
 - [Implementation](../../sampling/sequences.ll#L860): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L148)
+- [Direct test](../../tests/test_sampling.ll#L149)
 
 ## lml_halton_scrambled_radical_inverse_f64
 
@@ -190,7 +190,7 @@ declare float @lml_halton_scrambled_radical_inverse_preinitialized(i32 %base_idx
 Call halton_lut_init first. This variant takes a prime index and skips the per-call initialization check.
 
 - [Implementation](../../sampling/sequences.ll#L845): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L150)
+- [Direct test](../../tests/test_sampling.ll#L151)
 
 ## lml_halton_scrambled_radical_inverse_preinitialized_f64
 
@@ -256,7 +256,7 @@ declare float @lml_invert_linear_sample_prepared(float %x, ptr captures(none) %s
 Recover the uniform variate for x in [0,1] using weights from lml_prepare_linear.
 
 - [Implementation](../../sampling/sampling.ll#L666): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L396)
+- [Direct test](../../tests/test_sampling.ll#L397)
 
 ## lml_invert_linear_sample_prepared_f64
 
@@ -267,7 +267,7 @@ declare double @lml_invert_linear_sample_prepared_f64(double %x, ptr captures(no
 FP64: Recover the uniform variate for x in [0,1] using weights from lml_prepare_linear_f64.
 
 - [Implementation](../../sampling/sampling_f64.ll#L1293): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L440)
+- [Direct test](../../tests/test_sampling.ll#L441)
 
 ## lml_linear_pdf
 
@@ -300,7 +300,7 @@ declare float @lml_linear_pdf_prepared(float %x, ptr captures(none) %src)
 Evaluate the linear PDF, zero outside [0,1] using weights from lml_prepare_linear.
 
 - [Implementation](../../sampling/sampling.ll#L578): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L397)
+- [Direct test](../../tests/test_sampling.ll#L398)
 
 ## lml_linear_pdf_prepared_f64
 
@@ -311,7 +311,7 @@ declare double @lml_linear_pdf_prepared_f64(double %x, ptr captures(none) %src)
 FP64: Evaluate the linear PDF, zero outside [0,1] using weights from lml_prepare_linear_f64.
 
 - [Implementation](../../sampling/sampling_f64.ll#L1205): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L441)
+- [Direct test](../../tests/test_sampling.ll#L442)
 
 ## lml_owen_scramble
 
@@ -333,7 +333,7 @@ declare float @lml_owen_scrambled_radical_inverse_base3_f32(i64 %a_in, i32 %hash
 Reverse and scramble base-three digits with the supplied hash and FP32 scaling.
 
 - [Implementation](../../sampling/sequences.ll#L1364): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L230)
+- [Direct test](../../tests/test_sampling.ll#L231)
 
 ## lml_owen_scrambled_radical_inverse_indexed
 
@@ -344,7 +344,7 @@ declare float @lml_owen_scrambled_radical_inverse_indexed(i32 %base_idx, i64 %a_
 Supply a prime-table index and a scramble hash. Reusing both gives a deterministic reversed-digit sequence.
 
 - [Implementation](../../sampling/sequences.ll#L241): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L81)
+- [Direct test](../../tests/test_sampling.ll#L82)
 
 ## lml_owen_scrambled_radical_inverse_indexed_f32
 
@@ -355,7 +355,7 @@ declare float @lml_owen_scrambled_radical_inverse_indexed_f32(i32 %base_idx, i64
 Scramble reversed digits with a hash and FP32 scaling. Pass the prime-table index, not the numeric base.
 
 - [Implementation](../../sampling/sequences.ll#L1418): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L229)
+- [Direct test](../../tests/test_sampling.ll#L230)
 
 ## lml_owen_scrambled_radical_inverse_indexed_f64
 
@@ -376,8 +376,8 @@ declare void @lml_pc1d_free(ptr captures(none) %pc)
 
 Release owned CDF and distribution storage after sampling completes. The caller owns the descriptor.
 
-- [Implementation](../../sampling/sampling.ll#L1044): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L124)
+- [Implementation](../../sampling/sampling.ll#L1070): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_sampling.ll#L125)
 
 ## lml_pc1d_free_f64
 
@@ -398,8 +398,8 @@ declare i32 @lml_pc1d_init(ptr noalias captures(address_is_null) %pc, ptr noalia
 
 Copy absolute weights over increasing finite bounds to an owned distribution. On success release with `lml_pc1d_free`.
 
-- [Implementation](../../sampling/sampling.ll#L908): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L117)
+- [Implementation](../../sampling/sampling.ll#L934): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_sampling.ll#L118)
 
 ## lml_pc1d_init_f32_sequential
 
@@ -409,8 +409,8 @@ declare i32 @lml_pc1d_init_f32_sequential(ptr noalias captures(address_is_null) 
 
 Accumulate sequentially in FP32 with scaled range recovery. Tiny intervals may collapse. On success call `lml_pc1d_free`.
 
-- [Implementation](../../sampling/sampling.ll#L916): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L219)
+- [Implementation](../../sampling/sampling.ll#L942): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_sampling.ll#L220)
 
 ## lml_pc1d_init_sequential_f64
 
@@ -431,8 +431,8 @@ declare float @lml_pc1d_sample(ptr noalias captures(none) %pc, float %u, ptr noa
 
 Sample a live distribution with u in [0,1). Output PDF is a density over the domain, not a bin probability.
 
-- [Implementation](../../sampling/sampling.ll#L1058): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L121)
+- [Implementation](../../sampling/sampling.ll#L1084): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_sampling.ll#L122)
 
 ## lml_pc1d_sample_f64
 
@@ -476,7 +476,7 @@ declare void @lml_prepare_linear(ptr captures(none) %dst, float %left, float %ri
 Write caller-owned LmlLinearWeights for finite nonnegative endpoints. Reuse read-only; no allocation or release.
 
 - [Implementation](../../sampling/sampling.ll#L536): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L394)
+- [Direct test](../../tests/test_sampling.ll#L395)
 
 ## lml_prepare_linear_f64
 
@@ -487,7 +487,7 @@ declare void @lml_prepare_linear_f64(ptr captures(none) %dst, double %left, doub
 FP64: Write caller-owned LmlLinearWeightsd for finite nonnegative endpoints. Reuse read-only; no allocation or release.
 
 - [Implementation](../../sampling/sampling_f64.ll#L1163): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L438)
+- [Direct test](../../tests/test_sampling.ll#L439)
 
 ## lml_radical_inverse_indexed
 
@@ -498,7 +498,7 @@ declare float @lml_radical_inverse_indexed(i32 %base_idx, i64 %a_in)
 Pass a prime-table index, not the base. Map the integer's reversed digits to [0,1).
 
 - [Implementation](../../sampling/sequences.ll#L102): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L147)
+- [Direct test](../../tests/test_sampling.ll#L148)
 
 ## lml_radical_inverse_indexed_f32
 
@@ -509,7 +509,7 @@ declare float @lml_radical_inverse_indexed_f32(i32 %base_idx, i64 %a_in)
 Reverse digits using a prime index with FP32 scaling. The index is not the base itself.
 
 - [Implementation](../../sampling/sequences.ll#L1402): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L227)
+- [Direct test](../../tests/test_sampling.ll#L228)
 
 ## lml_radical_inverse_indexed_f64
 
@@ -531,7 +531,7 @@ declare float @lml_radical_inverse_with_base_f32(i64 %base, i64 %limit, float %i
 Supply the actual integer base, matching overflow limit and FP32 reciprocal. Do not substitute a prime-table index.
 
 - [Implementation](../../sampling/sequences.ll#L1336): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L153)
+- [Direct test](../../tests/test_sampling.ll#L154)
 
 ## lml_sample_bilinear
 
@@ -586,7 +586,7 @@ declare float @lml_sample_exponential(float %u, float %a)
 Pass the positive rate itself, not its reciprocal. Use a uniform value in [0,1).
 
 - [Implementation](../../sampling/sampling.ll#L460): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L100)
+- [Direct test](../../tests/test_sampling.ll#L101)
 
 ## lml_sample_exponential_f64
 
@@ -608,7 +608,7 @@ declare float @lml_sample_exponential_with_inv_rate(float %u_in, float %inv_sigm
 Pass the reciprocal rate. Clamp u below one before multiplying -log(1-u) by the supplied scale.
 
 - [Implementation](../../sampling/sampling.ll#L451): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L269)
+- [Direct test](../../tests/test_sampling.ll#L270)
 
 ## lml_sample_exponential_with_inv_rate_f64
 
@@ -652,7 +652,7 @@ declare float @lml_sample_linear_prepared(float %u, ptr captures(none) %src)
 Sample the linear CDF for u in [0,1) using weights from lml_prepare_linear.
 
 - [Implementation](../../sampling/sampling.ll#L631): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L395)
+- [Direct test](../../tests/test_sampling.ll#L396)
 
 ## lml_sample_linear_prepared_f64
 
@@ -663,7 +663,7 @@ declare double @lml_sample_linear_prepared_f64(double %u, ptr captures(none) %sr
 FP64: Sample the linear CDF for u in [0,1) using weights from lml_prepare_linear_f64.
 
 - [Implementation](../../sampling/sampling_f64.ll#L1258): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L439)
+- [Direct test](../../tests/test_sampling.ll#L440)
 
 ## lml_sample_uniform_cone
 
@@ -696,7 +696,7 @@ declare %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f %u
 Map a unit-square pair to a uniform disk concentrically. The square center maps to the origin.
 
 - [Implementation](../../sampling/sampling.ll#L205): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L131)
+- [Direct test](../../tests/test_sampling.ll#L132)
 
 ## lml_sample_uniform_disk_concentric_f64
 
@@ -784,7 +784,7 @@ declare %struct.LmlVec3f @lml_sample_uniform_triangle_barycentric(%struct.LmlVec
 Return barycentric weights, not Cartesian coordinates. Combine them with the triangle vertices.
 
 - [Implementation](../../sampling/sampling.ll#L345): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L67)
+- [Direct test](../../tests/test_sampling.ll#L68)
 
 ## lml_sample_uniform_triangle_barycentric_f64
 
@@ -850,7 +850,7 @@ declare void @lml_sobol_prepare8(ptr noalias captures(none) %directions, ptr noa
 Transpose and reverse direction data for eight-wide evaluation. Supply distinct table buffers; do not pass raw tables to the prepared lookup.
 
 - [Implementation](../../sampling/sequences.ll#L1111): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L184)
+- [Direct test](../../tests/test_sampling.ll#L185)
 
 ## lml_sobol_sample
 
@@ -883,7 +883,7 @@ declare <8 x float> @lml_sobol_sample_prepared_block8(ptr captures(none) %revers
 Use reversed data from sobol_prepare8. The block index selects eight consecutive dimensions, with one seed per lane.
 
 - [Implementation](../../sampling/sequences.ll#L1224): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sampling.ll#L186)
+- [Direct test](../../tests/test_sampling.ll#L187)
 
 ## lml_sobol_sample_prepared_block8_f64
 

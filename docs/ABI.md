@@ -189,8 +189,15 @@ Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
   rounding with wider temporaries; it is not a double-precision accumulator.
   `lml_vec3_{len,normalize}_f32`, `lml_angle_between_unit_vectors_rad_f32`,
   `lml_octahedral_decode_f32` and `lml_xform_rotate_deg_f32` and `lml_xform_perspective_fov_deg_f32` use
-  FP32 intermediates. Use the existing wider variants when squared lengths
-  or determinants are outside the binary32 range.
+  FP32 intermediates. For squared lengths outside the binary32 range use
+  the wider variants. The compensated FP32 inverse can retry using the
+  scaled FP64 elimination path; orientation can retry in FP64.
+* **Matrix inverse validity:** compensated 3×3 and 4×4 inverses stage the
+  result and check the absolute row sums of `I - A*X` in double precision
+  (maximum `2^-10` for FP32 results and `2^-30` for FP64). On failure
+  they return 0 without writing the destination. The FP64 inverse and
+  orientation test use positive row scales; orientation only inspects the
+  linear 3×3 part. This is a numerical check, not an exact rank test.
 * **sampling:** `lml_pc1d_init_f32_sequential` accumulates `(abs(value) * span) / n` in
   FP32 and shares the existing sample, PDF and release operations. For extreme
   ranges, all three constructors use the [scaled CDF fallback](../sampling/README.md#piecewise-constant-range-handling).

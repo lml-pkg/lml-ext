@@ -11,6 +11,7 @@ entry:
   call void @test_prepared_double()
   call void @test_pc_range_float()
   call void @test_pc_range_double()
+  call void @test_subnormal_pdf()
   call void @test_weight_ranges()
   %distributions = call i32 @test_distributions()
   call void @lml_test_record(ptr @t_distributions, i32 %distributions)
@@ -597,5 +598,85 @@ fail:
 record:
   %ok = phi i32 [ %v, %wide ], [ 0, %fail ]
   call void @lml_test_record(ptr @pc_range_double, i32 %ok)
+  ret void
+}
+
+
+; The area of [m,2m] is 1.5m and rounds to 2m for min_subnormal m.
+; Both bins must still have their original probabilities, 1/3 and 2/3.
+@pc_ratio32 = private constant [2 x float] [float f0x00000001, float f0x00000002]
+@pc_ratio64 = private constant [2 x double] [double f0x0000000000000001, double f0x0000000000000002]
+@pc_round_up = private constant [2 x double] [double f0x0000000000000002, double 0.0]
+@pc_round_down = private constant [3 x double] [double f0x0000000000000001, double f0x0000000000000001, double 0.0]
+@t_pc_pdf = private constant [28 x i8] c"sampling/PC1D subnormal PDF\00"
+@t_pc_round = private constant [28 x i8] c"sampling/PC1D area rounding\00"
+
+define internal i1 @check_pc_pdf32(ptr %ctor) nounwind {
+entry:
+  %pc = alloca { ptr, ptr, float, float, float, i32 }, align 8
+  %pdf = alloca float, align 4
+  %rc = call i32 %ctor(ptr %pc, ptr @pc_ratio32, i32 2, float 0.0, float 1.0)
+  %ok = icmp eq i32 %rc, 1
+  br i1 %ok, label %check, label %fail
+check:
+  %x = call float @lml_pc1d_sample(ptr %pc, float 0.125, ptr %pdf, ptr null)
+  %p = load float, ptr %pdf, align 4
+  %y = call float @lml_pc1d_sample(ptr %pc, float 0.75, ptr %pdf, ptr null)
+  %q = load float, ptr %pdf, align 4
+  call void @lml_pc1d_free(ptr %pc)
+  %sum = fadd float %p, %q
+  %mass = fcmp oeq float %sum, 2.0
+  %lo = fcmp ogt float %p, 0.666015625
+  %hi = fcmp olt float %p, 0.66796875
+  %ratio = and i1 %lo, %hi
+  %result = and i1 %ratio, %mass
+  ret i1 %result
+fail:
+  ret i1 false
+}
+
+define internal i1 @check_pc_pdf64() nounwind {
+entry:
+  %pc = alloca { ptr, ptr, double, double, double, i32 }, align 8
+  %pdf = alloca double, align 8
+  %rc = call i32 @lml_pc1d_init_sequential_f64(ptr %pc, ptr @pc_ratio64, i32 2, double 0.0, double 1.0)
+  %ok = icmp eq i32 %rc, 1
+  br i1 %ok, label %check, label %fail
+check:
+  %x = call double @lml_pc1d_sample_f64(ptr %pc, double 0.125, ptr %pdf, ptr null)
+  %p = load double, ptr %pdf, align 8
+  %y = call double @lml_pc1d_sample_f64(ptr %pc, double 0.75, ptr %pdf, ptr null)
+  %q = load double, ptr %pdf, align 8
+  call void @lml_pc1d_free_f64(ptr %pc)
+  %sum = fadd double %p, %q
+  %mass = fcmp oeq double %sum, 2.0
+  %lo = fcmp ogt double %p, 0.666015625
+  %hi = fcmp olt double %p, 0.66796875
+  %ratio = and i1 %lo, %hi
+  %result = and i1 %ratio, %mass
+  ret i1 %result
+fail:
+  ret i1 false
+}
+
+define internal void @test_subnormal_pdf() nounwind {
+entry:
+  %pc = alloca { ptr, ptr, double, double, double, i32 }, align 8
+  %a = call i1 @check_pc_pdf32(ptr @lml_pc1d_init)
+  %b = call i1 @check_pc_pdf32(ptr @lml_pc1d_init_f32_sequential)
+  %c = call i1 @check_pc_pdf64()
+  %ab = and i1 %a, %b
+  %abc = and i1 %ab, %c
+  %pdf = zext i1 %abc to i32
+  call void @lml_test_record(ptr @t_pc_pdf, i32 %pdf)
+  ; 0.625m rounds up while 1.25m/3 rounds down to zero.
+  %up = call i32 @lml_pc1d_init_sequential_f64(ptr %pc, ptr @pc_round_up, i32 2, double 0.0, double 0.625)
+  call void @lml_pc1d_free_f64(ptr %pc)
+  %down = call i32 @lml_pc1d_init_sequential_f64(ptr %pc, ptr @pc_round_down, i32 3, double 0.0, double 0.625)
+  call void @lml_pc1d_free_f64(ptr %pc)
+  %diff = sub i32 %up, %down
+  %pass = icmp eq i32 %diff, 1
+  %round = zext i1 %pass to i32
+  call void @lml_test_record(ptr @t_pc_round, i32 %round)
   ret void
 }

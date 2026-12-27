@@ -14,7 +14,7 @@ declare i32 @lml_mesh_displace_triquad_from_image_inplace(ptr %m, ptr %img, floa
 Refine and displace an exclusively owned LmlPlyTriQuadMesh using UVs. The image is borrowed; mesh buffers may move.
 
 - [Implementation](../../mesh/displace.ll#L850): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_mesh.ll#L89)
+- [Direct test](../../tests/test_mesh.ll#L93)
 
 ## lml_mesh_loop_subdivide
 
@@ -24,8 +24,8 @@ declare void @lml_mesh_loop_subdivide(ptr %verts_in, i32 %nv_in, ptr %idx_in, i3
 
 Borrow manifold triangle data with ni indices, not faces. Inspect output pointers and counts, then free new vertex and index arrays with `lml_free`.
 
-- [Implementation](../../mesh/loop.ll#L111): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_mesh.ll#L39)
+- [Implementation](../../mesh/loop.ll#L110): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_mesh.ll#L43)
 
 ## lml_mesh_loop_subdivide_f64
 
@@ -35,7 +35,7 @@ declare void @lml_mesh_loop_subdivide_f64(ptr %verts_in, i32 %nv_in, ptr %idx_in
 
 FP64: Borrow manifold triangle data (double Vec3d vertices) with ni indices, not faces. Inspect output pointers and counts, then free new vertex and index arrays with `lml_free`.
 
-- [Implementation](../../mesh/loop_f64.ll#L28): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../mesh/loop_f64.ll#L30): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L870)
 
 ## lml_mesh_refine_triquad_inplace
@@ -47,7 +47,7 @@ declare i32 @lml_mesh_refine_triquad_inplace(ptr %m, float %edge_len)
 Refine an exclusively owned LmlPlyTriQuadMesh to the edge length. Buffers may move; use `lml_ply_triquad_free` after use.
 
 - [Implementation](../../mesh/displace.ll#L735): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_mesh.ll#L96)
+- [Direct test](../../tests/test_mesh.ll#L100)
 
 ## lml_mesh_smooth_normals_alloc
 
@@ -57,8 +57,8 @@ declare ptr @lml_mesh_smooth_normals_alloc(ptr %verts, i32 %nv, ptr %idx, i32 %n
 
 Compute packed normals from borrowed positions and triangle indices; ni counts indices. Check null and free results with `lml_free`.
 
-- [Implementation](../../mesh/loop.ll#L748): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_mesh.ll#L57)
+- [Implementation](../../mesh/loop.ll#L747): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_mesh.ll#L173)
 
 ## lml_mesh_smooth_normals_alloc_f64
 
@@ -68,5 +68,5 @@ declare ptr @lml_mesh_smooth_normals_alloc_f64(ptr %verts, i32 %nv, ptr %idx, i3
 
 FP64: Compute packed double normals from borrowed double positions and triangle indices; ni counts indices. Check null and free results with `lml_free`.
 
-- [Implementation](../../mesh/loop_f64.ll#L665): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../mesh/loop_f64.ll#L667): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L884)

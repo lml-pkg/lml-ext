@@ -293,10 +293,20 @@ sr_next:
   %srm = icmp ult i64 %sr1, %n
   br i1 %srm, label %sr_loop, label %check_row
 
-; Check the actual rounded inverse. Bound every absolute row sum of
-; I - A*X by 2^-10, rejecting even finite but unusable float results.
 check_row:
-  %r = phi i64 [ 0, %sr_next ], [ %rn, %row_done ]
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 %n, i1 false)
+  ret i32 %result
+}
+
+; Check the actual rounded inverse. Bound every absolute row sum of
+; I - A*X by 2^-10 (FP32) or 2^-30 (FP64). Only publish after every row passes.
+define hidden i32 @lml_matrix_checked_copy(ptr captures(none) %m, ptr captures(none) %candidate, ptr captures(none) %out, i64 %n, i1 %wide) nounwind memory(argmem: readwrite) {
+entry:
+  %limit = select i1 %wide, double f0x3E10000000000000, double 0.0009765625
+  %shift = select i1 %wide, i64 3, i64 2
+  br label %check_row
+check_row:
+  %r = phi i64 [ 0, %entry ], [ %rn, %row_done ]
   %base = mul i64 %r, %n
   br label %check_col
 check_col:
@@ -304,17 +314,29 @@ check_col:
   %sum = phi double [ 0.0, %check_row ], [ %sum1, %col_done ]
   br label %dot
 dot:
-  %j = phi i64 [ 0, %check_col ], [ %jn, %dot ]
-  %acc = phi double [ 0.0, %check_col ], [ %acc1, %dot ]
+  %j = phi i64 [ 0, %check_col ], [ %jn, %product ]
+  %acc = phi double [ 0.0, %check_col ], [ %acc1, %product ]
   %aidx = add i64 %base, %j
   %jbase = mul i64 %j, %n
   %xidx = add i64 %jbase, %c
+  br i1 %wide, label %fp64, label %fp32
+fp64:
+  %ma = getelementptr double, ptr %m, i64 %aidx
+  %mx = getelementptr double, ptr %candidate, i64 %xidx
+  %da = load double, ptr %ma, align 8
+  %dx = load double, ptr %mx, align 8
+  br label %product
+fp32:
   %pa = getelementptr float, ptr %m, i64 %aidx
   %px = getelementptr float, ptr %candidate, i64 %xidx
   %a = load float, ptr %pa, align 4
   %x = load float, ptr %px, align 4
-  %ad = fpext float %a to double
-  %xd = fpext float %x to double
+  %fa = fpext float %a to double
+  %fx = fpext float %x to double
+  br label %product
+product:
+  %ad = phi double [ %da, %fp64 ], [ %fa, %fp32 ]
+  %xd = phi double [ %dx, %fp64 ], [ %fx, %fp32 ]
   %ax = fmul double %ad, %xd
   %acc1 = fadd double %acc, %ax
   %jn = add i64 %j, 1
@@ -330,15 +352,17 @@ col_done:
   %more_c = icmp ult i64 %cn, %n
   br i1 %more_c, label %check_col, label %row_check
 row_check:
-  %valid = fcmp ole double %sum1, 0.0009765625
+  %valid = fcmp ole double %sum1, %limit
   br i1 %valid, label %row_done, label %fail
 row_done:
   %rn = add i64 %r, 1
   %more_r = icmp ult i64 %rn, %n
   br i1 %more_r, label %check_row, label %commit
+fail:
+  ret i32 0
 commit:
   %count = mul i64 %n, %n
-  %bytes = shl i64 %count, 2
+  %bytes = shl i64 %count, %shift
   call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %candidate, i64 %bytes, i1 false)
   ret i32 1
 }
@@ -586,11 +610,11 @@ entry:
   %r0p = getelementptr %struct.LmlMat4, ptr %m, i64 0, i32 0, i64 0
   %r1p = getelementptr %struct.LmlMat4, ptr %m, i64 0, i32 0, i64 1
   %r2p = getelementptr %struct.LmlMat4, ptr %m, i64 0, i32 0, i64 2
-  %row0 = load <4 x float>, ptr %r0p, align 16
+  %row0 = load <4 x float>, ptr %r0p, align 4
   %r0 = fpext <4 x float> %row0 to <4 x double>
-  %row1 = load <4 x float>, ptr %r1p, align 16
+  %row1 = load <4 x float>, ptr %r1p, align 4
   %r1 = fpext <4 x float> %row1 to <4 x double>
-  %row2 = load <4 x float>, ptr %r2p, align 16
+  %row2 = load <4 x float>, ptr %r2p, align 4
   %r2 = fpext <4 x float> %row2 to <4 x double>
   %m00 = extractelement <4 x double> %r0, i32 0
   %m01 = extractelement <4 x double> %r0, i32 1
@@ -1240,6 +1264,7 @@ done:
 ; API: Invert a 3×3 matrix with compensated FP32 arithmetic. Supply distinct output storage and check success before using the inverse.
 define dso_local i32 @lml_mat3_invert_compensated(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
+  %candidate = alloca [9 x float], align 16
   %a = load [9 x float], ptr %m, align 4
   %m00 = extractvalue [9 x float] %a, 0
   %m01 = extractvalue [9 x float] %a, 1
@@ -1259,62 +1284,49 @@ solve:
   %scale = fdiv float 1.0, %det
   %v0 = call float @lml_diff_of_products_compensated(float %m11, float %m22, float %m12, float %m21)
   %r0 = fmul float %scale, %v0
-  %f0 = call i1 @finite_float(float %r0)
   %v1 = call float @lml_diff_of_products_compensated(float %m21, float %m02, float %m22, float %m01)
   %r1 = fmul float %scale, %v1
-  %f1 = call i1 @finite_float(float %r1)
-  %ok1 = and i1 %f0, %f1
   %v2 = call float @lml_diff_of_products_compensated(float %m01, float %m12, float %m02, float %m11)
   %r2 = fmul float %scale, %v2
-  %f2 = call i1 @finite_float(float %r2)
-  %ok2 = and i1 %ok1, %f2
   %v3 = call float @lml_diff_of_products_compensated(float %m12, float %m20, float %m10, float %m22)
   %r3 = fmul float %scale, %v3
-  %f3 = call i1 @finite_float(float %r3)
-  %ok3 = and i1 %ok2, %f3
   %v4 = call float @lml_diff_of_products_compensated(float %m22, float %m00, float %m20, float %m02)
   %r4 = fmul float %scale, %v4
-  %f4 = call i1 @finite_float(float %r4)
-  %ok4 = and i1 %ok3, %f4
   %v5 = call float @lml_diff_of_products_compensated(float %m02, float %m10, float %m00, float %m12)
   %r5 = fmul float %scale, %v5
-  %f5 = call i1 @finite_float(float %r5)
-  %ok5 = and i1 %ok4, %f5
   %v6 = call float @lml_diff_of_products_compensated(float %m10, float %m21, float %m11, float %m20)
   %r6 = fmul float %scale, %v6
-  %f6 = call i1 @finite_float(float %r6)
-  %ok6 = and i1 %ok5, %f6
   %v7 = call float @lml_diff_of_products_compensated(float %m20, float %m01, float %m21, float %m00)
   %r7 = fmul float %scale, %v7
-  %f7 = call i1 @finite_float(float %r7)
-  %ok7 = and i1 %ok6, %f7
   %v8 = call float @lml_diff_of_products_compensated(float %m00, float %m11, float %m01, float %m10)
   %r8 = fmul float %scale, %v8
-  %f8 = call i1 @finite_float(float %r8)
-  %ok8 = and i1 %ok7, %f8
-  br i1 %ok8, label %commit, label %fail
-commit:
-  %dst0 = getelementptr float, ptr %out, i64 0
+  %dst0 = getelementptr float, ptr %candidate, i64 0
   store float %r0, ptr %dst0, align 4
-  %dst1 = getelementptr float, ptr %out, i64 1
+  %dst1 = getelementptr float, ptr %candidate, i64 1
   store float %r1, ptr %dst1, align 4
-  %dst2 = getelementptr float, ptr %out, i64 2
+  %dst2 = getelementptr float, ptr %candidate, i64 2
   store float %r2, ptr %dst2, align 4
-  %dst3 = getelementptr float, ptr %out, i64 3
+  %dst3 = getelementptr float, ptr %candidate, i64 3
   store float %r3, ptr %dst3, align 4
-  %dst4 = getelementptr float, ptr %out, i64 4
+  %dst4 = getelementptr float, ptr %candidate, i64 4
   store float %r4, ptr %dst4, align 4
-  %dst5 = getelementptr float, ptr %out, i64 5
+  %dst5 = getelementptr float, ptr %candidate, i64 5
   store float %r5, ptr %dst5, align 4
-  %dst6 = getelementptr float, ptr %out, i64 6
+  %dst6 = getelementptr float, ptr %candidate, i64 6
   store float %r6, ptr %dst6, align 4
-  %dst7 = getelementptr float, ptr %out, i64 7
+  %dst7 = getelementptr float, ptr %candidate, i64 7
   store float %r7, ptr %dst7, align 4
-  %dst8 = getelementptr float, ptr %out, i64 8
+  %dst8 = getelementptr float, ptr %candidate, i64 8
   store float %r8, ptr %dst8, align 4
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 3, i1 false)
+  %valid = icmp ne i32 %result, 0
+  br i1 %valid, label %done, label %fail
+done:
   ret i32 1
 fail:
-  ret i32 0
+  ; A determinant or a cofactor may be outside the binary32 range.
+  %retry = call i32 @mat_invert(ptr %m, ptr %out, i64 3)
+  ret i32 %retry
 }
 
 ; Stage the product: out may also be either input.
@@ -1366,6 +1378,7 @@ done:
 ; API: Invert a 4×4 matrix with compensated FP32 arithmetic. Supply distinct output storage and check success before using the inverse.
 define dso_local i32 @lml_mat4_invert_compensated(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
+  %candidate = alloca [16 x float], align 16
   %a = load [16 x float], ptr %m, align 4
   %m00 = extractvalue [16 x float] %a, 0
   %m01 = extractvalue [16 x float] %a, 1
@@ -1407,119 +1420,92 @@ solve:
   %negm12 = fneg float %m12
   %v0 = call float @matrix_dot3(float %m11, float %c5, float %m13, float %c3, float %negm12, float %c4)
   %r0 = fmul float %scale, %v0
-  %f0 = call i1 @finite_float(float %r0)
   %negm01 = fneg float %m01
   %negm03 = fneg float %m03
   %v1 = call float @matrix_dot3(float %negm01, float %c5, float %m02, float %c4, float %negm03, float %c3)
   %r1 = fmul float %scale, %v1
-  %f1 = call i1 @finite_float(float %r1)
-  %ok1 = and i1 %f0, %f1
   %negm32 = fneg float %m32
   %v2 = call float @matrix_dot3(float %m31, float %s5, float %m33, float %s3, float %negm32, float %s4)
   %r2 = fmul float %scale, %v2
-  %f2 = call i1 @finite_float(float %r2)
-  %ok2 = and i1 %ok1, %f2
   %negm21 = fneg float %m21
   %negm23 = fneg float %m23
   %v3 = call float @matrix_dot3(float %negm21, float %s5, float %m22, float %s4, float %negm23, float %s3)
   %r3 = fmul float %scale, %v3
-  %f3 = call i1 @finite_float(float %r3)
-  %ok3 = and i1 %ok2, %f3
   %negm10 = fneg float %m10
   %negm13 = fneg float %m13
   %v4 = call float @matrix_dot3(float %negm10, float %c5, float %m12, float %c2, float %negm13, float %c1)
   %r4 = fmul float %scale, %v4
-  %f4 = call i1 @finite_float(float %r4)
-  %ok4 = and i1 %ok3, %f4
   %negm02 = fneg float %m02
   %v5 = call float @matrix_dot3(float %m00, float %c5, float %m03, float %c1, float %negm02, float %c2)
   %r5 = fmul float %scale, %v5
-  %f5 = call i1 @finite_float(float %r5)
-  %ok5 = and i1 %ok4, %f5
   %negm30 = fneg float %m30
   %negm33 = fneg float %m33
   %v6 = call float @matrix_dot3(float %negm30, float %s5, float %m32, float %s2, float %negm33, float %s1)
   %r6 = fmul float %scale, %v6
-  %f6 = call i1 @finite_float(float %r6)
-  %ok6 = and i1 %ok5, %f6
   %negm22 = fneg float %m22
   %v7 = call float @matrix_dot3(float %m20, float %s5, float %m23, float %s1, float %negm22, float %s2)
   %r7 = fmul float %scale, %v7
-  %f7 = call i1 @finite_float(float %r7)
-  %ok7 = and i1 %ok6, %f7
   %negm11 = fneg float %m11
   %v8 = call float @matrix_dot3(float %m10, float %c4, float %m13, float %c0, float %negm11, float %c2)
   %r8 = fmul float %scale, %v8
-  %f8 = call i1 @finite_float(float %r8)
-  %ok8 = and i1 %ok7, %f8
   %negm00 = fneg float %m00
   %v9 = call float @matrix_dot3(float %negm00, float %c4, float %m01, float %c2, float %negm03, float %c0)
   %r9 = fmul float %scale, %v9
-  %f9 = call i1 @finite_float(float %r9)
-  %ok9 = and i1 %ok8, %f9
   %negm31 = fneg float %m31
   %v10 = call float @matrix_dot3(float %m30, float %s4, float %m33, float %s0, float %negm31, float %s2)
   %r10 = fmul float %scale, %v10
-  %f10 = call i1 @finite_float(float %r10)
-  %ok10 = and i1 %ok9, %f10
   %negm20 = fneg float %m20
   %v11 = call float @matrix_dot3(float %negm20, float %s4, float %m21, float %s2, float %negm23, float %s0)
   %r11 = fmul float %scale, %v11
-  %f11 = call i1 @finite_float(float %r11)
-  %ok11 = and i1 %ok10, %f11
   %v12 = call float @matrix_dot3(float %negm10, float %c3, float %m11, float %c1, float %negm12, float %c0)
   %r12 = fmul float %scale, %v12
-  %f12 = call i1 @finite_float(float %r12)
-  %ok12 = and i1 %ok11, %f12
   %v13 = call float @matrix_dot3(float %m00, float %c3, float %m02, float %c0, float %negm01, float %c1)
   %r13 = fmul float %scale, %v13
-  %f13 = call i1 @finite_float(float %r13)
-  %ok13 = and i1 %ok12, %f13
   %v14 = call float @matrix_dot3(float %negm30, float %s3, float %m31, float %s1, float %negm32, float %s0)
   %r14 = fmul float %scale, %v14
-  %f14 = call i1 @finite_float(float %r14)
-  %ok14 = and i1 %ok13, %f14
   %v15 = call float @matrix_dot3(float %m20, float %s3, float %m22, float %s0, float %negm21, float %s1)
   %r15 = fmul float %scale, %v15
-  %f15 = call i1 @finite_float(float %r15)
-  %ok15 = and i1 %ok14, %f15
-  br i1 %ok15, label %commit, label %fail
-commit:
-  %dst0 = getelementptr float, ptr %out, i64 0
+  %dst0 = getelementptr float, ptr %candidate, i64 0
   store float %r0, ptr %dst0, align 4
-  %dst1 = getelementptr float, ptr %out, i64 1
+  %dst1 = getelementptr float, ptr %candidate, i64 1
   store float %r1, ptr %dst1, align 4
-  %dst2 = getelementptr float, ptr %out, i64 2
+  %dst2 = getelementptr float, ptr %candidate, i64 2
   store float %r2, ptr %dst2, align 4
-  %dst3 = getelementptr float, ptr %out, i64 3
+  %dst3 = getelementptr float, ptr %candidate, i64 3
   store float %r3, ptr %dst3, align 4
-  %dst4 = getelementptr float, ptr %out, i64 4
+  %dst4 = getelementptr float, ptr %candidate, i64 4
   store float %r4, ptr %dst4, align 4
-  %dst5 = getelementptr float, ptr %out, i64 5
+  %dst5 = getelementptr float, ptr %candidate, i64 5
   store float %r5, ptr %dst5, align 4
-  %dst6 = getelementptr float, ptr %out, i64 6
+  %dst6 = getelementptr float, ptr %candidate, i64 6
   store float %r6, ptr %dst6, align 4
-  %dst7 = getelementptr float, ptr %out, i64 7
+  %dst7 = getelementptr float, ptr %candidate, i64 7
   store float %r7, ptr %dst7, align 4
-  %dst8 = getelementptr float, ptr %out, i64 8
+  %dst8 = getelementptr float, ptr %candidate, i64 8
   store float %r8, ptr %dst8, align 4
-  %dst9 = getelementptr float, ptr %out, i64 9
+  %dst9 = getelementptr float, ptr %candidate, i64 9
   store float %r9, ptr %dst9, align 4
-  %dst10 = getelementptr float, ptr %out, i64 10
+  %dst10 = getelementptr float, ptr %candidate, i64 10
   store float %r10, ptr %dst10, align 4
-  %dst11 = getelementptr float, ptr %out, i64 11
+  %dst11 = getelementptr float, ptr %candidate, i64 11
   store float %r11, ptr %dst11, align 4
-  %dst12 = getelementptr float, ptr %out, i64 12
+  %dst12 = getelementptr float, ptr %candidate, i64 12
   store float %r12, ptr %dst12, align 4
-  %dst13 = getelementptr float, ptr %out, i64 13
+  %dst13 = getelementptr float, ptr %candidate, i64 13
   store float %r13, ptr %dst13, align 4
-  %dst14 = getelementptr float, ptr %out, i64 14
+  %dst14 = getelementptr float, ptr %candidate, i64 14
   store float %r14, ptr %dst14, align 4
-  %dst15 = getelementptr float, ptr %out, i64 15
+  %dst15 = getelementptr float, ptr %candidate, i64 15
   store float %r15, ptr %dst15, align 4
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 4, i1 false)
+  %valid = icmp ne i32 %result, 0
+  br i1 %valid, label %done, label %fail
+done:
   ret i32 1
 fail:
-  ret i32 0
+  ; A determinant or a cofactor may be outside the binary32 range.
+  %retry = call i32 @mat_invert(ptr %m, ptr %out, i64 4)
+  ret i32 %retry
 }
 
 ; API: Compose transforms using compensated dot products and the reversed inverse order. Use a distinct output transform.
@@ -1673,6 +1659,15 @@ entry:
   %m21 = extractvalue [16 x float] %a, 9
   %m22 = extractvalue [16 x float] %a, 10
   %det = call float @mat3_det32(float %m00, float %m01, float %m02, float %m10, float %m11, float %m12, float %m20, float %m21, float %m22)
+  %abs = call float @llvm.fabs.f32(float %det)
+  %normal = fcmp oge float %abs, f0x00800000
+  %finite = fcmp olt float %abs, +inf
+  %ok = and i1 %normal, %finite
+  br i1 %ok, label %sign, label %wider
+wider:
+  %r64 = call i32 @lml_mat4_swaps_handedness(ptr %m)
+  ret i32 %r64
+sign:
   %swaps = fcmp olt float %det, 0.0
   %r = zext i1 %swaps to i32
   ret i32 %r

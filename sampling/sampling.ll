@@ -842,6 +842,26 @@ fp32:
   ret double %v
 }
 
+declare double @lml_ldexp(double, i32) memory(none)
+
+; Nonnegative finite inputs. For subnormals divide by min_normal,
+; leaving a significand of at least 2^-52 for nonzero values.
+define internal { double, i32 } @pc_split(double %v) nounwind memory(none) {
+entry:
+  %bits = bitcast double %v to i64
+  %biased = lshr i64 %bits, 52
+  %sub = icmp eq i64 %biased, 0
+  %b = select i1 %sub, i64 1, i64 %biased
+  %power = shl i64 %b, 52
+  %scale = bitcast i64 %power to double
+  %sig = fdiv double %v, %scale
+  %b32 = trunc i64 %b to i32
+  %exp = sub i32 %b32, 1023
+  %a = insertvalue { double, i32 } poison, double %sig, 0
+  %result = insertvalue { double, i32 } %a, i32 %exp, 1
+  ret { double, i32 } %result
+}
+
 ; Return {integral in original units, divisor for the rebuilt CDF}.
 define hidden { double, double } @lml_pc1d_rescale(ptr captures(none) %values, ptr captures(none) %cdf, i64 %n, double %lo, double %hi, i1 %wide) nounwind memory(argmem: readwrite) {
 entry:
@@ -881,24 +901,30 @@ step:
   br i1 %again, label %prefix, label %finish
 finish:
   ; Finite endpoints can have an infinite difference. Halve both first
-  ; and restore the factor of two on the peak in that case only.
+  ; and restore the factor of two in the final exponent.
   %diff = fsub double %hi, %lo
   %overflow = fcmp oeq double %diff, +inf
   %half_lo = fmul double %lo, 0.5
   %half_hi = fmul double %hi, 0.5
   %half = fsub double %half_hi, %half_lo
   %span = select i1 %overflow, double %half, double %diff
-  %twice = fmul double %peak, 2.0
-  %height = select i1 %overflow, double %twice, double %peak
-  ; Divide before multiplying a large span. For a tiny span multiply
-  ; by the peak first, so even a subnormal width can contribute.
+  ; Split off the peak's exponent before multiplying. If span is
+  ; subnormal its exponent must also be removed. Round into the
+  ; subnormal range only at the final ldexp, after division by n.
+  %a_peak = call { double, i32 } @pc_split(double %peak)
+  %a_span = call { double, i32 } @pc_split(double %span)
+  %p = extractvalue { double, i32 } %a_peak, 0
+  %s = extractvalue { double, i32 } %a_span, 0
+  %pe = extractvalue { double, i32 } %a_peak, 1
+  %se = extractvalue { double, i32 } %a_span, 1
+  %extra = zext i1 %overflow to i32
+  %base = add i32 %pe, %se
+  %e = add i32 %base, %extra
   %count = uitofp i64 %n to double
-  %mean = fdiv double %sum, %count
-  %small = fcmp ole double %span, 1.0
-  %first = select i1 %small, double %height, double %mean
-  %last = select i1 %small, double %mean, double %height
-  %part = fmul double %span, %first
-  %area = fmul double %part, %last
+  %mass = fmul double %p, %sum
+  %weighted = fmul double %s, %mass
+  %mean = fdiv double %weighted, %count
+  %area = call double @lml_ldexp(double %mean, i32 %e)
   %a = insertvalue { double, double } poison, double %area, 0
   %r = insertvalue { double, double } %a, double %sum, 1
   ret { double, double } %r
@@ -1112,11 +1138,27 @@ calc:
   %has_pdf = icmp ne ptr %out_pdf, null
   br i1 %has_pdf, label %st_pdf, label %ret_val
 st_pdf:
+  ; A subnormal integral can be off by a large relative factor. In
+  ; this case use the probability actually assigned by the CDF,
+  ; divided by the bin width, rather than the rounded integral.
+  %tiny = fcmp olt float %fint, f0x00800000
+  %positive = fcmp ogt float %fint, 0.0
+  %use_cdf = and i1 %tiny, %positive
+  br i1 %use_cdf, label %cdf_pdf, label %regular_pdf
+cdf_pdf:
+  %count = sitofp i32 %n to float
+  %mass = fmul float %dc, %count
+  %width = fsub float %max_v, %min_v
+  %density = fdiv float %mass, %width
+  br label %save_pdf
+regular_pdf:
   %fp = getelementptr float, ptr %func, i64 %o64
   %fv = load float, ptr %fp, align 4
-  %pos_fi = fcmp ogt float %fint, 0.0
   %pdf_q = fdiv float %fv, %fint
-  %pdf = select i1 %pos_fi, float %pdf_q, float 0.0
+  %regular = select i1 %positive, float %pdf_q, float 0.0
+  br label %save_pdf
+save_pdf:
+  %pdf = phi float [ %regular, %regular_pdf ], [ %density, %cdf_pdf ]
   store float %pdf, ptr %out_pdf, align 4
   br label %ret_val
 ret_val:

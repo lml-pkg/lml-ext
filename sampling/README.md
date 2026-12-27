@@ -46,7 +46,10 @@ The regular paths keep their respective accumulation order. If the bin width
 or accumulated area is out of range, or the total is too small to safely
 normalize subnormal areas, the constructors rebuild the CDF from the absolute
 weights relative to their largest value, using double intermediates. The
-stored integral and sample density still use the original units. Tiny intervals
+stored integral and sample density still use the original units. When the
+integral is subnormal, the sampler computes density from the selected CDF
+interval times the bin count divided by the domain width. This avoids using
+a heavily rounded integral as a divisor. Tiny intervals
 can still collapse at the precision of the stored CDF.
 
 A zero table stays uniform with density zero. A nonzero integral which rounds

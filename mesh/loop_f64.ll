@@ -14,7 +14,9 @@ declare %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d, %struct.LmlVec3d) m
 declare %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d, %struct.LmlVec3d) memory(none)
 declare %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d, double) memory(none)
 declare %struct.LmlVec3d @lml_vec3_cross_compensated_f64(%struct.LmlVec3d, %struct.LmlVec3d) memory(none)
-declare double @lml_vec3_len_f64(%struct.LmlVec3d) memory(none)
+declare %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d) memory(none)
+declare double @llvm.fabs.f64(double)
+declare double @llvm.maxnum.f64(double, double)
 
 ; ============================================================================
 ; LoopSubdiv: Loop Subdivision Surface Refinement
@@ -664,6 +666,140 @@ finish:
 ; API: FP64: Compute packed double normals from borrowed double positions and triangle indices; ni counts indices. Check null and free results with `lml_free`.
 define dso_local ptr @lml_mesh_smooth_normals_alloc_f64(ptr %verts, i32 %nv, ptr %idx, i32 %ni) nounwind {
 entry:
+  %p = call ptr @lml_mesh_normals(ptr %verts, i32 %nv, ptr %idx, i32 %ni, i1 true)
+  ret ptr %p
+}
+
+declare double @lml_ldexp(double, i32) memory(none)
+
+; Only FP64 inputs need an exponent alongside the area accumulator.
+; An edge is vector * 2^exponent. Independent positive powers of two
+; preserve the direction of its cross product with the other edge.
+%MeshEdge = type { %struct.LmlVec3d, i32 }
+
+define internal double @max_component(%struct.LmlVec3d %v) nounwind memory(none) {
+entry:
+  %x = extractvalue %struct.LmlVec3d %v, 0
+  %y = extractvalue %struct.LmlVec3d %v, 1
+  %z = extractvalue %struct.LmlVec3d %v, 2
+  %ax = call double @llvm.fabs.f64(double %x)
+  %ay = call double @llvm.fabs.f64(double %y)
+  %az = call double @llvm.fabs.f64(double %z)
+  %xy = call double @llvm.maxnum.f64(double %ax, double %ay)
+  %max = call double @llvm.maxnum.f64(double %xy, double %az)
+  ret double %max
+}
+
+define internal %MeshEdge @mesh_edge(%struct.LmlVec3d %a, %struct.LmlVec3d %b, i1 %wide) nounwind memory(none) {
+entry:
+  %diff = call %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d %a, %struct.LmlVec3d %b)
+  br i1 %wide, label %check, label %plain
+check:
+  %peak = call double @max_component(%struct.LmlVec3d %diff)
+  %huge = fcmp oeq double %peak, +inf
+  br i1 %huge, label %halve, label %range
+halve:
+  ; Even the difference of two finite positions can overflow.
+  %ha = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %a, double 0.5)
+  %hb = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %b, double 0.5)
+  %half = call %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d %ha, %struct.LmlVec3d %hb)
+  %hm = call double @max_component(%struct.LmlVec3d %half)
+  br label %scale
+range:
+  ; Leave ordinary geometry and its addition order alone.
+  %small = fcmp olt double %peak, f0x26F0000000000000
+  %big = fcmp ogt double %peak, f0x58F0000000000000
+  %outside = or i1 %small, %big
+  br i1 %outside, label %scale, label %plain
+plain:
+  %direct = insertvalue %MeshEdge zeroinitializer, %struct.LmlVec3d %diff, 0
+  ret %MeshEdge %direct
+scale:
+  %v = phi %struct.LmlVec3d [ %diff, %range ], [ %half, %halve ]
+  %max = phi double [ %peak, %range ], [ %hm, %halve ]
+  %bias = phi i32 [ 1023, %range ], [ 1022, %halve ]
+  %safe = call double @llvm.maxnum.f64(double %max, double f0x0010000000000000)
+  %bits = bitcast double %safe to i64
+  %power = and i64 %bits, 9218868437227405312
+  %unit = bitcast i64 %power to double
+  %factor = fdiv double 1.0, %unit
+  %rescaled = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %v, double %factor)
+  %exp64 = lshr i64 %power, 52
+  %biased = trunc i64 %exp64 to i32
+  %exp = sub i32 %biased, %bias
+  %t = insertvalue %MeshEdge poison, %struct.LmlVec3d %rescaled, 0
+  %r = insertvalue %MeshEdge %t, i32 %exp, 1
+  ret %MeshEdge %r
+}
+
+; Add areas at a common exponent local to this vertex. A tiny component
+; must not disappear merely because a disconnected face is very large.
+define internal void @add_normal(ptr captures(none) %norms, ptr captures(none) %powers, i64 %i, %struct.LmlVec3d %face, i32 %exponent) nounwind memory(argmem: readwrite) {
+entry:
+  %dst = getelementptr %struct.LmlVec3d, ptr %norms, i64 %i
+  %old = load %struct.LmlVec3d, ptr %dst, align 8
+  %narrow = icmp eq ptr %powers, null
+  br i1 %narrow, label %sum, label %check
+check:
+  %ep = getelementptr i32, ptr %powers, i64 %i
+  %prev = load i32, ptr %ep, align 4
+  %same = icmp eq i32 %exponent, %prev
+  br i1 %same, label %sum, label %adjust
+adjust:
+  %m = call double @max_component(%struct.LmlVec3d %face)
+  %zero = fcmp oeq double %m, 0.0
+  br i1 %zero, label %done, label %align
+align:
+  %om = call double @max_component(%struct.LmlVec3d %old)
+  %empty = fcmp oeq double %om, 0.0
+  %larger = icmp sgt i32 %exponent, %prev
+  %replace = or i1 %empty, %larger
+  %base = select i1 %replace, %struct.LmlVec3d %face, %struct.LmlVec3d %old
+  %other = select i1 %replace, %struct.LmlVec3d %old, %struct.LmlVec3d %face
+  %high = select i1 %replace, i32 %exponent, i32 %prev
+  %low = select i1 %replace, i32 %prev, i32 %exponent
+  store i32 %high, ptr %ep, align 4
+  %shift = sub i32 %low, %high
+  %x = extractvalue %struct.LmlVec3d %other, 0
+  %y = extractvalue %struct.LmlVec3d %other, 1
+  %z = extractvalue %struct.LmlVec3d %other, 2
+  %sx = call double @lml_ldexp(double %x, i32 %shift)
+  %sy = call double @lml_ldexp(double %y, i32 %shift)
+  %sz = call double @lml_ldexp(double %z, i32 %shift)
+  %scaled = call %struct.LmlVec3d @lml_vec3_make_f64(double %sx, double %sy, double %sz)
+  br label %sum
+sum:
+  %a = phi %struct.LmlVec3d [ %old, %entry ], [ %old, %check ], [ %base, %align ]
+  %b = phi %struct.LmlVec3d [ %face, %entry ], [ %face, %check ], [ %scaled, %align ]
+  %next = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %a, %struct.LmlVec3d %b)
+  store %struct.LmlVec3d %next, ptr %dst, align 8
+  br label %done
+done:
+  ret void
+}
+
+define internal %struct.LmlVec3d @load_position(ptr captures(none) %verts, i64 %i, i1 %wide) nounwind memory(argmem: read) alwaysinline {
+entry:
+  br i1 %wide, label %fp64, label %fp32
+fp64:
+  %p = getelementptr %struct.LmlVec3d, ptr %verts, i64 %i
+  %v = load %struct.LmlVec3d, ptr %p, align 8
+  ret %struct.LmlVec3d %v
+fp32:
+  %base = mul i64 %i, 3
+  %q = getelementptr float, ptr %verts, i64 %base
+  %xyz = load <3 x float>, ptr %q, align 4
+  %coords = fpext <3 x float> %xyz to <3 x double>
+  %x = extractelement <3 x double> %coords, i32 0
+  %y = extractelement <3 x double> %coords, i32 1
+  %z = extractelement <3 x double> %coords, i32 2
+  %d = call %struct.LmlVec3d @lml_vec3_make_f64(double %x, double %y, double %z)
+  ret %struct.LmlVec3d %d
+}
+
+; Accumulate unnormalized cross products in FP64 for both storage formats.
+define hidden ptr @lml_mesh_normals(ptr captures(address_is_null) %verts, i32 %nv, ptr captures(address_is_null) %idx, i32 %ni, i1 %wide) nounwind {
+entry:
   %nv_bad = icmp sle i32 %nv, 0
   %vp_bad = icmp eq ptr %verts, null
   %bad = or i1 %nv_bad, %vp_bad
@@ -675,8 +811,19 @@ alloc:
   %nb = mul i64 %nv64, 24
   %norms = call ptr @lml_alloc_zero(i64 %nb)
   %norms_n = icmp eq ptr %norms, null
-  br i1 %norms_n, label %ret_null, label %alloc_ok
+  br i1 %norms_n, label %ret_null, label %choose
+choose:
+  ; FP64: the result doubles as the accumulator; scratch holds exponents.
+  ; FP32: the accumulator is scratch; only the packed float output escapes.
+  %stride = select i1 %wide, i64 4, i64 12
+  %bytes = mul i64 %nv64, %stride
+  %aux = call ptr @lml_alloc_zero(i64 %bytes)
+  %failed = icmp eq ptr %aux, null
+  br i1 %failed, label %release, label %alloc_ok
 alloc_ok:
+  %powers = select i1 %wide, ptr %aux, ptr null
+  %out = select i1 %wide, ptr %norms, ptr %aux
+  %scratch = select i1 %wide, ptr %aux, ptr %norms
   %ip_bad = icmp eq ptr %idx, null
   %ntri = sdiv i32 %ni, 3
   %no_t = icmp sle i32 %ntri, 0
@@ -709,27 +856,20 @@ tri_acc:
   %ia64 = sext i32 %ia to i64
   %ib64 = sext i32 %ib to i64
   %ic64 = sext i32 %ic to i64
-  %va_p = getelementptr %struct.LmlVec3d, ptr %verts, i64 %ia64
-  %vb_p = getelementptr %struct.LmlVec3d, ptr %verts, i64 %ib64
-  %vc_p = getelementptr %struct.LmlVec3d, ptr %verts, i64 %ic64
-  %va = load %struct.LmlVec3d, ptr %va_p, align 8
-  %vb = load %struct.LmlVec3d, ptr %vb_p, align 8
-  %vc = load %struct.LmlVec3d, ptr %vc_p, align 8
-  %e1 = call %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d %vb, %struct.LmlVec3d %va)
-  %e2 = call %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d %vc, %struct.LmlVec3d %va)
+  %va = call %struct.LmlVec3d @load_position(ptr %verts, i64 %ia64, i1 %wide)
+  %vb = call %struct.LmlVec3d @load_position(ptr %verts, i64 %ib64, i1 %wide)
+  %vc = call %struct.LmlVec3d @load_position(ptr %verts, i64 %ic64, i1 %wide)
+  %ab = call %MeshEdge @mesh_edge(%struct.LmlVec3d %vb, %struct.LmlVec3d %va, i1 %wide)
+  %ac = call %MeshEdge @mesh_edge(%struct.LmlVec3d %vc, %struct.LmlVec3d %va, i1 %wide)
+  %e1 = extractvalue %MeshEdge %ab, 0
+  %e2 = extractvalue %MeshEdge %ac, 0
+  %ex1 = extractvalue %MeshEdge %ab, 1
+  %ex2 = extractvalue %MeshEdge %ac, 1
+  %exp = add i32 %ex1, %ex2
   %fn = call %struct.LmlVec3d @lml_vec3_cross_compensated_f64(%struct.LmlVec3d %e1, %struct.LmlVec3d %e2)
-  %na_p = getelementptr %struct.LmlVec3d, ptr %norms, i64 %ia64
-  %nb_p = getelementptr %struct.LmlVec3d, ptr %norms, i64 %ib64
-  %nc_p = getelementptr %struct.LmlVec3d, ptr %norms, i64 %ic64
-  %na0 = load %struct.LmlVec3d, ptr %na_p, align 8
-  %nb0 = load %struct.LmlVec3d, ptr %nb_p, align 8
-  %nc0 = load %struct.LmlVec3d, ptr %nc_p, align 8
-  %na1 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %na0, %struct.LmlVec3d %fn)
-  %nb1 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %nb0, %struct.LmlVec3d %fn)
-  %nc1 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %nc0, %struct.LmlVec3d %fn)
-  store %struct.LmlVec3d %na1, ptr %na_p, align 8
-  store %struct.LmlVec3d %nb1, ptr %nb_p, align 8
-  store %struct.LmlVec3d %nc1, ptr %nc_p, align 8
+  call void @add_normal(ptr %norms, ptr %powers, i64 %ia64, %struct.LmlVec3d %fn, i32 %exp)
+  call void @add_normal(ptr %norms, ptr %powers, i64 %ib64, %struct.LmlVec3d %fn, i32 %exp)
+  call void @add_normal(ptr %norms, ptr %powers, i64 %ic64, %struct.LmlVec3d %fn, i32 %exp)
   br label %tri_next
 tri_next:
   %t1 = add i32 %t, 1
@@ -744,22 +884,37 @@ norm_step:
   %vi64 = sext i32 %vi to i64
   %np = getelementptr %struct.LmlVec3d, ptr %norms, i64 %vi64
   %n_raw = load %struct.LmlVec3d, ptr %np, align 8
-  %nl = call double @lml_vec3_len_f64(%struct.LmlVec3d %n_raw)
-  %n_pos = fcmp ogt double %nl, 0.0
-  br i1 %n_pos, label %norm_unit, label %norm_def
-norm_unit:
-  %inv_nl = fdiv double 1.0, %nl
-  %n_u = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %n_raw, double %inv_nl)
-  store %struct.LmlVec3d %n_u, ptr %np, align 8
+  %u = call %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d %n_raw)
+  %x = extractvalue %struct.LmlVec3d %u, 0
+  %y = extractvalue %struct.LmlVec3d %u, 1
+  %z = extractvalue %struct.LmlVec3d %u, 2
+  %zx = fcmp oeq double %x, 0.0
+  %zy = fcmp oeq double %y, 0.0
+  %zz = fcmp oeq double %z, 0.0
+  %zxy = and i1 %zx, %zy
+  %degenerate = and i1 %zxy, %zz
+  %nz = select i1 %degenerate, double 1.0, double %z
+  br i1 %wide, label %store64, label %store32
+store64:
+  %unit = insertvalue %struct.LmlVec3d %u, double %nz, 2
+  store %struct.LmlVec3d %unit, ptr %np, align 8
   br label %norm_next
-norm_def:
-  %n_fb = call %struct.LmlVec3d @lml_vec3_make_f64(double 0.0, double 0.0, double 1.0)
-  store %struct.LmlVec3d %n_fb, ptr %np, align 8
+store32:
+  %vx = insertelement <3 x double> poison, double %x, i32 0
+  %vxy = insertelement <3 x double> %vx, double %y, i32 1
+  %xyz = insertelement <3 x double> %vxy, double %nz, i32 2
+  %nf = fptrunc <3 x double> %xyz to <3 x float>
+  %offset = mul i64 %vi64, 3
+  %dp = getelementptr float, ptr %out, i64 %offset
+  store <3 x float> %nf, ptr %dp, align 4
   br label %norm_next
 norm_next:
   %vi1 = add i32 %vi, 1
   br label %norm_loop
-
 ret_ok:
-  ret ptr %norms
+  call void @lml_free(ptr %scratch)
+  ret ptr %out
+release:
+  call void @lml_free(ptr %norms)
+  ret ptr null
 }
