@@ -1448,6 +1448,8 @@ calc:
   ret %struct.LmlVec2d %r1
 }
 
+declare hidden { double, double } @lml_pc1d_rescale(ptr captures(none), ptr captures(none), i64, double, double, i1) nounwind memory(argmem: readwrite)
+
 ; API: FP64: Build a piecewise-constant 1D distribution from double weights; free with `lml_pc1d_free_f64`.
 define dso_local i32 @lml_pc1d_init_sequential_f64(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, double %min_v, double %max_v) nounwind {
 entry:
@@ -1462,7 +1464,14 @@ chk_args:
   %v_null = icmp eq ptr %values, null
   %bad0 = or i1 %n_le0, %n_hi
   %bad = or i1 %bad0, %v_null
-  br i1 %bad, label %ret_zero, label %do_alloc
+  %ordered = fcmp olt double %min_v, %max_v
+  %lo_ok = fcmp ogt double %min_v, -inf
+  %hi_ok = fcmp olt double %max_v, +inf
+  %bounded = and i1 %lo_ok, %hi_ok
+  %domain = and i1 %bounded, %ordered
+  %invalid = xor i1 %domain, true
+  %reject = or i1 %bad, %invalid
+  br i1 %reject, label %ret_zero, label %do_alloc
 do_alloc:
   %n64 = zext i32 %n to i64
   %fbytes = shl i64 %n64, 3
@@ -1498,9 +1507,31 @@ sum_loop:
   %cp = getelementptr double, ptr %cdf, i64 %i1
   store double %acc1, ptr %cp, align 8
   %more = icmp slt i64 %i1, %n64
-  br i1 %more, label %sum_loop, label %norm_start
+  br i1 %more, label %sum_loop, label %range
+range:
+  %overflow = fcmp uge double %acc1, +inf
+  ; Check once per table, not per bin. Above n * min_normal * 2^53,
+  ; even n subnormal areas together contribute less than one unit of
+  ; roundoff to the normalized CDF. Smaller sums need a scaled prefix.
+  %threshold = fmul double %nf, f0x0360000000000000
+  %tiny_sum = fcmp olt double %acc1, %threshold
+  %rebuild = or i1 %overflow, %tiny_sum
+  br i1 %rebuild, label %rescale, label %norm_start
+rescale:
+  %pair = call { double, double } @lml_pc1d_rescale(ptr %func, ptr %cdf, i64 %n64, double %min_v, double %max_v, i1 true)
+  %value = extractvalue { double, double } %pair, 0
+  %divisor = extractvalue { double, double } %pair, 1
+  ; Never publish a nonfinite CDF or silently turn nonzero mass into zero.
+  %finite = fcmp olt double %value, +inf
+  %positive = fcmp ogt double %value, 0.0
+  %empty = fcmp oeq double %divisor, 0.0
+  %valid = or i1 %positive, %empty
+  %safe = and i1 %finite, %valid
+  br i1 %safe, label %norm_start, label %fail
 norm_start:
-  %is_z = fcmp oeq double %acc1, 0.0
+  %integral = phi double [ %acc1, %range ], [ %value, %rescale ]
+  %total = phi double [ %acc1, %range ], [ %divisor, %rescale ]
+  %is_z = fcmp oeq double %total, 0.0
   br label %norm_loop
 norm_loop:
   %j = phi i64 [ 1, %norm_start ], [ %j1, %norm_loop ]
@@ -1508,7 +1539,7 @@ norm_loop:
   %cj = load double, ptr %cjp, align 8
   %jf = sitofp i64 %j to double
   %uni = fdiv double %jf, %nf
-  %nor = fdiv double %cj, %acc1
+  %nor = fdiv double %cj, %total
   %nv = select i1 %is_z, double %uni, double %nor
   store double %nv, ptr %cjp, align 8
   %j1 = add i64 %j, 1
@@ -1525,7 +1556,7 @@ finish:
   store ptr %cdf, ptr %p1, align 8
   store double %min_v, ptr %p2, align 8
   store double %max_v, ptr %p3, align 8
-  store double %acc1, ptr %p4, align 8
+  store double %integral, ptr %p4, align 8
   store i32 %n, ptr %p5, align 8
   ret i32 1
 }

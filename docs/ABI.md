@@ -192,7 +192,8 @@ Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
   FP32 intermediates. Use the existing wider variants when squared lengths
   or determinants are outside the binary32 range.
 * **sampling:** `lml_pc1d_init_f32_sequential` accumulates `(abs(value) * span) / n` in
-  FP32 and shares the existing sample, PDF and release operations.
+  FP32 and shares the existing sample, PDF and release operations. For extreme
+  ranges, all three constructors use the [scaled CDF fallback](../sampling/README.md#piecewise-constant-range-handling).
   `lml_radical_inverse_indexed_f32` and `lml_owen_scrambled_radical_inverse_indexed_f32`
   use a binary32 scale with the unsigned 64-bit digit-reversal limit.
 

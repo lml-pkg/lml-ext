@@ -36,3 +36,19 @@ For FP64 append `_f64` to all four functions and use `%struct.LmlLinearWeightsd`
 are **scaled**, not the input weights. Do not edit them. The object has no
 pointers, requires no release, and can be shared read-only. Prepare it again
 before querying different weights. Two zero weights give a uniform distribution.
+
+### Piecewise-constant range handling
+
+`lml_pc1d_init`, `lml_pc1d_init_f32_sequential` and
+`lml_pc1d_init_sequential_f64` require finite weights and increasing finite
+bounds. Use a fresh or released descriptor. The FP64 count limit is 134217727.
+The regular paths keep their respective accumulation order. If the bin width
+or accumulated area is out of range, or the total is too small to safely
+normalize subnormal areas, the constructors rebuild the CDF from the absolute
+weights relative to their largest value, using double intermediates. The
+stored integral and sample density still use the original units. Tiny intervals
+can still collapse at the precision of the stored CDF.
+
+A zero table stays uniform with density zero. A nonzero integral which rounds
+to zero or overflows in the descriptor's precision is rejected, as are
+nonfinite inputs. Failure returns 0 and leaves a supplied descriptor empty.

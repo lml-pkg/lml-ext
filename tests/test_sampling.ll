@@ -9,6 +9,8 @@ entry:
   call void @test_exp_rounding()
   call void @test_prepared_float()
   call void @test_prepared_double()
+  call void @test_pc_range_float()
+  call void @test_pc_range_double()
   call void @test_weight_ranges()
   %distributions = call i32 @test_distributions()
   call void @lml_test_record(ptr @t_distributions, i32 %distributions)
@@ -463,5 +465,137 @@ entry:
   %ok = and i1 %large, %small
   %rc = zext i1 %ok to i32
   call void @lml_test_record(ptr @prepared_double, i32 %rc)
+  ret void
+}
+
+@pc_range_float = private constant [25 x i8] c"sampling/PC1D range FP32\00"
+@pc_big_float = private constant [2 x float] [float f0x7F7FFFFF, float 0.0]
+@pc_tiny_float = private constant [2 x float] [float f0x00000001, float f0x00000003]
+@pc_equal_float = private constant [2 x float] [float 0.25, float 0.25]
+
+define internal void @test_pc_range_float() nounwind {
+entry:
+  %pc = alloca { ptr, ptr, float, float, float, i32 }, align 8
+  %pdf = alloca float, align 4
+  %offset = alloca i32, align 4
+  ; Multiplying by the span before dividing by n would overflow.
+  %a = call i32 @lml_pc1d_init_f32_sequential(ptr %pc, ptr @pc_big_float, i32 2, float 0.0, float 2.0)
+  %ok_a = icmp eq i32 %a, 1
+  br i1 %ok_a, label %large, label %fail
+large:
+  %x = call float @lml_pc1d_sample(ptr %pc, float 0.375, ptr %pdf, ptr null)
+  %px = load float, ptr %pdf, align 4
+  call void @lml_pc1d_free(ptr %pc)
+  %x_ok = fcmp oeq float %x, 0.375
+  %px_ok = fcmp oeq float %px, 1.0
+  %large_ok = and i1 %x_ok, %px_ok
+  ; Subnormal 1:3 areas must not become 0:2. The first bin ends at 1/4.
+  %b = call i32 @lml_pc1d_init(ptr %pc, ptr @pc_tiny_float, i32 2, float 0.0, float 1.0)
+  %ok_b = icmp eq i32 %b, 1
+  br i1 %ok_b, label %tiny, label %fail
+tiny:
+  %y = call float @lml_pc1d_sample(ptr %pc, float 0.125, ptr %pdf, ptr %offset)
+  %py = load float, ptr %pdf, align 4
+  %bin = load i32, ptr %offset, align 4
+  call void @lml_pc1d_free(ptr %pc)
+  %y_ok = fcmp oeq float %y, 0.25
+  %py_ok = fcmp oeq float %py, 0.5
+  %bin_ok = icmp eq i32 %bin, 0
+  %yp = and i1 %y_ok, %py_ok
+  %tiny_ok = and i1 %yp, %bin_ok
+  ; Two finite endpoints can have a difference above the largest finite value.
+  %neg = fneg float f0x7F7FFFFF
+  %c = call i32 @lml_pc1d_init(ptr %pc, ptr @pc_equal_float, i32 2, float %neg, float f0x7F7FFFFF)
+  %ok_c = icmp eq i32 %c, 1
+  br i1 %ok_c, label %wide, label %fail
+wide:
+  %z = call float @lml_pc1d_sample(ptr %pc, float 0.5, ptr null, ptr null)
+  call void @lml_pc1d_free(ptr %pc)
+  %wide_ok = fcmp oeq float %z, 0.0
+  ; A genuinely unrepresentable integral must fail with an empty header.
+  %d = call i32 @lml_pc1d_init_f32_sequential(ptr %pc, ptr @pc_big_float, i32 2, float 0.0, float 4.0)
+  %rejected = icmp eq i32 %d, 0
+  %weights = load ptr, ptr %pc, align 8
+  %empty = icmp eq ptr %weights, null
+  call void @lml_pc1d_free(ptr %pc)
+  %failure_ok = and i1 %rejected, %empty
+  %ab = and i1 %large_ok, %tiny_ok
+  %cd = and i1 %wide_ok, %failure_ok
+  %passed = and i1 %ab, %cd
+  %v = zext i1 %passed to i32
+  br label %record
+fail:
+  br label %record
+record:
+  %ok = phi i32 [ %v, %wide ], [ 0, %fail ]
+  call void @lml_test_record(ptr @pc_range_float, i32 %ok)
+  ret void
+}
+
+declare i32 @lml_pc1d_init_sequential_f64(ptr, ptr, i32, double, double)
+declare double @lml_pc1d_sample_f64(ptr, double, ptr, ptr)
+declare void @lml_pc1d_free_f64(ptr)
+
+@pc_range_double = private constant [25 x i8] c"sampling/PC1D range FP64\00"
+@pc_big_double = private constant [2 x double] [double f0x7FEFFFFFFFFFFFFF, double 0.0]
+@pc_tiny_double = private constant [2 x double] [double f0x0000000000000001, double f0x0000000000000003]
+@pc_equal_double = private constant [2 x double] [double 0.25, double 0.25]
+
+define internal void @test_pc_range_double() nounwind {
+entry:
+  %pc = alloca { ptr, ptr, double, double, double, i32 }, align 8
+  %pdf = alloca double, align 8
+  %offset = alloca i32, align 4
+  ; Multiplying by the span before dividing by n would overflow.
+  %a = call i32 @lml_pc1d_init_sequential_f64(ptr %pc, ptr @pc_big_double, i32 2, double 0.0, double 2.0)
+  %ok_a = icmp eq i32 %a, 1
+  br i1 %ok_a, label %large, label %fail
+large:
+  %x = call double @lml_pc1d_sample_f64(ptr %pc, double 0.375, ptr %pdf, ptr null)
+  %px = load double, ptr %pdf, align 8
+  call void @lml_pc1d_free_f64(ptr %pc)
+  %x_ok = fcmp oeq double %x, 0.375
+  %px_ok = fcmp oeq double %px, 1.0
+  %large_ok = and i1 %x_ok, %px_ok
+  ; Subnormal 1:3 areas must not become 0:2. The first bin ends at 1/4.
+  %b = call i32 @lml_pc1d_init_sequential_f64(ptr %pc, ptr @pc_tiny_double, i32 2, double 0.0, double 1.0)
+  %ok_b = icmp eq i32 %b, 1
+  br i1 %ok_b, label %tiny, label %fail
+tiny:
+  %y = call double @lml_pc1d_sample_f64(ptr %pc, double 0.125, ptr %pdf, ptr %offset)
+  %py = load double, ptr %pdf, align 8
+  %bin = load i32, ptr %offset, align 4
+  call void @lml_pc1d_free_f64(ptr %pc)
+  %y_ok = fcmp oeq double %y, 0.25
+  %py_ok = fcmp oeq double %py, 0.5
+  %bin_ok = icmp eq i32 %bin, 0
+  %yp = and i1 %y_ok, %py_ok
+  %tiny_ok = and i1 %yp, %bin_ok
+  ; Two finite endpoints can have a difference above the largest finite value.
+  %neg = fneg double f0x7FEFFFFFFFFFFFFF
+  %c = call i32 @lml_pc1d_init_sequential_f64(ptr %pc, ptr @pc_equal_double, i32 2, double %neg, double f0x7FEFFFFFFFFFFFFF)
+  %ok_c = icmp eq i32 %c, 1
+  br i1 %ok_c, label %wide, label %fail
+wide:
+  %z = call double @lml_pc1d_sample_f64(ptr %pc, double 0.5, ptr null, ptr null)
+  call void @lml_pc1d_free_f64(ptr %pc)
+  %wide_ok = fcmp oeq double %z, 0.0
+  ; A genuinely unrepresentable integral must fail with an empty header.
+  %d = call i32 @lml_pc1d_init_sequential_f64(ptr %pc, ptr @pc_big_double, i32 2, double 0.0, double 4.0)
+  %rejected = icmp eq i32 %d, 0
+  %weights = load ptr, ptr %pc, align 8
+  %empty = icmp eq ptr %weights, null
+  call void @lml_pc1d_free_f64(ptr %pc)
+  %failure_ok = and i1 %rejected, %empty
+  %ab = and i1 %large_ok, %tiny_ok
+  %cd = and i1 %wide_ok, %failure_ok
+  %passed = and i1 %ab, %cd
+  %v = zext i1 %passed to i32
+  br label %record
+fail:
+  br label %record
+record:
+  %ok = phi i32 [ %v, %wide ], [ 0, %fail ]
+  call void @lml_test_record(ptr @pc_range_double, i32 %ok)
   ret void
 }

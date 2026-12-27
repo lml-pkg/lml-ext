@@ -825,6 +825,85 @@ calc:
 ; PiecewiseConstant1D
 ; ============================================================================
 
+; The constructors keep their original accumulation order for ordinary
+; inputs. On a range exception rebuild the prefix sums relative to the peak:
+; the common bin width cancels and the new sum is in [1,n] (or all zero).
+define internal double @pc_weight(ptr captures(none) %values, i64 %i, i1 %wide) nounwind memory(argmem: read) alwaysinline {
+entry:
+  br i1 %wide, label %fp64, label %fp32
+fp64:
+  %pd = getelementptr double, ptr %values, i64 %i
+  %d = load double, ptr %pd, align 8
+  ret double %d
+fp32:
+  %pf = getelementptr float, ptr %values, i64 %i
+  %f = load float, ptr %pf, align 4
+  %v = fpext float %f to double
+  ret double %v
+}
+
+; Return {integral in original units, divisor for the rebuilt CDF}.
+define hidden { double, double } @lml_pc1d_rescale(ptr captures(none) %values, ptr captures(none) %cdf, i64 %n, double %lo, double %hi, i1 %wide) nounwind memory(argmem: readwrite) {
+entry:
+  br label %peak_loop
+peak_loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %peak_loop ]
+  %prev = phi double [ 0.0, %entry ], [ %peak, %peak_loop ]
+  %w = call double @pc_weight(ptr %values, i64 %i, i1 %wide)
+  %larger = fcmp ogt double %w, %prev
+  %peak = select i1 %larger, double %w, double %prev
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, %n
+  br i1 %more, label %peak_loop, label %start
+start:
+  %zero = fcmp oeq double %peak, 0.0
+  %den = select i1 %zero, double 1.0, double %peak
+  br label %prefix
+prefix:
+  %j = phi i64 [ 0, %start ], [ %j1, %step ]
+  %acc = phi double [ 0.0, %start ], [ %sum, %step ]
+  %v = call double @pc_weight(ptr %values, i64 %j, i1 %wide)
+  %ratio = fdiv double %v, %den
+  %sum = fadd double %acc, %ratio
+  %j1 = add i64 %j, 1
+  br i1 %wide, label %fp64, label %fp32
+fp64:
+  %pd = getelementptr double, ptr %cdf, i64 %j1
+  store double %sum, ptr %pd, align 8
+  br label %step
+fp32:
+  %pf = getelementptr float, ptr %cdf, i64 %j1
+  %f = fptrunc double %sum to float
+  store float %f, ptr %pf, align 4
+  br label %step
+step:
+  %again = icmp ult i64 %j1, %n
+  br i1 %again, label %prefix, label %finish
+finish:
+  ; Finite endpoints can have an infinite difference. Halve both first
+  ; and restore the factor of two on the peak in that case only.
+  %diff = fsub double %hi, %lo
+  %overflow = fcmp oeq double %diff, +inf
+  %half_lo = fmul double %lo, 0.5
+  %half_hi = fmul double %hi, 0.5
+  %half = fsub double %half_hi, %half_lo
+  %span = select i1 %overflow, double %half, double %diff
+  %twice = fmul double %peak, 2.0
+  %height = select i1 %overflow, double %twice, double %peak
+  ; Divide before multiplying a large span. For a tiny span multiply
+  ; by the peak first, so even a subnormal width can contribute.
+  %count = uitofp i64 %n to double
+  %mean = fdiv double %sum, %count
+  %small = fcmp ole double %span, 1.0
+  %first = select i1 %small, double %height, double %mean
+  %last = select i1 %small, double %mean, double %height
+  %part = fmul double %span, %first
+  %area = fmul double %part, %last
+  %a = insertvalue { double, double } poison, double %area, 0
+  %r = insertvalue { double, double } %a, double %sum, 1
+  ret { double, double } %r
+}
+
 ; API: Copy absolute weights over increasing finite bounds to an owned distribution. On success release with `lml_pc1d_free`.
 define dso_local i32 @lml_pc1d_init(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v) nounwind {
 entry:
@@ -833,7 +912,7 @@ entry:
 }
 
 ; Sequential FP32 integral: (value * span) / n, not value * (span / n).
-; API: Construct the distribution by sequential FP32 accumulation; tiny intervals may collapse. On success call `lml_pc1d_free`.
+; API: Accumulate sequentially in FP32 with scaled range recovery. Tiny intervals may collapse. On success call `lml_pc1d_free`.
 define dso_local i32 @lml_pc1d_init_f32_sequential(ptr noalias captures(address_is_null) %pc, ptr noalias captures(address_is_null) %values, i32 %n, float %min_v, float %max_v) nounwind {
 entry:
   %r = call i32 @pc1d_init(ptr %pc, ptr %values, i32 %n, float %min_v, float %max_v, i1 true)
@@ -853,7 +932,14 @@ chk_args:
   %v_null = icmp eq ptr %values, null
   %bad0 = or i1 %n_le0, %n_hi
   %bad = or i1 %bad0, %v_null
-  br i1 %bad, label %ret_zero, label %do_alloc
+  %ordered = fcmp olt float %min_v, %max_v
+  %lo_ok = fcmp ogt float %min_v, -inf
+  %hi_ok = fcmp olt float %max_v, +inf
+  %bounded = and i1 %lo_ok, %hi_ok
+  %domain = and i1 %bounded, %ordered
+  %invalid = xor i1 %domain, true
+  %reject = or i1 %bad, %invalid
+  br i1 %reject, label %ret_zero, label %do_alloc
 do_alloc:
   %n64 = zext i32 %n to i64
   %fbytes = shl i64 %n64, 2
@@ -873,6 +959,9 @@ build:
   %span = fsub float %max_v, %min_v
   %nf = sitofp i32 %n to float
   %dx = fdiv float %span, %nf
+  %small_dx = fcmp olt float %dx, f0x00800000
+  %use_dx = xor i1 %divide_last, true
+  %unsafe_dx = and i1 %small_dx, %use_dx
   store float 0.0, ptr %cdf, align 4
   br label %sum_loop
 sum_loop:
@@ -892,9 +981,36 @@ sum_loop:
   %cp = getelementptr float, ptr %cdf, i64 %i1
   store float %acc1, ptr %cp, align 4
   %more = icmp slt i64 %i1, %n64
-  br i1 %more, label %sum_loop, label %norm_start
+  br i1 %more, label %sum_loop, label %range
+range:
+  %overflow = fcmp uge float %acc1, +inf
+  ; Check once per table, not per bin. Above n * min_normal * 2^24,
+  ; even n subnormal areas together contribute less than one unit of
+  ; roundoff to the normalized CDF. Smaller sums need a scaled prefix.
+  %threshold = fmul float %nf, f0x0C800000
+  %tiny_sum = fcmp olt float %acc1, %threshold
+  %retry = or i1 %unsafe_dx, %tiny_sum
+  %rebuild = or i1 %overflow, %retry
+  br i1 %rebuild, label %rescale, label %norm_start
+rescale:
+  %lo = fpext float %min_v to double
+  %hi = fpext float %max_v to double
+  %pair = call { double, double } @lml_pc1d_rescale(ptr %func, ptr %cdf, i64 %n64, double %lo, double %hi, i1 false)
+  %value = extractvalue { double, double } %pair, 0
+  %divisor = extractvalue { double, double } %pair, 1
+  %fixed = fptrunc double %value to float
+  %den = fptrunc double %divisor to float
+  ; Never publish a nonfinite CDF or silently turn nonzero mass into zero.
+  %finite = fcmp olt float %fixed, +inf
+  %positive = fcmp ogt float %fixed, 0.0
+  %empty = fcmp oeq float %den, 0.0
+  %valid = or i1 %positive, %empty
+  %safe = and i1 %finite, %valid
+  br i1 %safe, label %norm_start, label %fail
 norm_start:
-  %is_z = fcmp oeq float %acc1, 0.0
+  %integral = phi float [ %acc1, %range ], [ %fixed, %rescale ]
+  %total = phi float [ %acc1, %range ], [ %den, %rescale ]
+  %is_z = fcmp oeq float %total, 0.0
   br label %norm_loop
 norm_loop:
   %j = phi i64 [ 1, %norm_start ], [ %j1, %norm_loop ]
@@ -902,7 +1018,7 @@ norm_loop:
   %cj = load float, ptr %cjp, align 4
   %jf = sitofp i64 %j to float
   %uni = fdiv float %jf, %nf
-  %nor = fdiv float %cj, %acc1
+  %nor = fdiv float %cj, %total
   %nv = select i1 %is_z, float %uni, float %nor
   store float %nv, ptr %cjp, align 4
   %j1 = add i64 %j, 1
@@ -919,7 +1035,7 @@ finish:
   store ptr %cdf, ptr %p1, align 8
   store float %min_v, ptr %p2, align 4
   store float %max_v, ptr %p3, align 4
-  store float %acc1, ptr %p4, align 4
+  store float %integral, ptr %p4, align 4
   store i32 %n, ptr %p5, align 4
   ret i32 1
 }
