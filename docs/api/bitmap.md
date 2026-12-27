@@ -13,7 +13,7 @@ declare i32 @lml_bitmap_align(i32 %span, i32 %width, i32 %scale, i32 %mode)
 
 Offset within a pixel span for unscaled width and positive scale. Mode 0/1/2 means left/center/right. Invalid or oversized text is left aligned.
 
-- [Implementation](../../bitmap/font.ll#L423): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../bitmap/font.ll#L420): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L184)
 
 ## lml_bitmap_draw
@@ -35,7 +35,7 @@ declare i32 @lml_bitmap_fit(ptr %lookup, ptr %ctx, ptr %text, i32 %len, i32 %lim
 
 Return byte length of a fitting prefix and store the number of trailing ASCII dots (0 to 2) for truncation. Negative limits or nonpositive scales return zero with no dots.
 
-- [Implementation](../../bitmap/font.ll#L388): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../bitmap/font.ll#L385): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L182)
 
 ## lml_bitmap_lookup
@@ -57,7 +57,7 @@ declare i32 @lml_bitmap_prefix(ptr %lookup, ptr %ctx, ptr %text, i32 %len, i32 %
 
 Return UTF-8 prefix length in bytes fitting limit pixels at positive integer scale, or zero for invalid bounds. Use the width callback contract.
 
-- [Implementation](../../bitmap/font.ll#L351): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../bitmap/font.ll#L366): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L181)
 
 ## lml_bitmap_width
@@ -66,9 +66,9 @@ Return UTF-8 prefix length in bytes fitting limit pixels at positive integer sca
 declare i32 @lml_bitmap_width(ptr %lookup, ptr %ctx, ptr captures(address_is_null) %text, i32 %len)
 ```
 
-Measure UTF-8 advances using a read-only lookup(ctx,scalar) callback. Negative length selects a C string.
+Measure UTF-8 advances using a read-only lookup(ctx,scalar) callback. Negative length selects a C string. Width saturates at INT_MAX.
 
-- [Implementation](../../bitmap/font.ll#L151): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../bitmap/font.ll#L188): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L176)
 
 ## lml_bitmap_wrap
@@ -79,5 +79,5 @@ declare void @lml_bitmap_wrap(ptr %lookup, ptr %fa, ptr %cdata, i32 %clen, i32 %
 
 Wrap a UTF-8 slice at a positive pixel limit. Emit borrowed C strings to emit(ctx,line) synchronously, including the final line.
 
-- [Implementation](../../bitmap/font.ll#L199): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../bitmap/font.ll#L226): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L178)

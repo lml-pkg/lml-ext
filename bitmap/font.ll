@@ -147,31 +147,58 @@ ret_len:
   ret i32 %len
 }
 
-; API: Measure UTF-8 advances using a read-only lookup(ctx,scalar) callback. Negative length selects a C string.
+; Measure a nonempty run starting at a scalar boundary. Return the end
+; byte offset and the advance before the first glyph that does not fit.
+; Wrapping alone can force a single overwide glyph to make progress.
+define internal { i32, i32 } @font_span(ptr %lookup, ptr %ctx, ptr captures(none) %text, i32 %len, i32 %start, i32 %budget, i1 %force) nounwind memory(read) {
+entry:
+  br label %loop
+loop:
+  %pos = phi i32 [ %start, %entry ], [ %next, %advance ]
+  %width = phi i32 [ 0, %entry ], [ %sum, %advance ]
+  %step = call %struct.LmlUtf8Step @lml_utf8_next(ptr %text, i32 %len, i32 %pos)
+  %cp = extractvalue %struct.LmlUtf8Step %step, 0
+  %next = extractvalue %struct.LmlUtf8Step %step, 1
+  %glyph = call ptr %lookup(ptr %ctx, i32 %cp)
+  %p = getelementptr %struct.LmlBakedGlyph, ptr %glyph, i64 0, i32 5
+  %byte = load i8, ptr %p, align 1
+  %adv = zext i8 %byte to i32
+  ; The current width fits a nonnegative i32 and the next advance is a byte.
+  %sum = add nuw i32 %width, %adv
+  %fits = icmp ule i32 %sum, %budget
+  br i1 %fits, label %advance, label %over
+advance:
+  %more = icmp slt i32 %next, %len
+  br i1 %more, label %loop, label %done
+over:
+  %first = icmp eq i32 %pos, %start
+  %take = and i1 %first, %force
+  br i1 %take, label %done, label %stop
+stop:
+  %s0 = insertvalue { i32, i32 } poison, i32 %pos, 0
+  %s1 = insertvalue { i32, i32 } %s0, i32 %width, 1
+  ret { i32, i32 } %s1
+done:
+  %r0 = insertvalue { i32, i32 } poison, i32 %next, 0
+  %r1 = insertvalue { i32, i32 } %r0, i32 %sum, 1
+  ret { i32, i32 } %r1
+}
+
+; API: Measure UTF-8 advances using a read-only lookup(ctx,scalar) callback. Negative length selects a C string. Width saturates at INT_MAX.
 define dso_local i32 @lml_bitmap_width(ptr %lookup, ptr %ctx, ptr captures(address_is_null) %text, i32 %len) nounwind memory(read) {
 entry:
-  %elen = call i32 @font_eff_len(ptr %text, i32 %len)
-  %empty = icmp sle i32 %elen, 0
-  br i1 %empty, label %ret0, label %loop
-ret0:
+  %n = call i32 @font_eff_len(ptr %text, i32 %len)
+  %has = icmp sgt i32 %n, 0
+  br i1 %has, label %measure, label %empty
+empty:
   ret i32 0
-loop:
-  %pos = phi i32 [ 0, %entry ], [ %npos, %loop ]
-  %w = phi i32 [ 0, %entry ], [ %nw, %loop ]
-  %st = call %struct.LmlUtf8Step @lml_utf8_next(ptr %text, i32 %elen, i32 %pos)
-  %raw_cp = extractvalue %struct.LmlUtf8Step %st, 0
-  %npos = extractvalue %struct.LmlUtf8Step %st, 1
-  %g = call ptr %lookup(ptr %ctx, i32 %raw_cp)
-  %p_adv = getelementptr %struct.LmlBakedGlyph, ptr %g, i64 0, i32 5
-  %advb = load i8, ptr %p_adv, align 1
-  %adv = zext i8 %advb to i32
-  %sum = add i32 %w, %adv
-  %wrap = icmp slt i32 %sum, 0
-  %nw = select i1 %wrap, i32 2147483647, i32 %sum
-  %more = icmp slt i32 %npos, %elen
-  br i1 %more, label %loop, label %done
-done:
-  ret i32 %nw
+measure:
+  %span = call { i32, i32 } @font_span(ptr %lookup, ptr %ctx, ptr %text, i32 %n, i32 0, i32 2147483647, i1 false)
+  %end = extractvalue { i32, i32 } %span, 0
+  %w = extractvalue { i32, i32 } %span, 1
+  %fits = icmp eq i32 %end, %n
+  %result = select i1 %fits, i32 %w, i32 2147483647
+  ret i32 %result
 }
 
 define internal void @font_flush_line(ptr captures(none) %line_buf, ptr %emit, ptr %out_strlist) nounwind {
@@ -199,6 +226,10 @@ clr:
 define dso_local void @lml_bitmap_wrap(ptr %lookup, ptr %fa, ptr %cdata, i32 %clen, i32 %limit, i32 %space_width, ptr %emit, ptr %out_strlist) nounwind {
 entry:
   %line_buf = alloca %struct.LmlByteBuf, align 8
+  %positive = icmp sgt i32 %limit, 0
+  %budget = select i1 %positive, i32 %limit, i32 0
+  %max_width = zext i32 %budget to i64
+  %gap = sext i32 %space_width to i64
   call void @lml_buf_init(ptr %line_buf)
   %p_llen = getelementptr %struct.LmlByteBuf, ptr %line_buf, i64 0, i32 1
   br label %para_loop
@@ -268,69 +299,53 @@ have_word:
   %w_len = sub i32 %w_end, %wpos
   %wstart64 = sext i32 %wpos to i64
   %word_ptr = getelementptr i8, ptr %cdata, i64 %wstart64
-  %word_w = call i32 @lml_bitmap_width(ptr %lookup, ptr %fa, ptr %word_ptr, i32 %w_len)
+  %first_span = call { i32, i32 } @font_span(ptr %lookup, ptr %fa, ptr %word_ptr, i32 %w_len, i32 0, i32 %budget, i1 true)
+  %end = extractvalue { i32, i32 } %first_span, 0
+  %word_w = extractvalue { i32, i32 } %first_span, 1
   %cur_llen = load i32, ptr %p_llen, align 4
-  %line_empty = icmp sle i32 %cur_llen, 0
-  br i1 %line_empty, label %place_empty, label %try_append
+  %line_empty = icmp eq i32 %cur_llen, 0
+  br i1 %line_empty, label %place, label %try_append
 
 try_append:
-  %lw_sp = add i32 %line_w, %space_width
-  %lw_tot = add i32 %lw_sp, %word_w
-  %can_app = icmp sle i32 %lw_tot, %limit
+  %line64 = sext i32 %line_w to i64
+  %word64 = zext i32 %word_w to i64
+  %spaced = add i64 %line64, %gap
+  %total = add i64 %spaced, %word64
+  %fits = icmp sle i64 %total, %max_width
+  %whole = icmp eq i32 %end, %w_len
+  %can_app = and i1 %fits, %whole
   br i1 %can_app, label %do_append, label %flush_then_place
 
 do_append:
-  %pa0 = call i32 @lml_buf_push_u8(ptr %line_buf, i8 32)
-  %pa1 = call i32 @lml_buf_push_bytes(ptr %line_buf, ptr %word_ptr, i32 %w_len)
-  br label %word_done
+  %combined = trunc i64 %total to i32
+  %space = call i32 @lml_buf_push_u8(ptr %line_buf, i8 32)
+  %added = icmp ne i32 %space, 0
+  br i1 %added, label %place, label %cleanup
 
 flush_then_place:
   call void @font_flush_line(ptr %line_buf, ptr %emit, ptr %out_strlist)
-  br label %place_empty
+  br label %place
 
-place_empty:
-  %word_fits = icmp sle i32 %word_w, %limit
-  br i1 %word_fits, label %put_whole_word, label %split_chars
-
-put_whole_word:
-  %pw = call i32 @lml_buf_push_bytes(ptr %line_buf, ptr %word_ptr, i32 %w_len)
-  br label %word_done
-
-split_chars:
-  br label %ch_loop
-ch_loop:
-  %cpos = phi i32 [ 0, %split_chars ], [ %ncpos, %ch_next ]
-  %clw = phi i32 [ 0, %split_chars ], [ %nclw, %ch_next ]
-  %cst = call %struct.LmlUtf8Step @lml_utf8_next(ptr %word_ptr, i32 %w_len, i32 %cpos)
-  %ccp = extractvalue %struct.LmlUtf8Step %cst, 0
-  %ncpos = extractvalue %struct.LmlUtf8Step %cst, 1
-  %cg = call ptr %lookup(ptr %fa, i32 %ccp)
-  %cp_adv = getelementptr %struct.LmlBakedGlyph, ptr %cg, i64 0, i32 5
-  %cadvb = load i8, ptr %cp_adv, align 1
-  %cw = zext i8 %cadvb to i32
-  %ll_now = load i32, ptr %p_llen, align 4
-  %ll_ne = icmp sgt i32 %ll_now, 0
-  %clw_plus = add i32 %clw, %cw
-  %c_over = icmp sgt i32 %clw_plus, %limit
-  %need_br = and i1 %ll_ne, %c_over
-  br i1 %need_br, label %ch_flush, label %ch_push
-ch_flush:
+; Reuse the measured span, copying one run of bytes per line.
+place:
+  %base = phi i32 [ 0, %have_word ], [ 0, %flush_then_place ], [ 0, %do_append ], [ %stop, %split ]
+  %stop = phi i32 [ %end, %have_word ], [ %end, %flush_then_place ], [ %end, %do_append ], [ %next_end, %split ]
+  %line_w_after = phi i32 [ %word_w, %have_word ], [ %word_w, %flush_then_place ], [ %combined, %do_append ], [ %next_w, %split ]
+  %part = getelementptr i8, ptr %word_ptr, i32 %base
+  %len = sub i32 %stop, %base
+  %copied = call i32 @lml_buf_push_bytes(ptr %line_buf, ptr %part, i32 %len)
+  %ok = icmp ne i32 %copied, 0
+  br i1 %ok, label %check_end, label %cleanup
+check_end:
+  %more = icmp slt i32 %stop, %w_len
+  br i1 %more, label %split, label %word_done
+split:
   call void @font_flush_line(ptr %line_buf, ptr %emit, ptr %out_strlist)
-  br label %ch_push
-ch_push:
-  %clw_base = phi i32 [ %clw, %ch_loop ], [ 0, %ch_flush ]
-  %cpos64 = sext i32 %cpos to i64
-  %cptr = getelementptr i8, ptr %word_ptr, i64 %cpos64
-  %cbytes = sub i32 %ncpos, %cpos
-  %pc = call i32 @lml_buf_push_bytes(ptr %line_buf, ptr %cptr, i32 %cbytes)
-  %nclw = add i32 %clw_base, %cw
-  br label %ch_next
-ch_next:
-  %cmore = icmp slt i32 %ncpos, %w_len
-  br i1 %cmore, label %ch_loop, label %word_done
-
+  %span = call { i32, i32 } @font_span(ptr %lookup, ptr %fa, ptr %word_ptr, i32 %w_len, i32 %stop, i32 %budget, i1 true)
+  %next_end = extractvalue { i32, i32 } %span, 0
+  %next_w = extractvalue { i32, i32 } %span, 1
+  br label %place
 word_done:
-  %line_w_after = phi i32 [ %lw_tot, %do_append ], [ %word_w, %put_whole_word ], [ %nclw, %ch_next ]
   br label %skip_sp
 
 para_flush:
@@ -361,27 +376,9 @@ empty:
   ret i32 0
 setup:
   %budget = udiv i32 %limit, %scale
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %setup ], [ %next, %advance ]
-  %left = phi i32 [ %budget, %setup ], [ %remain, %advance ]
-  %step = call %struct.LmlUtf8Step @lml_utf8_next(ptr %text, i32 %n, i32 %i)
-  %cp = extractvalue %struct.LmlUtf8Step %step, 0
-  %next = extractvalue %struct.LmlUtf8Step %step, 1
-  %g = call ptr %lookup(ptr %ctx, i32 %cp)
-  %p = getelementptr %struct.LmlBakedGlyph, ptr %g, i64 0, i32 5
-  %w = load i8, ptr %p
-  %adv = zext i8 %w to i32
-  %fits = icmp ule i32 %adv, %left
-  br i1 %fits, label %advance, label %stop
-advance:
-  %remain = sub i32 %left, %adv
-  %more = icmp slt i32 %next, %n
-  br i1 %more, label %loop, label %done
-stop:
-  ret i32 %i
-done:
-  ret i32 %n
+  %span = call { i32, i32 } @font_span(ptr %lookup, ptr %ctx, ptr %text, i32 %n, i32 0, i32 %budget, i1 false)
+  %end = extractvalue { i32, i32 } %span, 0
+  ret i32 %end
 }
 
 ; API: Return byte length of a fitting prefix and store the number of trailing ASCII dots (0 to 2) for truncation. Negative limits or nonpositive scales return zero with no dots.

@@ -324,6 +324,7 @@ entry:
   %pathok = zext i1 %path6 to i32
   call void @lml_test_record(ptr @a_path, i32 %pathok)
   call void @test_audio_loop()
+  call void @test_wrap_width()
 
   ret void
 }
@@ -358,5 +359,44 @@ entry:
   %ok = and i1 %r0, %r1
   %pass = zext i1 %ok to i32
   call void @lml_test_record(ptr @a_loop, i32 %pass)
+  ret void
+}
+
+declare i32 @lml_str_len(ptr captures(address_is_null)) nounwind
+
+@wrap_name = private constant [23 x i8] c"bitmap/wrap_boundaries\00"
+
+; Pack the byte lengths of these short lines in emission order.
+define internal void @record_line_width(ptr %ctx, ptr %line) nounwind {
+entry:
+  %prior = load i32, ptr %ctx, align 4
+  %shift = shl i32 %prior, 8
+  %bytes = call i32 @lml_str_len(ptr %line)
+  %next = or i32 %shift, %bytes
+  store i32 %next, ptr %ctx, align 4
+  ret void
+}
+
+define internal void @test_wrap_width() nounwind {
+entry:
+  %lengths = alloca i32, align 4
+  ; Two 2-pixel letters plus the gap fit exactly, then miss by one.
+  store i32 0, ptr %lengths, align 4
+  call void @lml_bitmap_wrap(ptr @lml_bitmap_lookup, ptr @table, ptr @text, i32 3, i32 2147483647, i32 2147483643, ptr @record_line_width, ptr %lengths)
+  %one = load i32, ptr %lengths, align 4
+  %fits = icmp eq i32 %one, 3
+  store i32 0, ptr %lengths, align 4
+  call void @lml_bitmap_wrap(ptr @lml_bitmap_lookup, ptr @table, ptr @text, i32 3, i32 2147483647, i32 2147483644, ptr @record_line_width, ptr %lengths)
+  %two = load i32, ptr %lengths, align 4
+  %split = icmp eq i32 %two, 257
+  ; A glyph wider than the limit must still advance by an entire scalar.
+  store i32 0, ptr %lengths, align 4
+  call void @lml_bitmap_wrap(ptr @lml_bitmap_lookup, ptr @table, ptr @multi, i32 4, i32 1, i32 2, ptr @record_line_width, ptr %lengths)
+  %utf = load i32, ptr %lengths, align 4
+  %whole = icmp eq i32 %utf, 769
+  %bound = and i1 %fits, %split
+  %ok = and i1 %bound, %whole
+  %result = zext i1 %ok to i32
+  call void @lml_test_record(ptr @wrap_name, i32 %result)
   ret void
 }
