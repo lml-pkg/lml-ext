@@ -883,7 +883,7 @@ chk_ch64:
   %ch_hi = icmp sgt i32 %ch, 64
   br i1 %ch_hi, label %ret_nan, label %yloop
 ret_nan:
-  ret float 0x7FF8000000000000
+  ret float f0x7FC00000
 
 yloop:
   %y = phi i32 [ 0, %chk_ch64 ], [ %y1, %ynext ]
@@ -1026,7 +1026,7 @@ chk_mse:
   %is_mse = icmp eq i32 %metric, 1
   br i1 %is_mse, label %acc_err, label %do_mrse
 do_mrse:
-  %den0 = fadd double %vrd, 0x3F847AE147AE147B ; vr + 0.01
+  %den0 = fadd double %vrd, f0x3F847AE147AE147B ; vr + 0.01
   %den = fmul double %den0, %den0
   %e_mrse = fdiv double %sq, %den
   br label %acc_err
@@ -1034,7 +1034,7 @@ do_mrse:
 acc_err:
   %err = phi double [ %e_mae, %do_mae ], [ %sq, %chk_mse ], [ %e_mrse, %do_mrse ]
   %aerr = call double @llvm.fabs.f64(double %err)
-  %finite = fcmp olt double %aerr, 0x7FF0000000000000
+  %finite = fcmp olt double %aerr, f0x7FF0000000000000
   br i1 %finite, label %add_it, label %invalid_err
 invalid_err:
   br i1 %want_eimg, label %free_err, label %chk_fv
@@ -1124,10 +1124,10 @@ chk_hi:
 ret1:
   ret float 1.0
 calc:
-  %axb = call float @llvm.fmuladd.f32(float 0x4004147AE0000000, float %x, float 0x3F9EB851E0000000) ; 2.51*x + 0.03
+  %axb = call float @llvm.fmuladd.f32(float f0x4020A3D7, float %x, float f0x3CF5C28F) ; 2.51*x + 0.03
   %num = fmul float %x, %axb
-  %cxd = call float @llvm.fmuladd.f32(float 0x400370A3E0000000, float %x, float 0x3FE2E147A0000000) ; 2.43*x + 0.59
-  %den = call float @llvm.fmuladd.f32(float %x, float %cxd, float 0x3FC1EB8520000000)              ; x*(2.43*x+0.59)+0.14
+  %cxd = call float @llvm.fmuladd.f32(float f0x401B851F, float %x, float f0x3F170A3D) ; 2.43*x + 0.59
+  %den = call float @llvm.fmuladd.f32(float %x, float %cxd, float f0x3E0F5C29)              ; x*(2.43*x+0.59)+0.14
   %q = fdiv float %num, %den
   %r = call float @lml_fclamp(float %q, float 0.0, float 1.0)
   ret float %r

@@ -221,7 +221,7 @@ entry:
 
   call void @lml_orthonormal_basis_from_unit_vector_f64(%struct.LmlVec3d %uz, ptr %v2, ptr %v3)
   %ang = call double @lml_angle_between_unit_vectors_rad_f64(%struct.LmlVec3d { double 1.0, double 0.0, double 0.0 }, %struct.LmlVec3d { double 0.0, double 1.0, double 0.0 })
-  %ang_err = fsub double %ang, 0x3FF921FB54442D18
+  %ang_err = fsub double %ang, f0x3FF921FB54442D18
   %ang_abs = call double @llvm.fabs.f64(double %ang_err)
   %ok_ang = fcmp olt double %ang_abs, 1.0e-14
 
@@ -243,7 +243,7 @@ entry:
   %area = call double @lml_bounds3_surface_area_f64(%struct.LmlBounds3d %bu)
   %axis = call i32 @lml_bounds3_longest_axis_f64(%struct.LmlBounds3d %bu)
   store %struct.LmlBounds3d %bu, ptr %bptr, align 8
-  %hit = call i32 @lml_bounds3_intersects_ray_f64(ptr %bptr, %struct.LmlVec3d { double -1.0, double 1.0, double 1.0 }, %struct.LmlVec3d { double 1.0, double 0x7FF0000000000000, double 0x7FF0000000000000 }, double 10.0, i32 0)
+  %hit = call i32 @lml_bounds3_intersects_ray_f64(ptr %bptr, %struct.LmlVec3d { double -1.0, double 1.0, double 1.0 }, %struct.LmlVec3d { double 1.0, double f0x7FF0000000000000, double f0x7FF0000000000000 }, double 10.0, i32 0)
   %ok_area = fcmp oeq double %area, 52.0
   %ok_axis = icmp eq i32 %axis, 2
   %ok_hit = icmp eq i32 %hit, 1
@@ -344,39 +344,39 @@ entry:
   %ok_sc = fcmp oeq double %s0, 0.0
   %ok_zero = fcmp oeq double %c0, 1.0
   ; Binary64 azimuths: spherical triangle, partial area and disk rim.
-  %pair0 = call { double, double } @lml_sampling_sincos_f64(double 0x3FE278E7DEF998EF)
+  %pair0 = call { double, double } @lml_sampling_sincos_f64(double f0x3FE278E7DEF998EF)
   %azs0 = extractvalue { double, double } %pair0, 0
-  %eqs0 = fcmp oeq double %azs0, 0x3FE1769CF4684665
+  %eqs0 = fcmp oeq double %azs0, f0x3FE1769CF4684665
   %azc0 = extractvalue { double, double } %pair0, 1
-  %eqc0 = fcmp oeq double %azc0, 0x3FEAD094ECF0F316
+  %eqc0 = fcmp oeq double %azc0, f0x3FEAD094ECF0F316
   %eqp0 = and i1 %eqs0, %eqc0
   %azok0 = and i1 %eqp0, %ok_zero
-  %pair1 = call { double, double } @lml_sampling_sincos_f64(double 0x400A4318DC46270D)
+  %pair1 = call { double, double } @lml_sampling_sincos_f64(double f0x400A4318DC46270D)
   %azs1 = extractvalue { double, double } %pair1, 0
-  %eqs1 = fcmp oeq double %azs1, 0xBFC2027F1224AD4C
+  %eqs1 = fcmp oeq double %azs1, f0xBFC2027F1224AD4C
   %azc1 = extractvalue { double, double } %pair1, 1
-  %eqc1 = fcmp oeq double %azc1, 0xBFEFAE81C248A3A4
+  %eqc1 = fcmp oeq double %azc1, f0xBFEFAE81C248A3A4
   %eqp1 = and i1 %eqs1, %eqc1
   %azok1 = and i1 %eqp1, %azok0
-  %pair2 = call { double, double } @lml_sampling_sincos_f64(double 0x3FE921FB54442D18)
+  %pair2 = call { double, double } @lml_sampling_sincos_f64(double f0x3FE921FB54442D18)
   %azs2 = extractvalue { double, double } %pair2, 0
-  %eqs2 = fcmp oeq double %azs2, 0x3FE6A09E667F3BCC
+  %eqs2 = fcmp oeq double %azs2, f0x3FE6A09E667F3BCC
   %azc2 = extractvalue { double, double } %pair2, 1
-  %eqc2 = fcmp oeq double %azc2, 0x3FE6A09E667F3BCD
+  %eqc2 = fcmp oeq double %azc2, f0x3FE6A09E667F3BCD
   %eqp2 = and i1 %eqs2, %eqc2
   %azok2 = and i1 %eqp2, %azok1
-  %pair3 = call { double, double } @lml_sampling_sincos_f64(double 0x4022D97C7F3321D2)
+  %pair3 = call { double, double } @lml_sampling_sincos_f64(double f0x4022D97C7F3321D2)
   %azs3 = extractvalue { double, double } %pair3, 0
-  %eqs3 = fcmp oeq double %azs3, 0x3CBA79394C9E8A0A
+  %eqs3 = fcmp oeq double %azs3, f0x3CBA79394C9E8A0A
   %azc3 = extractvalue { double, double } %pair3, 1
-  %eqc3 = fcmp oeq double %azc3, 0xBFF0000000000000
+  %eqc3 = fcmp oeq double %azc3, f0xBFF0000000000000
   %eqp3 = and i1 %eqs3, %eqc3
   %azok3 = and i1 %eqp3, %azok2
-  %pair4 = call { double, double } @lml_sampling_sincos_f64(double 0xC006000000000000)
+  %pair4 = call { double, double } @lml_sampling_sincos_f64(double f0xC006000000000000)
   %azs4 = extractvalue { double, double } %pair4, 0
-  %eqs4 = fcmp oeq double %azs4, 0xBFD86D2239C183FB
+  %eqs4 = fcmp oeq double %azs4, f0xBFD86D2239C183FB
   %azc4 = extractvalue { double, double } %pair4, 1
-  %eqc4 = fcmp oeq double %azc4, 0xBFED93E294FAED14
+  %eqc4 = fcmp oeq double %azc4, f0xBFED93E294FAED14
   %eqp4 = and i1 %eqs4, %eqc4
   %ok_cc = and i1 %eqp4, %azok3
   %bh = call double @lml_balance_heuristic_f64(i32 1, double 2.0, i32 1, double 2.0)
@@ -390,16 +390,16 @@ entry:
   %ch = call %struct.LmlVec3d @lml_sample_cosine_hemisphere_f64(%struct.LmlVec2d { double 0.5, double 0.5 })
   %chz = extractvalue %struct.LmlVec3d %ch, 2
   ; Mirrored disk edges: a one-bit azimuth error creates a positive PDF.
-  %rim0d = call %struct.LmlVec3d @lml_sample_cosine_hemisphere_f64(%struct.LmlVec2d { double 0x3FEB100000000000, double 0.0 })
+  %rim0d = call %struct.LmlVec3d @lml_sample_cosine_hemisphere_f64(%struct.LmlVec2d { double f0x3FEB100000000000, double 0.0 })
   %rim0z = extractvalue %struct.LmlVec3d %rim0d, 2
   %rim0ok = fcmp oeq double %rim0z, 0.0
-  %rim1d = call %struct.LmlVec3d @lml_sample_cosine_hemisphere_f64(%struct.LmlVec2d { double 0x3FC3C00000000000, double 1.0 })
+  %rim1d = call %struct.LmlVec3d @lml_sample_cosine_hemisphere_f64(%struct.LmlVec2d { double f0x3FC3C00000000000, double 1.0 })
   %rim1z = extractvalue %struct.LmlVec3d %rim1d, 2
   %rim1ok = fcmp oeq double %rim1z, 0.0
   %rim_edges = and i1 %rim0ok, %rim1ok
-  %rim_phase = call { double, double } @lml_sampling_sincos_f64(double 0x40076A9E9C21D70B)
+  %rim_phase = call { double, double } @lml_sampling_sincos_f64(double f0x40076A9E9C21D70B)
   %rim_cos = extractvalue { double, double } %rim_phase, 1
-  %rim_angle = fcmp oeq double %rim_cos, 0xBFEF443506D9D504
+  %rim_angle = fcmp oeq double %rim_cos, f0xBFEF443506D9D504
   %rim_both = and i1 %rim_edges, %rim_angle
   %center_ok = fcmp oeq double %chz, 1.0
   %ok_ch = and i1 %center_ok, %rim_both
@@ -422,19 +422,19 @@ entry:
   %ex1 = call double @lml_sample_exponential_with_inv_rate_f64(double 0.0, double 2.0)
   %ex2 = call double @lml_sample_exponential_f64(double 0.0, double 2.0)
   %ok_ex = fcmp oeq double %ex1, 0.0
-  %distance = call double @lml_sample_exponential_f64(double 0x3FEAF3234AD72BCD, double 1.0)
-  %distance_ok = fcmp oeq double %distance, 0x3FFD8A7171B3629D
+  %distance = call double @lml_sample_exponential_f64(double f0x3FEAF3234AD72BCD, double 1.0)
+  %distance_ok = fcmp oeq double %distance, f0x3FFD8A7171B3629D
   %zero_ex2 = fcmp oeq double %ex2, 0.0
   %exp_ok = and i1 %zero_ex2, %distance_ok
   %log0 = call double @lml_sampling_log_f64(double 0.0)
-  %is_inf = fcmp oeq double %log0, 0xFFF0000000000000
+  %is_inf = fcmp oeq double %log0, f0xFFF0000000000000
   %log1 = call double @lml_sampling_log_f64(double 1.0)
   %is_zero = fcmp oeq double %log1, 0.0
   %log_ok = and i1 %is_inf, %is_zero
-  %chord = call double @lml_sampling_asin_f64(double 0x3FCF8DFEC576E73C)
-  %chord_ok = fcmp oeq double %chord, 0x3FCFE22323E08C9F
+  %chord = call double @lml_sampling_asin_f64(double f0x3FCF8DFEC576E73C)
+  %chord_ok = fcmp oeq double %chord, f0x3FCFE22323E08C9F
   %end = call double @lml_sampling_asin_f64(double -1.0)
-  %end_ok = fcmp oeq double %end, 0xBFF921FB54442D18
+  %end_ok = fcmp oeq double %end, f0xBFF921FB54442D18
   %asin_ok = and i1 %end_ok, %chord_ok
   %kernels_ok = and i1 %log_ok, %asin_ok
   %ok_ex2 = and i1 %exp_ok, %kernels_ok
@@ -496,8 +496,8 @@ sb_dist_done:
   %h1 = call double @lml_halton_scrambled_radical_inverse_preinitialized_f64(i32 0, i64 3, i32 7)
   %h_hi = call double @lml_halton_scrambled_radical_inverse_f64(i32 1, i64 -1, i32 7)
   %ok_ri0 = fcmp oeq double %ri, 0.5
-  %ok_ri_b53 = fcmp oeq double %ri_b53, 0x3C90000000000000
-  %ok_ri_m2 = fcmp oeq double %ri_max2, 0x3FEFFFFFFFFFFFFF
+  %ok_ri_b53 = fcmp oeq double %ri_b53, f0x3C90000000000000
+  %ok_ri_m2 = fcmp oeq double %ri_max2, f0x3FEFFFFFFFFFFFFF
   %ri_m3_err = fsub double %ri_max3, 0.31576462527421995
   %ri_m3_abs = call double @llvm.fabs.f64(double %ri_m3_err)
   %ok_ri_m3 = fcmp olt double %ri_m3_abs, 1.0e-14
@@ -804,9 +804,9 @@ sample:
   %et = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr %mm_ewa, double 0.425, double 0.5, double 1.0e-40, double 0.0, double 0.0, double 1.0e-40)
   %etr = extractvalue { double, double, double } %et, 0
   %etg = extractvalue { double, double, double } %et, 1
-  %et_dr = fsub double %etr, 0x3FD176740523F3E8
+  %et_dr = fsub double %etr, f0x3FD176740523F3E8
   %et_ar = call double @llvm.fabs.f64(double %et_dr)
-  %et_dg = fsub double %etg, 0x3FD92B90041CC320
+  %et_dg = fsub double %etg, f0x3FD92B90041CC320
   %et_ag = call double @llvm.fabs.f64(double %et_dg)
   %ok_et0 = fcmp olt double %et_ar, 1.0e-12
   %ok_et1 = fcmp olt double %et_ag, 1.0e-12
@@ -821,8 +821,8 @@ sample:
 
   ; 6. Oblique FP64 EWA sub-f32-ULP UV sensitivity across LUT bucket 63 <-> 64
   ; Both u_lo and u_hi round to the exact same float32 (0.544707477f)
-  %ue_lo = fsub double 0x3FE16E3E5BBBC9BF, 1.0e-10
-  %ue_hi = fadd double 0x3FE16E3E5BBBC9BF, 1.0e-10
+  %ue_lo = fsub double f0x3FE16E3E5BBBC9BF, 1.0e-10
+  %ue_hi = fadd double f0x3FE16E3E5BBBC9BF, 1.0e-10
   %eo0 = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr %mm_ewa, double %ue_lo, double 0.5, double 0.15, double 0.07, double -0.04, double 0.08)
   %eo1 = call { double, double, double } @lml_mipmap_lookup_ewa_f64(ptr %mm_ewa, double %ue_hi, double 0.5, double 0.15, double 0.07, double -0.04, double 0.08)
   %eog0 = extractvalue { double, double, double } %eo0, 1

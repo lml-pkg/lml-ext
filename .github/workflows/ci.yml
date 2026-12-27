@@ -11,7 +11,7 @@ permissions:
 
 # Bootstrap with this compiler's own lml.lock, never the library under test.
 env:
-  LML_BOOTSTRAP: 025cfbf16270b57785abbbab73efe449d51e32cf
+  LML_BOOTSTRAP: a02b259bbcbe09dc24138a5ca4ff5e8efa9e6a5a
 
 jobs:
   windows:
@@ -44,24 +44,24 @@ jobs:
           ref: ${{ env.LML_BOOTSTRAP }}
           path: _lml
 
-      - name: Cache LLVM 23.1.7
+      - name: Cache LLVM 23.1.8
         uses: actions/cache@v4
         with:
           path: C:\llvm-23
-          key: llvm-23.1.7-win-x64
+          key: llvm-23.1.8-win-x64
 
-      - name: Install LLVM 23.1.7
+      - name: Install LLVM 23.1.8
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           if (-not (Test-Path "C:\llvm-23\bin\clang.exe")) {
             New-Item -ItemType Directory -Force -Path "C:\llvm-23" | Out-Null
-            $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz"
+            $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/clang+llvm-23.1.8-x86_64-pc-windows-msvc.tar.xz"
             $archive = "$env:RUNNER_TEMP\llvm-23.tar.xz"
             curl.exe -fsSL --retry 3 -o $archive $url
-            if ($LASTEXITCODE -ne 0) { throw "Failed to download LLVM 23.1.7" }
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download LLVM 23.1.8" }
             tar -xf $archive --strip-components=1 -C "C:\llvm-23"
-            if ($LASTEXITCODE -ne 0) { throw "Failed to extract LLVM 23.1.7" }
+            if ($LASTEXITCODE -ne 0) { throw "Failed to extract LLVM 23.1.8" }
             Remove-Item -Force $archive
           }
           if (-not (Test-Path "C:\llvm-23\bin\clang.exe")) {
@@ -213,18 +213,18 @@ jobs:
           ref: ${{ env.LML_BOOTSTRAP }}
           path: _lml
 
-      - name: Cache LLVM 23.1.7
+      - name: Cache LLVM 23.1.8
         uses: actions/cache@v4
         with:
           path: ~/.local/llvm-23
-          key: llvm-23.1.7-linux-x64
+          key: llvm-23.1.8-linux-x64
 
-      - name: Install LLVM 23.1.7
+      - name: Install LLVM 23.1.8
         run: |
           set -euo pipefail
           if [ ! -x "$HOME/.local/llvm-23/bin/clang" ]; then
             mkdir -p "$HOME/.local/llvm-23"
-            curl -fsSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-Linux-X64.tar.xz" \
+            curl -fsSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.xz" \
               | tar -xJ --strip-components=1 -C "$HOME/.local/llvm-23"
           fi
           test -x "$HOME/.local/llvm-23/bin/clang"

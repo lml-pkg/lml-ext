@@ -25,30 +25,30 @@ entry:
   %ax = call float @llvm.fabs.f32(float %x)
   ; The sampled partial angle sum of a spherical triangle can reach 3pi.
   ; Do not convert nonfinite or unrestricted angles to a quadrant here.
-  %bounded = fcmp ole float %ax, 0x4022D97C80000000
+  %bounded = fcmp ole float %ax, f0x4116CBE4
   br i1 %bounded, label %sampling_angle, label %wide_angle
 sampling_angle:
   %sc = call { float, float } @azimuth_sincos(float %x)
   ret { float, float } %sc
 wide_angle:
-  %in_rng = fcmp olt float %ax, 0x41D0000000000000 ; 2^30 (guards NaN/Inf/huge before fptosi)
+  %in_rng = fcmp olt float %ax, f0x4E800000 ; 2^30 (guards NaN/Inf/huge before fptosi)
   %xs = select i1 %in_rng, float %x, float 0.0
-  %t4 = fmul contract nsz float %xs, 0x3FE45F3060000000 ; 2 / pi
+  %t4 = fmul contract nsz float %xs, f0x3F22F983 ; 2 / pi
   %wide = fpext float %t4 to double
   %nearest = call double @lml_rint(double %wide)
   %qf = fptrunc double %nearest to float
   %qi = fptosi float %qf to i32
   ; 3-term Cody-Waite reduction: r = xs - qf * (DP1 + DP2 + DP3)
-  %r0 = call contract nsz float @llvm.fmuladd.f32(float %qf, float 0xBFF9200000000000, float %xs)
-  %r1 = call contract nsz float @llvm.fmuladd.f32(float %qf, float 0xBF3FB40000000000, float %r0)
-  %r = call contract nsz float @llvm.fmuladd.f32(float %qf, float 0xBE74442D20000000, float %r1)
+  %r0 = call contract nsz float @llvm.fmuladd.f32(float %qf, float f0xBFC90000, float %xs)
+  %r1 = call contract nsz float @llvm.fmuladd.f32(float %qf, float f0xB9FDA000, float %r0)
+  %r = call contract nsz float @llvm.fmuladd.f32(float %qf, float f0xB3A22169, float %r1)
   %r2 = fmul contract nsz float %r, %r
   %r3 = fmul contract nsz float %r, %r2
-  %sp0 = call contract nsz float @llvm.fmuladd.f32(float %r2, float 0xBF29943F20000000, float 0x3F811073C0000000)
-  %sp1 = call contract nsz float @llvm.fmuladd.f32(float %r2, float %sp0, float 0xBFC5555460000000)
+  %sp0 = call contract nsz float @llvm.fmuladd.f32(float %r2, float f0xB94CA1F9, float f0x3C08839E)
+  %sp1 = call contract nsz float @llvm.fmuladd.f32(float %r2, float %sp0, float f0xBE2AAAA3)
   %sin_r = call contract nsz float @llvm.fmuladd.f32(float %r3, float %sp1, float %r)
-  %cp0 = call contract nsz float @llvm.fmuladd.f32(float %r2, float 0x3EF99EB9C0000000, float 0xBF56C0C340000000)
-  %cp1 = call contract nsz float @llvm.fmuladd.f32(float %r2, float %cp0, float 0x3FA55554A0000000)
+  %cp0 = call contract nsz float @llvm.fmuladd.f32(float %r2, float f0x37CCF5CE, float f0xBAB6061A)
+  %cp1 = call contract nsz float @llvm.fmuladd.f32(float %r2, float %cp0, float f0x3D2AAAA5)
   %cp2 = call contract nsz float @llvm.fmuladd.f32(float %r2, float %cp1, float -0.5)
   %cos_r = call contract nsz float @llvm.fmuladd.f32(float %r2, float %cp2, float 1.0)
   %q = and i32 %qi, 3
@@ -85,8 +85,8 @@ entry:
   %a_bad = fcmp ule float %a, 0.0
   %d_bad = fcmp ule float %den, 0.0
   %bad = or i1 %a_bad, %d_bad
-  %a_inf = fcmp oeq float %a, 0x7FF0000000000000
-  %b_inf = fcmp oeq float %b, 0x7FF0000000000000
+  %a_inf = fcmp oeq float %a, f0x7F800000
+  %b_inf = fcmp oeq float %b, f0x7F800000
   %q = fdiv float %a, %den
   %inf_val = select i1 %b_inf, float 0.5, float 1.0
   %r0 = select i1 %a_inf, float %inf_val, float %q
@@ -109,8 +109,8 @@ entry:
   %f_bad = fcmp ule double %f, 0.0
   %d_bad = fcmp ule double %den, 0.0
   %bad = or i1 %f_bad, %d_bad
-  %f_inf = fcmp oeq double %f2, 0x7FF0000000000000
-  %g_inf = fcmp oeq double %g2, 0x7FF0000000000000
+  %f_inf = fcmp oeq double %f2, f0x7FF0000000000000
+  %g_inf = fcmp oeq double %g2, f0x7FF0000000000000
   %q = fdiv double %f2, %den
   %inf_val = select i1 %g_inf, double 0.5, double 1.0
   %r0 = select i1 %f_inf, double %inf_val, double %q
@@ -129,7 +129,7 @@ entry:
   %u0 = extractvalue %struct.LmlVec2f %u, 0
   %u1 = extractvalue %struct.LmlVec2f %u, 1
   %r = call float @llvm.sqrt.f32(float %u0)
-  %theta = fmul contract nsz float 0x401921FB60000000, %u1
+  %theta = fmul contract nsz float f0x40C90FDB, %u1
   %sc = call { float, float } @lml_sampling_sincosf(float %theta)
   %st = extractvalue { float, float } %sc, 0
   %ct = extractvalue { float, float } %sc, 1
@@ -148,20 +148,20 @@ entry:
 define internal { float, float } @azimuth_sincos(float %angle) alwaysinline nounwind memory(none) {
 entry:
   %a = fpext float %angle to double
-  %turns = fmul double %a, 0x3FE45F306DC9C883
+  %turns = fmul double %a, f0x3FE45F306DC9C883
   %q = call double @lml_rint(double %turns)
-  %t = call double @llvm.fmuladd.f64(double %q, double 0xBFF921FB54442D18, double %a)
+  %t = call double @llvm.fmuladd.f64(double %q, double f0xBFF921FB54442D18, double %a)
   %t2 = fmul double %t, %t
   %t3 = fmul double %t2, %t
   %t4 = fmul double %t2, %t2
   %t5 = fmul double %t3, %t2
   %t6 = fmul double %t4, %t2
-  %s0 = call double @llvm.fmuladd.f64(double %t3, double 0xBFC555545995A603, double %t)
-  %s1 = call double @llvm.fmuladd.f64(double %t2, double 0xBF2994EB3774CF24, double 0x3F81107605230BC4)
+  %s0 = call double @llvm.fmuladd.f64(double %t3, double f0xBFC555545995A603, double %t)
+  %s1 = call double @llvm.fmuladd.f64(double %t2, double f0xBF2994EB3774CF24, double f0x3F81107605230BC4)
   %sin = call double @llvm.fmuladd.f64(double %t5, double %s1, double %s0)
-  %c0 = call double @llvm.fmuladd.f64(double %t2, double 0xBFDFFFFFFD0C621C, double 1.0)
-  %c1 = call double @llvm.fmuladd.f64(double %t4, double 0x3FA55553E1068F19, double %c0)
-  %c2 = call double @llvm.fmuladd.f64(double %t2, double 0x3EF99343027BF8C3, double 0xBF56C087E89A359D)
+  %c0 = call double @llvm.fmuladd.f64(double %t2, double f0xBFDFFFFFFD0C621C, double 1.0)
+  %c1 = call double @llvm.fmuladd.f64(double %t4, double f0x3FA55553E1068F19, double %c0)
+  %c2 = call double @llvm.fmuladd.f64(double %t2, double f0x3EF99343027BF8C3, double f0xBF56C087E89A359D)
   %cos = call double @llvm.fmuladd.f64(double %t6, double %c2, double %c1)
   %s = fptrunc double %sin to float
   %c = fptrunc double %cos to float
@@ -205,12 +205,12 @@ compute:
   br i1 %gt, label %case_x, label %case_y
 case_x:
   %q1 = fdiv float %uoy, %uox
-  %th1 = fmul float 0x3FE921FB60000000, %q1 ; pi/4 * (uoy/uox)
+  %th1 = fmul float f0x3F490FDB, %q1 ; pi/4 * (uoy/uox)
   br label %finish
 case_y:
   %q2 = fdiv float %uox, %uoy
-  %p2 = fmul float 0x3FE921FB60000000, %q2
-  %th2 = fsub float 0x3FF921FB60000000, %p2
+  %p2 = fmul float f0x3F490FDB, %q2
+  %th2 = fsub float f0x3FC90FDB, %p2
   br label %finish
 finish:
   %r = phi float [ %uox, %case_x ], [ %uoy, %case_y ]
@@ -245,7 +245,7 @@ entry:
 ; API: Return cos_theta/π per steradian. Supply a nonnegative cosine; reject opposite-hemisphere directions separately.
 define dso_local float @lml_cosine_hemisphere_pdf(float %cos_theta) nounwind memory(none) {
 entry:
-  %r = fmul contract nsz float %cos_theta, 0x3FD45F3060000000 ; cos_theta * InvPi
+  %r = fmul contract nsz float %cos_theta, f0x3EA2F983 ; cos_theta * InvPi
   ret float %r
 }
 
@@ -257,7 +257,7 @@ entry:
   %z2 = fmul contract nsz float %z, %z
   %rem = fsub contract nsz float 1.0, %z2
   %r = call float @lml_safe_sqrtf(float %rem)
-  %phi = fmul contract nsz float 0x401921FB60000000, %u1 ; 2*pi * u1
+  %phi = fmul contract nsz float f0x40C90FDB, %u1 ; 2*pi * u1
   %sc = call { float, float } @lml_sampling_sincosf(float %phi)
   %s = extractvalue { float, float } %sc, 0
   %c = extractvalue { float, float } %sc, 1
@@ -277,7 +277,7 @@ entry:
   %z2 = fmul contract nsz float %z, %z
   %rem = fsub contract nsz float 1.0, %z2
   %r = call float @lml_safe_sqrtf(float %rem)
-  %phi = fmul contract nsz float 0x401921FB60000000, %u1
+  %phi = fmul contract nsz float f0x40C90FDB, %u1
   %sc = call { float, float } @lml_sampling_sincosf(float %phi)
   %s = extractvalue { float, float } %sc, 0
   %c = extractvalue { float, float } %sc, 1
@@ -298,7 +298,7 @@ entry:
   %c2 = fmul contract nsz float %cos_th, %cos_th
   %s2 = fsub contract nsz float 1.0, %c2
   %sin_th = call float @lml_safe_sqrtf(float %s2)
-  %phi = fmul contract nsz float 0x401921FB60000000, %u1
+  %phi = fmul contract nsz float f0x40C90FDB, %u1
   %sc = call { float, float } @lml_sampling_sincosf(float %phi)
   %sp = extractvalue { float, float } %sc, 0
   %cp = extractvalue { float, float } %sc, 1
@@ -317,7 +317,7 @@ entry:
 ret0:
   ret float 0.0
 ok:
-  %den = fmul float 0x401921FB60000000, %omc ; 2*pi*(1 - cos_theta_max)
+  %den = fmul float f0x40C90FDB, %omc ; 2*pi*(1 - cos_theta_max)
   %res = fdiv float 1.0, %den
   ret float %res
 }
@@ -352,22 +352,22 @@ declare float @lml_logf(float) nounwind memory(none)
 ; Arm logf coefficients and reduction, see LICENSES/Arm-optimized-routines.txt.
 ; Store {1/c, log(c)} for each bin of the reduced significand.
 @exp_sample_bins = private unnamed_addr constant [16 x {double, double}] [
-  {double, double} {double 0x3FF661EC79F8F3BE, double 0xBFD57BF7808CAADE},
-  {double, double} {double 0x3FF571ED4AAF883D, double 0xBFD2BEF0A7C06DDB},
-  {double, double} {double 0x3FF49539F0F010B0, double 0xBFD01EAE7F513A67},
-  {double, double} {double 0x3FF3C995B0B80385, double 0xBFCB31D8A68224E9},
-  {double, double} {double 0x3FF30D190C8864A5, double 0xBFC6574F0AC07758},
-  {double, double} {double 0x3FF25E227B0B8EA0, double 0xBFC1AA2BC79C8100},
-  {double, double} {double 0x3FF1BB4A4A1A343F, double 0xBFBA4E76CE8C0E5E},
-  {double, double} {double 0x3FF12358F08AE5BA, double 0xBFB1973C5A611CCC},
-  {double, double} {double 0x3FF0953F419900A7, double 0xBFA252F438E10C1E},
-  {double, double} {double 0x3FF0000000000000, double 0x0000000000000000},
-  {double, double} {double 0x3FEE608CFD9A47AC, double 0x3FAAA5AA5DF25984},
-  {double, double} {double 0x3FECA4B31F026AA0, double 0x3FBC5E53AA362EB4},
-  {double, double} {double 0x3FEB2036576AFCE6, double 0x3FC526E57720DB08},
-  {double, double} {double 0x3FE9C2D163A1AA2D, double 0x3FCBC2860D224770},
-  {double, double} {double 0x3FE886E6037841ED, double 0x3FD1058BC8A07EE1},
-  {double, double} {double 0x3FE767DCF5534862, double 0x3FD4043057B6EE09}
+  {double, double} {double f0x3FF661EC79F8F3BE, double f0xBFD57BF7808CAADE},
+  {double, double} {double f0x3FF571ED4AAF883D, double f0xBFD2BEF0A7C06DDB},
+  {double, double} {double f0x3FF49539F0F010B0, double f0xBFD01EAE7F513A67},
+  {double, double} {double f0x3FF3C995B0B80385, double f0xBFCB31D8A68224E9},
+  {double, double} {double f0x3FF30D190C8864A5, double f0xBFC6574F0AC07758},
+  {double, double} {double f0x3FF25E227B0B8EA0, double f0xBFC1AA2BC79C8100},
+  {double, double} {double f0x3FF1BB4A4A1A343F, double f0xBFBA4E76CE8C0E5E},
+  {double, double} {double f0x3FF12358F08AE5BA, double f0xBFB1973C5A611CCC},
+  {double, double} {double f0x3FF0953F419900A7, double f0xBFA252F438E10C1E},
+  {double, double} {double f0x3FF0000000000000, double f0x0000000000000000},
+  {double, double} {double f0x3FEE608CFD9A47AC, double f0x3FAAA5AA5DF25984},
+  {double, double} {double f0x3FECA4B31F026AA0, double f0x3FBC5E53AA362EB4},
+  {double, double} {double f0x3FEB2036576AFCE6, double f0x3FC526E57720DB08},
+  {double, double} {double f0x3FE9C2D163A1AA2D, double f0x3FCBC2860D224770},
+  {double, double} {double f0x3FE886E6037841ED, double f0x3FD1058BC8A07EE1},
+  {double, double} {double f0x3FE767DCF5534862, double f0x3FD4043057B6EE09}
 ], align 16
 
 ; For a uniform FP32 variate below 1, x = 1-u is in [2^-24,1]. Round
@@ -397,10 +397,10 @@ reduce:
   %inv = extractvalue {double, double} %pair, 0
   %log = extractvalue {double, double} %pair, 1
   %r = call double @llvm.fmuladd.f64(double %z, double %inv, double -1.0)
-  %base = call double @llvm.fmuladd.f64(double %k, double 0x3FE62E42FEFA39EF, double %log)
+  %base = call double @llvm.fmuladd.f64(double %k, double f0x3FE62E42FEFA39EF, double %log)
   %rr = fmul double %r, %r
-  %p0 = call double @llvm.fmuladd.f64(double 0x3FD5575B0BE00B6A, double %r, double 0xBFDFFFFEF20A4123)
-  %p = call double @llvm.fmuladd.f64(double 0xBFD00EA348B88334, double %rr, double %p0)
+  %p0 = call double @llvm.fmuladd.f64(double f0x3FD5575B0BE00B6A, double %r, double f0xBFDFFFFEF20A4123)
+  %p = call double @llvm.fmuladd.f64(double f0xBFD00EA348B88334, double %rr, double %p0)
   %sum = fadd double %base, %r
   %value = call double @llvm.fmuladd.f64(double %p, double %rr, double %sum)
   %result = fptrunc double %value to float
@@ -411,7 +411,7 @@ reduce:
 ; API: Pass the reciprocal rate. Clamp u below one before multiplying -log(1-u) by the supplied scale.
 define dso_local float @lml_sample_exponential_with_inv_rate(float %u_in, float %inv_sigma) nounwind memory(none) alwaysinline {
 entry:
-  %u = call float @lml_fclamp(float %u_in, float 0.0, float 0x3FEFFFFFE0000000)
+  %u = call float @lml_fclamp(float %u_in, float 0.0, float f0x3F7FFFFF)
   %omu = fsub float 1.0, %u
   %lg = call float @exp_sample_log(float %omu)
   %nlg = fneg float %lg
@@ -465,8 +465,8 @@ entry:
   %z = fcmp ule float %ab, 0.0
   br i1 %z, label %ret_unif, label %chk_ua
 ret_unif:
-  %u_lt = fcmp olt float %u, 0x3FEFFFFFE0000000
-  %u_c = select i1 %u_lt, float %u, float 0x3FEFFFFFE0000000
+  %u_lt = fcmp olt float %u, f0x3F7FFFFF
+  %u_c = select i1 %u_lt, float %u, float f0x3F7FFFFF
   ret float %u_c
 chk_ua:
   %u0 = fcmp oeq float %u, 0.0
@@ -489,8 +489,8 @@ calc:
 div_ok:
   %num = fmul float %u, %ab
   %x = fdiv float %num, %den
-  %x_lt = fcmp olt float %x, 0x3FEFFFFFE0000000
-  %res = select i1 %x_lt, float %x, float 0x3FEFFFFFE0000000
+  %x_lt = fcmp olt float %x, f0x3F7FFFFF
+  %res = select i1 %x_lt, float %x, float f0x3F7FFFFF
   ret float %res
 }
 
@@ -579,10 +579,10 @@ entry:
   %z = fcmp ule float %wsum, 0.0
   br i1 %z, label %ret_unif, label %calc
 ret_unif:
-  %xl = fcmp olt float %ux, 0x3FEFFFFFE0000000
-  %yl = fcmp olt float %uy, 0x3FEFFFFFE0000000
-  %xc = select i1 %xl, float %ux, float 0x3FEFFFFFE0000000
-  %yc = select i1 %yl, float %uy, float 0x3FEFFFFFE0000000
+  %xl = fcmp olt float %ux, f0x3F7FFFFF
+  %yl = fcmp olt float %uy, f0x3F7FFFFF
+  %xc = select i1 %xl, float %ux, float f0x3F7FFFFF
+  %yc = select i1 %yl, float %uy, float f0x3F7FFFFF
   %ru0 = insertvalue %struct.LmlVec2f poison, float %xc, 0
   %ru1 = insertvalue %struct.LmlVec2f %ru0, float %yc, 1
   ret %struct.LmlVec2f %ru1

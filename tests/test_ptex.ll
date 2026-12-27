@@ -69,15 +69,15 @@ read:
   %edited = fcmp oeq float %v, 1.0
   %s = call i32 @lml_ptex_get_pixel(ptr %h, i32 1, i32 1, i32 3, i32 0, i32 1, ptr %p)
   %w = load float, ptr %p, align 4
-  %exp = fmul float 70.0, 0x3F70101020000000
+  %exp = fmul float 70.0, f0x3B808081
   %tile = fcmp oeq float %w, %exp
   %t = call i32 @lml_ptex_eval_bilinear(ptr %h, i32 1, float 1.125, float 0.125, i32 1, i32 1, ptr %p)
   %x = load float, ptr %p, align 4
-  %expect = fmul float 40.0, 0x3F70101020000000
+  %expect = fmul float 40.0, f0x3B808081
   %periodic = fcmp oeq float %x, %expect
   %u = call i32 @lml_ptex_eval_filtered(ptr %h, i32 0, float 0.5, float 0.5, float 1.0, float 0.0, float 0.0, float 1.0, i32 0, i32 1, ptr %p)
   %y = load float, ptr %p, align 4
-  %average = fmul float 128.0, 0x3F70101020000000
+  %average = fmul float 128.0, f0x3B808081
   %avg_ok = fcmp oeq float %y, %average
   %face = call i32 @lml_ptex_get_face_constant(ptr %h, i32 0, i32 0, i32 1, ptr %p)
   %value = load float, ptr %p, align 4
@@ -172,7 +172,7 @@ define internal i1 @ptex_near(float %a, float %b) nounwind memory(none) {
 entry:
   %d = fsub float %a, %b
   %ad = call float @llvm.fabs.f32(float %d)
-  %ok = fcmp olt float %ad, 0x3EE4F8B580000000
+  %ok = fcmp olt float %ad, f0x3727C5AC
   ret i1 %ok
 }
 
@@ -204,11 +204,11 @@ entry:
   br i1 %ok, label %check, label %fail
 check:
   ; Reference values from upstream Disney libPtex.a PtexFilter::f_bspline (lerp=false, sharpness=0).
-  %c0 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0, float 0x3FCF3F3F60000000, float 0x3FD1065BC0000000, float 0x3FE1414160000000)
-  %c1 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25, float 0x3FD0505060000000, float 0x3FD2277CE0000000, float 0x3FE1313140000000)
-  %c2 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.0625, float 0x3FD0707080000000, float 0x3FD0E63BA0000000, float 0x3FE1313140000000)
-  %c3 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.0625, float 0.0, float 0.0, float 0.25, float 0x3FCEFEFF40000000, float 0x3FD2479CE0000000, float 0x3FE1313140000000)
-  %c4 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 1.0, float 0.5, float 0x3FB99999A0000000, float 0.0, float 0.0, float 0x3FB99999A0000000, float 0x3FE9252560000000, float 0x3FD4BCBCE0000000, float 0x3FE7AFAFC0000000)
+  %c0 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0, float f0x3E79F9FB, float f0x3E8832DE, float f0x3F0A0A0B)
+  %c1 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25, float f0x3E828283, float f0x3E913BE7, float f0x3F09898A)
+  %c2 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.0625, float f0x3E838384, float f0x3E8731DD, float f0x3F09898A)
+  %c3 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.0625, float 0.0, float 0.0, float 0.25, float f0x3E77F7FA, float f0x3E923CE7, float f0x3F09898A)
+  %c4 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 1.0, float 0.5, float f0x3DCCCCCD, float 0.0, float 0.0, float f0x3DCCCCCD, float f0x3F49292B, float f0x3EA5E5E7, float f0x3F3D7D7E)
   call void @lml_ptex_free(ptr %h)
   %a0 = and i1 %c0, %c1
   %a1 = and i1 %c2, %c3

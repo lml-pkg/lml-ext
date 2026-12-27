@@ -31,8 +31,8 @@ entry:
   %dn = icmp eq ptr %data, null
   %le0 = icmp sle i32 %len, 0
   %nodata = or i1 %dn, %le0
-  %outside = fcmp uge double %pos, 0x4330000000000000
-  %below = fcmp olt double %pos, 0xC330000000000000
+  %outside = fcmp uge double %pos, f0x4330000000000000
+  %below = fcmp olt double %pos, f0xC330000000000000
   %invalid = or i1 %outside, %below
   %empty = or i1 %nodata, %invalid
   br i1 %empty, label %ret_zero, label %check_mode

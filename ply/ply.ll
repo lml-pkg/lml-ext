@@ -893,7 +893,7 @@ round_f32:
   %rounded = fptrunc double %parsed to float
   %extended = fpext float %rounded to double
   %magnitude = call double @llvm.fabs.f64(double %extended)
-  %finite = fcmp olt double %magnitude, 0x7FF0000000000000
+  %finite = fcmp olt double %magnitude, f0x7FF0000000000000
   store double %extended, ptr %out_val, align 8
   br i1 %finite, label %save_pos, label %fail
 save_pos:

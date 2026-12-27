@@ -25,7 +25,7 @@ declare %struct.LmlBounds3d @lml_bounds3_union_pt_f64(%struct.LmlBounds3d, %stru
 define internal i1 @finite_double(double %x) nounwind memory(none) alwaysinline {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
-  %ok = fcmp olt double %ax, 0x7FF0000000000000
+  %ok = fcmp olt double %ax, f0x7FF0000000000000
   ret i1 %ok
 }
 
@@ -725,7 +725,7 @@ entry:
   %ax = extractvalue %struct.LmlVec3d %a, 0
   %ay = extractvalue %struct.LmlVec3d %a, 1
   %az = extractvalue %struct.LmlVec3d %a, 2
-  %rad = fmul double %theta_deg, 0x3F91DF46A2529D39
+  %rad = fmul double %theta_deg, f0x3F91DF46A2529D39
   call void @lml_sincos(double %rad, ptr %sp, ptr %cp)
   %s = load double, ptr %sp, align 8
   %c = load double, ptr %cp, align 8
@@ -813,7 +813,7 @@ build:
   %ip = getelementptr %struct.LmlTransformd, ptr %proj, i64 0, i32 1
   %success = call i32 @lml_mat4_invert_compensated_f64(ptr %proj, ptr %ip)
   %ok = icmp eq i32 %success, 1
-  %rad = fmul double %fov_deg, 0x3F81DF46A2529D39
+  %rad = fmul double %fov_deg, f0x3F81DF46A2529D39
   %t = call double @lml_tan(double %rad)
   %s = fdiv double 1.0, %t
   %pos = fcmp ogt double %s, 0.0

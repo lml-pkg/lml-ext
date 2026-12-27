@@ -202,7 +202,7 @@ check_layout:
   %wh_ok = and i1 %wh_ok0, %wh_ok1
   %abs_sc = call double @llvm.fabs.f64(double %sc)
   %sc_pos = fcmp ogt double %abs_sc, 0.0
-  %sc_fin = fcmp olt double %abs_sc, 0x7FF0000000000000
+  %sc_fin = fcmp olt double %abs_sc, f0x7FF0000000000000
   %sc_ok = and i1 %sc_pos, %sc_fin
   %pre_ok = and i1 %wh_ok, %sc_ok
   br i1 %pre_ok, label %chk_pfm_sz, label %fail
@@ -1221,11 +1221,11 @@ exp_tail_adv:
 exp_apply:
   %ev = load double, ptr %exp_val, align 8
   %ev_pos = fcmp ogt double %ev, 0.0
-  %ev_fin = fcmp olt double %ev, 0x7FF0000000000000
+  %ev_fin = fcmp olt double %ev, f0x7FF0000000000000
   %ev_ok = and i1 %ev_pos, %ev_fin
   %exp_mul = fmul double %exp_acc, %ev
   %em_pos = fcmp ogt double %exp_mul, 0.0
-  %em_fin = fcmp olt double %exp_mul, 0x7FF0000000000000
+  %em_fin = fcmp olt double %exp_mul, f0x7FF0000000000000
   %em_ok = and i1 %em_pos, %em_fin
   %exp_all_ok = and i1 %ev_ok, %em_ok
   br i1 %exp_all_ok, label %hdr_next, label %fail
@@ -1238,7 +1238,7 @@ hdr_next:
 hdr_done:
   %inv_exp = fdiv double 1.0, %exp_acc
   %ie_pos = fcmp ogt double %inv_exp, 0.0
-  %ie_fin = fcmp olt double %inv_exp, 0x7FF0000000000000
+  %ie_fin = fcmp olt double %inv_exp, f0x7FF0000000000000
   %ie_ok = and i1 %ie_pos, %ie_fin
   br i1 %ie_ok, label %parse_res, label %fail
 
@@ -1883,18 +1883,18 @@ px_conv:
   %m0 = select i1 %gt1, float %gf, float %rf
   %gt2 = fcmp ogt float %bf, %m0
   %mv = select i1 %gt2, float %bf, float %m0
-  %tiny = fcmp ule float %mv, 0x3950000000000000 ; <= 2^-106
+  %tiny = fcmp ule float %mv, f0x0A800000 ; <= 2^-106
   br i1 %tiny, label %px_store, label %chk_ovf_hi
 
 chk_ovf_hi:
   ; Values >= 2^127 (incl. +Inf) would wrap exponent 256 -> 0; clamp to E=255 (scale 2^-119)
-  %ovf_hi = fcmp uge float %mv, 0x47E0000000000000 ; 2^127
+  %ovf_hi = fcmp uge float %mv, f0x7F000000 ; 2^127
   br i1 %ovf_hi, label %px_ovf, label %px_norm
 
 px_ovf:
-  %rs_o = fmul float %rf, 0x3880000000000000 ; 2^-119
-  %gs_o = fmul float %gf, 0x3880000000000000
-  %bs_o = fmul float %bf, 0x3880000000000000
+  %rs_o = fmul float %rf, f0x04000000 ; 2^-119
+  %gs_o = fmul float %gf, f0x04000000
+  %bs_o = fmul float %bf, f0x04000000
   %ro_hi = fcmp ogt float %rs_o, 255.0
   %go_hi = fcmp ogt float %gs_o, 255.0
   %bo_hi = fcmp ogt float %bs_o, 255.0

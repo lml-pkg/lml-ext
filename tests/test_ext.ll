@@ -67,7 +67,7 @@ entry:
   %k2 = icmp eq i32 %sc, 4202512
   %k3 = icmp eq i32 %ov, 8421504
   %k4 = fcmp oeq float %l0, 0.0
-  %k5 = fcmp ogt float %l1, 0x3FEE666660000000
+  %k5 = fcmp ogt float %l1, f0x3F733333
   %ka = and i1 %k1, %k2
   %kb = and i1 %k3, %k4
   %kc = and i1 %ka, %kb
@@ -195,7 +195,7 @@ entry:
 
   ; #747474 against black has relative luminance ~0.174647.
   %lum = call float @lml_gfx_srgb24_relative_luminance(i32 7631988)
-  %bias = fadd float %lum, 0x3FA99999A0000000
+  %bias = fadd float %lum, f0x3D4CCCCD
   %contrast = fmul float %bias, 20.0
   %below = fcmp olt float %contrast, 4.5
   %above = fcmp ogt float %contrast, 4.4921875
@@ -270,7 +270,7 @@ declare %struct.LmlVec3f @lml_eval_cubic_bezier(ptr captures(none), float, ptr)
 @singular3 = private constant [9 x float] [
   float 1.0, float 1.0, float 1.0,
   float 1.0, float 1.0, float 1.0,
-  float 0.0, float 0x3C80000000000000, float 1.0], align 4
+  float 0.0, float f0x24000000, float 1.0], align 4
 @singular4 = private constant [16 x float] [
   float 5.0, float 3.0, float 0.0, float 0.0,
   float 5.0, float 3.0, float 0.0, float 0.0,
@@ -345,12 +345,12 @@ entry:
 
   call void @lml_xform_perspective_fov_deg(float 90.0, float 0.5, float 10.0, ptr %xf)
   %project = call %struct.LmlBounds3f @lml_xform_apply_bounds(ptr %xf, %struct.LmlBounds3f %box)
-  %full = call i1 @is_cube(%struct.LmlBounds3f %project, float 0xFFF0000000000000, float 0x7FF0000000000000)
+  %full = call i1 @is_cube(%struct.LmlBounds3f %project, float f0xFF800000, float f0x7F800000)
   %fi = zext i1 %full to i32
   call void @lml_test_record(ptr @t_projection, i32 %fi)
 
-  %big = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f {float 0x47E0000000000000, float 0.0, float 0.0})
-  %tiny = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f {float 0.0, float 0x3870000000000000, float 0.0})
+  %big = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f {float f0x7F000000, float 0.0, float 0.0})
+  %tiny = call %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f {float 0.0, float f0x03800000, float 0.0})
   %x = extractvalue %struct.LmlVec3f %big, 0
   %y = extractvalue %struct.LmlVec3f %tiny, 1
   %ux = fcmp oeq float %x, 1.0
@@ -764,7 +764,7 @@ entry:
   %exact = fcmp oeq float %l, 4096.0
   %n = call %struct.LmlVec3f @lml_vec3_normalize_f32(%struct.LmlVec3f {float 3.0, float 4.0, float 0.0})
   %ny = extractvalue %struct.LmlVec3f %n, 1
-  %unit = fcmp oeq float %ny, 0x3FE99999A0000000
+  %unit = fcmp oeq float %ny, f0x3F4CCCCD
   %v = call %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f {float 4097.0, float 4096.0, float 0.0}, %struct.LmlVec3f {float 4098.0, float 4097.0, float 0.0})
   %vz = extractvalue %struct.LmlVec3f %v, 2
   %resid = fcmp oeq float %vz, 1.0

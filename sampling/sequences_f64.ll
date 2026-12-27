@@ -217,9 +217,9 @@ owen:
 finish:
   %vf = phi i32 [ %word, %to_double ], [ %vp, %permute ], [ %vo, %owen ]
   %d0 = uitofp i32 %vf to double
-  %d = fmul double %d0, 0x3DF0000000000000
-  %over = fcmp ogt double %d, 0x3fefffffffffffff
-  %res = select i1 %over, double 0x3fefffffffffffff, double %d
+  %d = fmul double %d0, f0x3DF0000000000000
+  %over = fcmp ogt double %d, f0x3FEFFFFFFFFFFFFF
+  %res = select i1 %over, double f0x3FEFFFFFFFFFFFFF, double %d
   ret double %res
 }
 
@@ -256,9 +256,9 @@ do_raw:
 to_double:
   %vf = phi <8 x i32> [ %vs, %do_scr ], [ %vr, %do_raw ]
   %d0 = uitofp <8 x i32> %vf to <8 x double>
-  %d = fmul <8 x double> %d0, splat (double 0x3DF0000000000000)
-  %over = fcmp ogt <8 x double> %d, splat (double 0x3fefffffffffffff)
-  %res = select <8 x i1> %over, <8 x double> splat (double 0x3fefffffffffffff), <8 x double> %d
+  %d = fmul <8 x double> %d0, splat (double f0x3DF0000000000000)
+  %over = fcmp ogt <8 x double> %d, splat (double f0x3FEFFFFFFFFFFFFF)
+  %res = select <8 x i1> %over, <8 x double> splat (double f0x3FEFFFFFFFFFFFFF), <8 x double> %d
   ret <8 x double> %res
 }
 
@@ -271,9 +271,9 @@ entry:
 fast_b2:
   %rev64 = call i64 @llvm.bitreverse.i64(i64 %a_in)
   %d2 = uitofp i64 %rev64 to double
-  %vd2 = fmul double %d2, 0x3BF0000000000000
-  %ov2 = fcmp ogt double %vd2, 0x3fefffffffffffff
-  %res2 = select i1 %ov2, double 0x3fefffffffffffff, double %vd2
+  %vd2 = fmul double %d2, f0x3BF0000000000000
+  %ov2 = fcmp ogt double %vd2, f0x3FEFFFFFFFFFFFFF
+  %res2 = select i1 %ov2, double f0x3FEFFFFFFFFFFFFF, double %vd2
   ret double %res2
 gen_init:
   %bi64 = zext i32 %bi to i64
@@ -304,8 +304,8 @@ step:
 done:
   %rd = uitofp i64 %rev to double
   %vd = fmul double %rd, %inv_n
-  %over = fcmp ogt double %vd, 0x3fefffffffffffff
-  %res = select i1 %over, double 0x3fefffffffffffff, double %vd
+  %over = fcmp ogt double %vd, f0x3FEFFFFFFFFFFFFF
+  %res = select i1 %over, double f0x3FEFFFFFFFFFFFFF, double %vd
   ret double %res
 }
 
@@ -349,8 +349,8 @@ step:
 done:
   %rd = uitofp i64 %rev to double
   %vd = fmul double %rd, %inv_n
-  %over = fcmp ogt double %vd, 0x3fefffffffffffff
-  %res = select i1 %over, double 0x3fefffffffffffff, double %vd
+  %over = fcmp ogt double %vd, f0x3FEFFFFFFFFFFFFF
+  %res = select i1 %over, double f0x3FEFFFFFFFFFFFFF, double %vd
   ret double %res
 }
 
@@ -396,8 +396,8 @@ step:
 done:
   %rd = uitofp i64 %rev to double
   %v = fmul double %inv_bm, %rd
-  %over = fcmp ogt double %v, 0x3fefffffffffffff
-  %res = select i1 %over, double 0x3fefffffffffffff, double %v
+  %over = fcmp ogt double %v, f0x3FEFFFFFFFFFFFFF
+  %res = select i1 %over, double f0x3FEFFFFFFFFFFFFF, double %v
   ret double %res
 }
 
@@ -425,12 +425,12 @@ entry:
   %u1 = load i32, ptr %p1, align 4
   %f0 = uitofp i32 %u0 to double
   %f1 = uitofp i32 %u1 to double
-  %x = fmul double %f0, 0x3DF0000000000000
-  %y = fmul double %f1, 0x3DF0000000000000
-  %ox = fcmp ogt double %x, 0x3fefffffffffffff
-  %oy = fcmp ogt double %y, 0x3fefffffffffffff
-  %cx = select i1 %ox, double 0x3fefffffffffffff, double %x
-  %cy = select i1 %oy, double 0x3fefffffffffffff, double %y
+  %x = fmul double %f0, f0x3DF0000000000000
+  %y = fmul double %f1, f0x3DF0000000000000
+  %ox = fcmp ogt double %x, f0x3FEFFFFFFFFFFFFF
+  %oy = fcmp ogt double %y, f0x3FEFFFFFFFFFFFFF
+  %cx = select i1 %ox, double f0x3FEFFFFFFFFFFFFF, double %x
+  %cy = select i1 %oy, double f0x3FEFFFFFFFFFFFFF, double %y
   %r0 = insertvalue %struct.LmlVec2d poison, double %cx, 0
   %r1 = insertvalue %struct.LmlVec2d %r0, double %cy, 1
   ret %struct.LmlVec2d %r1
@@ -442,6 +442,6 @@ entry:
   %v16 = call i16 @lml_bluenoise_texel_u16(ptr %tex, i32 %t, i32 %x, i32 %y)
   %v32 = zext i16 %v16 to i32
   %vf = uitofp i32 %v32 to double
-  %res = fmul double %vf, 0x3EF0001000100010
+  %res = fmul double %vf, f0x3EF0001000100010
   ret double %res
 }

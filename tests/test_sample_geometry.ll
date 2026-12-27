@@ -140,7 +140,11 @@ entry:
   %pass3 = and i1 %pass2, %power
   %pass4 = and i1 %pass3, %split
   %pass5 = and i1 %pass4, %finite
-  ret i1 %pass5
+  ; Two adjacent normal powers of two, both near the top of binary32.
+  %large = call float @lml_balance_heuristic(i32 1, float f0x7E800000, i32 1, float f0x7F000000)
+  %third = fcmp oeq float %large, f0x3EAAAAAB
+  %pass6 = and i1 %pass5, %third
+  ret i1 %pass6
 }
 
 define internal i1 @check_pdf() nounwind {
@@ -204,7 +208,7 @@ entry:
   %edge = call float @lml_cosine_hemisphere_pdf(float 0.0)
   %zero = fcmp oeq float %edge, 0.0
   %cone_pdf = call float @lml_uniform_cone_pdf(float 0.5)
-  %solid = fmul float %cone_pdf, 0x400921FB60000000
+  %solid = fmul float %cone_pdf, f0x40490FDB
   %unit = call i1 @near(float %solid, float 1.0)
   %norm = call i1 @near(float %pdf, float %cone_pdf)
   %angle = call {float, float} @lml_sampling_sincosf(float 0.0)
@@ -218,54 +222,54 @@ entry:
   %pass6 = and i1 %pass5, %unit
   %pass7 = and i1 %pass6, %norm
   ; CPU azimuths spanning the half-turn and fourth quadrant.
-  %az0 = call {float, float} @lml_sampling_sincosf(float 0x400015BFA0000000)
+  %az0 = call {float, float} @lml_sampling_sincosf(float f0x4000ADFD)
   %as0 = extractvalue {float, float} %az0, 0
   %ac0 = extractvalue {float, float} %az0, 1
-  %ps0 = fcmp oeq float %as0, 0x3FECF457C0000000
-  %pc0 = fcmp oeq float %ac0, 0xBFDB3FF820000000
+  %ps0 = fcmp oeq float %as0, f0x3F67A2BE
+  %pc0 = fcmp oeq float %ac0, f0xBED9FFC1
   %pa0 = and i1 %ps0, %pc0
   %okaz0 = and i1 %pa0, %axis
-  %az1 = call {float, float} @lml_sampling_sincosf(float 0x400C463AC0000000)
+  %az1 = call {float, float} @lml_sampling_sincosf(float f0x406231D6)
   %as1 = extractvalue {float, float} %az1, 0
   %ac1 = extractvalue {float, float} %az1, 1
-  %ps1 = fcmp oeq float %as1, 0xBFD87DE2A0000000
-  %pc1 = fcmp oeq float %ac1, 0xBFED906BC0000000
+  %ps1 = fcmp oeq float %as1, f0xBEC3EF15
+  %pc1 = fcmp oeq float %ac1, f0xBF6C835E
   %pa1 = and i1 %ps1, %pc1
   %okaz1 = and i1 %pa1, %okaz0
-  %az2 = call {float, float} @lml_sampling_sincosf(float 0x40121877A0000000)
+  %az2 = call {float, float} @lml_sampling_sincosf(float f0x4090C3BD)
   %as2 = extractvalue {float, float} %az2, 0
   %ac2 = extractvalue {float, float} %az2, 1
-  %ps2 = fcmp oeq float %as2, 0xBFEF6EE5E0000000
-  %pc2 = fcmp oeq float %ac2, 0xBFC7FC1900000000
+  %ps2 = fcmp oeq float %as2, f0xBF7B772F
+  %pc2 = fcmp oeq float %ac2, f0xBE3FE0C8
   %pa2 = and i1 %ps2, %pc2
   %okaz2 = and i1 %pa2, %okaz1
-  %az3 = call {float, float} @lml_sampling_sincosf(float 0x40177C8E60000000)
+  %az3 = call {float, float} @lml_sampling_sincosf(float f0x40BBE473)
   %as3 = extractvalue {float, float} %az3, 0
   %ac3 = extractvalue {float, float} %az3, 1
-  %ps3 = fcmp oeq float %as3, 0xBFD99A1300000000
-  %pc3 = fcmp oeq float %ac3, 0x3FED53FD00000000
+  %ps3 = fcmp oeq float %as3, f0xBECCD098
+  %pc3 = fcmp oeq float %ac3, f0x3F6A9FE8
   %pa3 = and i1 %ps3, %pc3
   %okaz3 = and i1 %pa3, %okaz2
   ; A spherical triangle can sample a partial angle sum between 2pi and 3pi.
-  %az4 = call {float, float} @lml_sampling_sincosf(float 0x401921FB80000000)
+  %az4 = call {float, float} @lml_sampling_sincosf(float f0x40C90FDC)
   %as4 = extractvalue {float, float} %az4, 0
   %ac4 = extractvalue {float, float} %az4, 1
-  %ps4 = fcmp oeq float %as4, 0x3EA5DDE980000000
-  %pc4 = fcmp oeq float %ac4, 0x3FF0000000000000
+  %ps4 = fcmp oeq float %as4, f0x352EEF4C
+  %pc4 = fcmp oeq float %ac4, f0x3F800000
   %pa4 = and i1 %ps4, %pc4
   %okaz4 = and i1 %pa4, %okaz3
-  %az5 = call {float, float} @lml_sampling_sincosf(float 0x401A2B03A0000000)
+  %az5 = call {float, float} @lml_sampling_sincosf(float f0x40D1581D)
   %as5 = extractvalue {float, float} %az5, 0
   %ac5 = extractvalue {float, float} %az5, 1
-  %ps5 = fcmp oeq float %as5, 0x3FD0615520000000
-  %pc5 = fcmp oeq float %ac5, 0x3FEEEF2520000000
+  %ps5 = fcmp oeq float %as5, f0x3E830AA9
+  %pc5 = fcmp oeq float %ac5, f0x3F777929
   %pa5 = and i1 %ps5, %pc5
   %okaz5 = and i1 %pa5, %okaz4
-  %az6 = call {float, float} @lml_sampling_sincosf(float 0x4022D97C80000000)
+  %az6 = call {float, float} @lml_sampling_sincosf(float f0x4116CBE4)
   %as6 = extractvalue {float, float} %az6, 0
   %ac6 = extractvalue {float, float} %az6, 1
-  %ps6 = fcmp oeq float %as6, 0xBE599BC5C0000000
-  %pc6 = fcmp oeq float %ac6, 0xBFF0000000000000
+  %ps6 = fcmp oeq float %as6, f0xB2CCDE2E
+  %pc6 = fcmp oeq float %ac6, f0xBF800000
   %pa6 = and i1 %ps6, %pc6
   %okaz6 = and i1 %pa6, %okaz5
   %pass8 = and i1 %pass7, %okaz6
@@ -281,7 +285,7 @@ entry:
   %ok1 = fcmp ogt float %pa, 0.0
   %ok2 = fcmp oeq float %pb, 0.0
   %rim_cx = extractvalue %struct.LmlVec3f %rc, 0
-  %disk_angle = fcmp oeq float %rim_cx, 0xBFE0121FC0000000
+  %disk_angle = fcmp oeq float %rim_cx, f0xBF0090FE
   %rim_az = fcmp oeq float %za, 0.000244140625
   %rim_cz = fcmp oeq float %zc, 0.0
   %rim_sides = and i1 %rim_az, %rim_cz

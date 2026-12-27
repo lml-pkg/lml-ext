@@ -233,10 +233,10 @@ chk2:
   %a2 = call float @lml_img_get_channel(ptr %im2, i32 0, i32 0, i32 3, i32 1)
   %r2 = call float @lml_img_get_channel(ptr %im2, i32 0, i32 0, i32 0, i32 1)
   call void @lml_img_free(ptr %im2)
-  %ka1 = call i1 @img_near(float %a1, float 0.5, float 0x3F847AE140000000) ; 0.01
-  %ka2 = call i1 @img_near(float %a2, float 0.5, float 0x3F847AE140000000) ; 0.01
-  %kr1 = call i1 @img_near(float %r1, float 0.5, float 0x3F947AE140000000) ; 0.02
-  %kr2 = call i1 @img_near(float %r2, float 0.5, float 0x3F947AE140000000) ; 0.02
+  %ka1 = call i1 @img_near(float %a1, float 0.5, float f0x3C23D70A) ; 0.01
+  %ka2 = call i1 @img_near(float %a2, float 0.5, float f0x3C23D70A) ; 0.01
+  %kr1 = call i1 @img_near(float %r1, float 0.5, float f0x3CA3D70A) ; 0.02
+  %kr2 = call i1 @img_near(float %r2, float 0.5, float f0x3CA3D70A) ; 0.02
   %p0 = and i1 %ka1, %ka2
   %p1 = and i1 %kr1, %kr2
   %ok = and i1 %p0, %p1
@@ -261,8 +261,8 @@ chk16:
   %a_lin = call float @lml_img_get_channel(ptr %im16, i32 0, i32 0, i32 3, i32 1)
   call void @lml_img_free(ptr %im16)
   ; R=0x8000 sRGB->linear ~0.214; A=0x8000 linear ~0.500
-  %kr = call i1 @img_near(float %r_lin, float 0x3FCB645A20000000, float 0x3F847AE140000000) ; ~0.214 +- 0.01
-  %ka = call i1 @img_near(float %a_lin, float 0.5, float 0x3F847AE140000000) ; 0.5 +- 0.01
+  %kr = call i1 @img_near(float %r_lin, float f0x3E5B22D1, float f0x3C23D70A) ; ~0.214 +- 0.01
+  %ka = call i1 @img_near(float %a_lin, float 0.5, float f0x3C23D70A) ; 0.5 +- 0.01
   ; Direct U8 sRGB RGBA set_channel/get_channel
   %iu = call i32 @lml_img_init(ptr %imu8, i32 1, i32 1, i32 4, i32 0, i32 1)
   %iu_ok = icmp ne i32 %iu, 0
@@ -276,7 +276,7 @@ chku8:
   %au = call float @lml_img_get_channel(ptr %imu8, i32 0, i32 0, i32 3, i32 1)
   call void @lml_img_free(ptr %imu8)
   %kraw = icmp eq i8 %raw_a, -128 ; 128
-  %kau = call i1 @img_near(float %au, float 0.5, float 0x3F847AE140000000)
+  %kau = call i1 @img_near(float %au, float 0.5, float f0x3C23D70A)
   %kp = icmp ne i32 %rp, 0
   %kq = icmp ne i32 %rq, 0
   %c0 = and i1 %kp, %kq
@@ -391,10 +391,10 @@ entry:
   br i1 %ok0, label %fill_bright, label %fail
 fill_bright:
   ; 2.0e38f ~ 2^127.23, +Inf = 0x7FF0000000000000
-  call void @lml_img_set_channel(ptr %src, i32 0, i32 0, i32 0, float 0x47E2CF8080000000) ; ~2.0e38
-  call void @lml_img_set_channel(ptr %src, i32 0, i32 0, i32 1, float 0x47E2CF8080000000)
-  call void @lml_img_set_channel(ptr %src, i32 0, i32 0, i32 2, float 0x47E2CF8080000000)
-  call void @lml_img_set_channel(ptr %src, i32 1, i32 0, i32 0, float 0x7FF0000000000000) ; +Inf
+  call void @lml_img_set_channel(ptr %src, i32 0, i32 0, i32 0, float f0x7F167C04) ; ~2.0e38
+  call void @lml_img_set_channel(ptr %src, i32 0, i32 0, i32 1, float f0x7F167C04)
+  call void @lml_img_set_channel(ptr %src, i32 0, i32 0, i32 2, float f0x7F167C04)
+  call void @lml_img_set_channel(ptr %src, i32 1, i32 0, i32 0, float f0x7F800000) ; +Inf
   call void @lml_img_set_channel(ptr %src, i32 1, i32 0, i32 1, float 0.0)
   call void @lml_img_set_channel(ptr %src, i32 1, i32 0, i32 2, float 0.0)
   %e0 = call i32 @lml_img_encode(ptr %src, i32 3, ptr %buf, ptr %len)
@@ -414,8 +414,8 @@ chk_bright:
   %bg1 = call float @lml_img_get_channel(ptr %dst, i32 1, i32 0, i32 1, i32 1)
   call void @lml_img_free(ptr %dst)
   ; Maximum finite RGBE value is exactly 255 * 2^119.
-  %kb0 = fcmp oeq float %br0, 0x47DFE00000000000
-  %kb1 = fcmp oeq float %br1, 0x47DFE00000000000
+  %kb0 = fcmp oeq float %br0, f0x7EFF0000
+  %kb1 = fcmp oeq float %br1, f0x7EFF0000
   %kb2 = fcmp oeq float %bg1, 0.0
   %kba = and i1 %kb0, %kb1
   %kb_ok = and i1 %kba, %kb2
@@ -427,8 +427,8 @@ do_wide:
   %okw = icmp ne i32 %iw, 0
   br i1 %okw, label %fill_wide, label %fail
 fill_wide:
-  call void @lml_img_set_channel(ptr %wsrc, i32 0, i32 0, i32 0, float 0x3F80000000000000) ; 1/128 = 2/256
-  call void @lml_img_set_channel(ptr %wsrc, i32 0, i32 0, i32 1, float 0x3F80000000000000)
+  call void @lml_img_set_channel(ptr %wsrc, i32 0, i32 0, i32 0, float f0x3C000000) ; 1/128 = 2/256
+  call void @lml_img_set_channel(ptr %wsrc, i32 0, i32 0, i32 1, float f0x3C000000)
   call void @lml_img_set_channel(ptr %wsrc, i32 0, i32 0, i32 2, float 0.5)
   %ew = call i32 @lml_img_encode(ptr %wsrc, i32 3, ptr %wbuf, ptr %wlen)
   call void @lml_img_free(ptr %wsrc)
@@ -444,7 +444,7 @@ dec_wide:
 chk_wide:
   %wb = call float @lml_img_get_channel(ptr %wdst, i32 0, i32 0, i32 2, i32 1)
   call void @lml_img_free(ptr %wdst)
-  %kw = call i1 @img_near(float %wb, float 0.5, float 0x3F847AE140000000)
+  %kw = call i1 @img_near(float %wb, float 0.5, float f0x3C23D70A)
   br i1 %kw, label %do_rle, label %fail
 
 do_rle:
@@ -457,9 +457,9 @@ chk_rle:
   %rg = call float @lml_img_get_channel(ptr %rdst, i32 7, i32 0, i32 1, i32 1)
   %rb = call float @lml_img_get_channel(ptr %rdst, i32 7, i32 0, i32 2, i32 1)
   call void @lml_img_free(ptr %rdst)
-  %kr0 = call i1 @img_near(float %rr, float 1.0, float 0x3F847AE140000000)
-  %kr1 = call i1 @img_near(float %rg, float 0.5, float 0x3F847AE140000000)
-  %kr2 = call i1 @img_near(float %rb, float 1.5, float 0x3F847AE140000000)
+  %kr0 = call i1 @img_near(float %rr, float 1.0, float f0x3C23D70A)
+  %kr1 = call i1 @img_near(float %rg, float 0.5, float f0x3C23D70A)
+  %kr2 = call i1 @img_near(float %rb, float 1.5, float f0x3C23D70A)
   %kra = and i1 %kr0, %kr1
   %krok = and i1 %kra, %kr2
   %res = zext i1 %krok to i32
@@ -522,8 +522,8 @@ v_trns_pal:
   %pa1 = call float @lml_img_get_channel(ptr %im, i32 1, i32 0, i32 3, i32 1)
   call void @lml_img_free(ptr %im)
   %kp0 = icmp eq i32 %ch_pal, 4
-  %kp1 = call i1 @img_near(float %pa0, float 0.5, float 0x3F847AE140000000)
-  %kp2 = call i1 @img_near(float %pa1, float 1.0, float 0x3F847AE140000000)
+  %kp1 = call i1 @img_near(float %pa0, float 0.5, float f0x3C23D70A)
+  %kp2 = call i1 @img_near(float %pa1, float 1.0, float f0x3C23D70A)
   %kpa = and i1 %kp0, %kp1
   %kp_ok = and i1 %kpa, %kp2
   br i1 %kp_ok, label %chk_trns_rgb, label %fail
@@ -637,9 +637,9 @@ v_hdr_crlf:
   %hg0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 1, i32 1)
   %hb0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 2, i32 1)
   call void @lml_img_free(ptr %im)
-  %kh0 = call i1 @img_near(float %hr0, float 1.0, float 0x3F847AE140000000)
-  %kh1 = call i1 @img_near(float %hg0, float 0.5, float 0x3F847AE140000000)
-  %kh2 = call i1 @img_near(float %hb0, float 1.5, float 0x3F847AE140000000)
+  %kh0 = call i1 @img_near(float %hr0, float 1.0, float f0x3C23D70A)
+  %kh1 = call i1 @img_near(float %hg0, float 0.5, float f0x3C23D70A)
+  %kh2 = call i1 @img_near(float %hb0, float 1.5, float f0x3C23D70A)
   %kha = and i1 %kh0, %kh1
   %kh_ok = and i1 %kha, %kh2
   %res = zext i1 %kh_ok to i32
@@ -715,10 +715,10 @@ chk8:
   %a1 = call float @lml_img_get_channel(ptr %im, i32 1, i32 0, i32 3, i32 1)
   call void @lml_img_free(ptr %im)
   %k0 = icmp eq i32 %ch8, 4
-  %k1 = call i1 @img_near(float %r0, float 1.0, float 0x3F847AE140000000)
-  %k2 = call i1 @img_near(float %g0, float 1.0, float 0x3F847AE140000000)
-  %k3 = call i1 @img_near(float %b0, float 1.0, float 0x3F847AE140000000)
-  %k4 = call i1 @img_near(float %a0, float 0.5, float 0x3F847AE140000000)
+  %k1 = call i1 @img_near(float %r0, float 1.0, float f0x3C23D70A)
+  %k2 = call i1 @img_near(float %g0, float 1.0, float f0x3C23D70A)
+  %k3 = call i1 @img_near(float %b0, float 1.0, float f0x3C23D70A)
+  %k4 = call i1 @img_near(float %a0, float 0.5, float f0x3C23D70A)
   %k5 = fcmp oeq float %r1, 0.0
   %k6 = fcmp oeq float %a1, 1.0
   %p0 = and i1 %k0, %k1
@@ -743,9 +743,9 @@ chk16:
   call void @lml_img_free(ptr %im)
   %q0 = icmp eq i32 %ch16, 4
   %q1 = icmp eq i32 %fmt16, 1
-  %q2 = call i1 @img_near(float %y16, float 0x3FCB645A20000000, float 0x3F847AE140000000) ; ~0.214
-  %q3 = call i1 @img_near(float %b16, float 0x3FCB645A20000000, float 0x3F847AE140000000)
-  %q4 = call i1 @img_near(float %a16, float 0.5, float 0x3F847AE140000000)
+  %q2 = call i1 @img_near(float %y16, float f0x3E5B22D1, float f0x3C23D70A) ; ~0.214
+  %q3 = call i1 @img_near(float %b16, float f0x3E5B22D1, float f0x3C23D70A)
+  %q4 = call i1 @img_near(float %a16, float 0.5, float f0x3C23D70A)
   %qa = and i1 %q0, %q1
   %qb = and i1 %q2, %q3
   %qab = and i1 %qa, %qb
@@ -769,10 +769,10 @@ chk_orle:
   %g3 = call float @lml_img_get_channel(ptr %im, i32 3, i32 0, i32 1, i32 1)
   %b3 = call float @lml_img_get_channel(ptr %im, i32 3, i32 0, i32 2, i32 1)
   call void @lml_img_free(ptr %im)
-  %k0 = call i1 @img_near(float %r0, float 1.0, float 0x3F847AE140000000)
-  %k1 = call i1 @img_near(float %r3, float 1.0, float 0x3F847AE140000000)
-  %k2 = call i1 @img_near(float %g3, float 0.5, float 0x3F847AE140000000)
-  %k3 = call i1 @img_near(float %b3, float 1.5, float 0x3F847AE140000000)
+  %k0 = call i1 @img_near(float %r0, float 1.0, float f0x3C23D70A)
+  %k1 = call i1 @img_near(float %r3, float 1.0, float f0x3C23D70A)
+  %k2 = call i1 @img_near(float %g3, float 0.5, float f0x3C23D70A)
+  %k3 = call i1 @img_near(float %b3, float 1.5, float f0x3C23D70A)
   %ka = and i1 %k0, %k1
   %kb = and i1 %k2, %k3
   %orle_ok = and i1 %ka, %kb
@@ -796,9 +796,9 @@ v_exp2:
   %eg = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 1, i32 1)
   %eb = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 2, i32 1)
   call void @lml_img_free(ptr %im)
-  %e0 = call i1 @img_near(float %er, float 0.5, float 0x3F847AE140000000)
-  %e1 = call i1 @img_near(float %eg, float 0.25, float 0x3F847AE140000000)
-  %e2 = call i1 @img_near(float %eb, float 0.75, float 0x3F847AE140000000)
+  %e0 = call i1 @img_near(float %er, float 0.5, float f0x3C23D70A)
+  %e1 = call i1 @img_near(float %eg, float 0.25, float f0x3C23D70A)
+  %e2 = call i1 @img_near(float %eb, float 0.75, float f0x3C23D70A)
   %ea = and i1 %e0, %e1
   %eok = and i1 %ea, %e2
   %res = zext i1 %eok to i32
@@ -1016,7 +1016,7 @@ xbody:
   %ixf = sitofp i32 %ix to float
   %u0 = fmul float %ixf, 0.25
   %u1 = fsub float %u0, 0.0625
-  %u_jit = fmul float %iyf, 0x3FA0000000000000 ; 0.03125
+  %u_jit = fmul float %iyf, f0x3D000000 ; 0.03125
   %u = fadd float %u1, %u_jit
 
   %c_u = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm_u8, float %u, float %v, float %dsdx, float %dtdx, float %dsdy, float %dtdy)
@@ -1113,7 +1113,7 @@ run_point:
   %mp_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 0, float 8.0)
   %mp_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 1, i32 0, i32 0)
   %mp_sr = call i1 @mip_check_storage(ptr %mm_r, i32 5, i32 1, i32 2, i32 0)
-  %mp_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000) ; 1e-3
+  %mp_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float f0x3A83126F) ; 1e-3
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
   %p0 = icmp ne i32 %mp_u, 0
@@ -1129,7 +1129,7 @@ run_bilerp_rep:
   %mb_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 1, float 8.0)
   %mb_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 1, float 8.0)
   %mb_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 1, i32 0, i32 0)
-  %mb_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000) ; 1e-3
+  %mb_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float f0x3A83126F) ; 1e-3
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
   %b0 = icmp ne i32 %mb_u, 0
@@ -1144,7 +1144,7 @@ run_bilerp_clamp:
   %mbc_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 1, i32 1, float 8.0)
   %mbc_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 1, i32 1, float 8.0)
   %mbc_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 1, i32 0, i32 0)
-  %mbc_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float 0x3EE4F8B580000000) ; 1e-5
+  %mbc_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float f0x3727C5AC) ; 1e-5
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
   %bc0 = icmp ne i32 %mbc_u, 0
@@ -1159,9 +1159,9 @@ run_trilin:
   %mt_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 2, float 8.0)
   %mt_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 2, float 8.0)
   %mt_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 1, i32 0, i32 0)
-  %mt_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FA0000000000000, float 0.0, float 0.0, float 0x3FA0000000000000, float 0x3EE4F8B580000000) ; lvl0 < 1e-5
-  %mt_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000, float 0x3F50624DE0000000) ; mid < 1e-3
-  %mt_c2 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000) ; top < 1e-3
+  %mt_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3D000000, float 0.0, float 0.0, float f0x3D000000, float f0x3727C5AC) ; lvl0 < 1e-5
+  %mt_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3E000000, float 0.0, float 0.0, float f0x3E000000, float f0x3A83126F) ; mid < 1e-3
+  %mt_c2 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float f0x3A83126F) ; top < 1e-3
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
   %t0 = icmp ne i32 %mt_u, 0
@@ -1178,14 +1178,14 @@ run_ewa:
   %me_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 3, float 8.0)
   %me_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 3, float 8.0)
   %me_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 1, i32 0, i32 0)
-  %me_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000, float 0x3F50624DE0000000) ; iso < 1e-3
-  %me_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FA0000000000000, float 0.0, float 0.0, float 0.25, float 0x3F50624DE0000000) ; aniso < 1e-3
+  %me_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3E000000, float 0.0, float 0.0, float f0x3E000000, float f0x3A83126F) ; iso < 1e-3
+  %me_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3D000000, float 0.0, float 0.0, float 0.25, float f0x3A83126F) ; aniso < 1e-3
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
   %mec_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 1, i32 3, float 8.0)
   %mec_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 1, i32 3, float 8.0)
-  %mec_c = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FB0000000000000, float 0x3FA0000000000000, float 0.0, float 0x3FC8000000000000, float 0x3F50624DE0000000) ; clamp aniso < 1e-3
+  %mec_c = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3D800000, float f0x3D000000, float 0.0, float f0x3E400000, float f0x3A83126F) ; clamp aniso < 1e-3
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
@@ -1327,7 +1327,7 @@ run_modes:
   %mp_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 0, float 8.0)
   %mp_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 0, float 8.0)
   %mp_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 3, i32 0, i32 0)
-  %mp_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000)
+  %mp_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float f0x3A83126F)
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
   %p0 = icmp ne i32 %mp_u, 0
@@ -1342,13 +1342,13 @@ run_bilerp:
   %mb_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 1, float 8.0)
   %mb_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 1, float 8.0)
   %mb_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 3, i32 0, i32 0)
-  %mb_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000)
+  %mb_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float f0x3A83126F)
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
   %mbc_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 1, i32 1, float 8.0)
   %mbc_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 1, i32 1, float 8.0)
-  %mbc_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float 0x3EE4F8B580000000)
+  %mbc_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float f0x3727C5AC)
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
@@ -1369,9 +1369,9 @@ run_trilin:
   %mt_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 2, float 8.0)
   %mt_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 2, float 8.0)
   %mt_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 3, i32 0, i32 0)
-  %mt_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FA0000000000000, float 0.0, float 0.0, float 0x3FA0000000000000, float 0x3EE4F8B580000000) ; lvl0 < 1e-5
-  %mt_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000, float 0x3F50624DE0000000) ; mid < 1e-3
-  %mt_c2 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000) ; top < 1e-3
+  %mt_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3D000000, float 0.0, float 0.0, float f0x3D000000, float f0x3727C5AC) ; lvl0 < 1e-5
+  %mt_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3E000000, float 0.0, float 0.0, float f0x3E000000, float f0x3A83126F) ; mid < 1e-3
+  %mt_c2 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float f0x3A83126F) ; top < 1e-3
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
   %t0 = icmp ne i32 %mt_u, 0
@@ -1388,24 +1388,24 @@ run_ewa:
   %me_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 2, i32 3, float 8.0)
   %me_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 2, i32 3, float 8.0)
   %me_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 3, i32 0, i32 0)
-  %me_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000, float 0x3F50624DE0000000) ; iso < 1e-3
-  %me_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FA0000000000000, float 0.0, float 0.0, float 0.25, float 0x3F50624DE0000000) ; aniso < 1e-3
-  %me_c2 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.5, float 0x3FC0000000000000, float 0x3FA0000000000000, float 0x3FB0000000000000, float 0x3F50624DE0000000) ; rotated aniso < 1e-3
+  %me_c0 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3E000000, float 0.0, float 0.0, float f0x3E000000, float f0x3A83126F) ; iso < 1e-3
+  %me_c1 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3D000000, float 0.0, float 0.0, float 0.25, float f0x3A83126F) ; aniso < 1e-3
+  %me_c2 = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.5, float f0x3E000000, float f0x3D000000, float f0x3D800000, float f0x3A83126F) ; rotated aniso < 1e-3
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
   %mec_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_u8, i32 1, i32 3, float 8.0)
   %mec_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src_f32, i32 1, i32 3, float 8.0)
-  %mec_c = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FB0000000000000, float 0x3FA0000000000000, float 0.0, float 0x3FC8000000000000, float 0x3F50624DE0000000)
+  %mec_c = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3D800000, float f0x3D000000, float 0.0, float f0x3E400000, float f0x3A83126F)
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
   ; 5. Explicitly verify constant 128 decodes linearly (128/255 = 0.5019608), NOT sRGB (~0.21586)
   %m128 = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src_128, i32 2, i32 3, float 8.0)
-  %c128 = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm_u, float 0.5, float 0.5, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000)
+  %c128 = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm_u, float 0.5, float 0.5, float f0x3E000000, float 0.0, float 0.0, float f0x3E000000)
   call void @lml_mipmap_free(ptr %mm_u)
   %r128 = extractvalue { float, float, float } %c128, 0
-  %k128 = call i1 @img_near(float %r128, float 0x3FE0101020000000, float 0x3EE4F8B580000000) ; 128/255 +- 1e-5
+  %k128 = call i1 @img_near(float %r128, float f0x3F008081, float f0x3727C5AC) ; 128/255 +- 1e-5
 
   call void @lml_img_free(ptr %src_u8)
   call void @lml_img_free(ptr %src_f32)
@@ -1617,14 +1617,14 @@ chk_4ch:
   %m4b_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src4_u, i32 2, i32 1, float 8.0)
   %m4b_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src4_f, i32 2, i32 1, float 8.0)
   %m4b_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 4, i32 0, i32 0)
-  %m4b_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float 0x3F50624DE0000000)
+  %m4b_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 1.0, float 0.0, float 0.0, float 1.0, float f0x3A83126F)
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
   %m4e_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src4_u, i32 2, i32 3, float 8.0)
   %m4e_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %src4_f, i32 2, i32 3, float 8.0)
   %m4e_st = call i1 @mip_check_storage(ptr %mm_u, i32 5, i32 4, i32 0, i32 0)
-  %m4e_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0.25, float 0x3F50624DE0000000)
+  %m4e_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3E000000, float 0.0, float 0.0, float 0.25, float f0x3A83126F)
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
@@ -1648,7 +1648,7 @@ chk_strip:
   %cop = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm_u, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
   call void @lml_mipmap_free(ptr %mm_u)
   %op_g = extractvalue { float, float, float } %cop, 1
-  %op_gk = call i1 @img_near(float %op_g, float 0x3FE0101020000000, float 0x3EE4F8B580000000) ; 128/255 +- 1e-5
+  %op_gk = call i1 @img_near(float %op_g, float f0x3F008081, float f0x3727C5AC) ; 128/255 +- 1e-5
   %op_ok0 = icmp ne i32 %mop, 0
   %op_ok1 = and i1 %op_ok0, %mop_st
   %op_ok = and i1 %op_ok1, %op_gk
@@ -1659,14 +1659,14 @@ chk_npot:
   %mn2_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %npot_u, i32 2, i32 2, float 8.0)
   %mn2_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %npot_f, i32 2, i32 2, float 8.0)
   %mn2_st = call i1 @mip_check_storage(ptr %mm_u, i32 4, i32 3, i32 0, i32 0)
-  %mn2_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0x3FC0000000000000, float 0.0, float 0.0, float 0x3FC0000000000000, float 0x3F70624DE0000000) ; < 0.004
+  %mn2_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float f0x3E000000, float 0.0, float 0.0, float f0x3E000000, float f0x3B83126F) ; < 0.004
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
   %mn3_u = call i32 @lml_mipmap_init(ptr %mm_u, ptr %npot_u, i32 3, i32 1, float 8.0)
   %mn3_r = call i32 @lml_mipmap_init(ptr %mm_r, ptr %npot_f, i32 3, i32 1, float 8.0)
   %mn3_st = call i1 @mip_check_storage(ptr %mm_u, i32 4, i32 3, i32 0, i32 0)
-  %mn3_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float 0x3F70624DE0000000) ; < 0.004
+  %mn3_cmp = call i1 @mip_compare_grid(ptr %mm_u, ptr %mm_r, float 0.0, float 0.0, float 0.0, float 0.0, float f0x3B83126F) ; < 0.004
   call void @lml_mipmap_free(ptr %mm_u)
   call void @lml_mipmap_free(ptr %mm_r)
 
@@ -1730,8 +1730,8 @@ fill:
   %a1 = call float @lml_mipmap_lookup_scalar(ptr %mm, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
   call void @lml_mipmap_free(ptr %mm)
   %r1 = extractvalue { float, float, float } %c1, 0
-  %kr1 = call i1 @img_near(float %r1, float 0x3FCBA15120000000, float 0x3F70624DE0000000) ; sRGB(128/255) ~ 0.21586
-  %ka1 = call i1 @img_near(float %a1, float 0x3FE0101020000000, float 0x3EE4F8B580000000) ; linear alpha 128/255 ~ 0.50196
+  %kr1 = call i1 @img_near(float %r1, float f0x3E5D0A89, float f0x3B83126F) ; sRGB(128/255) ~ 0.21586
+  %ka1 = call i1 @img_near(float %a1, float f0x3F008081, float f0x3727C5AC) ; linear alpha 128/255 ~ 0.50196
 
   ; U8 sRGB Trilinear(2) & EWA(3) -> nl == 4, fmt == 0, enc == 1
   %ms2 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_srgb, i32 2, i32 2, float 8.0)
@@ -1744,8 +1744,8 @@ fill:
   %a3 = call float @lml_mipmap_lookup_scalar(ptr %mm, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25)
   call void @lml_mipmap_free(ptr %mm)
   %r3 = extractvalue { float, float, float } %c3, 0
-  %kr3 = call i1 @img_near(float %r3, float 0x3FCBA15120000000, float 0x3F70624DE0000000)
-  %ka3 = call i1 @img_near(float %a3, float 0x3FE0101020000000, float 0x3F50624DE0000000)
+  %kr3 = call i1 @img_near(float %r3, float f0x3E5D0A89, float f0x3B83126F)
+  %ka3 = call i1 @img_near(float %a3, float f0x3F008081, float f0x3A83126F)
 
   ; Float32 Point(0)/Bilinear(1)/Trilinear(2)/EWA(3) -> all nl == 4 + verify LOD selection on Bilinear
   %pf_p = getelementptr %struct.LmlImage, ptr %src_f32, i64 0, i32 6
@@ -1779,8 +1779,8 @@ f32_modes:
   call void @lml_mipmap_free(ptr %mm)
   %pr_lo = extractvalue { float, float, float } %p_lo, 0
   %pr_hi = extractvalue { float, float, float } %p_hi, 0
-  %kp_lo = call i1 @img_near(float %pr_lo, float 1.0, float 0x3EE4F8B580000000)
-  %kp_hi = call i1 @img_near(float %pr_hi, float 0.5, float 0x3EE4F8B580000000)
+  %kp_lo = call i1 @img_near(float %pr_lo, float 1.0, float f0x3727C5AC)
+  %kp_hi = call i1 @img_near(float %pr_hi, float 0.5, float f0x3727C5AC)
 
   %mf1 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_f32, i32 2, i32 1, float 8.0)
   %kf1 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 3, i32 2, i32 0)
@@ -1789,8 +1789,8 @@ f32_modes:
   call void @lml_mipmap_free(ptr %mm)
   %br_lo = extractvalue { float, float, float } %b_lo, 0
   %br_hi = extractvalue { float, float, float } %b_hi, 0
-  %kb_lo = call i1 @img_near(float %br_lo, float 1.0, float 0x3EE4F8B580000000)
-  %kb_hi = call i1 @img_near(float %br_hi, float 0.5, float 0x3EE4F8B580000000)
+  %kb_lo = call i1 @img_near(float %br_lo, float 1.0, float f0x3727C5AC)
+  %kb_hi = call i1 @img_near(float %br_hi, float 0.5, float f0x3727C5AC)
 
   %mf2 = call i32 @lml_mipmap_init(ptr %mm, ptr %src_f32, i32 2, i32 2, float 8.0)
   %kf2 = call i1 @mip_check_storage(ptr %mm, i32 4, i32 3, i32 2, i32 0)
@@ -1843,14 +1843,14 @@ entry:
   %oy = alloca i32, align 4
 
   ; Baseline codec roundtrips
-  %rp = call i32 @check_roundtrip(i32 0, float 0x3F947AE140000000) ; 0.02
+  %rp = call i32 @check_roundtrip(i32 0, float f0x3CA3D70A) ; 0.02
   call void @lml_test_record(ptr @t_img_png, i32 %rp)
 
-  %rq = call i32 @check_roundtrip(i32 1, float 0x3F947AE140000000) ; 0.02
+  %rq = call i32 @check_roundtrip(i32 1, float f0x3CA3D70A) ; 0.02
   call void @lml_test_record(ptr @t_img_qoi, i32 %rq)
 
-  %rpf = call i32 @check_roundtrip(i32 2, float 0x3EE4F8B580000000) ; 1e-5
-  %rhd = call i32 @check_roundtrip(i32 3, float 0x3F947AE140000000) ; 0.02
+  %rpf = call i32 @check_roundtrip(i32 2, float f0x3727C5AC) ; 1e-5
+  %rhd = call i32 @check_roundtrip(i32 3, float f0x3CA3D70A) ; 0.02
   %ph_ok = and i32 %rpf, %rhd
   call void @lml_test_record(ptr @t_img_pfm_hdr, i32 %ph_ok)
 
@@ -2418,7 +2418,7 @@ fail:
 }
 
 @uniform = private constant [48 x float] zeroinitializer, align 16
-@nan_rgb = private constant [3 x float] [float 0.0, float 0x7FF8000000000000, float 0.0]
+@nan_rgb = private constant [3 x float] [float 0.0, float f0x7FC00000, float 0.0]
 
 @t_flip_y = private unnamed_addr constant [24 x i8] c"imgproc/flip Y in place\00"
 declare void @lml_img_flip_y_inplace(ptr)
@@ -2494,9 +2494,9 @@ entry:
 read:
   ; Two negative lobes must give a positive diagonal sample.
   %v = call float @lml_img_get_channel(ptr %im, i32 2, i32 2, i32 0, i32 2)
-  %d = fsub float %v, 0x3F8D5F55A0000000
+  %d = fsub float %v, f0x3C6AFAAD
   %err = call float @llvm.fabs.f32(float %d)
-  %tail = fcmp olt float %err, 0x3EC0C6F7A0000000
+  %tail = fcmp olt float %err, f0x360637BD
   call void @lml_img_free(ptr %im)
   %b = call i32 @lml_img_resize_bilinear(ptr @impulse_image, i32 4, i32 4, i32 1, ptr %im)
   %ok2 = icmp ne i32 %b, 0
@@ -2985,8 +2985,8 @@ chk0:
   %r0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 0, i32 1)
   %a0 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 3, i32 1)
   call void @lml_img_free(ptr %im)
-  %kr0 = call i1 @img_near(float %r0, float 0x3FCB645A20000000, float 0x3F847AE140000000)
-  %ka0 = call i1 @img_near(float %a0, float 0.5, float 0x3F847AE140000000)
+  %kr0 = call i1 @img_near(float %r0, float f0x3E5B22D1, float f0x3C23D70A)
+  %ka0 = call i1 @img_near(float %a0, float 0.5, float f0x3C23D70A)
   %p1 = call i32 @lml_png_decode_with_flags(ptr @c_png_16_rgba, i64 69, ptr %im, i32 1)
   %ok1 = icmp ne i32 %p1, 0
   br i1 %ok1, label %chk1, label %fail
@@ -2997,8 +2997,8 @@ chk1:
   %a1 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 3, i32 1)
   call void @lml_img_free(ptr %im)
   %ke1 = icmp eq i32 %e1, 0
-  %kr1 = call i1 @img_near(float %r1, float 0.5, float 0x3F847AE140000000)
-  %ka1 = call i1 @img_near(float %a1, float 0.5, float 0x3F847AE140000000)
+  %kr1 = call i1 @img_near(float %r1, float 0.5, float f0x3C23D70A)
+  %ka1 = call i1 @img_near(float %a1, float 0.5, float f0x3C23D70A)
   %p2 = call i32 @lml_img_decode_with_flags(ptr @c_png_16_rgba, i64 69, ptr %im, i32 1)
   %ok2 = icmp ne i32 %p2, 0
   br i1 %ok2, label %chk2, label %fail
@@ -3008,7 +3008,7 @@ chk2:
   %r2 = call float @lml_img_get_channel(ptr %im, i32 0, i32 0, i32 0, i32 1)
   call void @lml_img_free(ptr %im)
   %ke2 = icmp eq i32 %e2, 0
-  %kr2 = call i1 @img_near(float %r2, float 0.5, float 0x3F847AE140000000)
+  %kr2 = call i1 @img_near(float %r2, float 0.5, float f0x3C23D70A)
   %p3 = call i32 @lml_img_decode_with_flags(ptr @c_png_ga8, i64 70, ptr %im, i32 1)
   %ok3 = icmp ne i32 %p3, 0
   br i1 %ok3, label %chk3, label %fail
@@ -3078,10 +3078,10 @@ f32_chk:
   %a1 = call float @lml_img_get_channel(ptr %dst, i32 1, i32 0, i32 3, i32 1)
   call void @lml_img_free(ptr %dst)
   %kc0 = icmp eq i32 %ch0, 4
-  %kg0 = call i1 @img_near(float %g0, float 0.5, float 0x3F847AE140000000)
-  %ka0 = call i1 @img_near(float %a0, float 0.25, float 0x3F847AE140000000)
-  %kg1 = call i1 @img_near(float %g1, float 0.125, float 0x3F847AE140000000)
-  %ka1 = call i1 @img_near(float %a1, float 0.75, float 0x3F847AE140000000)
+  %kg0 = call i1 @img_near(float %g0, float 0.5, float f0x3C23D70A)
+  %ka0 = call i1 @img_near(float %a0, float 0.25, float f0x3C23D70A)
+  %kg1 = call i1 @img_near(float %g1, float 0.125, float f0x3C23D70A)
+  %ka1 = call i1 @img_near(float %a1, float 0.75, float f0x3C23D70A)
   %p0 = and i1 %kc0, %kg0
   %p1 = and i1 %ka0, %kg1
   %p2 = and i1 %p0, %p1

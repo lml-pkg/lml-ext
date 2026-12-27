@@ -102,9 +102,9 @@ entry:
   %ax = call double @llvm.fabs.f64(double %x)
   %ay = call double @llvm.fabs.f64(double %y)
   %az = call double @llvm.fabs.f64(double %z)
-  %bx = fcmp uge double %ax, 0x41D0000000000000
-  %by = fcmp uge double %ay, 0x41D0000000000000
-  %bz = fcmp uge double %az, 0x41D0000000000000
+  %bx = fcmp uge double %ax, f0x41D0000000000000
+  %by = fcmp uge double %ay, f0x41D0000000000000
+  %bz = fcmp uge double %az, f0x41D0000000000000
   %bxy = or i1 %bx, %by
   %bad = or i1 %bxy, %bz
   br i1 %bad, label %ret0, label %eval

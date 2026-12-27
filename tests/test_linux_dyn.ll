@@ -804,24 +804,24 @@ entry:
 
   ; 1. Huge negative left coord (-2^34 = -1.718e10f) must clip cleanly and draw 20x20 = 400 px
   call void @lml_canvas_clear(ptr %cv, i32 0)
-  call void @lml_canvas_fill_rect(ptr %cv, float 0xC210000000000000, float 0.0, float 20.0, float 20.0, i32 16711680, float 1.0)
+  call void @lml_canvas_fill_rect(ptr %cv, float f0xD0800000, float 0.0, float 20.0, float 20.0, i32 16711680, float 1.0)
   %n_red = call i32 @count_px_24(ptr %pixels, i32 -65536)
 
   ; 2. Huge positive right coord (+2^34 = +1.718e10f) must clip cleanly and draw 24x20 = 480 px
   call void @lml_canvas_clear(ptr %cv, i32 0)
-  call void @lml_canvas_fill_rect(ptr %cv, float 0.0, float 0.0, float 0x4210000000000000, float 20.0, i32 65280, float 1.0)
+  call void @lml_canvas_fill_rect(ptr %cv, float 0.0, float 0.0, float f0x50800000, float 20.0, i32 65280, float 1.0)
   %n_grn = call i32 @count_px_24(ptr %pixels, i32 -16711936)
 
   ; 3. fill_rrect & stroke_rrect with huge off-screen left coord (-2^34)
   call void @lml_canvas_clear(ptr %cv, i32 0)
-  call void @lml_canvas_fill_rrect(ptr %cv, float 0xC210000000000000, float 0.0, float 20.0, float 20.0, float 4.0, i32 255, float 1.0)
+  call void @lml_canvas_fill_rrect(ptr %cv, float f0xD0800000, float 0.0, float 20.0, float 20.0, float 4.0, i32 255, float 1.0)
   %p_r_in = getelementptr i32, ptr %pixels, i64 245 ; (5, 10)
   %p_r_out = getelementptr i32, ptr %pixels, i64 262 ; (22, 10)
   %v_r_in = load i32, ptr %p_r_in, align 4
   %v_r_out = load i32, ptr %p_r_out, align 4
 
   call void @lml_canvas_clear(ptr %cv, i32 0)
-  call void @lml_canvas_stroke_rrect(ptr %cv, float 0xC210000000000000, float 2.0, float 20.0, float 22.0, float 4.0, float 2.0, i32 16777215, float 1.0)
+  call void @lml_canvas_stroke_rrect(ptr %cv, float f0xD0800000, float 2.0, float 20.0, float 22.0, float 4.0, float 2.0, i32 16777215, float 1.0)
   %p_s_edg = getelementptr i32, ptr %pixels, i64 308 ; (20, 12)
   %p_s_mid = getelementptr i32, ptr %pixels, i64 298 ; (10, 12)
   %v_s_edg = load i32, ptr %p_s_edg, align 4
@@ -843,7 +843,7 @@ entry:
   %cs_nan = call i32 @lml_color_scaled(i32 8405024, float %nan)
   %cs_ni = call i32 @lml_color_scaled(i32 8405024, float %ninf)
   %cs_pi = call i32 @lml_color_scaled(i32 8405024, float %pinf)
-  %cs_big = call i32 @lml_color_scaled(i32 8405024, float 0x4210000000000000)
+  %cs_big = call i32 @lml_color_scaled(i32 8405024, float f0x50800000)
   %co_nan = call i32 @lml_color_over(i32 16777215, float %nan, i32 1122867)
 
   %k1 = icmp eq i32 %n_red, 400

@@ -109,10 +109,10 @@ fast_b2:
   %rev64 = call i64 @llvm.bitreverse.i64(i64 %a_in)
   %top53 = lshr i64 %rev64, 11
   %d2 = sitofp i64 %top53 to double
-  %vd2 = fmul double %d2, 0x3CA0000000000000 ; 2^-53
+  %vd2 = fmul double %d2, f0x3CA0000000000000 ; 2^-53
   %v2 = fptrunc double %vd2 to float
-  %ov2 = fcmp ogt float %v2, 0x3FEFFFFFE0000000
-  %res2 = select i1 %ov2, float 0x3FEFFFFFE0000000, float %v2
+  %ov2 = fcmp ogt float %v2, f0x3F7FFFFF
+  %res2 = select i1 %ov2, float f0x3F7FFFFF, float %v2
   ret float %res2
 chk_b3:
   %is_b1 = icmp eq i32 %bi, 1
@@ -132,7 +132,7 @@ step_b3:
   %dig3 = sub i64 %a3, %mul3
   %rev3_0 = mul i64 %rev3, 3
   %rev3_1 = add i64 %rev3_0, %dig3
-  %inv3_1 = fmul double %inv3, 0x3FD5555555555555 ; 1.0 / 3.0
+  %inv3_1 = fmul double %inv3, f0x3FD5555555555555 ; 1.0 / 3.0
   br label %loop_b3
 gen_init:
   %bi64 = zext i32 %bi to i64
@@ -166,8 +166,8 @@ done:
   %rd = sitofp i64 %rev_f to double
   %vd = fmul double %rd, %inv_f
   %v = fptrunc double %vd to float
-  %over = fcmp ogt float %v, 0x3FEFFFFFE0000000
-  %res = select i1 %over, float 0x3FEFFFFFE0000000, float %v
+  %over = fcmp ogt float %v, f0x3F7FFFFF
+  %res = select i1 %over, float f0x3F7FFFFF, float %v
   ret float %res
 }
 
@@ -256,7 +256,7 @@ loop:
   %rev = phi i64 [ 0, %entry ], [ %rev1, %step ]
   %inv_n = phi double [ 1.0, %entry ], [ %inv_n1, %step ]
   ; Stop once inv_n <= 2^-25 (1.0f - (float)inv_n == 1.0f) or rev >= limit
-  %prec_ok = fcmp ogt double %inv_n, 0x3E60000000000000 ; 2^-25
+  %prec_ok = fcmp ogt double %inv_n, f0x3E60000000000000 ; 2^-25
   %not_ov = icmp ult i64 %rev, %limit
   %more = and i1 %prec_ok, %not_ov
   br i1 %more, label %step, label %done
@@ -278,8 +278,8 @@ done:
   %rd = sitofp i64 %rev to double
   %vd = fmul double %rd, %inv_n
   %v = fptrunc double %vd to float
-  %over = fcmp ogt float %v, 0x3FEFFFFFE0000000
-  %res = select i1 %over, float 0x3FEFFFFFE0000000, float %v
+  %over = fcmp ogt float %v, f0x3F7FFFFF
+  %res = select i1 %over, float f0x3F7FFFFF, float %v
   ret float %res
 }
 
@@ -649,8 +649,8 @@ step:
 done:
   %rf = uitofp i64 %rev to float
   %v = fmul float %inv_bm, %rf
-  %over = fcmp ogt float %v, 0x3FEFFFFFE0000000
-  %res = select i1 %over, float 0x3FEFFFFFE0000000, float %v
+  %over = fcmp ogt float %v, f0x3F7FFFFF
+  %res = select i1 %over, float f0x3F7FFFFF, float %v
   ret float %res
 }
 
@@ -670,9 +670,9 @@ fast_b2:
   %mask = load i64, ptr @g_halton_b2_mask, align 8
   %rev_b2 = xor i64 %r25, %mask
   %rf_b2 = sitofp i64 %rev_b2 to float
-  %v2 = fmul float %rf_b2, 0x3E60000000000000 ; 2^-25
-  %ov2 = fcmp ogt float %v2, 0x3FEFFFFFE0000000
-  %res2 = select i1 %ov2, float 0x3FEFFFFFE0000000, float %v2
+  %v2 = fmul float %rf_b2, f0x33000000 ; 2^-25
+  %ov2 = fcmp ogt float %v2, f0x3F7FFFFF
+  %res2 = select i1 %ov2, float f0x3F7FFFFF, float %v2
   ret float %res2
 
 chk_rng:
@@ -835,8 +835,8 @@ finish:
   ; rev_f <= 3.2e12 << INT64_MAX -> single vcvtsi2ss!
   %rf = sitofp i64 %rev_f to float
   %v = fmul float %inv_bm, %rf
-  %over = fcmp ogt float %v, 0x3FEFFFFFE0000000
-  %res = select i1 %over, float 0x3FEFFFFFE0000000, float %v
+  %over = fcmp ogt float %v, f0x3F7FFFFF
+  %res = select i1 %over, float f0x3F7FFFFF, float %v
   ret float %res
 }
 
@@ -1027,9 +1027,9 @@ owen:
 finish:
   %vf = phi i32 [ %word, %to_float ], [ %vp, %permute ], [ %vo, %owen ]
   %f0 = uitofp i32 %vf to float
-  %f = fmul float %f0, 0x3DF0000000000000 ; 2^-32
-  %over = fcmp ogt float %f, 0x3FEFFFFFE0000000
-  %res = select i1 %over, float 0x3FEFFFFFE0000000, float %f
+  %f = fmul float %f0, f0x2F800000 ; 2^-32
+  %over = fcmp ogt float %f, f0x3F7FFFFF
+  %res = select i1 %over, float f0x3F7FFFFF, float %f
   ret float %res
 }
 
@@ -1148,9 +1148,9 @@ do_raw:
 to_float:
   %vf = phi <8 x i32> [ %vs, %do_scr ], [ %vr, %do_raw ]
   %f0 = uitofp <8 x i32> %vf to <8 x float>
-  %f = fmul <8 x float> %f0, <float 0x3DF0000000000000, float 0x3DF0000000000000, float 0x3DF0000000000000, float 0x3DF0000000000000, float 0x3DF0000000000000, float 0x3DF0000000000000, float 0x3DF0000000000000, float 0x3DF0000000000000>
-  %over = fcmp ogt <8 x float> %f, <float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000>
-  %res = select <8 x i1> %over, <8 x float> <float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000, float 0x3FEFFFFFE0000000>, <8 x float> %f
+  %f = fmul <8 x float> %f0, <float f0x2F800000, float f0x2F800000, float f0x2F800000, float f0x2F800000, float f0x2F800000, float f0x2F800000, float f0x2F800000, float f0x2F800000>
+  %over = fcmp ogt <8 x float> %f, <float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF>
+  %res = select <8 x i1> %over, <8 x float> <float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF, float f0x3F7FFFFF>, <8 x float> %f
   ret <8 x float> %res
 }
 
@@ -1172,12 +1172,12 @@ entry:
   %u1 = load i32, ptr %p1, align 4
   %f0 = uitofp i32 %u0 to float
   %f1 = uitofp i32 %u1 to float
-  %x = fmul float %f0, 0x3DF0000000000000
-  %y = fmul float %f1, 0x3DF0000000000000
-  %ox = fcmp ogt float %x, 0x3FEFFFFFE0000000
-  %oy = fcmp ogt float %y, 0x3FEFFFFFE0000000
-  %cx = select i1 %ox, float 0x3FEFFFFFE0000000, float %x
-  %cy = select i1 %oy, float 0x3FEFFFFFE0000000, float %y
+  %x = fmul float %f0, f0x2F800000
+  %y = fmul float %f1, f0x2F800000
+  %ox = fcmp ogt float %x, f0x3F7FFFFF
+  %oy = fcmp ogt float %y, f0x3F7FFFFF
+  %cx = select i1 %ox, float f0x3F7FFFFF, float %x
+  %cy = select i1 %oy, float f0x3F7FFFFF, float %y
   %r0 = insertvalue %struct.LmlVec2f poison, float %cx, 0
   %r1 = insertvalue %struct.LmlVec2f %r0, float %cy, 1
   ret %struct.LmlVec2f %r1
@@ -1208,7 +1208,7 @@ entry:
   %v16 = call i16 @lml_bluenoise_texel_u16(ptr %tex, i32 %t, i32 %x, i32 %y)
   %v32 = zext i16 %v16 to i32
   %vf = uitofp i32 %v32 to float
-  %res = fmul float %vf, 0x3EF0001000000000 ; 1/65535
+  %res = fmul float %vf, f0x37800080 ; 1/65535
   ret float %res
 }
 
@@ -1269,8 +1269,8 @@ step:
 done:
   %rf = uitofp i64 %rev to float
   %v = fmul float %rf, %inv_m
-  %over = fcmp ogt float %v, 0x3FEFFFFFE0000000
-  %res = select i1 %over, float 0x3FEFFFFFE0000000, float %v
+  %over = fcmp ogt float %v, f0x3F7FFFFF
+  %res = select i1 %over, float f0x3F7FFFFF, float %v
   ret float %res
 }
 
@@ -1300,13 +1300,13 @@ step:
   %pdig64 = zext i32 %pdig to i64
   %rev0 = mul i64 %rev, 3
   %rev1 = add i64 %rev0, %pdig64
-  %inv_m1 = fmul float %inv_m, 0x3FD5555560000000 ; 1/3
+  %inv_m1 = fmul float %inv_m, f0x3EAAAAAB ; 1/3
   br label %loop
 done:
   %rf = uitofp i64 %rev to float
   %v = fmul float %inv_m, %rf
-  %over = fcmp ogt float %v, 0x3FEFFFFFE0000000
-  %res = select i1 %over, float 0x3FEFFFFFE0000000, float %v
+  %over = fcmp ogt float %v, f0x3F7FFFFF
+  %res = select i1 %over, float f0x3F7FFFFF, float %v
   ret float %res
 }
 
@@ -1368,7 +1368,7 @@ step:
 done:
   %rf = uitofp i64 %rev to float
   %v = fmul float %rf, %inv_n
-  %over = fcmp ogt float %v, 0x3FEFFFFFE0000000
-  %res = select i1 %over, float 0x3FEFFFFFE0000000, float %v
+  %over = fcmp ogt float %v, f0x3F7FFFFF
+  %res = select i1 %over, float f0x3F7FFFFF, float %v
   ret float %res
 }

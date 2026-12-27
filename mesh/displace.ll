@@ -470,9 +470,9 @@ check_edges:
 
   ; Stop if depth >= 32, max_dist <= 0 / NaN / Inf, any edge non-finite, or all edges < max_dist
   %at_cap = icmp sge i32 %depth, 32
-  %nf0 = fcmp uge float %d01, 0x7FF0000000000000
-  %nf1 = fcmp uge float %d12, 0x7FF0000000000000
-  %nf2 = fcmp uge float %d20, 0x7FF0000000000000
+  %nf0 = fcmp uge float %d01, f0x7F800000
+  %nf1 = fcmp uge float %d12, f0x7F800000
+  %nf2 = fcmp uge float %d20, f0x7F800000
   %nf01 = or i1 %nf0, %nf1
   %any_nf = or i1 %nf01, %nf2
   %c0 = fcmp ult float %d01, %max_dist
@@ -481,7 +481,7 @@ check_edges:
   %c01 = and i1 %c0, %c1
   %all_ok = and i1 %c01, %c2
   %bad_md0 = fcmp ule float %max_dist, 0.0
-  %bad_md1 = fcmp uge float %max_dist, 0x7FF0000000000000
+  %bad_md1 = fcmp uge float %max_dist, f0x7F800000
   %bad_md = or i1 %bad_md0, %bad_md1
   %stop0 = or i1 %all_ok, %bad_md
   %stop1 = or i1 %stop0, %at_cap

@@ -31,7 +31,7 @@ declare i32 @lml_img_validate(ptr captures(address_is_null)) nounwind memory(arg
 
 define internal float @resize_sinc(float %x) nounwind memory(none) {
 entry:
-  %p = fmul float %x, 0x400921FB60000000
+  %p = fmul float %x, f0x40490FDB
   %sq = fmul float %p, %p
   %test = fsub float 1.0, %sq
   %small = fcmp oeq float %test, 1.0

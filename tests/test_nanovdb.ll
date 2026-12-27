@@ -213,7 +213,7 @@ sample:
   %data = load ptr, ptr %grid, align 8
   %len_p = getelementptr i64, ptr %grid, i64 1
   %len = load i64, ptr %len_p, align 8
-  %a = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 0.0, float 0.0, float 0.5, float 0x7FF8000000000000>)
+  %a = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 0.0, float 0.0, float 0.5, float f0x7FC00000>)
   %b = call float @lml_nanovdb_accessor_get(ptr %acc, i32 0, i32 0, i32 1)
   %c = call float @lml_nanovdb_sample_trilinear_index_with_accessor(ptr %acc, %struct.LmlVec3f {float 0.0, float 0.0, float 0.25})
   %spaces = call i1 @test_volume_spaces(ptr %grid, ptr %acc, ptr %data, i64 %len)
@@ -257,27 +257,27 @@ go:
   %p101 = getelementptr float, ptr %vals, i64 65
   %p110 = getelementptr float, ptr %vals, i64 72
   %p111 = getelementptr float, ptr %vals, i64 73
-  store float 0x3FB99999A0000000, ptr %p000, align 4
-  store float 0x3FE6666660000000, ptr %p001, align 4
-  store float 0x3FD3333340000000, ptr %p010, align 4
-  store float 0x3FECCCCCC0000000, ptr %p011, align 4
-  store float 0x3FC99999A0000000, ptr %p100, align 4
-  store float 0x3FE3333340000000, ptr %p101, align 4
-  store float 0x3FE99999A0000000, ptr %p110, align 4
-  store float 0x3FD99999A0000000, ptr %p111, align 4
+  store float f0x3DCCCCCD, ptr %p000, align 4
+  store float f0x3F333333, ptr %p001, align 4
+  store float f0x3E99999A, ptr %p010, align 4
+  store float f0x3F666666, ptr %p011, align 4
+  store float f0x3E4CCCCD, ptr %p100, align 4
+  store float f0x3F19999A, ptr %p101, align 4
+  store float f0x3F4CCCCD, ptr %p110, align 4
+  store float f0x3ECCCCCD, ptr %p111, align 4
   ; Single-axis face cell (7,0,0)..(8,1,1) against background 0.0 at x=8
   %f000 = getelementptr float, ptr %vals, i64 448
   %f001 = getelementptr float, ptr %vals, i64 449
   %f010 = getelementptr float, ptr %vals, i64 456
   %f011 = getelementptr float, ptr %vals, i64 457
-  store float 0x3FB99999A0000000, ptr %f000, align 4
-  store float 0x3FE6666660000000, ptr %f001, align 4
-  store float 0x3FD3333340000000, ptr %f010, align 4
-  store float 0x3FECCCCCC0000000, ptr %f011, align 4
+  store float f0x3DCCCCCD, ptr %f000, align 4
+  store float f0x3F333333, ptr %f001, align 4
+  store float f0x3E99999A, ptr %f010, align 4
+  store float f0x3F666666, ptr %f011, align 4
   %s_in = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 0.125, float 0.375, float 0.625, float 0.0>)
   %s_fc = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x float> <float 7.125, float 0.375, float 0.625, float 0.0>)
-  %ok_in = fcmp oeq float %s_in, 0x3FE1599980000000
-  %ok_fc = fcmp oeq float %s_fc, 0x3FDECCCCA0000000
+  %ok_in = fcmp oeq float %s_in, f0x3F0ACCCC
+  %ok_fc = fcmp oeq float %s_fc, f0x3EF66665
   %both = and i1 %ok_in, %ok_fc
   %status = zext i1 %both to i32
   call void @lml_nanovdb_free(ptr %grid)
@@ -364,23 +364,23 @@ go:
   %ip_hz = extractvalue %struct.LmlVec3d %ip_h, 2
   %ok_iph = fcmp oeq double %ip_hz, 0.5
   ; World z = 1000000.0 + 2^-10 -> index z = 2^-10 (vanishes in FP32, exact in FP64)
-  %wp_t = insertvalue %struct.LmlVec3d zeroinitializer, double 0x412E848000800000, 2
+  %wp_t = insertvalue %struct.LmlVec3d zeroinitializer, double f0x412E848000800000, 2
   %ip_t = call %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr %grid, %struct.LmlVec3d %wp_t)
   %ip_tz = extractvalue %struct.LmlVec3d %ip_t, 2
-  %ok_ipt = fcmp oeq double %ip_tz, 0x3F50000000000000
+  %ok_ipt = fcmp oeq double %ip_tz, f0x3F50000000000000
   %vec = call %struct.LmlVec3d @lml_nanovdb_world_to_index_vector_f64(ptr %grid, %struct.LmlVec3d %wp_t)
   %vec_z = extractvalue %struct.LmlVec3d %vec, 2
-  %ok_vec = fcmp oeq double %vec_z, 0x412E848000800000
+  %ok_vec = fcmp oeq double %vec_z, f0x412E848000800000
   ; Trilinear world sample at tiny offset: 0.25 + 2^-10 * (0.75 - 0.25) = 0.25 + 2^-11
   %sw = call double @lml_nanovdb_sample_trilinear_world_f64(ptr %grid, %struct.LmlVec3d %wp_t)
   %si = call double @lml_nanovdb_sample_trilinear_index_f64(ptr %grid, %struct.LmlVec3d %ip_t)
   %sa = call double @lml_nanovdb_sample_trilinear_index_with_accessor_f64(ptr %acc, %struct.LmlVec3d %ip_t)
-  %scalar = call double @lml_nanovdb_sample_trilinear_prevalidated_f64(ptr %acc, ptr %grid, ptr %data, i64 %len, double 0.0, double 0.0, double 0x3F50000000000000)
-  %sp = call double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x double> <double 0.0, double 0.0, double 0x3F50000000000000, double 0x7FF8000000000000>)
-  %ok_sw = fcmp oeq double %sw, 0x3FD0080000000000
-  %ok_si = fcmp oeq double %si, 0x3FD0080000000000
-  %ok_sa = fcmp oeq double %sa, 0x3FD0080000000000
-  %ok_scalar = fcmp oeq double %scalar, 0x3FD0080000000000
+  %scalar = call double @lml_nanovdb_sample_trilinear_prevalidated_f64(ptr %acc, ptr %grid, ptr %data, i64 %len, double 0.0, double 0.0, double f0x3F50000000000000)
+  %sp = call double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x double> <double 0.0, double 0.0, double f0x3F50000000000000, double f0x7FF8000000000000>)
+  %ok_sw = fcmp oeq double %sw, f0x3FD0080000000000
+  %ok_si = fcmp oeq double %si, f0x3FD0080000000000
+  %ok_sa = fcmp oeq double %sa, f0x3FD0080000000000
+  %ok_scalar = fcmp oeq double %scalar, f0x3FD0080000000000
   %same = fcmp oeq double %sp, %scalar
   %ok_sp = and i1 %ok_scalar, %same
   %sb = call double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr %acc, ptr %grid, ptr %data, i64 %len, <4 x double> <double 0.0, double 0.0, double 7.25, double 0.0>)

@@ -138,7 +138,7 @@ init_c:
   %dv = fpext float %fv to double
   %abs = call double @llvm.fabs.f64(double %dv)
   %scale1 = call double @llvm.maxnum.f64(double %scale, double %abs)
-  %finite = fcmp olt double %abs, 0x7FF0000000000000
+  %finite = fcmp olt double %abs, f0x7FF0000000000000
   br i1 %finite, label %init_store, label %fail
 init_store:
   %row_off = mul i64 %ir, 8
@@ -187,7 +187,7 @@ piv_loop:
   br i1 %pmore, label %piv_loop, label %chk_piv
 chk_piv:
   ; Reject pivots within 64 double epsilons of zero after scaling.
-  %sing = fcmp ule double %best_v1, 0x3D10000000000000
+  %sing = fcmp ule double %best_v1, f0x3D10000000000000
   br i1 %sing, label %fail, label %chk_swap
 fail:
   ret i32 0
@@ -280,7 +280,7 @@ sc2_loop:
   %sr4 = mul i64 %sr, %n
   %oi = add i64 %sr4, %sc2
   %magnitude = call double @llvm.fabs.f64(double %av)
-  %fits = fcmp ole double %magnitude, 0x47EFFFFFE0000000
+  %fits = fcmp ole double %magnitude, f0x47EFFFFFE0000000
   br i1 %fits, label %stage, label %fail
 stage:
   %op = getelementptr float, ptr %candidate, i64 %oi
@@ -674,7 +674,7 @@ define internal i1 @valid_scale(float %x) nounwind memory(none) {
 entry:
   %d = fpext float %x to double
   %abs = call double @llvm.fabs.f64(double %d)
-  %large = fcmp ogt double %abs, 0x37F0000000000000
+  %large = fcmp ogt double %abs, f0x37F0000000000000
   %finite = call i1 @finite_float(float %x)
   %ok = and i1 %large, %finite
   ret i1 %ok
@@ -736,7 +736,7 @@ fallback:
   call void @lml_xform_identity(ptr %out)
   ret void
 rotate:
-  %rad = fmul float %theta_deg, 0x3F91DF46A0000000 ; pi/180
+  %rad = fmul float %theta_deg, f0x3C8EFA35 ; pi/180
   call void @lml_sincosf(float %rad, ptr %s_p, ptr %c_p)
   %s = load float, ptr %s_p, align 4
   %c = load float, ptr %c_p, align 4
@@ -1028,7 +1028,7 @@ build:
   %offset = fmul double %minus_n, %ratio
   %m22 = fptrunc double %ratio to float
   %m23 = fptrunc double %offset to float
-  %half_rad = fmul float %fov_deg, 0x3F81DF46A0000000 ; pi/360
+  %half_rad = fmul float %fov_deg, f0x3C0EFA35 ; pi/360
   %t = call float @lml_tanf(float %half_rad)
   %inv_t = fdiv float 1.0, %t
   %p0 = getelementptr float, ptr %persp, i64 0
@@ -1632,7 +1632,7 @@ build:
   %ip = getelementptr %struct.LmlTransform, ptr %proj, i64 0, i32 1
   %success = call i32 @lml_mat4_invert_compensated(ptr %proj, ptr %ip)
   %ok = icmp eq i32 %success, 1
-  %rad = fmul float %fov_deg, 0x3F81DF46A0000000
+  %rad = fmul float %fov_deg, f0x3C0EFA35
   %t = call float @lml_tanf(float %rad)
   %s = fdiv float 1.0, %t
   %pos = fcmp ogt float %s, 0.0

@@ -690,8 +690,8 @@ lv_bd:
   %lbsp = getelementptr %struct.LmlVec3f, ptr %l_bd_sum, i64 %lvi64
   %lbs = load %struct.LmlVec3f, ptr %lbsp, align 4
   %lbcf = sitofp i32 %lbc to float
-  %lbw = fdiv float 0x3FD99999A0000000, %lbcf ; 0.4 / bc -> 0.2 for bc==2
-  %lv_b0 = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %lv_orig, float 0x3FE3333340000000) ; 0.6
+  %lbw = fdiv float f0x3ECCCCCD, %lbcf ; 0.4 / bc -> 0.2 for bc==2
+  %lv_b0 = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %lv_orig, float f0x3F19999A) ; 0.6
   %lv_b1 = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %lbs, float %lbw)
   %lv_bf = call %struct.LmlVec3f @lml_vec3_add(%struct.LmlVec3f %lv_b0, %struct.LmlVec3f %lv_b1)
   br label %lv_store
@@ -709,8 +709,8 @@ lv_int_go:
   %lkf = sitofp i32 %lk to float
   %lk2 = fmul float 2.0, %lkf
   %lgam_g = fdiv float 1.0, %lk2
-  %lgam = select i1 %lis_k3, float 0x3FC99999A0000000, float %lgam_g ; 0.2 or 1/(2k)
-  %lwself = select i1 %lis_k3, float 0x3FD99999A0000000, float 0.5 ; 0.4 or 0.5
+  %lgam = select i1 %lis_k3, float f0x3E4CCCCD, float %lgam_g ; 0.2 or 1/(2k)
+  %lwself = select i1 %lis_k3, float f0x3ECCCCCD, float 0.5 ; 0.4 or 0.5
   %lv_i0 = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %lv_orig, float %lwself)
   %lv_i1 = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %lns, float %lgam)
   %lv_if = call %struct.LmlVec3f @lml_vec3_add(%struct.LmlVec3f %lv_i0, %struct.LmlVec3f %lv_i1)

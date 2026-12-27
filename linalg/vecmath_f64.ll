@@ -141,7 +141,7 @@ define dso_local %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d %a) n
 entry:
   %l = call double @lml_vec3_len_f64(%struct.LmlVec3d %a)
   %pos = fcmp ogt double %l, 0.0
-  %fin = fcmp olt double %l, 0x7FF0000000000000
+  %fin = fcmp olt double %l, f0x7FF0000000000000
   %ok = and i1 %pos, %fin
   br i1 %ok, label %norm, label %zero
 norm:
@@ -211,7 +211,7 @@ obtuse:
   %h = fmul double 0.5, %ls
   %as = call double @lml_safe_asin_f64(double %h)
   %as2 = fmul double 2.0, %as
-  %r1 = fsub double 0x400921FB54442D18, %as2
+  %r1 = fsub double f0x400921FB54442D18, %as2
   ret double %r1
 acute:
   %diff = call %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d %v1, %struct.LmlVec3d %v2)
@@ -321,8 +321,8 @@ entry:
   %yi = lshr i32 %packed, 16
   %xf = uitofp i32 %xi to double
   %yf = uitofp i32 %yi to double
-  %x0 = fmul double %xf, 0x3EF0001000100010
-  %y0 = fmul double %yf, 0x3EF0001000100010
+  %x0 = fmul double %xf, f0x3EF0001000100010
+  %y0 = fmul double %yf, f0x3EF0001000100010
   %x1 = fmul double %x0, 2.0
   %y1 = fmul double %y0, 2.0
   %vx = fsub double %x1, 1.0
@@ -350,8 +350,8 @@ norm:
 ; API: FP64: Return an empty double bounding box suitable for accumulating unions.
 define dso_local %struct.LmlBounds3d @lml_bounds3_empty_f64() nounwind memory(none) {
 entry:
-  %pmax = call %struct.LmlVec3d @lml_vec3_make_f64(double 0x7FF0000000000000, double 0x7FF0000000000000, double 0x7FF0000000000000)
-  %pmin = call %struct.LmlVec3d @lml_vec3_make_f64(double 0xFFF0000000000000, double 0xFFF0000000000000, double 0xFFF0000000000000)
+  %pmax = call %struct.LmlVec3d @lml_vec3_make_f64(double f0x7FF0000000000000, double f0x7FF0000000000000, double f0x7FF0000000000000)
+  %pmin = call %struct.LmlVec3d @lml_vec3_make_f64(double f0xFFF0000000000000, double f0xFFF0000000000000, double f0xFFF0000000000000)
   %b0 = insertvalue %struct.LmlBounds3d poison, %struct.LmlVec3d %pmax, 0
   %b1 = insertvalue %struct.LmlBounds3d %b0, %struct.LmlVec3d %pmin, 1
   ret %struct.LmlBounds3d %b1
@@ -501,9 +501,9 @@ entry:
   %tx1_r = fmul double %dx1, %ix
   %ty1_r = fmul double %dy1, %iy
   %tz1_r = fmul double %dz1, %iz
-  %tx1 = fmul double %tx1_r, 0x3FF0000000000003
-  %ty1 = fmul double %ty1_r, 0x3FF0000000000003
-  %tz1 = fmul double %tz1_r, 0x3FF0000000000003
+  %tx1 = fmul double %tx1_r, f0x3FF0000000000003
+  %ty1 = fmul double %ty1_r, f0x3FF0000000000003
+  %tz1 = fmul double %tz1_r, f0x3FF0000000000003
   %c_tx0 = fcmp ogt double %tx0, 0.0
   %t0_x = select i1 %c_tx0, double %tx0, double 0.0
   %c_ty0 = fcmp ogt double %ty0, %t0_x

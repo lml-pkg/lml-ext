@@ -62,7 +62,7 @@ def angle_tables():
 
 
 def lit(x):
-    return '0x' + pack('>d', float(x)).hex().upper()
+    return 'f0x' + pack('>d', float(x)).hex().upper()
 
 
 def main():

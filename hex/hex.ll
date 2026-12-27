@@ -28,7 +28,7 @@ entry:
 define internal double @hex_round(double %x) nounwind memory(none) {
 entry:
   %ax = call double @llvm.fabs.f64(double %x)
-  %big = fcmp oge double %ax, 0x4330000000000000 ; 2^52
+  %big = fcmp oge double %ax, f0x4330000000000000 ; 2^52
   br i1 %big, label %ret_same, label %do_round
 ret_same:
   ret double %x
@@ -459,7 +459,7 @@ prep:
   %ddy = sitofp i32 %ddy_i to double
   %ddz = sitofp i32 %ddz_i to double
   %pos_side = icmp sge i32 %side, 0
-  %nudge = select i1 %pos_side, double 0x3EB0C6F7A0B5ED8D, double 0xBEB0C6F7A0B5ED8D ; +-1e-6
+  %nudge = select i1 %pos_side, double f0x3EB0C6F7A0B5ED8D, double f0xBEB0C6F7A0B5ED8D ; +-1e-6
   %nudge2 = fmul double %nudge, 2.0
   %nudge3 = fmul double %nudge, 3.0
   %nf = sitofp i32 %n to double

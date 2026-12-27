@@ -163,7 +163,7 @@ define dso_local %struct.LmlVec3f @lml_vec3_normalize_f32(%struct.LmlVec3f %a) n
 entry:
   %l = call float @lml_vec3_len_f32(%struct.LmlVec3f %a)
   %positive = fcmp ogt float %l, 0.0
-  %finite = fcmp olt float %l, 0x7FF0000000000000
+  %finite = fcmp olt float %l, f0x7F800000
   %ok = and i1 %positive, %finite
   br i1 %ok, label %norm, label %zero
 norm:
@@ -217,7 +217,7 @@ define dso_local %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f %a) nounw
 entry:
   %l = call double @vec3_length64(%struct.LmlVec3f %a)
   %positive = fcmp ogt double %l, 0.0
-  %finite = fcmp olt double %l, 0x7FF0000000000000
+  %finite = fcmp olt double %l, f0x7FF0000000000000
   %ok = and i1 %finite, %positive
   br i1 %ok, label %do_norm, label %ret_zero
 do_norm:
@@ -295,7 +295,7 @@ obtuse:
   %h = fmul float 0.5, %ls
   %as = call float @lml_safe_asinf(float %h)
   %as2 = fmul float 2.0, %as
-  %r1 = fsub float 0x400921FB60000000, %as2 ; pi - 2*asin(|v1+v2|/2)
+  %r1 = fsub float f0x40490FDB, %as2 ; pi - 2*asin(|v1+v2|/2)
   ret float %r1
 acute:
   %diff = call %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %v1, %struct.LmlVec3f %v2)
@@ -427,8 +427,8 @@ entry:
   %yi = lshr i32 %packed, 16
   %xf = uitofp i32 %xi to float
   %yf = uitofp i32 %yi to float
-  %x0 = fmul float %xf, 0x3EF0001000000000 ; 1/65535
-  %y0 = fmul float %yf, 0x3EF0001000000000
+  %x0 = fmul float %xf, f0x37800080 ; 1/65535
+  %y0 = fmul float %yf, f0x37800080
   %x1 = fmul float %x0, 2.0
   %y1 = fmul float %y0, 2.0
   %vx = fsub float %x1, 1.0
@@ -474,8 +474,8 @@ entry:
 ; API: Return an empty box suitable for accumulating unions, not a box containing the origin.
 define dso_local %struct.LmlBounds3f @lml_bounds3_empty() nounwind memory(none) {
 entry:
-  %pmax = call %struct.LmlVec3f @lml_vec3_make(float 0x7FF0000000000000, float 0x7FF0000000000000, float 0x7FF0000000000000)
-  %pmin = call %struct.LmlVec3f @lml_vec3_make(float 0xFFF0000000000000, float 0xFFF0000000000000, float 0xFFF0000000000000)
+  %pmax = call %struct.LmlVec3f @lml_vec3_make(float f0x7F800000, float f0x7F800000, float f0x7F800000)
+  %pmin = call %struct.LmlVec3f @lml_vec3_make(float f0xFF800000, float f0xFF800000, float f0xFF800000)
   %b0 = insertvalue %struct.LmlBounds3f poison, %struct.LmlVec3f %pmax, 0
   %b1 = insertvalue %struct.LmlBounds3f %b0, %struct.LmlVec3f %pmin, 1
   ret %struct.LmlBounds3f %b1
@@ -640,7 +640,7 @@ entry:
   %vtmin = fmul <4 x float> %dmin, %v_i
   %vtmax_raw = fmul <4 x float> %dmax, %v_i
   ; 1 + 2 * gamma(3) = 1.0000003576278687 = 0x3FF0000060000000
-  %vtmax = fmul <4 x float> %vtmax_raw, <float 0x3FF0000060000000, float 0x3FF0000060000000, float 0x3FF0000060000000, float 1.0>
+  %vtmax = fmul <4 x float> %vtmax_raw, <float f0x3F800003, float f0x3F800003, float f0x3F800003, float 1.0>
   %tx0 = extractelement <4 x float> %vtmin, i32 0
   %ty0 = extractelement <4 x float> %vtmin, i32 1
   %tz0 = extractelement <4 x float> %vtmin, i32 2

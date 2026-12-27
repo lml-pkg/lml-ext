@@ -847,7 +847,7 @@ entry:
 define internal i16 @png_sample_half(i32 %sample, i1 %linear) nounwind memory(none) {
 entry:
   %f = uitofp i32 %sample to float
-  %v = fmul float %f, 0x3EF0001000000000 ; 1.0f / 65535.0f
+  %v = fmul float %f, f0x37800080 ; 1.0f / 65535.0f
   br i1 %linear, label %pack, label %convert
 convert:
   %converted = call float @lml_srgb_to_linear(float %v)

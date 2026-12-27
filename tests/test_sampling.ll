@@ -87,14 +87,14 @@ entry:
 
 define internal void @test_exp_rounding() nounwind {
 entry:
-  %d0 = call float @lml_sample_exponential(float 0x3E80000000000000, float 1.0)
-  %p0 = fcmp oeq float %d0, 0x3E80000000000000
-  %d1 = call float @lml_sample_exponential(float 0x3FCC3A9C00000000, float 1.0)
-  %p1 = fcmp oeq float %d1, 0x3FCFE437A0000000
-  %d2 = call float @lml_sample_exponential(float 0x3FDC736200000000, float 1.0)
-  %p2 = fcmp oeq float %d2, 0x3FE2D097E0000000
-  %d3 = call float @lml_sample_exponential(float 0x3FE5485FE0000000, float 1.0)
-  %p3 = fcmp oeq float %d3, 0x3FF1808620000000
+  %d0 = call float @lml_sample_exponential(float f0x34000000, float 1.0)
+  %p0 = fcmp oeq float %d0, f0x34000000
+  %d1 = call float @lml_sample_exponential(float f0x3E61D4E0, float 1.0)
+  %p1 = fcmp oeq float %d1, f0x3E7F21BD
+  %d2 = call float @lml_sample_exponential(float f0x3EE39B10, float 1.0)
+  %p2 = fcmp oeq float %d2, f0x3F1684BF
+  %d3 = call float @lml_sample_exponential(float f0x3F2A42FF, float 1.0)
+  %p3 = fcmp oeq float %d3, f0x3F8C0431
   %a = and i1 %p0, %p1
   %b = and i1 %p2, %p3
   %all = and i1 %a, %b
@@ -119,7 +119,7 @@ draw:
   %a = fcmp oeq float %v, 0.75
   %b = fcmp oeq float %p, 2.0
   %c = icmp eq i32 %o, 1
-  %e = call float @lml_sample_exponential(float 0x3FEFFFFFE0000000, float 1.0)
+  %e = call float @lml_sample_exponential(float f0x3F7FFFFF, float 1.0)
   %d = fcmp ogt float %e, 16.0
   %f = fcmp olt float %e, 17.0
   %center = call %struct.LmlVec2f @lml_sample_uniform_disk_concentric(%struct.LmlVec2f {float 0.5, float 0.5})
@@ -197,9 +197,9 @@ check:
   %ip = getelementptr {ptr, ptr, float, float, float, i32}, ptr %pc, i64 0, i32 4
   %integral = load float, ptr %ip, align 4
   call void @lml_pc1d_free(ptr %pc)
-  %div = fcmp oeq float %integral, 0x4002AAAAA0000000
+  %div = fcmp oeq float %integral, f0x40155555
   %r = call float @lml_radical_inverse_indexed_f32(i32 1, i64 9)
-  %digits = fcmp oeq float %r, 0x3FA2F684E0000000
+  %digits = fcmp oeq float %r, f0x3D17B427
   %a = call float @lml_owen_scrambled_radical_inverse_indexed_f32(i32 1, i64 -1, i32 42)
   %b = call float @lml_owen_scrambled_radical_inverse_base3_f32(i64 -1, i32 42)
   %owen = fcmp oeq float %a, %b

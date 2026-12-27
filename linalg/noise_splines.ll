@@ -104,9 +104,9 @@ entry:
   %ay = call float @llvm.fabs.f32(float %y)
   %az = call float @llvm.fabs.f32(float %z)
   ; Reject NaN, +/-Inf, and |coord| >= 2^30 before fptosi to prevent UB
-  %bx = fcmp uge float %ax, 0x41D0000000000000
-  %by = fcmp uge float %ay, 0x41D0000000000000
-  %bz = fcmp uge float %az, 0x41D0000000000000
+  %bx = fcmp uge float %ax, f0x4E800000
+  %by = fcmp uge float %ay, f0x4E800000
+  %bz = fcmp uge float %az, f0x4E800000
   %bxy = or i1 %bx, %by
   %bad = or i1 %bxy, %bz
   br i1 %bad, label %ret0, label %eval

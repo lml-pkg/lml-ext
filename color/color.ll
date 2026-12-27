@@ -20,22 +20,22 @@ declare %struct.LmlVec3f @lml_vec3_make(float, float, float)
 ; Standard RGBColorSpace chromaticities [rx, ry, gx, gy, bx, by, wx, wy] matching pbrt-v4:
 ;   row 0 (id=1): sRGB, row 1 (id=2): Display P3, row 2 (id=3): Rec2020, row 3 (id=4): ACES2065-1
 @g_std_chroma = private unnamed_addr constant [4 x [8 x float]] [
-  [8 x float] [ float 0x3FE47AE140000000, float 0x3FD51EB860000000, float 0x3FD3333340000000, float 0x3FE3333340000000, float 0x3FC3333340000000, float 0x3FAEB851E0000000, float 0x3FD403B7E0000000, float 0x3FD50EB760000000 ],
-  [8 x float] [ float 0x3FE5C28F60000000, float 0x3FD47AE140000000, float 0x3FD0F5C280000000, float 0x3FE6147AE0000000, float 0x3FC3333340000000, float 0x3FAEB851E0000000, float 0x3FD403B7E0000000, float 0x3FD50EB760000000 ],
-  [8 x float] [ float 0x3FE6A7EFA0000000, float 0x3FD2B020C0000000, float 0x3FC5C28F60000000, float 0x3FE9810620000000, float 0x3FC0C49BA0000000, float 0x3FA78D4FE0000000, float 0x3FD403B7E0000000, float 0x3FD50EB760000000 ],
-  [8 x float] [ float 0x3FE782A9A0000000, float 0x3FD0FAACE0000000, float 0.0, float 1.0, float 0x3F1A36E2E0000000, float 0xBFB3B645A0000000, float 0x3FD49664A0000000, float 0x3FD59C6B80000000 ]
+  [8 x float] [ float f0x3F23D70A, float f0x3EA8F5C3, float f0x3E99999A, float f0x3F19999A, float f0x3E19999A, float f0x3D75C28F, float f0x3EA01DBF, float f0x3EA875BB ],
+  [8 x float] [ float f0x3F2E147B, float f0x3EA3D70A, float f0x3E87AE14, float f0x3F30A3D7, float f0x3E19999A, float f0x3D75C28F, float f0x3EA01DBF, float f0x3EA875BB ],
+  [8 x float] [ float f0x3F353F7D, float f0x3E958106, float f0x3E2E147B, float f0x3F4C0831, float f0x3E0624DD, float f0x3D3C6A7F, float f0x3EA01DBF, float f0x3EA875BB ],
+  [8 x float] [ float f0x3F3C154D, float f0x3E87D567, float 0.0, float 1.0, float f0x38D1B717, float f0xBD9DB22D, float f0x3EA4B325, float f0x3EACE35C ]
 ], align 4
 
 @g_lms_from_xyz = private constant [9 x float] [
-  float 0x3FECA4A8C0000000, float 0x3FD10CB2A0000000, float 0xBFC4A8C160000000,
-  float 0xBFE801A360000000, float 0x3FFB6A7F00000000, float 0x3FA2CA57A0000000,
-  float 0x3FA3EAB360000000, float 0xBFB1893740000000, float 0x3FF0793DE0000000
+  float f0x3F652546, float f0x3E886595, float f0xBE25460B,
+  float f0xBF400D1B, float f0x3FDB53F8, float f0x3D1652BD,
+  float f0x3D1F559B, float f0xBD8C49BA, float f0x3F83C9EF
 ], align 4
 
 @g_xyz_from_lms = private constant [9 x float] [
-  float 0x3FEF957260000000, float 0xBFC2D2AA60000000, float 0x3FC479AAE0000000,
-  float 0x3FDBAAE2A0000000, float 0x3FE09667C0000000, float 0x3FA93CB240000000,
-  float 0xBF81777960000000, float 0x3FA4807D60000000, float 0x3FEEFDD880000000
+  float f0x3F7CAB93, float f0xBE169553, float f0x3E23CD57,
+  float f0x3EDD5715, float f0x3F04B33E, float f0x3D49E592,
+  float f0xBC0BBBCB, float f0x3D2403EB, float f0x3F77EEC4
 ], align 4
 
 ; API: Compare two chromaticity components with the library tolerance, not bit equality.
@@ -52,11 +52,11 @@ rel:
   %b_z = fcmp oeq float %ab, 0.0
   br i1 %b_z, label %abs_cmp, label %rel_cmp
 abs_cmp:
-  %ok_abs = fcmp olt float %ad, 0x3F50624DE0000000 ; 1e-3
+  %ok_abs = fcmp olt float %ad, f0x3A83126F ; 1e-3
   ret i1 %ok_abs
 rel_cmp:
   %q = fdiv float %ad, %ab
-  %ok = fcmp olt float %q, 0x3F50624DE0000000 ; 1e-3
+  %ok = fcmp olt float %q, f0x3A83126F ; 1e-3
   ret i1 %ok
 }
 
@@ -263,21 +263,21 @@ load_chroma:
   %agx = call float @llvm.fabs.f32(float %gx)
   %abx = call float @llvm.fabs.f32(float %bx)
   %awx = call float @llvm.fabs.f32(float %wx)
-  %fx0 = fcmp olt float %arx, 0x7FF0000000000000
-  %fx1 = fcmp olt float %agx, 0x7FF0000000000000
-  %fx2 = fcmp olt float %abx, 0x7FF0000000000000
-  %fx3 = fcmp olt float %awx, 0x7FF0000000000000
+  %fx0 = fcmp olt float %arx, f0x7F800000
+  %fx1 = fcmp olt float %agx, f0x7F800000
+  %fx2 = fcmp olt float %abx, f0x7F800000
+  %fx3 = fcmp olt float %awx, f0x7F800000
   %abs_ry = call float @llvm.fabs.f32(float %ry)
   %ry0 = fcmp ogt float %abs_ry, 0.0
-  %ry1 = fcmp olt float %abs_ry, 0x7FF0000000000000
+  %ry1 = fcmp olt float %abs_ry, f0x7F800000
   %abs_gy = call float @llvm.fabs.f32(float %gy)
   %gy0 = fcmp ogt float %abs_gy, 0.0
-  %gy1 = fcmp olt float %abs_gy, 0x7FF0000000000000
+  %gy1 = fcmp olt float %abs_gy, f0x7F800000
   %abs_by = call float @llvm.fabs.f32(float %by)
   %by0 = fcmp ogt float %abs_by, 0.0
-  %by1 = fcmp olt float %abs_by, 0x7FF0000000000000
+  %by1 = fcmp olt float %abs_by, f0x7F800000
   %wy0 = fcmp ogt float %wy, 0.0
-  %wy1 = fcmp olt float %wy, 0x7FF0000000000000
+  %wy1 = fcmp olt float %wy, f0x7F800000
   %ok_x0 = and i1 %fx0, %fx1
   %ok_x1 = and i1 %fx2, %fx3
   %ok_x = and i1 %ok_x0, %ok_x1

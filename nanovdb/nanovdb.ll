@@ -2349,7 +2349,7 @@ entry:
   %vxyz = insertelement <4 x float> %xyz_pad, float 0.0, i32 3
   ; Guard nonfinite/out-of-range lanes before converting to signed integers.
   %vabs = call <4 x float> @llvm.fabs.v4f32(<4 x float> %vxyz)
-  %vok = fcmp ole <4 x float> %vabs, <float 0x41DFFFFFE0000000, float 0x41DFFFFFE0000000, float 0x41DFFFFFE0000000, float 0x41DFFFFFE0000000>
+  %vok = fcmp ole <4 x float> %vabs, <float f0x4EFFFFFF, float f0x4EFFFFFF, float f0x4EFFFFFF, float f0x4EFFFFFF>
   %vok_bits = bitcast <4 x i1> %vok to i4
   %ok_xyz0 = icmp eq i4 %vok_bits, -1
   %ok_xyz = call i1 @llvm.expect.i1(i1 %ok_xyz0, i1 true)
@@ -3046,7 +3046,7 @@ define dso_local double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr noa
 entry:
   %vxyz = insertelement <4 x double> %xyz_pad, double 0.0, i32 3
   %vabs = call <4 x double> @llvm.fabs.v4f64(<4 x double> %vxyz)
-  %vok = fcmp ole <4 x double> %vabs, <double 0x41DFFFFFFF800000, double 0x41DFFFFFFF800000, double 0x41DFFFFFFF800000, double 0x41DFFFFFFF800000>
+  %vok = fcmp ole <4 x double> %vabs, <double f0x41DFFFFFFF800000, double f0x41DFFFFFFF800000, double f0x41DFFFFFFF800000, double f0x41DFFFFFFF800000>
   %vok_bits = bitcast <4 x i1> %vok to i4
   %ok_xyz0 = icmp eq i4 %vok_bits, -1
   %ok_xyz = call i1 @llvm.expect.i1(i1 %ok_xyz0, i1 true)

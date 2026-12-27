@@ -92,30 +92,30 @@ entry:
 ; Enoki minimax rational approximation for sRGB -> Linear on [0.04045, 1.0] (max err < 1e-6)
 define internal float @flip_fast_srgb_to_lin(float %v) nounwind memory(none) alwaysinline {
 entry:
-  %le_lo = fcmp ole float %v, 0x3FA4B5DCC0000000 ; 0.04045
+  %le_lo = fcmp ole float %v, f0x3D25AEE6 ; 0.04045
   br i1 %le_lo, label %lin, label %chk_hi
 lin:
-  %r0 = fmul float %v, 0x3FB3D07220000000 ; 1 / 12.92
+  %r0 = fmul float %v, f0x3D9E8391 ; 1 / 12.92
   ret float %r0
 chk_hi:
   %le_1 = fcmp ole float %v, 1.0
   br i1 %le_1, label %minimax, label %pow_hi
 minimax:
-  %p1 = call float @llvm.fmuladd.f32(float 0xC04205DA60000000, float %v, float 0xC047BBCF60000000)
-  %p2 = call float @llvm.fmuladd.f32(float %p1, float %v, float 0xC026660D00000000)
-  %p3 = call float @llvm.fmuladd.f32(float %p2, float %v, float 0xBFE7A2E140000000)
-  %p4 = call float @llvm.fmuladd.f32(float %p3, float %v, float 0xBF90C969A0000000)
-  %q1 = fadd float %v, 0xC03239CA80000000
-  %q2 = call float @llvm.fmuladd.f32(float %q1, float %v, float 0xC04D8C5700000000)
-  %q3 = call float @llvm.fmuladd.f32(float %q2, float %v, float 0xC0332413A0000000)
-  %q4 = call float @llvm.fmuladd.f32(float %q3, float %v, float 0xBF71747C80000000)
+  %p1 = call float @llvm.fmuladd.f32(float f0xC2102ED3, float %v, float f0xC23DDE7B)
+  %p2 = call float @llvm.fmuladd.f32(float %p1, float %v, float f0xC1333068)
+  %p3 = call float @llvm.fmuladd.f32(float %p2, float %v, float f0xBF3D170A)
+  %p4 = call float @llvm.fmuladd.f32(float %p3, float %v, float f0xBC864B4D)
+  %q1 = fadd float %v, f0xC191CE54
+  %q2 = call float @llvm.fmuladd.f32(float %q1, float %v, float f0xC26C62B8)
+  %q3 = call float @llvm.fmuladd.f32(float %q2, float %v, float f0xC199209D)
+  %q4 = call float @llvm.fmuladd.f32(float %q3, float %v, float f0xBB8BA3E4)
   %rat = fdiv float %p4, %q4
   %res = fmul float %rat, %v
   ret float %res
 pow_hi:
-  %a = fadd float %v, 0x3FAC28F5C0000000 ; 0.055
-  %b = fdiv float %a, 0x3FF0E147A0000000 ; 1.055
-  %r1 = call float @lml_powf(float %b, float 0x4003333340000000) ; 2.4
+  %a = fadd float %v, f0x3D6147AE ; 0.055
+  %b = fdiv float %a, f0x3F870A3D ; 1.055
+  %r1 = call float @lml_powf(float %b, float f0x4019999A) ; 2.4
   ret float %r1
 }
 
@@ -123,35 +123,35 @@ pow_hi:
 define internal float @flip_lab_f_scalar(float %t) nounwind memory(none) {
 entry:
   %td = fpext float %t to double
-  %gt = fcmp ogt double %td, 0x3F82231832FCAC8E ; 0.008856
+  %gt = fcmp ogt double %td, f0x3F82231832FCAC8E ; 0.008856
   br i1 %gt, label %hi, label %lo
 hi:
-  %r0 = call float @lml_powf(float %t, float 0x3FD5555560000000)
+  %r0 = call float @lml_powf(float %t, float f0x3EAAAAAB)
   ret float %r0
 lo:
-  %r1 = call float @llvm.fmuladd.f32(float 0x401F25E360000000, float %t, float 0x3FC1A7B960000000)
+  %r1 = call float @llvm.fmuladd.f32(float f0x40F92F1B, float %t, float f0x3E0D3DCB)
   ret float %r1
 }
 
 define internal <4 x float> @flip_linrgb_to_lab_hunt_scalar(float %r, float %g, float %b) nounwind memory(none) {
 entry:
-  %x0 = fmul float 0x3FDA648AA0000000, %r
-  %x1 = call float @llvm.fmuladd.f32(float 0x3FD6E2C760000000, float %g, float %x0)
-  %X0 = call float @llvm.fmuladd.f32(float 0x3FC7190060000000, float %b, float %x1)
+  %x0 = fmul float f0x3ED32455, %r
+  %x1 = call float @llvm.fmuladd.f32(float f0x3EB7163B, float %g, float %x0)
+  %X0 = call float @llvm.fmuladd.f32(float f0x3E38C803, float %b, float %x1)
 
-  %y0 = fmul float 0x3FCB37AF00000000, %r
-  %y1 = call float @llvm.fmuladd.f32(float 0x3FE6E2C760000000, float %g, float %y0)
-  %Y0 = call float @llvm.fmuladd.f32(float 0x3FB27A66C0000000, float %b, float %y1)
+  %y0 = fmul float f0x3E59BD78, %r
+  %y1 = call float @llvm.fmuladd.f32(float f0x3F37163B, float %g, float %y0)
+  %Y0 = call float @llvm.fmuladd.f32(float f0x3D93D336, float %b, float %y1)
 
-  %z0 = fmul float 0x3F93CB6800000000, %r
-  %z1 = call float @llvm.fmuladd.f32(float 0x3FBE83B480000000, float %g, float %z0)
-  %Z0 = call float @llvm.fmuladd.f32(float 0x3FEE6973C0000000, float %b, float %z1)
+  %z0 = fmul float f0x3C9E5B40, %r
+  %z1 = call float @llvm.fmuladd.f32(float f0x3DF41DA4, float %g, float %z0)
+  %Z0 = call float @llvm.fmuladd.f32(float f0x3F734B9E, float %b, float %z1)
 
   %Xa = call float @llvm.fabs.f32(float %X0)
   %Ya = call float @llvm.fabs.f32(float %Y0)
   %Za = call float @llvm.fabs.f32(float %Z0)
-  %xn = fdiv float %Xa, 0x3FEE69E920000000
-  %zn = fdiv float %Za, 0x3FF16C22C0000000
+  %xn = fdiv float %Xa, f0x3F734F49
+  %zn = fdiv float %Za, f0x3F8B6116
 
   %fx = call float @flip_lab_f_scalar(float %xn)
   %fy = call float @flip_lab_f_scalar(float %Ya)
@@ -163,7 +163,7 @@ entry:
   %fymz = fsub float %fy, %fz
   %bv = fmul float 200.0, %fymz
 
-  %h = fmul float 0x3F847AE140000000, %L
+  %h = fmul float f0x3C23D70A, %L
   %ah = fmul float %h, %a
   %bh = fmul float %h, %bv
 
@@ -241,10 +241,10 @@ entry:
   %u = fdiv <8 x float> %mm1, %mp1
   %u2 = fmul <8 x float> %u, %u
 
-  %vc7 = call <8 x float> @splat8(float 0x3FDA617620000000)
-  %vc5 = call <8 x float> @splat8(float 0x3FE2776C60000000)
-  %vc3 = call <8 x float> @splat8(float 0x3FEEC709E0000000)
-  %vc1 = call <8 x float> @splat8(float 0x4007154760000000)
+  %vc7 = call <8 x float> @splat8(float f0x3ED30BB1)
+  %vc5 = call <8 x float> @splat8(float f0x3F13BB63)
+  %vc3 = call <8 x float> @splat8(float f0x3F76384F)
+  %vc1 = call <8 x float> @splat8(float f0x4038AA3B)
   %lp0 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %vc7, <8 x float> %u2, <8 x float> %vc5)
   %lp1 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %lp0, <8 x float> %u2, <8 x float> %vc3)
   %lp2 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %lp1, <8 x float> %u2, <8 x float> %vc1)
@@ -268,12 +268,12 @@ entry:
   %k = select <8 x i1> %k_gt, <8 x float> %kf_m1, <8 x float> %kf_raw
   %f = fsub <8 x float> %yc, %k
 
-  %ve5 = call <8 x float> @splat8(float 0x3F5F06FAE0000000)
-  %ve4 = call <8 x float> @splat8(float 0x3F825429C0000000)
-  %ve3 = call <8 x float> @splat8(float 0x3FAC99B9E0000000)
-  %ve2 = call <8 x float> @splat8(float 0x3FCEBCF7A0000000)
-  %ve1 = call <8 x float> @splat8(float 0x3FE62E5260000000)
-  %ve0 = call <8 x float> @splat8(float 0x3FEFFFFFC0000000)
+  %ve5 = call <8 x float> @splat8(float f0x3AF837D7)
+  %ve4 = call <8 x float> @splat8(float f0x3C12A14E)
+  %ve3 = call <8 x float> @splat8(float f0x3D64CDCF)
+  %ve2 = call <8 x float> @splat8(float f0x3E75E7BD)
+  %ve1 = call <8 x float> @splat8(float f0x3F317293)
+  %ve0 = call <8 x float> @splat8(float f0x3F7FFFFE)
   %ep0 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %ve5, <8 x float> %f, <8 x float> %ve4)
   %ep1 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %ep0, <8 x float> %f, <8 x float> %ve3)
   %ep2 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %ep1, <8 x float> %f, <8 x float> %ve2)
@@ -300,11 +300,11 @@ entry:
 define internal %struct.Vec8x3 @flip_ycxcz_to_hunt_lab8(<8 x float> %Yc, <8 x float> %Cx, <8 x float> %Cz) nounwind memory(none) inlinehint {
 entry:
   %v16 = call <8 x float> @splat8(float 16.0)
-  %vInv116 = call <8 x float> @splat8(float 0x3F81A7B960000000)
-  %vInv500 = call <8 x float> @splat8(float 0x3F60624DE0000000)
-  %vInv200 = call <8 x float> @splat8(float 0x3F747AE140000000)
-  %vD65X = call <8 x float> @splat8(float 0x3FEE69E920000000)
-  %vD65Z = call <8 x float> @splat8(float 0x3FF16C22C0000000)
+  %vInv116 = call <8 x float> @splat8(float f0x3C0D3DCB)
+  %vInv500 = call <8 x float> @splat8(float f0x3B03126F)
+  %vInv200 = call <8 x float> @splat8(float f0x3BA3D70A)
+  %vD65X = call <8 x float> @splat8(float f0x3F734F49)
+  %vD65Z = call <8 x float> @splat8(float f0x3F8B6116)
 
   %Yp16 = fadd <8 x float> %Yc, %v16
   %Yy = fmul <8 x float> %Yp16, %vInv116
@@ -315,23 +315,23 @@ entry:
   %Z = fmul <8 x float> %z0, %vD65Z
 
   ; XYZ -> LinearRGB
-  %r11 = call <8 x float> @splat8(float 0x4009ED9320000000)
-  %r12 = call <8 x float> @splat8(float 0xBFF8992FA0000000)
-  %r13 = call <8 x float> @splat8(float 0xBFDFE952A0000000)
+  %r11 = call <8 x float> @splat8(float f0x404F6C99)
+  %r12 = call <8 x float> @splat8(float f0xBFC4C97D)
+  %r13 = call <8 x float> @splat8(float f0xBEFF4A95)
   %r0 = fmul <8 x float> %r11, %X
   %r1 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %r12, <8 x float> %Yy, <8 x float> %r0)
   %r2 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %r13, <8 x float> %Z, <8 x float> %r1)
 
-  %g21 = call <8 x float> @splat8(float 0xBFEF03E2A0000000)
-  %g22 = call <8 x float> @splat8(float 0x3FFE03CF20000000)
-  %g23 = call <8 x float> @splat8(float 0x3FA5469880000000)
+  %g21 = call <8 x float> @splat8(float f0xBF781F15)
+  %g22 = call <8 x float> @splat8(float f0x3FF01E79)
+  %g23 = call <8 x float> @splat8(float f0x3D2A34C4)
   %g0 = fmul <8 x float> %g21, %X
   %g1 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %g22, <8 x float> %Yy, <8 x float> %g0)
   %g2 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %g23, <8 x float> %Z, <8 x float> %g1)
 
-  %b31 = call <8 x float> @splat8(float 0x3FAC7CC520000000)
-  %b32 = call <8 x float> @splat8(float 0xBFCA1D0A00000000)
-  %b33 = call <8 x float> @splat8(float 0x3FF0EA1500000000)
+  %b31 = call <8 x float> @splat8(float f0x3D63E629)
+  %b32 = call <8 x float> @splat8(float f0xBE50E850)
+  %b33 = call <8 x float> @splat8(float f0x3F8750A8)
   %b0 = fmul <8 x float> %b31, %X
   %b1 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %b32, <8 x float> %Yy, <8 x float> %b0)
   %b2 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %b33, <8 x float> %Z, <8 x float> %b1)
@@ -346,29 +346,29 @@ entry:
   %bc = call <8 x float> @vmin8(<8 x float> %bc0, <8 x float> %vOne)
 
   ; LinearRGB -> XYZ / D65
-  %m11 = call <8 x float> @splat8(float 0x3FDA648AA0000000)
-  %m12 = call <8 x float> @splat8(float 0x3FD6E2C760000000)
-  %m13 = call <8 x float> @splat8(float 0x3FC7190060000000)
+  %m11 = call <8 x float> @splat8(float f0x3ED32455)
+  %m12 = call <8 x float> @splat8(float f0x3EB7163B)
+  %m13 = call <8 x float> @splat8(float f0x3E38C803)
   %nx0 = fmul <8 x float> %m11, %rc
   %nx1 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %m12, <8 x float> %gc, <8 x float> %nx0)
   %nx2 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %m13, <8 x float> %bc, <8 x float> %nx1)
-  %vInvD65X = call <8 x float> @splat8(float 0x3FF0D5A280000000)
+  %vInvD65X = call <8 x float> @splat8(float f0x3F86AD14)
   %xn0 = fmul <8 x float> %nx2, %vInvD65X
 
-  %m21 = call <8 x float> @splat8(float 0x3FCB37AF00000000)
-  %m22 = call <8 x float> @splat8(float 0x3FE6E2C760000000)
-  %m23 = call <8 x float> @splat8(float 0x3FB27A66C0000000)
+  %m21 = call <8 x float> @splat8(float f0x3E59BD78)
+  %m22 = call <8 x float> @splat8(float f0x3F37163B)
+  %m23 = call <8 x float> @splat8(float f0x3D93D336)
   %ny0 = fmul <8 x float> %m21, %rc
   %ny1 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %m22, <8 x float> %gc, <8 x float> %ny0)
   %yn0 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %m23, <8 x float> %bc, <8 x float> %ny1)
 
-  %m31 = call <8 x float> @splat8(float 0x3F93CB6800000000)
-  %m32 = call <8 x float> @splat8(float 0x3FBE83B480000000)
-  %m33 = call <8 x float> @splat8(float 0x3FEE6973C0000000)
+  %m31 = call <8 x float> @splat8(float f0x3C9E5B40)
+  %m32 = call <8 x float> @splat8(float f0x3DF41DA4)
+  %m33 = call <8 x float> @splat8(float f0x3F734B9E)
   %nz0 = fmul <8 x float> %m31, %rc
   %nz1 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %m32, <8 x float> %gc, <8 x float> %nz0)
   %nz2 = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %m33, <8 x float> %bc, <8 x float> %nz1)
-  %vInvD65Z = call <8 x float> @splat8(float 0x3FED632FA0000000)
+  %vInvD65Z = call <8 x float> @splat8(float f0x3F6B197D)
   %zn0 = fmul <8 x float> %nz2, %vInvD65Z
 
   %xn = call <8 x float> @llvm.fabs.v8f32(<8 x float> %xn0)
@@ -376,9 +376,9 @@ entry:
   %zn = call <8 x float> @llvm.fabs.v8f32(<8 x float> %zn0)
 
   ; Lab f(t) via Halley cbrt8
-  %vThr = call <8 x float> @splat8(float 0x3F82231840000000) ; 0.008856
-  %v7787 = call <8 x float> @splat8(float 0x401F25E360000000)
-  %vK16 = call <8 x float> @splat8(float 0x3FC1A7B960000000)
+  %vThr = call <8 x float> @splat8(float f0x3C1118C2) ; 0.008856
+  %v7787 = call <8 x float> @splat8(float f0x40F92F1B)
+  %vK16 = call <8 x float> @splat8(float f0x3E0D3DCB)
 
   %xc_in = call <8 x float> @vmax8(<8 x float> %xn, <8 x float> %vThr)
   %fx_hi = call <8 x float> @flip_fast_cbrt8_pos(<8 x float> %xc_in)
@@ -402,7 +402,7 @@ entry:
   %v116 = call <8 x float> @splat8(float 116.0)
   %vN16 = call <8 x float> @splat8(float -16.0)
   %L = call <8 x float> @llvm.fmuladd.v8f32(<8 x float> %v116, <8 x float> %fy, <8 x float> %vN16)
-  %v001 = call <8 x float> @splat8(float 0x3F847AE140000000)
+  %v001 = call <8 x float> @splat8(float f0x3C23D70A)
   %h = fmul <8 x float> %v001, %L
   %v500 = call <8 x float> @splat8(float 500.0)
   %v200 = call <8 x float> @splat8(float 200.0)
@@ -642,20 +642,20 @@ convert:
   %b = call float @flip_fast_srgb_to_lin(float %sb)
 
   ; LinearRGB -> XYZ / D65
-  %xx0 = fmul float 0x3FDA648AA0000000, %r
-  %xx1 = call float @llvm.fmuladd.f32(float 0x3FD6E2C760000000, float %g, float %xx0)
-  %X = call float @llvm.fmuladd.f32(float 0x3FC7190060000000, float %b, float %xx1)
+  %xx0 = fmul float f0x3ED32455, %r
+  %xx1 = call float @llvm.fmuladd.f32(float f0x3EB7163B, float %g, float %xx0)
+  %X = call float @llvm.fmuladd.f32(float f0x3E38C803, float %b, float %xx1)
 
-  %yy0 = fmul float 0x3FCB37AF00000000, %r
-  %yy1 = call float @llvm.fmuladd.f32(float 0x3FE6E2C760000000, float %g, float %yy0)
-  %Y_xyz = call float @llvm.fmuladd.f32(float 0x3FB27A66C0000000, float %b, float %yy1)
+  %yy0 = fmul float f0x3E59BD78, %r
+  %yy1 = call float @llvm.fmuladd.f32(float f0x3F37163B, float %g, float %yy0)
+  %Y_xyz = call float @llvm.fmuladd.f32(float f0x3D93D336, float %b, float %yy1)
 
-  %zz0 = fmul float 0x3F93CB6800000000, %r
-  %zz1 = call float @llvm.fmuladd.f32(float 0x3FBE83B480000000, float %g, float %zz0)
-  %Z = call float @llvm.fmuladd.f32(float 0x3FEE6973C0000000, float %b, float %zz1)
+  %zz0 = fmul float f0x3C9E5B40, %r
+  %zz1 = call float @llvm.fmuladd.f32(float f0x3DF41DA4, float %g, float %zz0)
+  %Z = call float @llvm.fmuladd.f32(float f0x3F734B9E, float %b, float %zz1)
 
-  %xnorm = fmul float %X, 0x3FF0D5A280000000
-  %znorm = fmul float %Z, 0x3FED632FA0000000
+  %xnorm = fmul float %X, f0x3F86AD14
+  %znorm = fmul float %Z, f0x3F6B197D
   %Y = call float @llvm.fmuladd.f32(float 116.0, float %Y_xyz, float -16.0)
   %xmy = fsub float %xnorm, %Y_xyz
   %Cx = fmul float 500.0, %xmy
@@ -1104,9 +1104,9 @@ entry:
   %vpcc = call <8 x float> @splat8(float %pccmax)
   %vsl = call <8 x float> @splat8(float %scaleLow)
   %vsh = call <8 x float> @splat8(float %scaleHigh)
-  %vgpt = call <8 x float> @splat8(float 0x3FEE666660000000) ; 0.95
-  %v07 = call <8 x float> @splat8(float 0x3FE6666660000000) ; 0.7
-  %vInvSq2 = call <8 x float> @splat8(float 0x3FE6A09E60000000)
+  %vgpt = call <8 x float> @splat8(float f0x3F733333) ; 0.95
+  %v07 = call <8 x float> @splat8(float f0x3F333333) ; 0.7
+  %vInvSq2 = call <8 x float> @splat8(float f0x3F3504F3)
   %vOne = call <8 x float> @splat8(float 1.0)
 
   ; Plane base pointers (0..6 test, 7..13 ref)
@@ -1342,7 +1342,7 @@ chk:
   %kp = getelementptr float, ptr %k, i64 %r64
   %kv = load float, ptr %kp, align 4
   %ka = call float @llvm.fabs.f32(float %kv)
-  %tiny = fcmp olt float %ka, 0x3E112E0BE0000000 ; 1e-9
+  %tiny = fcmp olt float %ka, f0x3089705F ; 1e-9
   br i1 %tiny, label %dec, label %ret_r
 dec:
   %rm1 = sub i32 %r, 1
@@ -1386,11 +1386,11 @@ ret_noop:
 start:
   ; Default PPD: 0.7 * (3840.0 / 0.7) * (PI / 180.0); reject NaN/Inf/<=0 ppd
   %ppd_gt0 = fcmp ogt float %ppd, 0.0
-  %ppd_fin = fcmp olt float %ppd, 0x7FF0000000000000
+  %ppd_fin = fcmp olt float %ppd, f0x7F800000
   %use_in = and i1 %ppd_gt0, %ppd_fin
-  %res_div = fdiv float 3840.0, 0x3FE6666660000000
-  %d_mul = fmul float 0x3FE6666660000000, %res_div
-  %def_ppd = fmul float %d_mul, 0x3F91DF46A0000000
+  %res_div = fdiv float 3840.0, f0x3F333333
+  %d_mul = fmul float f0x3F333333, %res_div
+  %def_ppd = fmul float %d_mul, f0x3C8EFA35
   %ppd_v = select i1 %use_in, float %ppd, float %def_ppd
 
   ; Padded 32B-aligned row_stride and 64B-aligned plane_elems with overflow guards
@@ -1423,7 +1423,7 @@ ret0:
 comp_radii:
   ; CSF radius
   %deltaX = fdiv float 1.0, %ppd_v
-  %max_s_div = fdiv float 0x3FA47AE140000000, 0x4033BD3CC0000000 ; 0.04 / (2*pi^2)
+  %max_s_div = fdiv float f0x3D23D70A, f0x419DE9E6 ; 0.04 / (2*pi^2)
   %max_s_sq = call float @llvm.sqrt.f32(float %max_s_div)
   %r_f0 = fmul float 3.0, %max_s_sq
   %r_f1 = fmul float %r_f0, %ppd_v
@@ -1433,7 +1433,7 @@ comp_radii:
   %rf_ok = and i1 %rf_ge0, %rf_le
 
   ; Feature radius
-  %sd0 = fmul float 0.5, 0x3FB4FDF3C0000000 ; 0.5 * 0.082
+  %sd0 = fmul float 0.5, f0x3DA7EF9E ; 0.5 * 0.082
   %stdDev = fmul float %sd0, %ppd_v
   %sd2 = fmul float %stdDev, %stdDev
   %two_sd2 = fmul float 2.0, %sd2
@@ -1534,11 +1534,11 @@ csf_kloop:
   %cdf = sitofp i32 %cd to float
   %ix = fmul float %cdf, %deltaX
   %ix2 = fmul float %ix, %ix
-  %npi2x2 = fmul float 0xC023BD3CC0000000, %ix2 ; -pi^2 * x^2
-  %eY_a = fdiv float %npi2x2, 0x3F73404EA0000000
-  %eCx_a = fdiv float %npi2x2, 0x3F75B573E0000000
-  %eCz1_a = fdiv float %npi2x2, 0x3FA47AE140000000
-  %eCz2_a = fdiv float %npi2x2, 0x3F999999A0000000
+  %npi2x2 = fmul float f0xC11DE9E6, %ix2 ; -pi^2 * x^2
+  %eY_a = fdiv float %npi2x2, f0x3B9A0275
+  %eCx_a = fdiv float %npi2x2, f0x3BADAB9F
+  %eCz1_a = fdiv float %npi2x2, f0x3D23D70A
+  %eCz2_a = fdiv float %npi2x2, f0x3CCCCCCD
   %gY = call float @lml_expf(float %eY_a)
   %gCx = call float @lml_expf(float %eCx_a)
   %gCz1 = call float @lml_expf(float %eCz1_a)
@@ -1571,13 +1571,13 @@ csf_norm_prep:
   %inv_sCz1 = fdiv float 1.0, %sCz1_1
   %inv_sCz2 = fdiv float 1.0, %sCz2_1
 
-  %pi_b1z = fdiv float 0x400921FB60000000, 0x3FA47AE140000000
+  %pi_b1z = fdiv float f0x40490FDB, f0x3D23D70A
   %sq_b1z = call float @llvm.sqrt.f32(float %pi_b1z)
-  %w1z0 = fmul float 0x40410CCCC0000000, %sq_b1z
+  %w1z0 = fmul float f0x42086666, %sq_b1z
   %sCz1_sq = fmul float %sCz1_1, %sCz1_1
   %C1 = fmul float %w1z0, %sCz1_sq
 
-  %pi_b2z = fdiv float 0x400921FB60000000, 0x3F999999A0000000
+  %pi_b2z = fdiv float f0x40490FDB, f0x3CCCCCCD
   %sq_b2z = call float @llvm.sqrt.f32(float %pi_b2z)
   %w2z0 = fmul float 13.5, %sq_b2z
   %sCz2_sq = fmul float %sCz2_1, %sCz2_1
@@ -1708,11 +1708,11 @@ setup_ctx:
   %g_lab = call <4 x float> @flip_linrgb_to_lab_hunt_scalar(float 0.0, float 1.0, float 0.0)
   %b_lab = call <4 x float> @flip_linrgb_to_lab_hunt_scalar(float 0.0, float 0.0, float 1.0)
   %gb_hyab = call float @flip_hyab_scalar(<4 x float> %g_lab, <4 x float> %b_lab)
-  %cmax = call float @lml_powf(float %gb_hyab, float 0x3FE6666660000000)
-  %pccmax = fmul float 0x3FD99999A0000000, %cmax ; 0.4 * cmax
-  %scaleLow = fdiv float 0x3FEE666660000000, %pccmax ; 0.95 / pccmax
+  %cmax = call float @lml_powf(float %gb_hyab, float f0x3F333333)
+  %pccmax = fmul float f0x3ECCCCCD, %cmax ; 0.4 * cmax
+  %scaleLow = fdiv float f0x3F733333, %pccmax ; 0.95 / pccmax
   %denomHi = fsub float %cmax, %pccmax
-  %one_m_gpt = fsub float 1.0, 0x3FEE666660000000
+  %one_m_gpt = fsub float 1.0, f0x3F733333
   %scaleHigh = fdiv float %one_m_gpt, %denomHi
 
   ; Populate FlipCtx

@@ -1865,7 +1865,7 @@ compute:
   br i1 %le1, label %gamma_br, label %exp_br
 
 gamma_br:
-  %gp = call float @lml_powf(float %ah, float 0x40019999A0000000) ; 2.2f
+  %gp = call float @lml_powf(float %ah, float f0x400CCCCD) ; 2.2f
   %gv = fmul float %sgn, %gp
   br label %conv_h
 
@@ -1875,12 +1875,12 @@ exp_br:
   br i1 %huge, label %ovf_br, label %pow_br
 
 ovf_br:
-  %inf_v = fmul float %sgn, 0x7FF0000000000000
+  %inf_v = fmul float %sgn, f0x7F800000
   br label %conv_h
 
 pow_br:
   ; pow(2.7182818, 2.2) in f32 = 0x40220CCE80000000
-  %ep = call float @lml_powf(float 0x40220CCE80000000, float %ex)
+  %ep = call float @lml_powf(float f0x41106674, float %ex)
   %ev = fmul float %sgn, %ep
   br label %conv_h
 
@@ -1954,18 +1954,18 @@ entry:
   ; DctA..DctG exact f32 hex:
   ; A=0x3FD6A09F40000000, B=0x3FDF629820000000, C=0x3FDD906C00000000,
   ; D=0x3FDA9B6680000000, E=0x3FD1C73CE0000000, F=0x3FC87DE6C0000000, G=0x3FB8F8C1C0000000
-  %e0 = fmul <4 x float> %v0, <float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000>
-  %e2 = fmul <4 x float> %v2, <float 0x3FDD906C00000000, float 0x3FC87DE6C0000000, float 0xBFC87DE6C0000000, float 0xBFDD906C00000000>
-  %e4 = fmul <4 x float> %v4, <float 0x3FD6A09F40000000, float 0xBFD6A09F40000000, float 0xBFD6A09F40000000, float 0x3FD6A09F40000000>
-  %e6 = fmul <4 x float> %v6, <float 0x3FC87DE6C0000000, float 0xBFDD906C00000000, float 0x3FDD906C00000000, float 0xBFC87DE6C0000000>
+  %e0 = fmul <4 x float> %v0, <float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA>
+  %e2 = fmul <4 x float> %v2, <float f0x3EEC8360, float f0x3E43EF36, float f0xBE43EF36, float f0xBEEC8360>
+  %e4 = fmul <4 x float> %v4, <float f0x3EB504FA, float f0xBEB504FA, float f0xBEB504FA, float f0x3EB504FA>
+  %e6 = fmul <4 x float> %v6, <float f0x3E43EF36, float f0xBEEC8360, float f0x3EEC8360, float f0xBE43EF36>
   %ea = fadd <4 x float> %e0, %e2
   %eb = fadd <4 x float> %e4, %e6
   %even = fadd <4 x float> %ea, %eb
 
-  %o1 = fmul <4 x float> %v1, <float 0x3FDF629820000000, float 0x3FDA9B6680000000, float 0x3FD1C73CE0000000, float 0x3FB8F8C1C0000000>
-  %o3 = fmul <4 x float> %v3, <float 0x3FDA9B6680000000, float 0xBFB8F8C1C0000000, float 0xBFDF629820000000, float 0xBFD1C73CE0000000>
-  %o5 = fmul <4 x float> %v5, <float 0x3FD1C73CE0000000, float 0xBFDF629820000000, float 0x3FB8F8C1C0000000, float 0x3FDA9B6680000000>
-  %o7 = fmul <4 x float> %v7, <float 0x3FB8F8C1C0000000, float 0xBFD1C73CE0000000, float 0x3FDA9B6680000000, float 0xBFDF629820000000>
+  %o1 = fmul <4 x float> %v1, <float f0x3EFB14C1, float f0x3ED4DB34, float f0x3E8E39E7, float f0x3DC7C60E>
+  %o3 = fmul <4 x float> %v3, <float f0x3ED4DB34, float f0xBDC7C60E, float f0xBEFB14C1, float f0xBE8E39E7>
+  %o5 = fmul <4 x float> %v5, <float f0x3E8E39E7, float f0xBEFB14C1, float f0x3DC7C60E, float f0x3ED4DB34>
+  %o7 = fmul <4 x float> %v7, <float f0x3DC7C60E, float f0xBE8E39E7, float f0x3ED4DB34, float f0xBEFB14C1>
   %oa = fadd <4 x float> %o1, %o3
   %ob = fadd <4 x float> %o5, %o7
   %odd = fadd <4 x float> %oa, %ob
@@ -1988,7 +1988,7 @@ entry:
 fast7:
   call void @dwa_idct_row_avx(ptr %data)
   %r0v = load <8 x float>, ptr %data, align 4
-  %sc0 = fmul <8 x float> %r0v, <float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000>
+  %sc0 = fmul <8 x float> %r0v, <float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA>
   %d0 = getelementptr <8 x float>, ptr %data, i64 0
   %d1 = getelementptr <8 x float>, ptr %data, i64 1
   %d2 = getelementptr <8 x float>, ptr %data, i64 2
@@ -2060,28 +2060,28 @@ col_pass:
   %c_lt7 = icmp slt i32 7, %nz
 
   ; Precompute scaled terms
-  %va_y0 = fmul <8 x float> %y0, <float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000>
-  %va_y4 = fmul <8 x float> %y4, <float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000, float 0x3FD6A09F40000000>
-  %vb_y1 = fmul <8 x float> %y1, <float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000>
-  %vb_y3 = fmul <8 x float> %y3, <float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000>
-  %vb_y5 = fmul <8 x float> %y5, <float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000>
-  %vb_y7 = fmul <8 x float> %y7, <float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000, float 0x3FDF629820000000>
-  %vc_y2 = fmul <8 x float> %y2, <float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000>
-  %vc_y6 = fmul <8 x float> %y6, <float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000, float 0x3FDD906C00000000>
-  %vd_y1 = fmul <8 x float> %y1, <float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000>
-  %vd_y3 = fmul <8 x float> %y3, <float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000>
-  %vd_y5 = fmul <8 x float> %y5, <float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000>
-  %vd_y7 = fmul <8 x float> %y7, <float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000, float 0x3FDA9B6680000000>
-  %ve_y1 = fmul <8 x float> %y1, <float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000>
-  %ve_y3 = fmul <8 x float> %y3, <float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000>
-  %ve_y5 = fmul <8 x float> %y5, <float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000>
-  %ve_y7 = fmul <8 x float> %y7, <float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000, float 0x3FD1C73CE0000000>
-  %vf_y2 = fmul <8 x float> %y2, <float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000>
-  %vf_y6 = fmul <8 x float> %y6, <float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000, float 0x3FC87DE6C0000000>
-  %vg_y1 = fmul <8 x float> %y1, <float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000>
-  %vg_y3 = fmul <8 x float> %y3, <float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000>
-  %vg_y5 = fmul <8 x float> %y5, <float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000>
-  %vg_y7 = fmul <8 x float> %y7, <float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000, float 0x3FB8F8C1C0000000>
+  %va_y0 = fmul <8 x float> %y0, <float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA>
+  %va_y4 = fmul <8 x float> %y4, <float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA, float f0x3EB504FA>
+  %vb_y1 = fmul <8 x float> %y1, <float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1>
+  %vb_y3 = fmul <8 x float> %y3, <float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1>
+  %vb_y5 = fmul <8 x float> %y5, <float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1>
+  %vb_y7 = fmul <8 x float> %y7, <float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1, float f0x3EFB14C1>
+  %vc_y2 = fmul <8 x float> %y2, <float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360>
+  %vc_y6 = fmul <8 x float> %y6, <float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360, float f0x3EEC8360>
+  %vd_y1 = fmul <8 x float> %y1, <float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34>
+  %vd_y3 = fmul <8 x float> %y3, <float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34>
+  %vd_y5 = fmul <8 x float> %y5, <float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34>
+  %vd_y7 = fmul <8 x float> %y7, <float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34, float f0x3ED4DB34>
+  %ve_y1 = fmul <8 x float> %y1, <float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7>
+  %ve_y3 = fmul <8 x float> %y3, <float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7>
+  %ve_y5 = fmul <8 x float> %y5, <float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7>
+  %ve_y7 = fmul <8 x float> %y7, <float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7, float f0x3E8E39E7>
+  %vf_y2 = fmul <8 x float> %y2, <float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36>
+  %vf_y6 = fmul <8 x float> %y6, <float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36, float f0x3E43EF36>
+  %vg_y1 = fmul <8 x float> %y1, <float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E>
+  %vg_y3 = fmul <8 x float> %y3, <float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E>
+  %vg_y5 = fmul <8 x float> %y5, <float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E>
+  %vg_y7 = fmul <8 x float> %y7, <float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E, float f0x3DC7C60E>
 
   ; o0 = b*y1 + (3<nz ? d*y3) + (5<nz ? (e*y5 + (7<nz ? g*y7)))
   %o0_a = fadd <8 x float> %vb_y1, %vd_y3
@@ -2388,8 +2388,8 @@ ac_done:
 
 dc_only_blk:
   %dcf = call float @lml_half_to_f32(i16 %dc_val)
-  %dcf1 = fmul float %dcf, 0x3FD6A09F40000000 ; DctA
-  %dcf2 = fmul float %dcf1, 0x3FD6A09F40000000 ; DctA
+  %dcf1 = fmul float %dcf, f0x3EB504FA ; DctA
+  %dcf2 = fmul float %dcf1, f0x3EB504FA ; DctA
   br label %dc_fill
 dc_fill:
   %fi = phi i64 [ 0, %dc_only_blk ], [ %fi1, %dc_fill ]
@@ -2453,13 +2453,13 @@ csc_const:
   %s0 = load float, ptr %c0_base, align 4
   %s1 = load float, ptr %c1_base, align 4
   %s2 = load float, ptr %c2_base, align 4
-  %m0 = fmul float 0x3FF931F8A0000000, %s2 ; 1.5747
+  %m0 = fmul float f0x3FC98FC5, %s2 ; 1.5747
   %r_c = fadd float %s0, %m0
-  %m1 = fmul float 0x3FC7F97240000000, %s1 ; 0.1873
-  %m2 = fmul float 0x3FDDF6FD20000000, %s2 ; 0.4682
+  %m1 = fmul float f0x3E3FCB92, %s1 ; 0.1873
+  %m2 = fmul float f0x3EEFB7E9, %s2 ; 0.4682
   %g_0 = fsub float %s0, %m1
   %g_c = fsub float %g_0, %m2
-  %m3 = fmul float 0x3FFDB089A0000000, %s1 ; 1.8556
+  %m3 = fmul float f0x3FED844D, %s1 ; 1.8556
   %b_c = fadd float %s0, %m3
   store float %r_c, ptr %c0_base, align 4
   store float %g_c, ptr %c1_base, align 4
@@ -2476,13 +2476,13 @@ csc_loop:
   %vs0 = load <8 x float>, ptr %q0, align 4
   %vs1 = load <8 x float>, ptr %q1, align 4
   %vs2 = load <8 x float>, ptr %q2, align 4
-  %vm0 = fmul <8 x float> %vs2, <float 0x3FF931F8A0000000, float 0x3FF931F8A0000000, float 0x3FF931F8A0000000, float 0x3FF931F8A0000000, float 0x3FF931F8A0000000, float 0x3FF931F8A0000000, float 0x3FF931F8A0000000, float 0x3FF931F8A0000000>
+  %vm0 = fmul <8 x float> %vs2, <float f0x3FC98FC5, float f0x3FC98FC5, float f0x3FC98FC5, float f0x3FC98FC5, float f0x3FC98FC5, float f0x3FC98FC5, float f0x3FC98FC5, float f0x3FC98FC5>
   %vr = fadd <8 x float> %vs0, %vm0
-  %vm1 = fmul <8 x float> %vs1, <float 0x3FC7F97240000000, float 0x3FC7F97240000000, float 0x3FC7F97240000000, float 0x3FC7F97240000000, float 0x3FC7F97240000000, float 0x3FC7F97240000000, float 0x3FC7F97240000000, float 0x3FC7F97240000000>
-  %vm2 = fmul <8 x float> %vs2, <float 0x3FDDF6FD20000000, float 0x3FDDF6FD20000000, float 0x3FDDF6FD20000000, float 0x3FDDF6FD20000000, float 0x3FDDF6FD20000000, float 0x3FDDF6FD20000000, float 0x3FDDF6FD20000000, float 0x3FDDF6FD20000000>
+  %vm1 = fmul <8 x float> %vs1, <float f0x3E3FCB92, float f0x3E3FCB92, float f0x3E3FCB92, float f0x3E3FCB92, float f0x3E3FCB92, float f0x3E3FCB92, float f0x3E3FCB92, float f0x3E3FCB92>
+  %vm2 = fmul <8 x float> %vs2, <float f0x3EEFB7E9, float f0x3EEFB7E9, float f0x3EEFB7E9, float f0x3EEFB7E9, float f0x3EEFB7E9, float f0x3EEFB7E9, float f0x3EEFB7E9, float f0x3EEFB7E9>
   %vg0 = fsub <8 x float> %vs0, %vm1
   %vg = fsub <8 x float> %vg0, %vm2
-  %vm3 = fmul <8 x float> %vs1, <float 0x3FFDB089A0000000, float 0x3FFDB089A0000000, float 0x3FFDB089A0000000, float 0x3FFDB089A0000000, float 0x3FFDB089A0000000, float 0x3FFDB089A0000000, float 0x3FFDB089A0000000, float 0x3FFDB089A0000000>
+  %vm3 = fmul <8 x float> %vs1, <float f0x3FED844D, float f0x3FED844D, float f0x3FED844D, float f0x3FED844D, float f0x3FED844D, float f0x3FED844D, float f0x3FED844D, float f0x3FED844D>
   %vb = fadd <8 x float> %vs0, %vm3
   store <8 x float> %vr, ptr %q0, align 4
   store <8 x float> %vg, ptr %q1, align 4
@@ -4264,7 +4264,7 @@ check_part:
   %name_ok = select i1 %mp, i1 %name_present, i1 true
   ; Match the reference header's 1e-6 to 1e6 pixel aspect ratio range.
   %ratio = load float, ptr %aspect, align 1
-  %ratio_min = fcmp oge float %ratio, 0x3EB0C6F7A0000000
+  %ratio_min = fcmp oge float %ratio, f0x358637BD
   %ratio_max = fcmp ole float %ratio, 1000000.0
   %ratio_ok = and i1 %ratio_min, %ratio_max
   %screen_width = load float, ptr %screen, align 1

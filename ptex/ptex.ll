@@ -264,7 +264,7 @@ conv_loop:
 ld_u8:
   %b8 = load i8, ptr %sp, align 1
   %u8f = uitofp i8 %b8 to float
-  %v_u8 = fmul contract nsz float %u8f, 0x3F70101020000000 ; 1/255
+  %v_u8 = fmul contract nsz float %u8f, f0x3B808081 ; 1/255
   br label %st_val
 
 chk_u16:
@@ -274,7 +274,7 @@ chk_u16:
 ld_u16:
   %b16 = load i16, ptr %sp, align 1
   %u16f = uitofp i16 %b16 to float
-  %v_u16 = fmul contract nsz float %u16f, 0x3EF0001000000000 ; 1/65535
+  %v_u16 = fmul contract nsz float %u16f, f0x37800080 ; 1/65535
   br label %st_val
 
 chk_half:
@@ -317,13 +317,13 @@ ld_u8:
   %p8 = getelementptr inbounds i8, ptr %px, i64 %ch
   %b8 = load i8, ptr %p8, align 1
   %u8f = uitofp i8 %b8 to float
-  %v8 = fmul contract nsz float %u8f, 0x3F70101020000000
+  %v8 = fmul contract nsz float %u8f, f0x3B808081
   ret float %v8
 ld_u16:
   %p16 = getelementptr inbounds i16, ptr %px, i64 %ch
   %b16 = load i16, ptr %p16, align 1
   %u16f = uitofp i16 %b16 to float
-  %v16 = fmul contract nsz float %u16f, 0x3EF0001000000000
+  %v16 = fmul contract nsz float %u16f, f0x37800080
   ret float %v16
 ld_half:
   %ph = getelementptr inbounds i16, ptr %px, i64 %ch
@@ -361,7 +361,7 @@ b_u8:
   %s8_1 = call contract nsz float @llvm.fmuladd.f32(float %w10, float %f8_10, float %s8_0)
   %s8_2 = call contract nsz float @llvm.fmuladd.f32(float %w01, float %f8_01, float %s8_1)
   %s8_3 = call contract nsz float @llvm.fmuladd.f32(float %w11, float %f8_11, float %s8_2)
-  %r8 = fmul contract nsz float %s8_3, 0x3F70101020000000
+  %r8 = fmul contract nsz float %s8_3, f0x3B808081
   ret float %r8
 b_u16:
   %u16p00 = getelementptr inbounds i16, ptr %p00, i64 %ch
@@ -380,7 +380,7 @@ b_u16:
   %s16_1 = call contract nsz float @llvm.fmuladd.f32(float %w10, float %f16_10, float %s16_0)
   %s16_2 = call contract nsz float @llvm.fmuladd.f32(float %w01, float %f16_01, float %s16_1)
   %s16_3 = call contract nsz float @llvm.fmuladd.f32(float %w11, float %f16_11, float %s16_2)
-  %r16 = fmul contract nsz float %s16_3, 0x3EF0001000000000
+  %r16 = fmul contract nsz float %s16_3, f0x37800080
   ret float %r16
 b_half:
   %hp00 = getelementptr inbounds i16, ptr %p00, i64 %ch
@@ -2473,8 +2473,8 @@ chk_fin:
   ; Reject NaN / +-Inf UV before fptosi using ordered predicate
   %au = call float @llvm.fabs.f32(float %u)
   %av = call float @llvm.fabs.f32(float %v)
-  %ufin = fcmp olt float %au, 0x7FF0000000000000
-  %vfin = fcmp olt float %av, 0x7FF0000000000000
+  %ufin = fcmp olt float %au, f0x7F800000
+  %vfin = fcmp olt float %av, f0x7F800000
   %uvfin = and i1 %ufin, %vfin
   br i1 %uvfin, label %chk_res, label %fail_zero
 chk_res:
@@ -3079,8 +3079,8 @@ chk_fin:
   ; Reject NaN / +-Inf UV with ordered predicates before border/fptosi
   %au_i = call float @llvm.fabs.f32(float %u_in)
   %av_i = call float @llvm.fabs.f32(float %v_in)
-  %ufin = fcmp olt float %au_i, 0x7FF0000000000000
-  %vfin = fcmp olt float %av_i, 0x7FF0000000000000
+  %ufin = fcmp olt float %au_i, f0x7F800000
+  %vfin = fcmp olt float %av_i, f0x7F800000
   %uvfin = and i1 %ufin, %vfin
   br i1 %uvfin, label %chk_face, label %fail_zero
 
@@ -3389,16 +3389,16 @@ inner:
   ; (0.5*x - 1.0)*x*x + 2/3
   %a0 = call float @llvm.fmuladd.f32(float 0.5, float %x, float -1.0)
   %x2 = fmul float %x, %x
-  %r0 = call float @llvm.fmuladd.f32(float %a0, float %x2, float 0x3FE5555560000000)
+  %r0 = call float @llvm.fmuladd.f32(float %a0, float %x2, float f0x3F2AAAAB)
   ret float %r0
 chk2:
   %lt2 = fcmp olt float %x, 2.0
   br i1 %lt2, label %outer, label %zero
 outer:
   ; ((-1/6*x + 1.0)*x - 2.0)*x + 4/3
-  %b0 = call float @llvm.fmuladd.f32(float 0xBFC5555560000000, float %x, float 1.0)
+  %b0 = call float @llvm.fmuladd.f32(float f0xBE2AAAAB, float %x, float 1.0)
   %b1 = call float @llvm.fmuladd.f32(float %b0, float %x, float -2.0)
-  %r1 = call float @llvm.fmuladd.f32(float %b1, float %x, float 0x3FF5555560000000)
+  %r1 = call float @llvm.fmuladd.f32(float %b1, float %x, float f0x3FAAAAAB)
   ret float %r1
 zero:
   ret float 0.0

@@ -16,7 +16,7 @@ This repository targets **LLVM/Clang 23+** exclusively. Do not maintain backward
 3. **Lint & portability invariants**:
    - Omit hardcoded `target datalayout` and `target triple` from portable `.ll` modules (`clang` is invoked with `-target <triple> -Wno-override-module`).
    - Place all `alloca` instructions strictly in the function's `entry:` basic block.
-   - Every `float` constant must be either an exact IEEE-754 dyadic decimal (`0.0`, `1.0`, `0.5`, integers) or an exact hex double literal (`0x...`) whose lower 29 bits are zero.
+   - Use exact dyadic decimals or LLVM 23 native IEEE bit literals (`float f0x3F800000`, `double f0x3FF0000000000000`). Use signed specials for infinity/NaNs or native bits for exact payloads. Do not emit deprecated double-encoded `0x` literals.
 4. **Public ABI stability**:
    - Preserve all public function signatures and shared struct layouts documented in `docs/ABI.md` (`%struct.LmlImage`, `%struct.LmlCanvas`, `%struct.LmlRect`, `%struct.LmlWorkArea`, etc.).
 
