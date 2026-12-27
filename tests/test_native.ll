@@ -323,6 +323,40 @@ entry:
   %path6 = and i1 %path5, %path6eq
   %pathok = zext i1 %path6 to i32
   call void @lml_test_record(ptr @a_path, i32 %pathok)
+  call void @test_audio_loop()
 
+  ret void
+}
+
+@loop_samples = private constant [3 x float] [float 0.125, float 0.5, float 0.875], align 4
+@a_loop = private constant [19 x i8] c"audio/loop_offsets\00"
+
+define internal void @test_audio_loop() nounwind {
+entry:
+  %pos = call double @lml_audio_wrap_position(double 1.0e20, double 3.0)
+  %neg = call double @lml_audio_wrap_position(double -1.0e20, double 3.0)
+  %a = call float @lml_audio_sample_linear(ptr @loop_samples, i32 3, double 4503599627370496.0, i1 true)
+  %b = call float @lml_audio_sample_linear(ptr @loop_samples, i32 3, double 9007199254740992.0, i1 true)
+  %c = call float @lml_audio_sample_linear(ptr @loop_samples, i32 3, double -0.25, i1 true)
+  %d = call float @lml_audio_sample_linear(ptr @loop_samples, i32 3, double 2.75, i1 false)
+  %e = call float @lml_audio_sample_linear(ptr @loop_samples, i32 3, double 4503599627370496.0, i1 false)
+  %f = call float @lml_audio_sample_linear(ptr @loop_samples, i32 3, double +inf, i1 true)
+  %p0 = fcmp oeq double %pos, 1.0
+  %p1 = fcmp oeq double %neg, 2.0
+  %a0 = fcmp oeq float %a, 0.5
+  %a1 = fcmp oeq float %b, 0.875
+  %b0 = fcmp oeq float %c, 0.3125
+  %b1 = fcmp oeq float %d, 0.875
+  %c0 = fcmp oeq float %e, 0.0
+  %c1 = fcmp oeq float %f, 0.0
+  %wrapped = and i1 %p0, %p1
+  %large = and i1 %a0, %a1
+  %edges = and i1 %b0, %b1
+  %silent = and i1 %c0, %c1
+  %r0 = and i1 %wrapped, %large
+  %r1 = and i1 %edges, %silent
+  %ok = and i1 %r0, %r1
+  %pass = zext i1 %ok to i32
+  call void @lml_test_record(ptr @a_loop, i32 %pass)
   ret void
 }

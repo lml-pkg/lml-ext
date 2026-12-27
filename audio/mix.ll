@@ -3,26 +3,28 @@
 declare ptr @lml_alloc(i64) nounwind
 declare void @lml_free(ptr) nounwind
 declare ptr @memset(ptr, i32, i64) nounwind
-declare double @lml_floor(double) nounwind memory(none)
+declare double @lml_fmod(double, double) nounwind memory(none)
+declare i1 @llvm.is.fpclass.f64(double, i32 immarg)
 
 ; API: Wrap a finite sample position by a positive finite period.
 define dso_local double @lml_audio_wrap_position(double %x, double %m) nounwind memory(none) {
 entry:
-  %q0 = fdiv double %x, %m
-  %q = call double @lml_floor(double %q0)
-  %qm = fmul double %q, %m
-  %r0 = fsub double %x, %qm
-  %lt0 = fcmp olt double %r0, 0.0
-  %r0p = fadd double %r0, %m
-  %r1 = select i1 %lt0, double %r0p, double %r0
-  %ge_m = fcmp oge double %r1, %m
-  %r1s = fsub double %r1, %m
-  %r2 = select i1 %ge_m, double %r1s, double %r1
-  %bad_lo = fcmp olt double %r2, 0.0
-  %bad_hi = fcmp oge double %r2, %m
-  %bad = or i1 %bad_lo, %bad_hi
-  %res = select i1 %bad, double 0.0, double %r2
-  ret double %res
+  %low = fcmp olt double %x, 0.0
+  %high = fcmp oge double %x, %m
+  %outside = or i1 %low, %high
+  br i1 %outside, label %reduce, label %direct
+direct:
+  ret double %x
+reduce:
+  ; Multiplying a rounded quotient back by the period loses low bits.
+  %r = call double @lml_fmod(double %x, double %m)
+  %neg = fcmp olt double %r, 0.0
+  %shift = fadd double %r, %m
+  %pos = select i1 %neg, double %shift, double %r
+  ; A tiny negative remainder can round up to the period.
+  %end = fcmp oge double %pos, %m
+  %value = select i1 %end, double 0.0, double %pos
+  ret double %value
 }
 
 ; API: Interpolate a float buffer at a finite sample position, optionally wrapping at the ends. Empty input returns silence.
@@ -31,49 +33,34 @@ entry:
   %dn = icmp eq ptr %data, null
   %le0 = icmp sle i32 %len, 0
   %nodata = or i1 %dn, %le0
-  %outside = fcmp uge double %pos, f0x4330000000000000
-  %below = fcmp olt double %pos, f0xC330000000000000
-  %invalid = or i1 %outside, %below
-  %empty = or i1 %nodata, %invalid
-  br i1 %empty, label %ret_zero, label %check_mode
+  %finite = call i1 @llvm.is.fpclass.f64(double %pos, i32 504)
+  %valid = xor i1 %nodata, true
+  %ok = and i1 %valid, %finite
+  br i1 %ok, label %check, label %ret_zero
 ret_zero:
   ret float 0.0
-check_mode:
+check:
   %len_f = sitofp i32 %len to double
-  br i1 %wrap, label %do_wrap, label %do_nowrap
-do_wrap:
-  %p = call double @lml_audio_wrap_position(double %pos, double %len_f)
-  %i0_raw = fptosi double %p to i32
-  %i0_neg = icmp slt i32 %i0_raw, 0
-  %i0_c0 = select i1 %i0_neg, i32 0, i32 %i0_raw
-  %i0 = urem i32 %i0_c0, %len
-  %i0p1 = add i32 %i0, 1
-  %i1 = urem i32 %i0p1, %len
-  %pf = call double @lml_floor(double %p)
-  %fr_d = fsub double %p, %pf
-  %frac = fptrunc double %fr_d to float
-  br label %interp
-do_nowrap:
-  %lt0 = fcmp olt double %pos, 0.0
-  %ge_l = fcmp oge double %pos, %len_f
-  %oob = or i1 %lt0, %ge_l
-  br i1 %oob, label %ret_zero, label %nowrap_idx
-nowrap_idx:
-  %ni0_raw = fptosi double %pos to i32
-  %len_m1 = sub i32 %len, 1
-  %ni0_hi = icmp sgt i32 %ni0_raw, %len_m1
-  %ni0 = select i1 %ni0_hi, i32 %len_m1, i32 %ni0_raw
-  %ni0p1 = add i32 %ni0, 1
-  %ni1_hi = icmp sgt i32 %ni0p1, %len_m1
-  %ni1 = select i1 %ni1_hi, i32 %len_m1, i32 %ni0p1
-  %npf = call double @lml_floor(double %pos)
-  %nfr_d = fsub double %pos, %npf
-  %nfrac = fptrunc double %nfr_d to float
+  %lo = fcmp olt double %pos, 0.0
+  %hi = fcmp oge double %pos, %len_f
+  %outside = or i1 %lo, %hi
+  br i1 %outside, label %edge, label %interp
+edge:
+  br i1 %wrap, label %reduce, label %ret_zero
+reduce:
+  %wrapped = call double @lml_audio_wrap_position(double %pos, double %len_f)
   br label %interp
 interp:
-  %idx0 = phi i32 [ %i0, %do_wrap ], [ %ni0, %nowrap_idx ]
-  %idx1 = phi i32 [ %i1, %do_wrap ], [ %ni1, %nowrap_idx ]
-  %fr = phi float [ %frac, %do_wrap ], [ %nfrac, %nowrap_idx ]
+  ; Both modes now have a finite position in [0, len).
+  %p = phi double [ %pos, %check ], [ %wrapped, %reduce ]
+  %idx0 = fptosi double %p to i32
+  %next = add nsw i32 %idx0, 1
+  %last = icmp eq i32 %next, %len
+  %tail = select i1 %wrap, i32 0, i32 %idx0
+  %idx1 = select i1 %last, i32 %tail, i32 %next
+  %base = sitofp i32 %idx0 to double
+  %delta = fsub double %p, %base
+  %fr = fptrunc double %delta to float
   %idx0_64 = zext i32 %idx0 to i64
   %idx1_64 = zext i32 %idx1 to i64
   %p0 = getelementptr float, ptr %data, i64 %idx0_64
