@@ -14,7 +14,7 @@ declare void @lml_audio_mix_s16(ptr %mix, ptr %eng, ptr captures(address_is_null
 Call mix(ctx,floats,sampleCount,rate,channels) and convert its complete interleaved output to signed PCM16. Null mixer writes silence.
 
 - [Implementation](../../audio/mix.ll#L78): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L152)
+- [Direct test](../../tests/test_native.ll#L158)
 
 ## lml_audio_sample_linear
 
@@ -25,7 +25,7 @@ declare float @lml_audio_sample_linear(ptr captures(address_is_null) %data, i32 
 Interpolate a float buffer at a finite sample position, optionally wrapping at the ends. Empty input returns silence.
 
 - [Implementation](../../audio/mix.ll#L31): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L151)
+- [Direct test](../../tests/test_native.ll#L157)
 
 ## lml_audio_start
 
@@ -62,4 +62,4 @@ declare double @lml_audio_wrap_position(double %x, double %m)
 Wrap a finite sample position by a positive finite period.
 
 - [Implementation](../../audio/mix.ll#L10): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L150)
+- [Direct test](../../tests/test_native.ll#L156)

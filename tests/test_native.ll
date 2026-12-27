@@ -87,6 +87,12 @@ declare void @lml_window_size(ptr %win, ptr captures(none) %out_w, ptr captures(
 @glyph = private constant %struct.LmlBakedGlyph { i32 65, i8 1, i8 1, i8 0, i8 0, i8 2, i8 0, i16 0, i32 0 }
 @table = private constant %struct.LmlBitmap { ptr @glyph, ptr @one, ptr @glyph, ptr @bits }
 @samples = private constant [2 x float] [float 0.0, float 1.0]
+@a_lines = private unnamed_addr constant [41 x i8] c"native: clipped line step and dash phase\00"
+@a_bounds = private unnamed_addr constant [41 x i8] c"native: wide clip, blits and read bounds\00"
+@edge_rgba = private constant [8 x i8] [i8 4, i8 5, i8 6, i8 127, i8 1, i8 2, i8 3, i8 -128]
+@a_polygon = private unnamed_addr constant [38 x i8] c"native: polygon winding and half ties\00"
+@forward = private constant [6 x i32] [i32 11, i32 1, i32 0, i32 12, i32 11, i32 4]
+@reverse = private constant [6 x i32] [i32 11, i32 4, i32 0, i32 12, i32 11, i32 1]
 @triangle = private constant [6 x i32] [i32 1,i32 1,i32 6,i32 1,i32 4,i32 6]
 @pixel = private constant [4 x i8] [i8 1,i8 2,i8 3,i8 -1]
 
@@ -202,6 +208,24 @@ entry:
   %fontok = zext i1 %font4 to i32
   call void @lml_test_record(ptr @a_font, i32 %fontok)
 
+  ; At y=5.5 the left edge crosses x=6.5, so only column 7 is inside.
+  call void @lml_fb_clear(ptr %fb, i32 0)
+  call void @lml_fb_fill_polygon(ptr %fb, ptr @forward, i32 3, i32 1)
+  %f6 = call i32 @lml_fb_get_pixel(ptr %fb, i32 6, i32 5)
+  %f7 = call i32 @lml_fb_get_pixel(ptr %fb, i32 7, i32 5)
+  call void @lml_fb_clear(ptr %fb, i32 0)
+  call void @lml_fb_fill_polygon(ptr %fb, ptr @reverse, i32 3, i32 1)
+  %r6 = call i32 @lml_fb_get_pixel(ptr %fb, i32 6, i32 5)
+  %r7 = call i32 @lml_fb_get_pixel(ptr %fb, i32 7, i32 5)
+  %outer = or i32 %f6, %r6
+  %inner = and i32 %f7, %r7
+  %outer_ok = icmp eq i32 %outer, 0
+  %inner_ok = icmp eq i32 %inner, 1
+  %winding = and i1 %outer_ok, %inner_ok
+  %winding_ok = zext i1 %winding to i32
+  call void @lml_test_record(ptr @a_polygon, i32 %winding_ok)
+  call void @lml_fb_clear(ptr %fb, i32 0)
+
   %rect = call %struct.LmlClipRect @lml_clip_intersect(%struct.LmlClipRect {i32 1,i32 1,i32 6,i32 6}, %struct.LmlClipRect {i32 0,i32 0,i32 8,i32 8})
   store %struct.LmlClipRect %rect, ptr %clip, align 4
   call void @lml_fb_set_clip(ptr %fb, ptr %clip)
@@ -221,6 +245,7 @@ entry:
   %rgba = call i32 @lml_fb_get_pixel(ptr %fb, i32 1, i32 1)
   %tint = call i32 @lml_fb_get_pixel(ptr %fb, i32 2, i32 2)
   %inside = call i32 @lml_fb_get_pixel(ptr %fb, i32 4, i32 3)
+  call void @test_clipped_pixels(ptr %fb)
   call void @lml_fb_free(ptr %fb)
   %ra = icmp eq i32 %outside, 0
   %rb = icmp eq i32 %rgba, 66051
@@ -475,5 +500,55 @@ entry:
   %ok = and i1 %counts, %writes
   %result = zext i1 %ok to i32
   call void @lml_test_record(ptr @hex_prefix_name, i32 %result)
+  ret void
+}
+
+; Caller supplies an 8x8 buffer with clip [1,7) in both dimensions.
+define internal void @test_clipped_pixels(ptr captures(none) %fb) nounwind {
+entry:
+  call void @lml_fb_clear(ptr %fb, i32 0)
+  call void @lml_fb_draw_line(ptr %fb, i32 7, i32 9, i32 3, i32 1, i32 11)
+  %tie = call i32 @lml_fb_get_pixel(ptr %fb, i32 5, i32 6)
+  call void @lml_fb_draw_line_dashed(ptr %fb, i32 -10003, i32 2, i32 10002, i32 2, i32 2, i32 3, i32 12)
+  %off = call i32 @lml_fb_get_pixel(ptr %fb, i32 1, i32 2)
+  %on = call i32 @lml_fb_get_pixel(ptr %fb, i32 2, i32 2)
+  call void @lml_fb_draw_line_dashed(ptr %fb, i32 1, i32 4, i32 6, i32 4, i32 2, i32 2147483647, i32 13)
+  %gap = call i32 @lml_fb_get_pixel(ptr %fb, i32 3, i32 4)
+  call void @lml_fb_draw_line(ptr %fb, i32 6, i32 6, i32 6, i32 6, i32 14)
+  %point = call i32 @lml_fb_get_pixel(ptr %fb, i32 6, i32 6)
+  %a = icmp eq i32 %tie, 11
+  %b = icmp eq i32 %on, 12
+  %c = icmp eq i32 %point, 14
+  %blank = or i32 %off, %gap
+  %d = icmp eq i32 %blank, 0
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %lines = and i1 %ab, %cd
+  %lines_ok = zext i1 %lines to i32
+  call void @lml_test_record(ptr @a_lines, i32 %lines_ok)
+
+  call void @lml_fb_clear(ptr %fb, i32 7)
+  call void @lml_fb_fill_rect(ptr %fb, i32 1, i32 1, i32 2147483647, i32 2147483647, i32 8)
+  %edge = call i32 @lml_fb_get_pixel(ptr %fb, i32 6, i32 6)
+  %outside = call i32 @lml_fb_get_pixel(ptr %fb, i32 7, i32 7)
+  %oob = call i32 @lml_fb_get_pixel(ptr %fb, i32 8, i32 7)
+  call void @lml_fb_blit_rgba(ptr %fb, ptr @edge_rgba, i32 2, i32 1, i32 -2147483648, i32 0, i32 2147483647)
+  %rgb = call i32 @lml_fb_get_pixel(ptr %fb, i32 6, i32 4)
+  call void @lml_fb_blit_rgba_silhouette(ptr %fb, ptr @edge_rgba, i32 2, i32 1, i32 1, i32 1, i32 2, i32 9)
+  %masked = call i32 @lml_fb_get_pixel(ptr %fb, i32 2, i32 1)
+  %tint = call i32 @lml_fb_get_pixel(ptr %fb, i32 3, i32 1)
+  %e = icmp eq i32 %edge, 8
+  %f = icmp eq i32 %outside, 7
+  %g = icmp eq i32 %oob, -1
+  %h = icmp eq i32 %rgb, 66051
+  %i = icmp eq i32 %masked, 66051
+  %j = icmp eq i32 %tint, 9
+  %ef = and i1 %e, %f
+  %gh = and i1 %g, %h
+  %ij = and i1 %i, %j
+  %efgh = and i1 %ef, %gh
+  %bounds = and i1 %efgh, %ij
+  %bounds_ok = zext i1 %bounds to i32
+  call void @lml_test_record(ptr @a_bounds, i32 %bounds_ok)
   ret void
 }

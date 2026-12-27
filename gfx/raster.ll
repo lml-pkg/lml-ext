@@ -9,7 +9,11 @@ declare ptr @lml_alloc_zero(i64) nounwind
 declare ptr @lml_realloc(ptr, i64) nounwind
 declare void @lml_free(ptr) nounwind
 declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1 immarg)
-declare i32 @lml_round_f32_to_i32_saturating(float) nounwind memory(none)
+
+declare i64 @llvm.abs.i64(i64, i1 immarg) nounwind memory(none)
+declare i64 @llvm.smax.i64(i64, i64) nounwind memory(none)
+declare i64 @llvm.smin.i64(i64, i64) nounwind memory(none)
+declare i32 @llvm.smax.i32(i32, i32) nounwind memory(none)
 
 @bayer_4x4 = private constant [16 x i8] [
   i8 0,  i8 8,  i8 2,  i8 10,
@@ -18,14 +22,6 @@ declare i32 @lml_round_f32_to_i32_saturating(float) nounwind memory(none)
   i8 15, i8 7,  i8 13, i8 5
 ], align 1
 
-define internal i32 @fb_abs_i32(i32 %v) nounwind memory(none) {
-entry:
-  %neg = sub i32 0, %v
-  %is_neg = icmp slt i32 %v, 0
-  %out = select i1 %is_neg, i32 %neg, i32 %v
-  ret i32 %out
-}
-
 define internal void @fb_i32_sift_down(ptr captures(none) %arr, i32 %start, i32 %end_excl) nounwind memory(argmem: readwrite) {
 entry:
   br label %loop
@@ -33,7 +29,8 @@ loop:
   %root = phi i32 [ %start, %entry ], [ %swap_idx, %do_swap ]
   %r2 = shl i32 %root, 1
   %left = add i32 %r2, 1
-  %has_left = icmp slt i32 %left, %end_excl
+  ; A leaf of a large heap can have a child index above INT_MAX.
+  %has_left = icmp ult i32 %left, %end_excl
   br i1 %has_left, label %chk_left, label %done
 chk_left:
   %r64 = sext i32 %root to i64
@@ -104,49 +101,47 @@ done:
   ret void
 }
 
+; Intersect before narrowing. A nonempty result is bounded by the first
+; rectangle, even when a scaled edge lies beyond either signed i32 limit.
+define internal i32 @fb_extent(i32 %lo, i32 %a, i32 %aw, i32 %b, i32 %bw, i64 %scale) nounwind memory(none) {
+entry:
+  %from = sext i32 %lo to i64
+  %a0 = sext i32 %a to i64
+  %b0 = sext i32 %b to i64
+  %an = sext i32 %aw to i64
+  %bn = sext i32 %bw to i64
+  %size = mul i64 %bn, %scale
+  %a1 = add i64 %a0, %an
+  %b1 = add i64 %b0, %size
+  %hi = call i64 @llvm.smin.i64(i64 %a1, i64 %b1)
+  %diff = sub i64 %hi, %from
+  %len = call i64 @llvm.smax.i64(i64 %diff, i64 0)
+  %out = trunc i64 %len to i32
+  ret i32 %out
+}
+
 ; API: Intersect two half-open rectangles in pixel coordinates, clamping empty extents to zero.
 define dso_local %struct.LmlClipRect @lml_clip_intersect(%struct.LmlClipRect %a, %struct.LmlClipRect %b) nounwind memory(none) {
+entry:
+  %bx = extractvalue %struct.LmlClipRect %b, 0
+  %by = extractvalue %struct.LmlClipRect %b, 1
+  %bw = extractvalue %struct.LmlClipRect %b, 2
+  %bh = extractvalue %struct.LmlClipRect %b, 3
+  %r = call %struct.LmlClipRect @fb_clip_scaled(%struct.LmlClipRect %a, i32 %bx, i32 %by, i32 %bw, i32 %bh, i32 1)
+  ret %struct.LmlClipRect %r
+}
+
+define internal %struct.LmlClipRect @fb_clip_scaled(%struct.LmlClipRect %a, i32 %bx, i32 %by, i32 %bw, i32 %bh, i32 %scale) nounwind memory(none) {
 entry:
   %ax = extractvalue %struct.LmlClipRect %a, 0
   %ay = extractvalue %struct.LmlClipRect %a, 1
   %aw = extractvalue %struct.LmlClipRect %a, 2
   %ah = extractvalue %struct.LmlClipRect %a, 3
-  %bx = extractvalue %struct.LmlClipRect %b, 0
-  %by = extractvalue %struct.LmlClipRect %b, 1
-  %bw = extractvalue %struct.LmlClipRect %b, 2
-  %bh = extractvalue %struct.LmlClipRect %b, 3
-
-  %aw_pos = icmp sgt i32 %aw, 0
-  %aw0 = select i1 %aw_pos, i32 %aw, i32 0
-  %ah_pos = icmp sgt i32 %ah, 0
-  %ah0 = select i1 %ah_pos, i32 %ah, i32 0
-  %bw_pos = icmp sgt i32 %bw, 0
-  %bw0 = select i1 %bw_pos, i32 %bw, i32 0
-  %bh_pos = icmp sgt i32 %bh, 0
-  %bh0 = select i1 %bh_pos, i32 %bh, i32 0
-
-  %x0_gt = icmp sgt i32 %ax, %bx
-  %x0 = select i1 %x0_gt, i32 %ax, i32 %bx
-  %y0_gt = icmp sgt i32 %ay, %by
-  %y0 = select i1 %y0_gt, i32 %ay, i32 %by
-
-  %ax1 = add i32 %ax, %aw0
-  %bx1 = add i32 %bx, %bw0
-  %x1_lt = icmp slt i32 %ax1, %bx1
-  %x1 = select i1 %x1_lt, i32 %ax1, i32 %bx1
-
-  %ay1 = add i32 %ay, %ah0
-  %by1 = add i32 %by, %bh0
-  %y1_lt = icmp slt i32 %ay1, %by1
-  %y1 = select i1 %y1_lt, i32 %ay1, i32 %by1
-
-  %dw = sub i32 %x1, %x0
-  %dw_pos = icmp sgt i32 %dw, 0
-  %rw = select i1 %dw_pos, i32 %dw, i32 0
-
-  %dh = sub i32 %y1, %y0
-  %dh_pos = icmp sgt i32 %dh, 0
-  %rh = select i1 %dh_pos, i32 %dh, i32 0
+  %x0 = call i32 @llvm.smax.i32(i32 %ax, i32 %bx)
+  %y0 = call i32 @llvm.smax.i32(i32 %ay, i32 %by)
+  %sc = zext i32 %scale to i64
+  %rw = call i32 @fb_extent(i32 %x0, i32 %ax, i32 %aw, i32 %bx, i32 %bw, i64 %sc)
+  %rh = call i32 @fb_extent(i32 %y0, i32 %ay, i32 %ah, i32 %by, i32 %bh, i64 %sc)
 
   %r0 = insertvalue %struct.LmlClipRect poison, i32 %x0, 0
   %r1 = insertvalue %struct.LmlClipRect %r0, i32 %y0, 1
@@ -415,7 +410,7 @@ done:
   ret void
 }
 
-; API: Read an XRGB pixel by coordinates, returning zero outside the framebuffer.
+; API: Read an XRGB pixel regardless of the drawing clip. Return -1 outside the framebuffer or when storage is absent.
 define dso_local i32 @lml_fb_get_pixel(ptr captures(none) %fb, i32 %x, i32 %y) nounwind memory(read) {
 entry:
   %pw = getelementptr %struct.LmlFrameBuffer, ptr %fb, i64 0, i32 0
@@ -681,102 +676,232 @@ done:
   ret void
 }
 
+; At step i, an axis has advanced floor((i * distance + steps/2) / steps).
+; Invert that rule to find the first step reaching a clip boundary. Return
+; steps+1 for a boundary beyond the endpoint, including a stationary axis.
+define internal i64 @fb_first_step(i64 %limit, i64 %distance, i64 %steps) nounwind memory(none) {
+entry:
+  %early = icmp sle i64 %limit, 0
+  br i1 %early, label %zero, label %check_end
+zero:
+  ret i64 0
+check_end:
+  %late = icmp ugt i64 %limit, %distance
+  br i1 %late, label %past, label %inside
+past:
+  %end = add nuw i64 %steps, 1
+  ret i64 %end
+inside:
+  %major = icmp eq i64 %distance, %steps
+  br i1 %major, label %direct, label %invert
+direct:
+  ret i64 %limit
+invert:
+  ; 1 <= limit <= distance <= steps <= UINT32_MAX, so the product fits.
+  %product = mul nuw i64 %limit, %steps
+  %half = lshr i64 %steps, 1
+  %num = sub nuw i64 %product, %half
+  %prev = sub nuw i64 %num, 1
+  %q = udiv i64 %prev, %distance
+  %first = add nuw i64 %q, 1
+  ret i64 %first
+}
+
+; Map a half-open coordinate range to a half-open interval of step indices.
+define internal { i64, i64 } @fb_axis_steps(i64 %origin, i1 %reverse, i64 %distance, i64 %steps, i32 %lo, i32 %size) nounwind memory(none) {
+entry:
+  %start = sext i32 %lo to i64
+  %len = sext i32 %size to i64
+  %delta = sub i64 %start, %origin
+  %end = add i64 %delta, %len
+  %back = sub i64 1, %end
+  %lower = select i1 %reverse, i64 %back, i64 %delta
+  %upper = add i64 %lower, %len
+  %first = call i64 @fb_first_step(i64 %lower, i64 %distance, i64 %steps)
+  %stop = call i64 @fb_first_step(i64 %upper, i64 %distance, i64 %steps)
+  %r = insertvalue { i64, i64 } poison, i64 %first, 0
+  %out = insertvalue { i64, i64 } %r, i64 %stop, 1
+  ret { i64, i64 } %out
+}
+
 ; API: Draw a clipped integer segment including both endpoints.
 define dso_local void @lml_fb_draw_line(ptr captures(none) %fb, i32 %x0, i32 %y0, i32 %x1, i32 %y1, i32 %xrgb) nounwind {
 entry:
-  %dx0 = sub i32 %x1, %x0
-  %dx = call i32 @fb_abs_i32(i32 %dx0)
-  %dy0 = sub i32 %y1, %y0
-  %ady = call i32 @fb_abs_i32(i32 %dy0)
-  %dy = sub i32 0, %ady
-  %lt_x = icmp slt i32 %x0, %x1
-  %sx = select i1 %lt_x, i32 1, i32 -1
-  %lt_y = icmp slt i32 %y0, %y1
-  %sy = select i1 %lt_y, i32 1, i32 -1
-  %err0 = add i32 %dx, %dy
-  br label %loop
-loop:
-  %x = phi i32 [ %x0, %entry ], [ %xn, %step ]
-  %y = phi i32 [ %y0, %entry ], [ %yn, %step ]
-  %err = phi i32 [ %err0, %entry ], [ %err2, %step ]
-  call void @lml_fb_put_pixel(ptr %fb, i32 %x, i32 %y, i32 %xrgb)
-  %ex = icmp eq i32 %x, %x1
-  %ey = icmp eq i32 %y, %y1
-  %at_end = and i1 %ex, %ey
-  br i1 %at_end, label %done, label %step
-step:
-  %e2 = shl i32 %err, 1
-  %ge_dy = icmp sge i32 %e2, %dy
-  %err_dy = add i32 %err, %dy
-  %x_sx = add i32 %x, %sx
-  %err1 = select i1 %ge_dy, i32 %err_dy, i32 %err
-  %xn = select i1 %ge_dy, i32 %x_sx, i32 %x
-  %le_dx = icmp sle i32 %e2, %dx
-  %err_dx = add i32 %err1, %dx
-  %y_sy = add i32 %y, %sy
-  %err2 = select i1 %le_dx, i32 %err_dx, i32 %err1
-  %yn = select i1 %le_dx, i32 %y_sy, i32 %y
-  br label %loop
-done:
+  call void @lml_fb_draw_line_dashed(ptr %fb, i32 %x0, i32 %y0, i32 %x1, i32 %y1, i32 1, i32 0, i32 %xrgb)
   ret void
 }
 
-; API: Draw a clipped segment alternating positive on and off pixel counts.
+; API: Draw a clipped segment with dash phase anchored at the first endpoint. Clamp on to at least one and off to at least zero.
 define dso_local void @lml_fb_draw_line_dashed(ptr captures(none) %fb, i32 %x0, i32 %y0, i32 %x1, i32 %y1, i32 %on, i32 %off, i32 %xrgb) nounwind {
 entry:
-  %on_lt1 = icmp slt i32 %on, 1
-  %on1 = select i1 %on_lt1, i32 1, i32 %on
-  %off_lt0 = icmp slt i32 %off, 0
-  %off0 = select i1 %off_lt0, i32 0, i32 %off
-  %p_raw = add i32 %on1, %off0
-  %p_lt1 = icmp slt i32 %p_raw, 1
-  %period = select i1 %p_lt1, i32 1, i32 %p_raw
-  %dx0 = sub i32 %x1, %x0
-  %dx = call i32 @fb_abs_i32(i32 %dx0)
-  %dy0 = sub i32 %y1, %y0
-  %ady = call i32 @fb_abs_i32(i32 %dy0)
-  %dy = sub i32 0, %ady
-  %lt_x = icmp slt i32 %x0, %x1
-  %sx = select i1 %lt_x, i32 1, i32 -1
-  %lt_y = icmp slt i32 %y0, %y1
-  %sy = select i1 %lt_y, i32 1, i32 -1
-  %err0 = add i32 %dx, %dy
+  %x = sext i32 %x0 to i64
+  %y = sext i32 %y0 to i64
+  %xe = sext i32 %x1 to i64
+  %ye = sext i32 %y1 to i64
+  %vx = sub i64 %xe, %x
+  %vy = sub i64 %ye, %y
+  %rx = icmp slt i64 %vx, 0
+  %ry = icmp slt i64 %vy, 0
+  %dx = call i64 @llvm.abs.i64(i64 %vx, i1 true)
+  %dy = call i64 @llvm.abs.i64(i64 %vy, i1 true)
+  %horizontal = icmp uge i64 %dx, %dy
+  %steps = select i1 %horizontal, i64 %dx, i64 %dy
+  %minor = select i1 %horizontal, i64 %dy, i64 %dx
+  ; A point or a pair of adjacent pixels cannot need an intermediate step.
+  %short = icmp ule i64 %steps, 1
+  br i1 %short, label %first_pixel, label %clip_steps
+
+first_pixel:
+  call void @lml_fb_put_pixel(ptr %fb, i32 %x0, i32 %y0, i32 %xrgb)
+  %pair = icmp eq i64 %steps, 1
+  %solid = icmp sle i32 %off, 0
+  %long_run = icmp sgt i32 %on, 1
+  %lit_second = or i1 %solid, %long_run
+  %second = and i1 %pair, %lit_second
+  br i1 %second, label %last_pixel, label %done
+last_pixel:
+  call void @lml_fb_put_pixel(ptr %fb, i32 %x1, i32 %y1, i32 %xrgb)
+  br label %done
+
+clip_steps:
+  %pcl = getelementptr %struct.LmlFrameBuffer, ptr %fb, i64 0, i32 4
+  %clip = load %struct.LmlClipRect, ptr %pcl, align 4
+  %cx = extractvalue %struct.LmlClipRect %clip, 0
+  %cy = extractvalue %struct.LmlClipRect %clip, 1
+  %cw = extractvalue %struct.LmlClipRect %clip, 2
+  %ch = extractvalue %struct.LmlClipRect %clip, 3
+  %xs = call { i64, i64 } @fb_axis_steps(i64 %x, i1 %rx, i64 %dx, i64 %steps, i32 %cx, i32 %cw)
+  %ys = call { i64, i64 } @fb_axis_steps(i64 %y, i1 %ry, i64 %dy, i64 %steps, i32 %cy, i32 %ch)
+  %xa = extractvalue { i64, i64 } %xs, 0
+  %ya = extractvalue { i64, i64 } %ys, 0
+  %xb = extractvalue { i64, i64 } %xs, 1
+  %yb = extractvalue { i64, i64 } %ys, 1
+  %first = call i64 @llvm.smax.i64(i64 %xa, i64 %ya)
+  %stop = call i64 @llvm.smin.i64(i64 %xb, i64 %yb)
+  %empty = icmp uge i64 %first, %stop
+  %pp = getelementptr %struct.LmlFrameBuffer, ptr %fb, i64 0, i32 2
+  %pix = load ptr, ptr %pp, align 8
+  %missing = icmp eq ptr %pix, null
+  %skip = or i1 %empty, %missing
+  br i1 %skip, label %done, label %setup
+
+setup:
+  %lit = call i32 @llvm.smax.i32(i32 %on, i32 1)
+  %gap = call i32 @llvm.smax.i32(i32 %off, i32 0)
+  %period = add nuw i32 %lit, %gap
+  %half = lshr i64 %steps, 1
+  %at_start = icmp eq i64 %first, 0
+  br i1 %at_start, label %begin, label %advance
+
+advance:
+  ; Seek to the first visible pixel without restarting the error or dash.
+  ; first > 0 implies steps > 0. The product plus half fits unsigned i64.
+  %product = mul nuw i64 %first, %minor
+  %acc = add nuw i64 %product, %half
+  %offset = udiv i64 %acc, %steps
+  %error = urem i64 %acc, %steps
+  %first32 = trunc i64 %first to i32
+  %phase0 = urem i32 %first32, %period
+  br label %begin
+
+begin:
+  %other = phi i64 [ 0, %setup ], [ %offset, %advance ]
+  %err0 = phi i64 [ %half, %setup ], [ %error, %advance ]
+  %dash0 = phi i32 [ 0, %setup ], [ %phase0, %advance ]
+  %w = load i32, ptr %fb, align 4
+  %stride = zext i32 %w to i64
+  %up = sub i64 0, %stride
+  %sx = select i1 %rx, i64 -1, i64 1
+  %sy = select i1 %ry, i64 %up, i64 %stride
+  %along = select i1 %horizontal, i64 %sx, i64 %sy
+  %across = select i1 %horizontal, i64 %sy, i64 %sx
+  %diagonal = add i64 %along, %across
+  %row = mul i64 %y, %stride
+  %base = add i64 %row, %x
+  %da = mul i64 %along, %first
+  %db = mul i64 %across, %other
+  %delta = add i64 %da, %db
+  %idx = add i64 %base, %delta
+  %start = getelementptr i32, ptr %pix, i64 %idx
+  %color = and i32 %xrgb, 16777215
   br label %loop
+
 loop:
-  %x = phi i32 [ %x0, %entry ], [ %xn, %step ]
-  %y = phi i32 [ %y0, %entry ], [ %yn, %step ]
-  %err = phi i32 [ %err0, %entry ], [ %err2, %step ]
-  %cnt = phi i32 [ 0, %entry ], [ %cnt_n, %step ]
-  %phase = srem i32 %cnt, %period
-  %draw = icmp slt i32 %phase, %on1
-  br i1 %draw, label %do_put, label %chk_end
-do_put:
-  call void @lml_fb_put_pixel(ptr %fb, i32 %x, i32 %y, i32 %xrgb)
-  br label %chk_end
-chk_end:
-  %ex = icmp eq i32 %x, %x1
-  %ey = icmp eq i32 %y, %y1
-  %at_end = and i1 %ex, %ey
-  br i1 %at_end, label %done, label %step
+  %i = phi i64 [ %first, %begin ], [ %next, %step ]
+  %dst = phi ptr [ %start, %begin ], [ %dst_n, %step ]
+  %err = phi i64 [ %err0, %begin ], [ %err_n, %step ]
+  %phase = phi i32 [ %dash0, %begin ], [ %phase_n, %step ]
+  %draw = icmp ult i32 %phase, %lit
+  br i1 %draw, label %put, label %check
+put:
+  store i32 %color, ptr %dst, align 4
+  br label %check
+check:
+  %next = add nuw i64 %i, 1
+  %last = icmp eq i64 %next, %stop
+  br i1 %last, label %done, label %step
 step:
-  %e2 = shl i32 %err, 1
-  %ge_dy = icmp sge i32 %e2, %dy
-  %err_dy = add i32 %err, %dy
-  %x_sx = add i32 %x, %sx
-  %err1 = select i1 %ge_dy, i32 %err_dy, i32 %err
-  %xn = select i1 %ge_dy, i32 %x_sx, i32 %x
-  %le_dx = icmp sle i32 %e2, %dx
-  %err_dx = add i32 %err1, %dx
-  %y_sy = add i32 %y, %sy
-  %err2 = select i1 %le_dx, i32 %err_dx, i32 %err1
-  %yn = select i1 %le_dx, i32 %y_sy, i32 %y
-  %cnt_n = add i32 %cnt, 1
+  %sum = add nuw i64 %err, %minor
+  %carry = icmp uge i64 %sum, %steps
+  %reduced = sub i64 %sum, %steps
+  %err_n = select i1 %carry, i64 %reduced, i64 %sum
+  %inc = select i1 %carry, i64 %diagonal, i64 %along
+  %dst_n = getelementptr i32, ptr %dst, i64 %inc
+  %count = add nuw i32 %phase, 1
+  %repeat = icmp eq i32 %count, %period
+  %phase_n = select i1 %repeat, i32 0, i32 %count
   br label %loop
 done:
   ret void
 }
 
-; API: Scan-convert n contiguous signed coordinate pairs; supply at least three vertices.
+; The edge straddles y+1/2. Measure from its left endpoint, so the result
+; is independent of winding. Distances fit unsigned i32 even across zero.
+define internal i32 @fb_edge_x(i32 %x0, i32 %y0, i32 %x1, i32 %y1, i32 %y) nounwind memory(none) {
+entry:
+  %first = icmp sle i32 %x0, %x1
+  %left = select i1 %first, i32 %x0, i32 %x1
+  %right = select i1 %first, i32 %x1, i32 %x0
+  %start = select i1 %first, i32 %y0, i32 %y1
+  %end = select i1 %first, i32 %y1, i32 %y0
+  %forward = icmp slt i32 %start, %end
+  %rise = sub i32 %end, %start
+  %fall = sub i32 %start, %end
+  %height = select i1 %forward, i32 %rise, i32 %fall
+  %width = sub i32 %right, %left
+  %down = sub i32 %y, %start
+  %back = sub i32 %start, %y
+  %up = sub i32 %back, 1
+  %row = select i1 %forward, i32 %down, i32 %up
+
+  ; Interpolate (row + 1/2) * width / height. Split off the half bit
+  ; before multiplying to avoid a 65-bit numerator. row < height.
+  %h = zext i32 %height to i64
+  %w = zext i32 %width to i64
+  %r = zext i32 %row to i64
+  %prod = mul nuw i64 %r, %w
+  %half = lshr i64 %w, 1
+  %num = add nuw i64 %prod, %half
+  %q = udiv i64 %num, %h
+  %rem = urem i64 %num, %h
+  %dx = trunc i64 %q to i32
+  %base = add i32 %left, %dx
+
+  ; Restore the half bit and round to nearest, ties away from zero.
+  %odd = and i64 %w, 1
+  %twice = shl i64 %rem, 1
+  %frac = or i64 %twice, %odd
+  %above = icmp ugt i64 %frac, %h
+  %tie = icmp eq i64 %frac, %h
+  %positive = icmp sge i32 %base, 0
+  %tie_up = and i1 %tie, %positive
+  %round = or i1 %above, %tie_up
+  %inc = zext i1 %round to i32
+  %x = add i32 %base, %inc
+  ret i32 %x
+}
+
+; API: Fill vertex pairs using even-odd spans at y + 0.5 with inclusive, nearest-integer endpoints (ties away from zero). Supply at least three vertices.
 define dso_local void @lml_fb_fill_polygon(ptr captures(none) %fb, ptr captures(none) %pts_ivec2, i32 %n, i32 %xrgb) nounwind {
 entry:
   %xs_stk = alloca [64 x i32], align 4
@@ -821,11 +946,10 @@ minmax_loop:
 clamp_y:
   %y_lo_lt = icmp slt i32 %miny_n, %cy
   %y_start = select i1 %y_lo_lt, i32 %cy, i32 %miny_n
-  %cy_end0 = add i32 %cy, %ch
-  %cy_end = sub i32 %cy_end0, 1
+  %cy_end = add i32 %cy, %ch
   %y_hi_gt = icmp sgt i32 %maxy_n, %cy_end
   %y_end = select i1 %y_hi_gt, i32 %cy_end, i32 %maxy_n
-  %no_rows = icmp sgt i32 %y_start, %y_end
+  %no_rows = icmp sge i32 %y_start, %y_end
   br i1 %no_rows, label %done, label %prep_xs
 
 prep_xs:
@@ -848,8 +972,6 @@ scan_init:
 
 y_loop:
   %y = phi i32 [ %y_start, %scan_init ], [ %y_n, %y_next ]
-  %yf0 = sitofp i32 %y to float
-  %yf = fadd float %yf0, 0.5
   br label %edge_loop
 
 edge_loop:
@@ -868,27 +990,13 @@ edge_loop:
   %y0 = load i32, ptr %py0p, align 4
   %x1 = load i32, ptr %px1p, align 4
   %y1 = load i32, ptr %py1p, align 4
-  %y0f = sitofp i32 %y0 to float
-  %y1f = sitofp i32 %y1 to float
-  %c1a = fcmp ole float %y0f, %yf
-  %c1b = fcmp ogt float %y1f, %yf
-  %c1 = and i1 %c1a, %c1b
-  %c2a = fcmp ole float %y1f, %yf
-  %c2b = fcmp ogt float %y0f, %yf
-  %c2 = and i1 %c2a, %c2b
-  %cross = or i1 %c1, %c2
+  %low0 = icmp sle i32 %y0, %y
+  %low1 = icmp sle i32 %y1, %y
+  %cross = xor i1 %low0, %low1
   br i1 %cross, label %push_x, label %edge_next
 
 push_x:
-  %num = fsub float %yf, %y0f
-  %den = fsub float %y1f, %y0f
-  %t = fdiv float %num, %den
-  %dx_i = sub i32 %x1, %x0
-  %dx_f = sitofp i32 %dx_i to float
-  %x0_f = sitofp i32 %x0 to float
-  %tdx = fmul float %t, %dx_f
-  %xf = fadd float %x0_f, %tdx
-  %xi = call i32 @lml_round_f32_to_i32_saturating(float %xf)
+  %xi = call i32 @fb_edge_x(i32 %x0, i32 %y0, i32 %x1, i32 %y1, i32 %y)
   %xl64 = zext i32 %xlen to i64
   %xslot = getelementptr i32, ptr %xs_buf, i64 %xl64
   store i32 %xi, ptr %xslot, align 4
@@ -935,7 +1043,7 @@ span_next:
 
 y_next:
   %y_n = add i32 %y, 1
-  %ymore = icmp sle i32 %y_n, %y_end
+  %ymore = icmp slt i32 %y_n, %y_end
   br i1 %ymore, label %y_loop, label %cleanup
 
 cleanup:
@@ -952,31 +1060,23 @@ done:
 ; API: Draw tightly packed RGBA8 texels with integer magnification and alpha masking.
 define dso_local void @lml_fb_blit_rgba(ptr captures(none) %fb, ptr captures(none) %rgba, i32 %w, i32 %h, i32 %dx, i32 %dy, i32 %scale) nounwind {
 entry:
-  %bw = icmp sle i32 %w, 0
-  %bh = icmp sle i32 %h, 0
-  %bad_dim = or i1 %bw, %bh
-  br i1 %bad_dim, label %done, label %chk_clip
+  call void @fb_blit(ptr %fb, ptr %rgba, i32 %w, i32 %h, i32 %dx, i32 %dy, i32 %scale, i32 0, i1 false)
+  ret void
+}
 
-chk_clip:
+; API: Replace visible RGBA8 texels by a flat XRGB tint at positive integer scale.
+define dso_local void @lml_fb_blit_rgba_silhouette(ptr captures(none) %fb, ptr captures(none) %rgba, i32 %w, i32 %h, i32 %dx, i32 %dy, i32 %scale, i32 %xrgb) nounwind {
+entry:
+  call void @fb_blit(ptr %fb, ptr %rgba, i32 %w, i32 %h, i32 %dx, i32 %dy, i32 %scale, i32 %xrgb, i1 true)
+  ret void
+}
+
+define internal void @fb_blit(ptr captures(none) %fb, ptr captures(none) %rgba, i32 %w, i32 %h, i32 %dx, i32 %dy, i32 %scale, i32 %xrgb, i1 %tint) nounwind {
+entry:
   %pcl = getelementptr %struct.LmlFrameBuffer, ptr %fb, i64 0, i32 4
   %clip = load %struct.LmlClipRect, ptr %pcl, align 4
-  %cw = extractvalue %struct.LmlClipRect %clip, 2
-  %ch = extractvalue %struct.LmlClipRect %clip, 3
-  %cew = icmp sle i32 %cw, 0
-  %ceh = icmp sle i32 %ch, 0
-  %cemp = or i1 %cew, %ceh
-  br i1 %cemp, label %done, label %vis_calc
-
-vis_calc:
-  %sc_lt1 = icmp slt i32 %scale, 1
-  %sc = select i1 %sc_lt1, i32 1, i32 %scale
-  %dest_w = mul i32 %w, %sc
-  %dest_h = mul i32 %h, %sc
-  %dr0 = insertvalue %struct.LmlClipRect poison, i32 %dx, 0
-  %dr1 = insertvalue %struct.LmlClipRect %dr0, i32 %dy, 1
-  %dr2 = insertvalue %struct.LmlClipRect %dr1, i32 %dest_w, 2
-  %dr3 = insertvalue %struct.LmlClipRect %dr2, i32 %dest_h, 3
-  %vis = call %struct.LmlClipRect @lml_clip_intersect(%struct.LmlClipRect %clip, %struct.LmlClipRect %dr3)
+  %sc = call i32 @llvm.smax.i32(i32 %scale, i32 1)
+  %vis = call %struct.LmlClipRect @fb_clip_scaled(%struct.LmlClipRect %clip, i32 %dx, i32 %dy, i32 %w, i32 %h, i32 %sc)
   %vx = extractvalue %struct.LmlClipRect %vis, 0
   %vy = extractvalue %struct.LmlClipRect %vis, 1
   %vw = extractvalue %struct.LmlClipRect %vis, 2
@@ -997,14 +1097,17 @@ setup:
   %fb_w = load i32, ptr %pw, align 4
   %stride_fb = zext i32 %fb_w to i64
   %stride_sp = zext i32 %w to i64
+  %flat = and i32 %xrgb, 16777215
   %vy_end = add i32 %vy, %vh
   %vx_end = add i32 %vx, %vw
   br label %y_loop
 
 y_loop:
   %py = phi i32 [ %vy, %setup ], [ %py_n, %y_next ]
+  ; Visible coordinates are at or beyond the origin. Their differences
+  ; can exceed INT_MAX but always fit unsigned i32.
   %rdy = sub i32 %py, %dy
-  %src_y = sdiv i32 %rdy, %sc
+  %src_y = udiv i32 %rdy, %sc
   %sy64 = zext i32 %src_y to i64
   %sp_row = mul i64 %sy64, %stride_sp
   %py64 = zext i32 %py to i64
@@ -1014,7 +1117,7 @@ y_loop:
 x_loop:
   %px = phi i32 [ %vx, %y_loop ], [ %px_n, %x_next ]
   %rdx = sub i32 %px, %dx
-  %src_x = sdiv i32 %rdx, %sc
+  %src_x = udiv i32 %rdx, %sc
   %sx64 = zext i32 %src_x to i64
   %si = add i64 %sp_row, %sx64
   %ri = shl i64 %si, 2
@@ -1025,6 +1128,9 @@ x_loop:
   br i1 %a_low, label %x_next, label %put_px
 
 put_px:
+  br i1 %tint, label %store, label %read_rgb
+
+read_rgb:
   %rp0 = getelementptr i8, ptr %rgba, i64 %ri
   %ri1 = add nuw i64 %ri, 1
   %rp1 = getelementptr i8, ptr %rgba, i64 %ri1
@@ -1040,107 +1146,14 @@ put_px:
   %gs = shl i32 %g32, 8
   %rg = or i32 %rs, %gs
   %rgb = or i32 %rg, %b32
+  br label %store
+
+store:
+  %color = phi i32 [ %flat, %put_px ], [ %rgb, %read_rgb ]
   %px64 = zext i32 %px to i64
   %fbi = add i64 %fb_row, %px64
   %dst = getelementptr i32, ptr %fb_pix, i64 %fbi
-  store i32 %rgb, ptr %dst, align 4
-  br label %x_next
-
-x_next:
-  %px_n = add i32 %px, 1
-  %xmore = icmp slt i32 %px_n, %vx_end
-  br i1 %xmore, label %x_loop, label %y_next
-
-y_next:
-  %py_n = add i32 %py, 1
-  %ymore = icmp slt i32 %py_n, %vy_end
-  br i1 %ymore, label %y_loop, label %done
-
-done:
-  ret void
-}
-
-; API: Replace visible RGBA8 texels by a flat XRGB tint at positive integer scale.
-define dso_local void @lml_fb_blit_rgba_silhouette(ptr captures(none) %fb, ptr captures(none) %rgba, i32 %w, i32 %h, i32 %dx, i32 %dy, i32 %scale, i32 %xrgb) nounwind {
-entry:
-  %bw = icmp sle i32 %w, 0
-  %bh = icmp sle i32 %h, 0
-  %bad_dim = or i1 %bw, %bh
-  br i1 %bad_dim, label %done, label %chk_clip
-
-chk_clip:
-  %pcl = getelementptr %struct.LmlFrameBuffer, ptr %fb, i64 0, i32 4
-  %clip = load %struct.LmlClipRect, ptr %pcl, align 4
-  %cw = extractvalue %struct.LmlClipRect %clip, 2
-  %ch = extractvalue %struct.LmlClipRect %clip, 3
-  %cew = icmp sle i32 %cw, 0
-  %ceh = icmp sle i32 %ch, 0
-  %cemp = or i1 %cew, %ceh
-  br i1 %cemp, label %done, label %vis_calc
-
-vis_calc:
-  %sc_lt1 = icmp slt i32 %scale, 1
-  %sc = select i1 %sc_lt1, i32 1, i32 %scale
-  %dest_w = mul i32 %w, %sc
-  %dest_h = mul i32 %h, %sc
-  %dr0 = insertvalue %struct.LmlClipRect poison, i32 %dx, 0
-  %dr1 = insertvalue %struct.LmlClipRect %dr0, i32 %dy, 1
-  %dr2 = insertvalue %struct.LmlClipRect %dr1, i32 %dest_w, 2
-  %dr3 = insertvalue %struct.LmlClipRect %dr2, i32 %dest_h, 3
-  %vis = call %struct.LmlClipRect @lml_clip_intersect(%struct.LmlClipRect %clip, %struct.LmlClipRect %dr3)
-  %vx = extractvalue %struct.LmlClipRect %vis, 0
-  %vy = extractvalue %struct.LmlClipRect %vis, 1
-  %vw = extractvalue %struct.LmlClipRect %vis, 2
-  %vh = extractvalue %struct.LmlClipRect %vis, 3
-  %vew = icmp sle i32 %vw, 0
-  %veh = icmp sle i32 %vh, 0
-  %vemp = or i1 %vew, %veh
-  br i1 %vemp, label %done, label %prep_fb
-
-prep_fb:
-  %pp = getelementptr %struct.LmlFrameBuffer, ptr %fb, i64 0, i32 2
-  %fb_pix = load ptr, ptr %pp, align 8
-  %fb_null = icmp eq ptr %fb_pix, null
-  br i1 %fb_null, label %done, label %setup
-
-setup:
-  %pw = getelementptr %struct.LmlFrameBuffer, ptr %fb, i64 0, i32 0
-  %fb_w = load i32, ptr %pw, align 4
-  %stride_fb = zext i32 %fb_w to i64
-  %stride_sp = zext i32 %w to i64
-  %px_col = and i32 %xrgb, 16777215
-  %vy_end = add i32 %vy, %vh
-  %vx_end = add i32 %vx, %vw
-  br label %y_loop
-
-y_loop:
-  %py = phi i32 [ %vy, %setup ], [ %py_n, %y_next ]
-  %rdy = sub i32 %py, %dy
-  %src_y = sdiv i32 %rdy, %sc
-  %sy64 = zext i32 %src_y to i64
-  %sp_row = mul i64 %sy64, %stride_sp
-  %py64 = zext i32 %py to i64
-  %fb_row = mul i64 %py64, %stride_fb
-  br label %x_loop
-
-x_loop:
-  %px = phi i32 [ %vx, %y_loop ], [ %px_n, %x_next ]
-  %rdx = sub i32 %px, %dx
-  %src_x = sdiv i32 %rdx, %sc
-  %sx64 = zext i32 %src_x to i64
-  %si = add i64 %sp_row, %sx64
-  %ri = shl i64 %si, 2
-  %ri3 = add nuw i64 %ri, 3
-  %ap = getelementptr i8, ptr %rgba, i64 %ri3
-  %a8 = load i8, ptr %ap, align 1
-  %a_low = icmp ult i8 %a8, -128 ; unsigned < 128
-  br i1 %a_low, label %x_next, label %put_px
-
-put_px:
-  %px64 = zext i32 %px to i64
-  %fbi = add i64 %fb_row, %px64
-  %dst = getelementptr i32, ptr %fb_pix, i64 %fbi
-  store i32 %px_col, ptr %dst, align 4
+  store i32 %color, ptr %dst, align 4
   br label %x_next
 
 x_next:

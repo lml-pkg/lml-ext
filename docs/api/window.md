@@ -42,7 +42,7 @@ Poll into a writable 56-byte event record with a millisecond timeout. Return 1 f
 - [Implementation](../../window/window_linux.ll#L1279): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L26): macos-aarch64
 - [Implementation](../../window/window_win.ll#L754): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L134)
+- [Direct test](../../tests/test_native.ll#L140)
 
 ## lml_window_present
 
@@ -55,7 +55,7 @@ Present width by height tightly packed XRGB8888 pixels. Return zero on failure.
 - [Implementation](../../window/window_linux.ll#L1451): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L33): macos-aarch64
 - [Implementation](../../window/window_win.ll#L836): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L135)
+- [Direct test](../../tests/test_native.ll#L141)
 
 ## lml_window_size
 
@@ -68,4 +68,4 @@ Write the current client size in pixels to two i32 outputs. Null handle yields z
 - [Implementation](../../window/window_linux.ll#L1260): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L18): macos-aarch64
 - [Implementation](../../window/window_win.ll#L709): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L133)
+- [Direct test](../../tests/test_native.ll#L139)
