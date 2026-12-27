@@ -8,67 +8,7 @@
 
 %struct.LmlGaussCtx = type { ptr, ptr, ptr, i32, i32, i32, i32 }
 
-declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
-
-; Validate the complete interleaved buffer before any pixel access.
-define internal i1 @image_valid(ptr %img) nounwind memory(read) {
-entry:
-  %null = icmp eq ptr %img, null
-  br i1 %null, label %invalid, label %meta
-meta:
-  %wp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
-  %w = load i32, ptr %wp, align 4
-  %hp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
-  %h = load i32, ptr %hp, align 4
-  %chp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
-  %ch = load i32, ptr %chp, align 4
-  %fmtp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
-  %fmt = load i32, ptr %fmtp, align 4
-  %encp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 4
-  %enc = load i32, ptr %encp, align 4
-  %pixelsp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
-  %pixels = load ptr, ptr %pixelsp, align 8
-  %lenp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 7
-  %len = load i64, ptr %lenp, align 8
-  %has_pixels = icmp ne ptr %pixels, null
-  %w_ok = icmp sgt i32 %w, 0
-  %h_ok = icmp sgt i32 %h, 0
-  %ch_ok = icmp sgt i32 %ch, 0
-  %wh_ok = and i1 %w_ok, %h_ok
-  %data_ok = and i1 %ch_ok, %has_pixels
-  %dims_ok = and i1 %wh_ok, %data_ok
-  %fmt_ok = icmp ult i32 %fmt, 3
-  %u8 = icmp eq i32 %fmt, 0
-  %max_enc = zext i1 %u8 to i32
-  %enc_ok = icmp ule i32 %enc, %max_enc
-  %type_ok = and i1 %fmt_ok, %enc_ok
-  %ok = and i1 %dims_ok, %type_ok
-  br i1 %ok, label %size, label %invalid
-size:
-  %w64 = zext i32 %w to i64
-  %h64 = zext i32 %h to i64
-  %ch64 = zext i32 %ch to i64
-  %shift = zext i32 %fmt to i64
-  %bps = shl i64 1, %shift
-  %area_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %w64, i64 %h64)
-  %area = extractvalue { i64, i1 } %area_pair, 0
-  %area_ov = extractvalue { i64, i1 } %area_pair, 1
-  %samples_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %area, i64 %ch64)
-  %samples = extractvalue { i64, i1 } %samples_pair, 0
-  %samples_ov = extractvalue { i64, i1 } %samples_pair, 1
-  %bytes_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %samples, i64 %bps)
-  %bytes = extractvalue { i64, i1 } %bytes_pair, 0
-  %bytes_ov = extractvalue { i64, i1 } %bytes_pair, 1
-  %ov = or i1 %area_ov, %samples_ov
-  %overflow = or i1 %ov, %bytes_ov
-  %positive = icmp sgt i64 %len, 0
-  %enough = icmp ule i64 %bytes, %len
-  %fits = and i1 %positive, %enough
-  %valid = select i1 %overflow, i1 false, i1 %fits
-  ret i1 %valid
-invalid:
-  ret i1 false
-}
+declare i32 @lml_img_validate(ptr captures(address_is_null)) nounwind memory(argmem: read)
 
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
@@ -157,7 +97,8 @@ entry:
   %bad_dst = or i1 %dst_null, %alias
   br i1 %bad_dst, label %fail_ret, label %chk_src
 chk_src:
-  %src_valid = call i1 @image_valid(ptr %src)
+  %src_valid_code = call i32 @lml_img_validate(ptr %src)
+  %src_valid = icmp ne i32 %src_valid_code, 0
   br i1 %src_valid, label %load_meta, label %fail_zero
 load_meta:
   %p0 = getelementptr %struct.LmlImage, ptr %src, i64 0, i32 0
@@ -201,7 +142,8 @@ entry:
   %bad_dst = or i1 %dst_null, %alias
   br i1 %bad_dst, label %fail_ret, label %chk_src
 chk_src:
-  %src_valid = call i1 @image_valid(ptr %src)
+  %src_valid_code = call i32 @lml_img_validate(ptr %src)
+  %src_valid = icmp ne i32 %src_valid_code, 0
   %src_bad = xor i1 %src_valid, true
   %fmt_bad = icmp ugt i32 %new_fmt, 2
   %u8 = icmp eq i32 %new_fmt, 0
@@ -280,7 +222,8 @@ entry:
   %bad_dst = or i1 %dst_null, %alias
   br i1 %bad_dst, label %fail_ret, label %chk_src
 chk_src:
-  %src_valid = call i1 @image_valid(ptr %src)
+  %src_valid_code = call i32 @lml_img_validate(ptr %src)
+  %src_valid = icmp ne i32 %src_valid_code, 0
   br i1 %src_valid, label %load_meta, label %fail_zero
 load_meta:
   %p0 = getelementptr %struct.LmlImage, ptr %src, i64 0, i32 0
@@ -361,7 +304,8 @@ entry:
   %bad_dst = or i1 %dst_null, %alias
   br i1 %bad_dst, label %fail_ret, label %chk_args
 chk_args:
-  %src_valid = call i1 @image_valid(ptr %src)
+  %src_valid_code = call i32 @lml_img_validate(ptr %src)
+  %src_valid = icmp ne i32 %src_valid_code, 0
   %src_bad = xor i1 %src_valid, true
   %idx_null = icmp eq ptr %ch_idx, null
   %n_lo = icmp sle i32 %n_ch, 0
@@ -442,7 +386,8 @@ fail_ret:
 define dso_local void @lml_img_flip_y_inplace(ptr %img) nounwind {
 entry:
   %tmp = alloca [256 x i8], align 16
-  %img_valid = call i1 @image_valid(ptr %img)
+  %img_valid_code = call i32 @lml_img_validate(ptr %img)
+  %img_valid = icmp ne i32 %img_valid_code, 0
   br i1 %img_valid, label %load_meta, label %done
 load_meta:
   %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
@@ -729,7 +674,8 @@ entry:
   %bad_dst = or i1 %dst_null, %alias
   br i1 %bad_dst, label %fail_ret, label %chk_src
 chk_src:
-  %src_valid = call i1 @image_valid(ptr %src)
+  %src_valid_code = call i32 @lml_img_validate(ptr %src)
+  %src_valid = icmp ne i32 %src_valid_code, 0
   br i1 %src_valid, label %load_meta, label %fail_zero
 load_meta:
   %p0 = getelementptr %struct.LmlImage, ptr %src, i64 0, i32 0
@@ -860,85 +806,134 @@ fail_ret:
 ; Image Metrics: Average, MAE (0), MSE (1), MRSE (2)
 ; ============================================================================
 
-; Computes per-channel average (written to out_avg[0..ch-1] if non-null) and
-; returns the overall average across all channels.
-; API: Return the overall mean and write channel means. Supply one float per image channel when requesting the vector.
+; For tightly packed Float RGB only. Accumulate independent channels in
+; double precision, in exactly the pixel order used by the general path.
+define internal void @sum_rgb_f32(ptr %pixels, i64 %count, ptr %sums) nounwind memory(argmem: readwrite) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %r = phi double [ 0.0, %entry ], [ %r1, %loop ]
+  %g = phi double [ 0.0, %entry ], [ %g1, %loop ]
+  %b = phi double [ 0.0, %entry ], [ %b1, %loop ]
+  %off = mul i64 %i, 3
+  %p = getelementptr float, ptr %pixels, i64 %off
+  %pg = getelementptr float, ptr %p, i64 1
+  %pb = getelementptr float, ptr %p, i64 2
+  %rf = load float, ptr %p, align 4
+  %gf = load float, ptr %pg, align 4
+  %bf = load float, ptr %pb, align 4
+  %rd = fpext float %rf to double
+  %gd = fpext float %gf to double
+  %bd = fpext float %bf to double
+  %r1 = fadd double %r, %rd
+  %g1 = fadd double %g, %gd
+  %b1 = fadd double %b, %bd
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, %count
+  br i1 %more, label %loop, label %done
+done:
+  %sg = getelementptr double, ptr %sums, i64 1
+  %sb = getelementptr double, ptr %sums, i64 2
+  store double %r1, ptr %sums, align 8
+  store double %g1, ptr %sg, align 8
+  store double %b1, ptr %sb, align 8
+  ret void
+}
+
+; API: Return the overall mean and optionally write one float per channel, including for valid external images with more than 64 channels. Use a separate output buffer.
 define dso_local float @lml_img_average(ptr %img, ptr %out_avg) nounwind {
 entry:
   %sums = alloca [64 x double], align 8
-  %img_valid = call i1 @image_valid(ptr %img)
-  br i1 %img_valid, label %load_meta, label %ret_z
-load_meta:
-  call void @llvm.memset.p0.i8.i64(ptr %sums, i8 0, i64 512, i1 false)
-  %p0 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
+  %valid = call i32 @lml_img_validate(ptr %img)
+  %ok = icmp ne i32 %valid, 0
+  br i1 %ok, label %meta, label %invalid
+invalid:
+  ret float 0.0
+meta:
   %p1 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
   %p2 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
-  %w = load i32, ptr %p0, align 4
+  %p3 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
+  %w = load i32, ptr %img, align 4
   %h = load i32, ptr %p1, align 4
   %ch = load i32, ptr %p2, align 4
-  br label %chk_ch64
-ret_z:
-  ret float 0.0
-chk_ch64:
-  %ch_hi = icmp sgt i32 %ch, 64
-  br i1 %ch_hi, label %ret_nan, label %yloop
-ret_nan:
-  ret float f0x7FC00000
+  %fmt = load i32, ptr %p3, align 4
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %wh = mul i64 %w64, %h64
+  %whd = uitofp i64 %wh to double
+  %has_out = icmp ne ptr %out_avg, null
+  %three = icmp eq i32 %ch, 3
+  %float = icmp eq i32 %fmt, 2
+  %rgb = and i1 %three, %float
+  br label %block
 
+; The allocator limits owned images to 64 channels, not external descriptors.
+; Process a bounded window at a time so no heap allocation is necessary.
+block:
+  %base = phi i32 [ 0, %meta ], [ %end, %block_end ]
+  %total = phi double [ 0.0, %meta ], [ %tot1, %block_end ]
+  %left = sub i32 %ch, %base
+  %wide = icmp ugt i32 %left, 64
+  %n = select i1 %wide, i32 64, i32 %left
+  %end = add i32 %base, %n
+  br i1 %rgb, label %fast, label %general
+fast:
+  %p6 = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
+  %pixels = load ptr, ptr %p6, align 8
+  call void @sum_rgb_f32(ptr %pixels, i64 %wh, ptr %sums)
+  br label %finish
+general:
+  call void @llvm.memset.p0.i8.i64(ptr %sums, i8 0, i64 512, i1 false)
+  br label %yloop
 yloop:
-  %y = phi i32 [ 0, %chk_ch64 ], [ %y1, %ynext ]
-  %ydone = icmp sge i32 %y, %h
-  br i1 %ydone, label %fin, label %xloop
+  %y = phi i32 [ 0, %general ], [ %y1, %ynext ]
+  br label %xloop
 xloop:
   %x = phi i32 [ 0, %yloop ], [ %x1, %xnext ]
-  %xdone = icmp sge i32 %x, %w
-  br i1 %xdone, label %ynext, label %cloop
+  br label %cloop
 cloop:
   %c = phi i32 [ 0, %xloop ], [ %c1, %cloop ]
-  %v = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 %c, i32 1)
+  %channel = add i32 %base, %c
+  %v = call float @lml_img_get_channel(ptr %img, i32 %x, i32 %y, i32 %channel, i32 1)
   %vd = fpext float %v to double
-  %c64 = sext i32 %c to i64
-  %sp = getelementptr [64 x double], ptr %sums, i64 0, i64 %c64
+  %sp = getelementptr double, ptr %sums, i32 %c
   %cur = load double, ptr %sp, align 8
   %nxt = fadd double %cur, %vd
   store double %nxt, ptr %sp, align 8
   %c1 = add i32 %c, 1
-  %cmore = icmp slt i32 %c1, %ch
+  %cmore = icmp ult i32 %c1, %n
   br i1 %cmore, label %cloop, label %xnext
 xnext:
   %x1 = add i32 %x, 1
-  br label %xloop
+  %xmore = icmp ult i32 %x1, %w
+  br i1 %xmore, label %xloop, label %ynext
 ynext:
   %y1 = add i32 %y, 1
-  br label %yloop
-
-fin:
-  %w64 = sext i32 %w to i64
-  %h64 = sext i32 %h to i64
-  %wh64 = mul i64 %w64, %h64
-  %whd = sitofp i64 %wh64 to double
-  br label %aloop
-aloop:
-  %ac = phi i32 [ 0, %fin ], [ %ac1, %anext ]
-  %tot = phi double [ 0.0, %fin ], [ %tot1, %anext ]
-  %ac64 = sext i32 %ac to i64
-  %asp = getelementptr [64 x double], ptr %sums, i64 0, i64 %ac64
+  %ymore = icmp ult i32 %y1, %h
+  br i1 %ymore, label %yloop, label %finish
+finish:
+  %ac = phi i32 [ 0, %fast ], [ 0, %ynext ], [ %ac1, %anext ]
+  %tot = phi double [ %total, %fast ], [ %total, %ynext ], [ %tot1, %anext ]
+  %asp = getelementptr double, ptr %sums, i32 %ac
   %asum = load double, ptr %asp, align 8
   %a_d = fdiv double %asum, %whd
-  %a_f = fptrunc double %a_d to float
-  %has_out = icmp ne ptr %out_avg, null
   br i1 %has_out, label %st_out, label %anext
 st_out:
-  %op = getelementptr float, ptr %out_avg, i64 %ac64
+  %a_f = fptrunc double %a_d to float
+  %idx = add i32 %base, %ac
+  %op = getelementptr float, ptr %out_avg, i32 %idx
   store float %a_f, ptr %op, align 4
   br label %anext
 anext:
   %tot1 = fadd double %tot, %a_d
   %ac1 = add i32 %ac, 1
-  %amore = icmp slt i32 %ac1, %ch
-  br i1 %amore, label %aloop, label %ret_avg
+  %amore = icmp ult i32 %ac1, %n
+  br i1 %amore, label %finish, label %block_end
+block_end:
+  br i1 %wide, label %block, label %ret_avg
 ret_avg:
-  %chd = sitofp i32 %ch to double
+  %chd = uitofp i32 %ch to double
   %mean = fdiv double %tot1, %chd
   %res = fptrunc double %mean to float
   ret float %res
@@ -958,9 +953,11 @@ entry:
   %bad_dst = and i1 %want_eimg, %alias
   br i1 %bad_dst, label %chk_fv, label %validate
 validate:
-  %img_valid = call i1 @image_valid(ptr %img)
+  %img_valid_code = call i32 @lml_img_validate(ptr %img)
+  %img_valid = icmp ne i32 %img_valid_code, 0
   %img_bad = xor i1 %img_valid, true
-  %ref_valid = call i1 @image_valid(ptr %ref)
+  %ref_valid_code = call i32 @lml_img_validate(ptr %ref)
+  %ref_valid = icmp ne i32 %ref_valid_code, 0
   %ref_bad = xor i1 %ref_valid, true
   %m_lo = icmp slt i32 %metric, 0
   %m_hi = icmp sgt i32 %metric, 2

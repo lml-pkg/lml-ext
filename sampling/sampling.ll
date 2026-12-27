@@ -79,9 +79,24 @@ define dso_local float @lml_balance_heuristic(i32 %nf, float %fpdf, i32 %ng, flo
 entry:
   %nff = sitofp i32 %nf to float
   %ngf = sitofp i32 %ng to float
-  %a = fmul float %nff, %fpdf
-  %b = fmul float %ngf, %gpdf
-  %den = fadd float %a, %b
+  %raw_a = fmul float %nff, %fpdf
+  %raw_b = fmul float %ngf, %gpdf
+  %raw_sum = fadd float %raw_a, %raw_b
+  ; Even finite weights can overflow before division. 2^-32 gives
+  ; headroom for the sum of two nonnegative signed i32 sample counts.
+  %overflow = fcmp oeq float %raw_sum, +inf
+  br i1 %overflow, label %reduce, label %ratio
+reduce:
+  %fs = fmul float %fpdf, f0x2F800000
+  %gs = fmul float %gpdf, f0x2F800000
+  %sa = fmul float %nff, %fs
+  %sb = fmul float %ngf, %gs
+  %sum = fadd float %sa, %sb
+  br label %ratio
+ratio:
+  %a = phi float [ %raw_a, %entry ], [ %sa, %reduce ]
+  %b = phi float [ %raw_b, %entry ], [ %sb, %reduce ]
+  %den = phi float [ %raw_sum, %entry ], [ %sum, %reduce ]
   %a_bad = fcmp ule float %a, 0.0
   %d_bad = fcmp ule float %den, 0.0
   %bad = or i1 %a_bad, %d_bad
@@ -407,14 +422,33 @@ reduce:
   ret float %result
 }
 
+declare float @lml_log1pf(float) nounwind memory(none)
+
+; Preserve the sampling log's rounding for exact complements. For small
+; draws, subtracting from one can discard part or all of the variate.
+define internal float @exp_draw(float %u) nounwind memory(none) alwaysinline {
+entry:
+  %omu = fsub float 1.0, %u
+  %back = fsub float 1.0, %omu
+  %rounded = fcmp one float %back, %u
+  br i1 %rounded, label %precise, label %ordinary
+precise:
+  %neg = fneg float %u
+  %lp = call float @lml_log1pf(float %neg)
+  %v = fneg float %lp
+  ret float %v
+ordinary:
+  %l = call float @exp_sample_log(float %omu)
+  %x = fneg float %l
+  ret float %x
+}
+
 ; Pass 1/rate, not rate. Clamp u to [0, 1 - 2^-24] before computing -log(1-u).
 ; API: Pass the reciprocal rate. Clamp u below one before multiplying -log(1-u) by the supplied scale.
 define dso_local float @lml_sample_exponential_with_inv_rate(float %u_in, float %inv_sigma) nounwind memory(none) alwaysinline {
 entry:
   %u = call float @lml_fclamp(float %u_in, float 0.0, float f0x3F7FFFFF)
-  %omu = fsub float 1.0, %u
-  %lg = call float @exp_sample_log(float %omu)
-  %nlg = fneg float %lg
+  %nlg = call float @exp_draw(float %u)
   %t = fmul float %nlg, %inv_sigma
   ret float %t
 }
@@ -422,9 +456,7 @@ entry:
 ; API: Pass the positive rate itself, not its reciprocal. Use a uniform value in [0,1).
 define dso_local float @lml_sample_exponential(float %u, float %a) nounwind memory(none) {
 entry:
-  %omu = fsub contract nsz float 1.0, %u
-  %l = call float @exp_sample_log(float %omu)
-  %nl = fneg contract nsz float %l
+  %nl = call float @exp_draw(float %u)
   %res = fdiv contract nsz float %nl, %a
   ret float %res
 }
@@ -433,9 +465,50 @@ entry:
 ; Linear & Bilinear 1D/2D Sampling and Inversion (Zero-Weight Guarded, #571)
 ; ============================================================================
 
-; API: Evaluate the normalized linear density on [0,1] given nonnegative endpoint weights. Outside the interval the density is zero.
-define dso_local float @lml_linear_pdf(float %x, float %a, float %b) nounwind memory(none) {
+; Scale by powers of two: the largest finite nonzero endpoint ends in
+; [2^24, 2^25). Even the smallest positive u times that weight is then
+; normal, and squared weights cannot overflow. Lift tiny inputs first
+; because a single scale for a subnormal maximum may not be representable.
+define internal { float, float } @weight_scale(float %m) nounwind memory(none) alwaysinline {
 entry:
+  %small = fcmp olt float %m, f0x0F800000
+  %lift = select i1 %small, float f0x6F800000, float 1.0
+  %peak = fmul float %m, %lift
+  %bits = bitcast float %peak to i32
+  %exp = lshr i32 %bits, 23
+  ; Biased exponent of 2^(24 - floor(log2(peak))). Keep zero weights zero.
+  %target = sub i32 278, %exp
+  %zero = icmp eq i32 %exp, 0
+  %power = select i1 %zero, i32 127, i32 %target
+  %raw = shl i32 %power, 23
+  %scale = bitcast i32 %raw to float
+  %x = insertvalue { float, float } poison, float %lift, 0
+  %y = insertvalue { float, float } %x, float %scale, 1
+  ret { float, float } %y
+}
+
+define internal { float, float } @linear_weights(float %a, float %b) nounwind memory(none) alwaysinline {
+entry:
+  %larger = fcmp ogt float %a, %b
+  %max = select i1 %larger, float %a, float %b
+  %factors = call { float, float } @weight_scale(float %max)
+  %lift = extractvalue { float, float } %factors, 0
+  %scale = extractvalue { float, float } %factors, 1
+  %lift_a = fmul float %a, %lift
+  %left = fmul float %lift_a, %scale
+  %lift_b = fmul float %b, %lift
+  %right = fmul float %lift_b, %scale
+  %x = insertvalue { float, float } poison, float %left, 0
+  %y = insertvalue { float, float } %x, float %right, 1
+  ret { float, float } %y
+}
+
+; API: Evaluate the normalized linear density on [0,1] given nonnegative endpoint weights. Outside the interval the density is zero.
+define dso_local float @lml_linear_pdf(float %x, float %left, float %right) nounwind memory(none) {
+entry:
+  %weights = call { float, float } @linear_weights(float %left, float %right)
+  %a = extractvalue { float, float } %weights, 0
+  %b = extractvalue { float, float } %weights, 1
   %x_lt0 = fcmp ult float %x, 0.0
   %x_gt1 = fcmp ugt float %x, 1.0
   %x_oob = or i1 %x_lt0, %x_gt1
@@ -459,8 +532,11 @@ calc:
 }
 
 ; API: Invert a unit-interval CDF with nonnegative endpoint weights. Use the same weights when evaluating its PDF.
-define dso_local float @lml_sample_linear(float %u, float %a, float %b) nounwind memory(none) {
+define dso_local float @lml_sample_linear(float %u, float %left, float %right) nounwind memory(none) {
 entry:
+  %weights = call { float, float } @linear_weights(float %left, float %right)
+  %a = extractvalue { float, float } %weights, 0
+  %b = extractvalue { float, float } %weights, 1
   %ab = fadd float %a, %b
   %z = fcmp ule float %ab, 0.0
   br i1 %z, label %ret_unif, label %chk_ua
@@ -495,8 +571,11 @@ div_ok:
 }
 
 ; API: Recover the uniform variate for a sample x and the original endpoint weights. Not the probability density.
-define dso_local float @lml_invert_linear_sample(float %x, float %a, float %b) nounwind memory(none) {
+define dso_local float @lml_invert_linear_sample(float %x, float %left, float %right) nounwind memory(none) {
 entry:
+  %weights = call { float, float } @linear_weights(float %left, float %right)
+  %a = extractvalue { float, float } %weights, 0
+  %b = extractvalue { float, float } %weights, 1
   %ab = fadd float %a, %b
   %z = fcmp ule float %ab, 0.0
   br i1 %z, label %ret_x, label %calc
@@ -510,6 +589,40 @@ calc:
   %num = fmul float %x, %s
   %res = fdiv float %num, %ab
   ret float %res
+}
+
+; Scale the four corners together before either row sum or interpolation.
+define internal { float, float, float, float } @bilinear_weights(ptr captures(none) %w) nounwind memory(argmem: read) alwaysinline {
+entry:
+  %p1 = getelementptr float, ptr %w, i64 1
+  %p2 = getelementptr float, ptr %w, i64 2
+  %p3 = getelementptr float, ptr %w, i64 3
+  %w0 = load float, ptr %w, align 4
+  %w1 = load float, ptr %p1, align 4
+  %w2 = load float, ptr %p2, align 4
+  %w3 = load float, ptr %p3, align 4
+  %c01 = fcmp ogt float %w0, %w1
+  %c23 = fcmp ogt float %w2, %w3
+  %a = select i1 %c01, float %w0, float %w1
+  %b = select i1 %c23, float %w2, float %w3
+  %cmp = fcmp ogt float %a, %b
+  %max = select i1 %cmp, float %a, float %b
+  %factors = call { float, float } @weight_scale(float %max)
+  %lift = extractvalue { float, float } %factors, 0
+  %scale = extractvalue { float, float } %factors, 1
+  %lift_w0 = fmul float %w0, %lift
+  %s0 = fmul float %lift_w0, %scale
+  %c0 = insertvalue { float, float, float, float } poison, float %s0, 0
+  %lift_w1 = fmul float %w1, %lift
+  %s1 = fmul float %lift_w1, %scale
+  %c1 = insertvalue { float, float, float, float } %c0, float %s1, 1
+  %lift_w2 = fmul float %w2, %lift
+  %s2 = fmul float %lift_w2, %scale
+  %c2 = insertvalue { float, float, float, float } %c1, float %s2, 2
+  %lift_w3 = fmul float %w3, %lift
+  %s3 = fmul float %lift_w3, %scale
+  %c3 = insertvalue { float, float, float, float } %c2, float %s3, 3
+  ret { float, float, float, float } %c3
 }
 
 ; API: Evaluate the unit-square density with four nonnegative corner weights ordered 00,10,01,11.
@@ -528,13 +641,11 @@ entry:
 ret0:
   ret float 0.0
 load_w:
-  %p1 = getelementptr float, ptr %w, i64 1
-  %p2 = getelementptr float, ptr %w, i64 2
-  %p3 = getelementptr float, ptr %w, i64 3
-  %w0 = load float, ptr %w, align 4
-  %w1 = load float, ptr %p1, align 4
-  %w2 = load float, ptr %p2, align 4
-  %w3 = load float, ptr %p3, align 4
+  %corners = call { float, float, float, float } @bilinear_weights(ptr %w)
+  %w0 = extractvalue { float, float, float, float } %corners, 0
+  %w1 = extractvalue { float, float, float, float } %corners, 1
+  %w2 = extractvalue { float, float, float, float } %corners, 2
+  %w3 = extractvalue { float, float, float, float } %corners, 3
   %w01 = fadd float %w0, %w1
   %w23 = fadd float %w2, %w3
   %wsum = fadd float %w01, %w23
@@ -566,13 +677,11 @@ define dso_local %struct.LmlVec2f @lml_sample_bilinear(%struct.LmlVec2f %u, ptr 
 entry:
   %ux = extractvalue %struct.LmlVec2f %u, 0
   %uy = extractvalue %struct.LmlVec2f %u, 1
-  %p1 = getelementptr float, ptr %w, i64 1
-  %p2 = getelementptr float, ptr %w, i64 2
-  %p3 = getelementptr float, ptr %w, i64 3
-  %w0 = load float, ptr %w, align 4
-  %w1 = load float, ptr %p1, align 4
-  %w2 = load float, ptr %p2, align 4
-  %w3 = load float, ptr %p3, align 4
+  %corners = call { float, float, float, float } @bilinear_weights(ptr %w)
+  %w0 = extractvalue { float, float, float, float } %corners, 0
+  %w1 = extractvalue { float, float, float, float } %corners, 1
+  %w2 = extractvalue { float, float, float, float } %corners, 2
+  %w3 = extractvalue { float, float, float, float } %corners, 3
   %w01 = fadd float %w0, %w1
   %w23 = fadd float %w2, %w3
   %wsum = fadd float %w01, %w23
@@ -606,13 +715,11 @@ define dso_local %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f %
 entry:
   %px = extractvalue %struct.LmlVec2f %p, 0
   %py = extractvalue %struct.LmlVec2f %p, 1
-  %p1 = getelementptr float, ptr %w, i64 1
-  %p2 = getelementptr float, ptr %w, i64 2
-  %p3 = getelementptr float, ptr %w, i64 3
-  %w0 = load float, ptr %w, align 4
-  %w1 = load float, ptr %p1, align 4
-  %w2 = load float, ptr %p2, align 4
-  %w3 = load float, ptr %p3, align 4
+  %corners = call { float, float, float, float } @bilinear_weights(ptr %w)
+  %w0 = extractvalue { float, float, float, float } %corners, 0
+  %w1 = extractvalue { float, float, float, float } %corners, 1
+  %w2 = extractvalue { float, float, float, float } %corners, 2
+  %w3 = extractvalue { float, float, float, float } %corners, 3
   %w01 = fadd float %w0, %w1
   %w23 = fadd float %w2, %w3
   %wsum = fadd float %w01, %w23

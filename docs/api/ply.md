@@ -34,7 +34,7 @@ declare i32 @lml_ply_read_file(ptr %path, ptr captures(address_is_null) %out_mes
 Parse a PLY path into a triangle-only LmlPlyMesh. Check status before use, then release with `lml_ply_free`.
 
 - [Implementation](../../ply/ply.ll#L1931): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L363)
+- [Direct test](../../tests/test_image_contracts.ll#L365)
 
 ## lml_ply_triangle_mesh_compute_smooth_normals
 
@@ -122,4 +122,4 @@ declare i32 @lml_ply_write_file(ptr %path, ptr captures(address_is_null) %mesh)
 Serialize a triangle-only LmlPlyMesh to the specified path. The caller retains ownership of the mesh and its buffers.
 
 - [Implementation](../../ply/ply.ll#L2395): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L365)
+- [Direct test](../../tests/test_image_contracts.ll#L367)

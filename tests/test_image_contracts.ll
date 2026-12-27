@@ -88,6 +88,8 @@ declare void @lml_test_record(ptr, i32)
 
 define dso_local void @test_image_contracts() nounwind {
 entry:
+  %averages = call i32 @check_average_paths()
+  call void @lml_test_record(ptr @label_average_paths, i32 %averages)
   %range = call i1 @check_range()
   %rc_range = zext i1 %range to i32
   call void @lml_test_record(ptr @label_range, i32 %rc_range)
@@ -464,4 +466,54 @@ done:
   ret i1 %p1
 ret_fail:
   ret i1 false
+}
+
+@label_average_paths = private unnamed_addr constant [59 x i8] c"imgproc/FP32 RGB accumulation and external 65-channel mean\00"
+@avg_rgb_data = private constant [12 x float] [
+  float 16777216.0, float 2.0, float 0.0, float 1.0, float 0.0, float 1.0,
+  float -16777216.0, float 0.0, float 2.0, float 0.0, float 0.0, float 0.0]
+@avg_rgb = private constant %struct.LmlImage { i32 2, i32 2, i32 3, i32 2, i32 0, i32 0, ptr @avg_rgb_data, i64 48 }
+
+define internal i32 @check_average_paths() nounwind {
+entry:
+  %out = alloca [65 x float], align 4
+  %data = alloca [130 x float], align 4
+  %wide = alloca %struct.LmlImage, align 8
+  ; 2^24 + 1 - 2^24 must not lose the middle sample to a float accumulator.
+  %mean = call float @lml_img_average(ptr @avg_rgb, ptr %out)
+  %mean_ok = fcmp oeq float %mean, 0.5
+  %gp = getelementptr float, ptr %out, i64 1
+  %bp = getelementptr float, ptr %out, i64 2
+  %r = load float, ptr %out
+  %g = load float, ptr %gp
+  %b = load float, ptr %bp
+  %r_ok = fcmp oeq float %r, 0.25
+  %g_ok = fcmp oeq float %g, 0.5
+  %b_ok = fcmp oeq float %b, 0.75
+  %rg = and i1 %r_ok, %g_ok
+  %rgb = and i1 %rg, %b_ok
+  %fast = and i1 %rgb, %mean_ok
+  ; A separate last channel straddles the upper edge of the scratch window.
+  store [130 x float] zeroinitializer, ptr %data, align 4
+  store float 4.0, ptr %data
+  %last = getelementptr float, ptr %data, i64 129
+  store float 256.0, ptr %last
+  %desc = insertvalue %struct.LmlImage { i32 2, i32 1, i32 65, i32 2, i32 0, i32 0, ptr null, i64 520 }, ptr %data, 6
+  store %struct.LmlImage %desc, ptr %wide
+  %lp = getelementptr float, ptr %out, i64 64
+  store float -1.0, ptr %lp
+  %avg = call float @lml_img_average(ptr %wide, ptr %out)
+  %scalar = call float @lml_img_average(ptr %wide, ptr null)
+  %avg_ok = fcmp oeq float %avg, 2.0
+  %same = fcmp oeq float %avg, %scalar
+  %first_c = load float, ptr %out
+  %last_c = load float, ptr %lp
+  %first_ok = fcmp oeq float %first_c, 2.0
+  %last_ok = fcmp oeq float %last_c, 128.0
+  %ends = and i1 %first_ok, %last_ok
+  %both = and i1 %avg_ok, %same
+  %general = and i1 %ends, %both
+  %ok = and i1 %fast, %general
+  %rc = zext i1 %ok to i32
+  ret i32 %rc
 }

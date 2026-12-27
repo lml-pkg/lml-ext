@@ -62,6 +62,8 @@ The image codecs, EXR and image processing packages share the 40-byte `%struct.L
 
 Callers supplying storage must keep the buffer live and accurately report its capacity. Pixels are tightly packed and interleaved. Validation cannot verify the allocation behind a pointer. Release owned images with `@lml_img_free`.
 
+`lml_img_init` allocates up to 64 channels. `lml_img_average` also accepts validated external images with more channels. Its optional output must be a separate array of at least `nchannels` floats. It accumulates each channel in double precision and computes the overall mean before rounding the channel means to floats.
+
 ### MIPMap ownership
 
 `levels` at offset 16 points to an array of `n_levels` image descriptors. Wrap modes are 0 Black, 1 Clamp, 2 Repeat and 3 Octahedral. Filter modes are 0 Point, 1 Bilinear, 2 Trilinear and 3 EWA. Pass a separate empty descriptor to `@lml_mipmap_init`. The pyramid owns its levels independently of the source. Call `@lml_mipmap_free` before reusing the descriptor.

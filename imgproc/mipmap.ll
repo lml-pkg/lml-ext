@@ -39,67 +39,7 @@
 ; 0: prev_pix, 1: cur_pix, 2: prev_w, 3: prev_h, 4: cur_w, 5: cur_h,
 ; 6: ch, 7: pyr_mode (0=wide sums, 1=U8 Linear, 2=U8 sRGB, 3=sequential FP32)
 
-declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
-
-; Validate the complete interleaved buffer before any pixel access.
-define internal i1 @image_valid(ptr %img) nounwind memory(read) {
-entry:
-  %null = icmp eq ptr %img, null
-  br i1 %null, label %invalid, label %meta
-meta:
-  %wp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 0
-  %w = load i32, ptr %wp, align 4
-  %hp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 1
-  %h = load i32, ptr %hp, align 4
-  %chp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
-  %ch = load i32, ptr %chp, align 4
-  %fmtp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 3
-  %fmt = load i32, ptr %fmtp, align 4
-  %encp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 4
-  %enc = load i32, ptr %encp, align 4
-  %pixelsp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 6
-  %pixels = load ptr, ptr %pixelsp, align 8
-  %lenp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 7
-  %len = load i64, ptr %lenp, align 8
-  %has_pixels = icmp ne ptr %pixels, null
-  %w_ok = icmp sgt i32 %w, 0
-  %h_ok = icmp sgt i32 %h, 0
-  %ch_ok = icmp sgt i32 %ch, 0
-  %wh_ok = and i1 %w_ok, %h_ok
-  %data_ok = and i1 %ch_ok, %has_pixels
-  %dims_ok = and i1 %wh_ok, %data_ok
-  %fmt_ok = icmp ult i32 %fmt, 3
-  %u8 = icmp eq i32 %fmt, 0
-  %max_enc = zext i1 %u8 to i32
-  %enc_ok = icmp ule i32 %enc, %max_enc
-  %type_ok = and i1 %fmt_ok, %enc_ok
-  %ok = and i1 %dims_ok, %type_ok
-  br i1 %ok, label %size, label %invalid
-size:
-  %w64 = zext i32 %w to i64
-  %h64 = zext i32 %h to i64
-  %ch64 = zext i32 %ch to i64
-  %shift = zext i32 %fmt to i64
-  %bps = shl i64 1, %shift
-  %area_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %w64, i64 %h64)
-  %area = extractvalue { i64, i1 } %area_pair, 0
-  %area_ov = extractvalue { i64, i1 } %area_pair, 1
-  %samples_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %area, i64 %ch64)
-  %samples = extractvalue { i64, i1 } %samples_pair, 0
-  %samples_ov = extractvalue { i64, i1 } %samples_pair, 1
-  %bytes_pair = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %samples, i64 %bps)
-  %bytes = extractvalue { i64, i1 } %bytes_pair, 0
-  %bytes_ov = extractvalue { i64, i1 } %bytes_pair, 1
-  %ov = or i1 %area_ov, %samples_ov
-  %overflow = or i1 %ov, %bytes_ov
-  %positive = icmp sgt i64 %len, 0
-  %enough = icmp ule i64 %bytes, %len
-  %fits = and i1 %positive, %enough
-  %valid = select i1 %overflow, i1 false, i1 %fits
-  ret i1 %valid
-invalid:
-  ret i1 false
-}
+declare i32 @lml_img_validate(ptr captures(address_is_null)) nounwind memory(argmem: read)
 
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
@@ -665,7 +605,8 @@ entry:
 ; API: Interpolate one selected channel at normalized UV with explicit wrap and default arithmetic. Not a mip-level lookup.
 define dso_local float @lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind memory(read) {
 entry:
-  %valid = call i1 @image_valid(ptr %img)
+  %valid_code = call i32 @lml_img_validate(ptr %img)
+  %valid = icmp ne i32 %valid_code, 0
   br i1 %valid, label %sample, label %ret0
 sample:
   %ud = fpext float %u to double
@@ -858,7 +799,8 @@ ret0:
 ; API: Interpolate three RGB components at normalized UV with explicit wrap and default arithmetic. Not a mip-level lookup.
 define dso_local { float, float, float } @lml_img_bilerp_rgb(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
 entry:
-  %valid = call i1 @image_valid(ptr %img)
+  %valid_code = call i32 @lml_img_validate(ptr %img)
+  %valid = icmp ne i32 %valid_code, 0
   %ud = fpext float %u to double
   %vd = fpext float %v to double
   br i1 %valid, label %chk_fast, label %ret_z
@@ -1036,7 +978,8 @@ ret_z:
 
 define internal { float, float, float } @image_point_rgb(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
 entry:
-  %valid = call i1 @image_valid(ptr %img)
+  %valid_code = call i32 @lml_img_validate(ptr %img)
+  %valid = icmp ne i32 %valid_code, 0
   %ud = fpext float %u to double
   %vd = fpext float %v to double
   br i1 %valid, label %load_wh, label %ret_z
@@ -1084,7 +1027,8 @@ ret_z:
 
 define internal float @image_point_ch(ptr %img, float %u, float %v, i32 %c, i32 %wrap) nounwind memory(read) {
 entry:
-  %valid = call i1 @image_valid(ptr %img)
+  %valid_code = call i32 @lml_img_validate(ptr %img)
+  %valid = icmp ne i32 %valid_code, 0
   %ud = fpext float %u to double
   %vd = fpext float %v to double
   br i1 %valid, label %load_wh, label %ret0
@@ -2123,7 +2067,8 @@ entry:
 
 zero_mm:
   call void @llvm.memset.p0.i8.i64(ptr %mm, i8 0, i64 24, i1 false)
-  %valid = call i1 @image_valid(ptr %src)
+  %valid_code = call i32 @lml_img_validate(ptr %src)
+  %valid = icmp ne i32 %valid_code, 0
   br i1 %valid, label %load_src, label %fail
 load_src:
   %sp0 = getelementptr %struct.LmlImage, ptr %src, i64 0, i32 0
@@ -2786,7 +2731,8 @@ entry:
   %selected = select i1 %exhausted, i32 %last, i32 %level
   %idx = zext i32 %selected to i64
   %img = getelementptr %struct.LmlImage, ptr %lvls, i64 %idx
-  %valid = call i1 @image_valid(ptr %img)
+  %valid_code = call i32 @lml_img_validate(ptr %img)
+  %valid = icmp ne i32 %valid_code, 0
   br i1 %valid, label %check_budget, label %invalid
 check_budget:
   br i1 %exhausted, label %terminal, label %ewa_init
@@ -3249,7 +3195,8 @@ entry:
   %selected = select i1 %exhausted, i32 %last, i32 %level
   %idx = zext i32 %selected to i64
   %img = getelementptr %struct.LmlImage, ptr %lvls, i64 %idx
-  %valid = call i1 @image_valid(ptr %img)
+  %valid_code = call i32 @lml_img_validate(ptr %img)
+  %valid = icmp ne i32 %valid_code, 0
   br i1 %valid, label %check_budget, label %invalid
 check_budget:
   br i1 %exhausted, label %terminal, label %ewa_init
@@ -4039,7 +3986,8 @@ entry:
 
 define internal <4 x float> @bilerp_rgba_f32(ptr %img, float %u, float %v, i32 %wrap) nounwind memory(read) {
 entry:
-  %valid = call i1 @image_valid(ptr %img)
+  %valid_code = call i32 @lml_img_validate(ptr %img)
+  %valid = icmp ne i32 %valid_code, 0
   br i1 %valid, label %coords, label %zero
 coords:
   %w = load i32, ptr %img, align 4

@@ -9,3 +9,12 @@ Use `lml-ext/linalg` vector layouts (`{float,float}` and `{float,float,float}`).
 - `lml_radical_inverse_indexed(baseIndex,index)` and `lml_owen_scrambled_radical_inverse_indexed(baseIndex,index,hash)` use double weights and prime indices modulo 1000. For FP32 step rounding use `lml_radical_inverse_with_base_f32(base,limit,invBase,index)` (integer base ≥2, limit ≤ UINT64_MAX/base−base) or `lml_owen_scrambled_radical_inverse_base3_f32(index,hash)`. `lml_halton_scrambled_radical_inverse(baseIndex,index,seed)` initializes the seed-zero digit tables lazily; call `lml_halton_lut_init()` before using `lml_halton_scrambled_radical_inverse_preinitialized`. `lml_permutation_element(i,n,seed)` expects i<n, `lml_encode_morton2(x,y)` interleaves two u32s.
 - `lml_sobol_sample(directions,index,dim,seed,mode)` uses 52 index bits, dimensions modulo 1024, modes 0 raw / 1 XOR / 2 FastOwen / 3 Owen. Standard dimensions 0 and 1 are analytical (null table allowed); otherwise supply `[1024][52]` u32 directions. `lml_sobol_prepare8(directions,reversed,seed0)` transposes the full table into a separate 32-aligned 212992-byte buffer and stores 1024 32-bit dimension seeds in a separate 32-aligned buffer. `lml_sobol_sample_prepared_block8(reversed,index,block,<8 x i32> seeds,fastOwen)` returns eight consecutive draws, block modulo 128, nonzero flag for FastOwen. See [sequences.ll](sequences.ll).
 - The caller also owns `lml_get_pmj02bn_sample(table,set,index)` u32 pairs `[5][65536]` and the u16 table used by `lml_bluenoise_unorm_f32` and `lml_bluenoise_texel_u16` with `(table,texture,x,y)`. The layout is `[48][128][128]` (y then x; normalized or raw). Indices wrap. No large asset tables are linked by this package.
+
+### Finite weight range
+
+Linear and bilinear sampling, inversion and density evaluation share a
+power-of-two normalization for finite nonnegative weights. An all-zero
+set still selects the uniform fallback. The balance heuristic also rescales
+when the sum of the two count-weighted densities would overflow. Both
+exponential entry points use `log1p(-u)` when rounding `1-u` loses part of
+the draw, and the original sampling logarithm for exact complements.

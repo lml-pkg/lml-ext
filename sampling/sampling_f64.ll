@@ -846,9 +846,24 @@ define dso_local double @lml_balance_heuristic_f64(i32 %nf, double %fpdf, i32 %n
 entry:
   %nfd = sitofp i32 %nf to double
   %ngd = sitofp i32 %ng to double
-  %a = fmul double %nfd, %fpdf
-  %b = fmul double %ngd, %gpdf
-  %den = fadd double %a, %b
+  %raw_a = fmul double %nfd, %fpdf
+  %raw_b = fmul double %ngd, %gpdf
+  %raw_sum = fadd double %raw_a, %raw_b
+  ; Even finite weights can overflow before division. 2^-32 gives
+  ; headroom for the sum of two nonnegative signed i32 sample counts.
+  %overflow = fcmp oeq double %raw_sum, +inf
+  br i1 %overflow, label %reduce, label %ratio
+reduce:
+  %fs = fmul double %fpdf, f0x3DF0000000000000
+  %gs = fmul double %gpdf, f0x3DF0000000000000
+  %sa = fmul double %nfd, %fs
+  %sb = fmul double %ngd, %gs
+  %sum = fadd double %sa, %sb
+  br label %ratio
+ratio:
+  %a = phi double [ %raw_a, %entry ], [ %sa, %reduce ]
+  %b = phi double [ %raw_b, %entry ], [ %sb, %reduce ]
+  %den = phi double [ %raw_sum, %entry ], [ %sum, %reduce ]
   %a_bad = fcmp ule double %a, 0.0
   %d_bad = fcmp ule double %den, 0.0
   %bad = or i1 %a_bad, %d_bad
@@ -1039,13 +1054,32 @@ done:
   ret %struct.LmlVec3d %res
 }
 
+declare double @lml_log1p(double) nounwind memory(none)
+
+; Preserve the sampling log's rounding for exact complements. For small
+; draws, subtracting from one can discard part or all of the variate.
+define internal double @exp_draw(double %u) nounwind memory(none) alwaysinline {
+entry:
+  %omu = fsub double 1.0, %u
+  %back = fsub double 1.0, %omu
+  %rounded = fcmp one double %back, %u
+  br i1 %rounded, label %precise, label %ordinary
+precise:
+  %neg = fneg double %u
+  %lp = call double @lml_log1p(double %neg)
+  %v = fneg double %lp
+  ret double %v
+ordinary:
+  %l = call double @lml_sampling_log_f64(double %omu)
+  %x = fneg double %l
+  ret double %x
+}
+
 ; API: FP64: Sample an exponential distribution using its reciprocal rate in double precision.
 define dso_local double @lml_sample_exponential_with_inv_rate_f64(double %u_in, double %inv_sigma) nounwind memory(none) alwaysinline {
 entry:
   %u = call double @lml_dclamp(double %u_in, double 0.0, double f0x3FEFFFFFFFFFFFFF)
-  %omu = fsub double 1.0, %u
-  %lg = call double @lml_sampling_log_f64(double %omu)
-  %nlg = fneg double %lg
+  %nlg = call double @exp_draw(double %u)
   %t = fmul double %nlg, %inv_sigma
   ret double %t
 }
@@ -1053,16 +1087,55 @@ entry:
 ; API: FP64: Sample an exponential distribution using its positive rate in double precision.
 define dso_local double @lml_sample_exponential_f64(double %u, double %a) nounwind memory(none) {
 entry:
-  %omu = fsub double 1.0, %u
-  %l = call double @lml_sampling_log_f64(double %omu)
-  %nl = fneg double %l
+  %nl = call double @exp_draw(double %u)
   %res = fdiv double %nl, %a
   ret double %res
 }
 
-; API: FP64: Evaluate normalized linear density on [0,1] for nonnegative double endpoint weights.
-define dso_local double @lml_linear_pdf_f64(double %x, double %a, double %b) nounwind memory(none) {
+; Scale by powers of two: the largest finite nonzero endpoint ends in
+; [2^53, 2^54). Even the smallest positive u times that weight is then
+; normal, and squared weights cannot overflow. Lift tiny inputs first
+; because a single scale for a subnormal maximum may not be representable.
+define internal { double, double } @weight_scale(double %m) nounwind memory(none) alwaysinline {
 entry:
+  %small = fcmp olt double %m, f0x0FF0000000000000
+  %lift = select i1 %small, double f0x6FF0000000000000, double 1.0
+  %peak = fmul double %m, %lift
+  %bits = bitcast double %peak to i64
+  %exp = lshr i64 %bits, 52
+  ; Biased exponent of 2^(53 - floor(log2(peak))). Keep zero weights zero.
+  %target = sub i64 2099, %exp
+  %zero = icmp eq i64 %exp, 0
+  %power = select i1 %zero, i64 1023, i64 %target
+  %raw = shl i64 %power, 52
+  %scale = bitcast i64 %raw to double
+  %x = insertvalue { double, double } poison, double %lift, 0
+  %y = insertvalue { double, double } %x, double %scale, 1
+  ret { double, double } %y
+}
+
+define internal { double, double } @linear_weights(double %a, double %b) nounwind memory(none) alwaysinline {
+entry:
+  %larger = fcmp ogt double %a, %b
+  %max = select i1 %larger, double %a, double %b
+  %factors = call { double, double } @weight_scale(double %max)
+  %lift = extractvalue { double, double } %factors, 0
+  %scale = extractvalue { double, double } %factors, 1
+  %lift_a = fmul double %a, %lift
+  %left = fmul double %lift_a, %scale
+  %lift_b = fmul double %b, %lift
+  %right = fmul double %lift_b, %scale
+  %x = insertvalue { double, double } poison, double %left, 0
+  %y = insertvalue { double, double } %x, double %right, 1
+  ret { double, double } %y
+}
+
+; API: FP64: Evaluate normalized linear density on [0,1] for nonnegative double endpoint weights.
+define dso_local double @lml_linear_pdf_f64(double %x, double %left, double %right) nounwind memory(none) {
+entry:
+  %weights = call { double, double } @linear_weights(double %left, double %right)
+  %a = extractvalue { double, double } %weights, 0
+  %b = extractvalue { double, double } %weights, 1
   %x_lt0 = fcmp ult double %x, 0.0
   %x_gt1 = fcmp ugt double %x, 1.0
   %x_oob = or i1 %x_lt0, %x_gt1
@@ -1086,8 +1159,11 @@ calc:
 }
 
 ; API: FP64: Invert a unit-interval linear CDF with nonnegative double endpoint weights.
-define dso_local double @lml_sample_linear_f64(double %u, double %a, double %b) nounwind memory(none) {
+define dso_local double @lml_sample_linear_f64(double %u, double %left, double %right) nounwind memory(none) {
 entry:
+  %weights = call { double, double } @linear_weights(double %left, double %right)
+  %a = extractvalue { double, double } %weights, 0
+  %b = extractvalue { double, double } %weights, 1
   %ab = fadd double %a, %b
   %z = fcmp ule double %ab, 0.0
   br i1 %z, label %ret_unif, label %chk_ua
@@ -1122,8 +1198,11 @@ div_ok:
 }
 
 ; API: FP64: Recover the uniform variate for a linear double sample and its endpoint weights.
-define dso_local double @lml_invert_linear_sample_f64(double %x, double %a, double %b) nounwind memory(none) {
+define dso_local double @lml_invert_linear_sample_f64(double %x, double %left, double %right) nounwind memory(none) {
 entry:
+  %weights = call { double, double } @linear_weights(double %left, double %right)
+  %a = extractvalue { double, double } %weights, 0
+  %b = extractvalue { double, double } %weights, 1
   %ab = fadd double %a, %b
   %z = fcmp ule double %ab, 0.0
   br i1 %z, label %ret_x, label %calc
@@ -1137,6 +1216,40 @@ calc:
   %num = fmul double %x, %s
   %res = fdiv double %num, %ab
   ret double %res
+}
+
+; Scale the four corners together before either row sum or interpolation.
+define internal { double, double, double, double } @bilinear_weights(ptr captures(none) %w) nounwind memory(argmem: read) alwaysinline {
+entry:
+  %p1 = getelementptr double, ptr %w, i64 1
+  %p2 = getelementptr double, ptr %w, i64 2
+  %p3 = getelementptr double, ptr %w, i64 3
+  %w0 = load double, ptr %w, align 8
+  %w1 = load double, ptr %p1, align 8
+  %w2 = load double, ptr %p2, align 8
+  %w3 = load double, ptr %p3, align 8
+  %c01 = fcmp ogt double %w0, %w1
+  %c23 = fcmp ogt double %w2, %w3
+  %a = select i1 %c01, double %w0, double %w1
+  %b = select i1 %c23, double %w2, double %w3
+  %cmp = fcmp ogt double %a, %b
+  %max = select i1 %cmp, double %a, double %b
+  %factors = call { double, double } @weight_scale(double %max)
+  %lift = extractvalue { double, double } %factors, 0
+  %scale = extractvalue { double, double } %factors, 1
+  %lift_w0 = fmul double %w0, %lift
+  %s0 = fmul double %lift_w0, %scale
+  %c0 = insertvalue { double, double, double, double } poison, double %s0, 0
+  %lift_w1 = fmul double %w1, %lift
+  %s1 = fmul double %lift_w1, %scale
+  %c1 = insertvalue { double, double, double, double } %c0, double %s1, 1
+  %lift_w2 = fmul double %w2, %lift
+  %s2 = fmul double %lift_w2, %scale
+  %c2 = insertvalue { double, double, double, double } %c1, double %s2, 2
+  %lift_w3 = fmul double %w3, %lift
+  %s3 = fmul double %lift_w3, %scale
+  %c3 = insertvalue { double, double, double, double } %c2, double %s3, 3
+  ret { double, double, double, double } %c3
 }
 
 ; API: FP64: Evaluate unit-square density with four nonnegative double corner weights (00,10,01,11).
@@ -1155,13 +1268,11 @@ entry:
 ret0:
   ret double 0.0
 load_w:
-  %p1 = getelementptr double, ptr %w, i64 1
-  %p2 = getelementptr double, ptr %w, i64 2
-  %p3 = getelementptr double, ptr %w, i64 3
-  %w0 = load double, ptr %w, align 8
-  %w1 = load double, ptr %p1, align 8
-  %w2 = load double, ptr %p2, align 8
-  %w3 = load double, ptr %p3, align 8
+  %corners = call { double, double, double, double } @bilinear_weights(ptr %w)
+  %w0 = extractvalue { double, double, double, double } %corners, 0
+  %w1 = extractvalue { double, double, double, double } %corners, 1
+  %w2 = extractvalue { double, double, double, double } %corners, 2
+  %w3 = extractvalue { double, double, double, double } %corners, 3
   %w01 = fadd double %w0, %w1
   %w23 = fadd double %w2, %w3
   %wsum = fadd double %w01, %w23
@@ -1193,13 +1304,11 @@ define dso_local %struct.LmlVec2d @lml_sample_bilinear_f64(%struct.LmlVec2d %u, 
 entry:
   %ux = extractvalue %struct.LmlVec2d %u, 0
   %uy = extractvalue %struct.LmlVec2d %u, 1
-  %p1 = getelementptr double, ptr %w, i64 1
-  %p2 = getelementptr double, ptr %w, i64 2
-  %p3 = getelementptr double, ptr %w, i64 3
-  %w0 = load double, ptr %w, align 8
-  %w1 = load double, ptr %p1, align 8
-  %w2 = load double, ptr %p2, align 8
-  %w3 = load double, ptr %p3, align 8
+  %corners = call { double, double, double, double } @bilinear_weights(ptr %w)
+  %w0 = extractvalue { double, double, double, double } %corners, 0
+  %w1 = extractvalue { double, double, double, double } %corners, 1
+  %w2 = extractvalue { double, double, double, double } %corners, 2
+  %w3 = extractvalue { double, double, double, double } %corners, 3
   %w01 = fadd double %w0, %w1
   %w23 = fadd double %w2, %w3
   %wsum = fadd double %w01, %w23
@@ -1233,13 +1342,11 @@ define dso_local %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec
 entry:
   %px = extractvalue %struct.LmlVec2d %p, 0
   %py = extractvalue %struct.LmlVec2d %p, 1
-  %p1 = getelementptr double, ptr %w, i64 1
-  %p2 = getelementptr double, ptr %w, i64 2
-  %p3 = getelementptr double, ptr %w, i64 3
-  %w0 = load double, ptr %w, align 8
-  %w1 = load double, ptr %p1, align 8
-  %w2 = load double, ptr %p2, align 8
-  %w3 = load double, ptr %p3, align 8
+  %corners = call { double, double, double, double } @bilinear_weights(ptr %w)
+  %w0 = extractvalue { double, double, double, double } %corners, 0
+  %w1 = extractvalue { double, double, double, double } %corners, 1
+  %w2 = extractvalue { double, double, double, double } %corners, 2
+  %w3 = extractvalue { double, double, double, double } %corners, 3
   %w01 = fadd double %w0, %w1
   %w23 = fadd double %w2, %w3
   %wsum = fadd double %w01, %w23

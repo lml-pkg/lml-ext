@@ -20,91 +20,9 @@ declare double @lml_vec3_len_f64(%struct.LmlVec3d) memory(none)
 ; LoopSubdiv: Loop Subdivision Surface Refinement
 ; ============================================================================
 
-; Next power-of-2 >= n (min 16, max 1<<30) for LoopSubdiv edge hash table
-define internal i64 @subdiv_f64_ht_cap(i64 %max_e) nounwind memory(none) {
-entry:
-  %need = shl i64 %max_e, 1
-  br label %loop
-loop:
-  %c = phi i64 [ 16, %entry ], [ %c2, %step ]
-  %ok = icmp sge i64 %c, %need
-  %hi = icmp sge i64 %c, 1073741824
-  %done = or i1 %ok, %hi
-  br i1 %done, label %ret, label %step
-step:
-  %c2 = shl i64 %c, 1
-  br label %loop
-ret:
-  ret i64 %c
-}
-
-; O(1) open-addressing hash-table edge lookup/insert (ht stores edge_idx + 1; 0 = empty)
-define internal i32 @subdiv_f64_find_or_add_edge(ptr %edges, ptr %n_edges_p, ptr %ht, i64 %ht_mask, i32 %a, i32 %b, i32 %opp) nounwind {
-entry:
-  %sw = icmp sgt i32 %a, %b
-  %v0 = select i1 %sw, i32 %b, i32 %a
-  %v1 = select i1 %sw, i32 %a, i32 %b
-  %v0_64 = zext i32 %v0 to i64
-  %v1_64 = zext i32 %v1 to i64
-  %k0 = shl i64 %v0_64, 32
-  %k1 = or i64 %k0, %v1_64
-  %k2 = lshr i64 %k1, 30
-  %k3 = xor i64 %k1, %k2
-  %k4 = mul i64 %k3, -4658895280553007687 ; 0xbf58476d1ce4e5b9
-  %k5 = lshr i64 %k4, 27
-  %k6 = xor i64 %k4, %k5
-  %slot0 = and i64 %k6, %ht_mask
-  br label %probe
-
-probe:
-  %slot = phi i64 [ %slot0, %entry ], [ %slot_next, %probe_next ]
-  %hp = getelementptr i32, ptr %ht, i64 %slot
-  %hv = load i32, ptr %hp, align 4
-  %is_empty = icmp eq i32 %hv, 0
-  br i1 %is_empty, label %add_new, label %chk
-
-chk:
-  %idx = sub i32 %hv, 1
-  %idx64 = sext i32 %idx to i64
-  %ep = getelementptr %struct.SubdivEdge, ptr %edges, i64 %idx64
-  %e0p = getelementptr %struct.SubdivEdge, ptr %ep, i64 0, i32 0
-  %e1p = getelementptr %struct.SubdivEdge, ptr %ep, i64 0, i32 1
-  %ev0 = load i32, ptr %e0p, align 4
-  %ev1 = load i32, ptr %e1p, align 4
-  %m0 = icmp eq i32 %ev0, %v0
-  %m1 = icmp eq i32 %ev1, %v1
-  %m = and i1 %m0, %m1
-  br i1 %m, label %found, label %probe_next
-
-found:
-  %e3p = getelementptr %struct.SubdivEdge, ptr %ep, i64 0, i32 3
-  store i32 %opp, ptr %e3p, align 4
-  ret i32 %idx
-
-probe_next:
-  %sp1 = add i64 %slot, 1
-  %slot_next = and i64 %sp1, %ht_mask
-  br label %probe
-
-add_new:
-  %ne = load i32, ptr %n_edges_p, align 4
-  %ne64 = sext i32 %ne to i64
-  %nep = getelementptr %struct.SubdivEdge, ptr %edges, i64 %ne64
-  %f0 = getelementptr %struct.SubdivEdge, ptr %nep, i64 0, i32 0
-  %f1 = getelementptr %struct.SubdivEdge, ptr %nep, i64 0, i32 1
-  %f2 = getelementptr %struct.SubdivEdge, ptr %nep, i64 0, i32 2
-  %f3 = getelementptr %struct.SubdivEdge, ptr %nep, i64 0, i32 3
-  %f4 = getelementptr %struct.SubdivEdge, ptr %nep, i64 0, i32 4
-  store i32 %v0, ptr %f0, align 4
-  store i32 %v1, ptr %f1, align 4
-  store i32 %opp, ptr %f2, align 4
-  store i32 -1, ptr %f3, align 4
-  store i32 -1, ptr %f4, align 4
-  %ne1 = add i32 %ne, 1
-  store i32 %ne1, ptr %n_edges_p, align 4
-  store i32 %ne1, ptr %hp, align 4
-  ret i32 %ne
-}
+; Edge identities are indices, independent of the vertex precision.
+declare hidden i64 @lml_loop_ht_cap(i64) nounwind memory(none)
+declare hidden i32 @lml_loop_find_or_add_edge(ptr, ptr, ptr, i64, i32, i32, i32) nounwind
 
 ; API: FP64: Borrow manifold triangle data (double Vec3d vertices) with ni indices, not faces. Inspect output pointers and counts, then free new vertex and index arrays with `lml_free`.
 define dso_local void @lml_mesh_loop_subdivide_f64(ptr %verts_in, i32 %nv_in, ptr %idx_in, i32 %ni_in, i32 %levels, ptr %out_v_p, ptr %out_nv_p, ptr %out_i_p, ptr %out_ni_p) nounwind {
@@ -216,7 +134,7 @@ subdiv_alloc:
   %edges = call ptr @lml_alloc_zero(i64 %ebytes)
   %te_bytes = shl i64 %max_e, 2
   %tri_edges = call ptr @lml_alloc_zero(i64 %te_bytes) ; 3 edge IDs per tri
-  %ht_cap = call i64 @subdiv_f64_ht_cap(i64 %max_e)
+  %ht_cap = call i64 @lml_loop_ht_cap(i64 %max_e)
   %ht_mask = sub i64 %ht_cap, 1
   %ht_bytes = shl i64 %ht_cap, 2
   %ht = call ptr @lml_alloc_zero(i64 %ht_bytes)
@@ -250,9 +168,9 @@ e_loop:
   %ia = load i32, ptr %p_a, align 4
   %ib = load i32, ptr %p_b, align 4
   %ic = load i32, ptr %p_c, align 4
-  %e01 = call i32 @subdiv_f64_find_or_add_edge(ptr %edges, ptr %n_edges_a, ptr %ht, i64 %ht_mask, i32 %ia, i32 %ib, i32 %ic)
-  %e12 = call i32 @subdiv_f64_find_or_add_edge(ptr %edges, ptr %n_edges_a, ptr %ht, i64 %ht_mask, i32 %ib, i32 %ic, i32 %ia)
-  %e20 = call i32 @subdiv_f64_find_or_add_edge(ptr %edges, ptr %n_edges_a, ptr %ht, i64 %ht_mask, i32 %ic, i32 %ia, i32 %ib)
+  %e01 = call i32 @lml_loop_find_or_add_edge(ptr %edges, ptr %n_edges_a, ptr %ht, i64 %ht_mask, i32 %ia, i32 %ib, i32 %ic)
+  %e12 = call i32 @lml_loop_find_or_add_edge(ptr %edges, ptr %n_edges_a, ptr %ht, i64 %ht_mask, i32 %ib, i32 %ic, i32 %ia)
+  %e20 = call i32 @lml_loop_find_or_add_edge(ptr %edges, ptr %n_edges_a, ptr %ht, i64 %ht_mask, i32 %ic, i32 %ia, i32 %ib)
   %te0 = getelementptr i32, ptr %tri_edges, i64 %t3_64
   %te1 = getelementptr i32, ptr %tri_edges, i64 %t3p1
   %te2 = getelementptr i32, ptr %tri_edges, i64 %t3p2
@@ -542,7 +460,7 @@ limit_pass:
   %l_max_e = mul i64 %l_ntri64, 3
   %l_ebytes = mul i64 %l_max_e, 20
   %l_edges = call ptr @lml_alloc_zero(i64 %l_ebytes)
-  %l_ht_cap = call i64 @subdiv_f64_ht_cap(i64 %l_max_e)
+  %l_ht_cap = call i64 @lml_loop_ht_cap(i64 %l_max_e)
   %l_ht_mask = sub i64 %l_ht_cap, 1
   %l_ht_bytes = shl i64 %l_ht_cap, 2
   %l_ht = call ptr @lml_alloc_zero(i64 %l_ht_bytes)
@@ -600,9 +518,9 @@ le_loop:
   %lia = load i32, ptr %lpa, align 4
   %lib = load i32, ptr %lpb, align 4
   %lic = load i32, ptr %lpc, align 4
-  %le0 = call i32 @subdiv_f64_find_or_add_edge(ptr %l_edges, ptr %n_edges_a, ptr %l_ht, i64 %l_ht_mask, i32 %lia, i32 %lib, i32 %lic)
-  %le1 = call i32 @subdiv_f64_find_or_add_edge(ptr %l_edges, ptr %n_edges_a, ptr %l_ht, i64 %l_ht_mask, i32 %lib, i32 %lic, i32 %lia)
-  %le2 = call i32 @subdiv_f64_find_or_add_edge(ptr %l_edges, ptr %n_edges_a, ptr %l_ht, i64 %l_ht_mask, i32 %lic, i32 %lia, i32 %lib)
+  %le0 = call i32 @lml_loop_find_or_add_edge(ptr %l_edges, ptr %n_edges_a, ptr %l_ht, i64 %l_ht_mask, i32 %lia, i32 %lib, i32 %lic)
+  %le1 = call i32 @lml_loop_find_or_add_edge(ptr %l_edges, ptr %n_edges_a, ptr %l_ht, i64 %l_ht_mask, i32 %lib, i32 %lic, i32 %lia)
+  %le2 = call i32 @lml_loop_find_or_add_edge(ptr %l_edges, ptr %n_edges_a, ptr %l_ht, i64 %l_ht_mask, i32 %lic, i32 %lia, i32 %lib)
   %lt1 = add i32 %lt, 1
   %ltmore = icmp slt i32 %lt1, %ntri
   br i1 %ltmore, label %le_loop, label %la_init

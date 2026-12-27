@@ -7,6 +7,7 @@ declare void @lml_test_record(ptr, i32)
 define dso_local void @test_sampling_all() nounwind {
 entry:
   call void @test_exp_rounding()
+  call void @test_weight_ranges()
   %distributions = call i32 @test_distributions()
   call void @lml_test_record(ptr @t_distributions, i32 %distributions)
   %sequences = call i32 @test_sequences()
@@ -209,4 +210,147 @@ check:
   ret i32 %res
 fail:
   ret i32 0
+}
+
+%struct.LmlVec2d = type { double, double }
+
+@range_float = private unnamed_addr constant [62 x i8] c"sampling/float weight scaling, CDF and tiny exponential draws\00"
+@corner_float = private constant [4 x float] [float f0x7F000000, float f0x7F000000, float f0x7F000000, float f0x7F000000]
+declare float @lml_linear_pdf(float, float, float)
+declare float @lml_sample_linear(float, float, float)
+declare float @lml_invert_linear_sample(float, float, float)
+declare float @lml_balance_heuristic(i32, float, i32, float)
+declare float @lml_bilinear_pdf(%struct.LmlVec2f, ptr)
+declare %struct.LmlVec2f @lml_sample_bilinear(%struct.LmlVec2f, ptr)
+declare %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f, ptr)
+
+define internal i32 @test_range_float() nounwind {
+entry:
+  ; At a 1:3 weight ratio, x=1/2 has CDF 3/8 even if a+b overflows.
+  %x = call float @lml_sample_linear(float 0.375, float f0x7E800000, float f0x7F400000)
+  %pdf = call float @lml_linear_pdf(float %x, float f0x7F000000, float f0x7F000000)
+  %u = call float @lml_invert_linear_sample(float %x, float f0x7E800000, float f0x7F400000)
+  %y = call float @lml_sample_linear(float 0.25, float f0x00000001, float f0x00000001)
+  %equal = call float @lml_balance_heuristic(i32 1, float f0x7F000000, i32 1, float f0x7F000000)
+  %counts = call float @lml_balance_heuristic(i32 3, float f0x7F000000, i32 1, float f0x7F000000)
+  %pt = call %struct.LmlVec2f @lml_sample_bilinear(%struct.LmlVec2f { float 0.25, float 0.75 }, ptr @corner_float)
+  %density = call float @lml_bilinear_pdf(%struct.LmlVec2f %pt, ptr @corner_float)
+  %pair = call %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f %pt, ptr @corner_float)
+  %px = extractvalue %struct.LmlVec2f %pt, 0
+  %py = extractvalue %struct.LmlVec2f %pt, 1
+  %ux = extractvalue %struct.LmlVec2f %pair, 0
+  %uy = extractvalue %struct.LmlVec2f %pair, 1
+  %e = call float @lml_sample_exponential(float f0x32800000, float f0x32800000)
+  %scale = call float @lml_sample_exponential_with_inv_rate(float f0x32800000, float f0x4C800000)
+  %x_ok = fcmp oeq float %x, 0.5
+  %pdf_ok = fcmp oeq float %pdf, 1.0
+  %pass1 = and i1 %x_ok, %pdf_ok
+  %u_ok = fcmp oeq float %u, 0.375
+  %pass2 = and i1 %pass1, %u_ok
+  %y_ok = fcmp oeq float %y, 0.25
+  %pass3 = and i1 %pass2, %y_ok
+  %equal_ok = fcmp oeq float %equal, 0.5
+  %pass4 = and i1 %pass3, %equal_ok
+  %counts_ok = fcmp oeq float %counts, 0.75
+  %pass5 = and i1 %pass4, %counts_ok
+  %px_ok = fcmp oeq float %px, 0.25
+  %pass6 = and i1 %pass5, %px_ok
+  %py_ok = fcmp oeq float %py, 0.75
+  %pass7 = and i1 %pass6, %py_ok
+  %density_ok = fcmp oeq float %density, 1.0
+  %pass8 = and i1 %pass7, %density_ok
+  %ux_ok = fcmp oeq float %ux, 0.25
+  %pass9 = and i1 %pass8, %ux_ok
+  %uy_ok = fcmp oeq float %uy, 0.75
+  %pass10 = and i1 %pass9, %uy_ok
+  %e_ok = fcmp oeq float %e, 1.0
+  %pass11 = and i1 %pass10, %e_ok
+  %scale_ok = fcmp oeq float %scale, 1.0
+  %pass12 = and i1 %pass11, %scale_ok
+  ; With left=0 the quantile is sqrt(u), even when u*b*b would
+  ; underflow after an overly aggressive rescaling of the endpoints.
+  %tiny_x = call float @lml_sample_linear(float f0x00002000, float 0.0, float f0x66000000)
+  %tiny_u = call float @lml_invert_linear_sample(float %tiny_x, float 0.0, float f0x66000000)
+  %draw_ok = fcmp oeq float %tiny_x, f0x1D800000
+  %back_ok = fcmp oeq float %tiny_u, f0x00002000
+  %tiny_ok = and i1 %draw_ok, %back_ok
+  %checked = and i1 %pass12, %tiny_ok
+  %rc = zext i1 %checked to i32
+  ret i32 %rc
+}
+
+@range_double = private unnamed_addr constant [63 x i8] c"sampling/double weight scaling, CDF and tiny exponential draws\00"
+@corner_double = private constant [4 x double] [double f0x7FE0000000000000, double f0x7FE0000000000000, double f0x7FE0000000000000, double f0x7FE0000000000000]
+declare double @lml_linear_pdf_f64(double, double, double)
+declare double @lml_sample_linear_f64(double, double, double)
+declare double @lml_invert_linear_sample_f64(double, double, double)
+declare double @lml_balance_heuristic_f64(i32, double, i32, double)
+declare double @lml_bilinear_pdf_f64(%struct.LmlVec2d, ptr)
+declare %struct.LmlVec2d @lml_sample_bilinear_f64(%struct.LmlVec2d, ptr)
+declare %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d, ptr)
+declare double @lml_sample_exponential_f64(double, double)
+declare double @lml_sample_exponential_with_inv_rate_f64(double, double)
+
+define internal i32 @test_range_double() nounwind {
+entry:
+  ; At a 1:3 weight ratio, x=1/2 has CDF 3/8 even if a+b overflows.
+  %x = call double @lml_sample_linear_f64(double 0.375, double f0x7FD0000000000000, double f0x7FE8000000000000)
+  %pdf = call double @lml_linear_pdf_f64(double %x, double f0x7FE0000000000000, double f0x7FE0000000000000)
+  %u = call double @lml_invert_linear_sample_f64(double %x, double f0x7FD0000000000000, double f0x7FE8000000000000)
+  %y = call double @lml_sample_linear_f64(double 0.25, double f0x0000000000000001, double f0x0000000000000001)
+  %equal = call double @lml_balance_heuristic_f64(i32 1, double f0x7FE0000000000000, i32 1, double f0x7FE0000000000000)
+  %counts = call double @lml_balance_heuristic_f64(i32 3, double f0x7FE0000000000000, i32 1, double f0x7FE0000000000000)
+  %pt = call %struct.LmlVec2d @lml_sample_bilinear_f64(%struct.LmlVec2d { double 0.25, double 0.75 }, ptr @corner_double)
+  %density = call double @lml_bilinear_pdf_f64(%struct.LmlVec2d %pt, ptr @corner_double)
+  %pair = call %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d %pt, ptr @corner_double)
+  %px = extractvalue %struct.LmlVec2d %pt, 0
+  %py = extractvalue %struct.LmlVec2d %pt, 1
+  %ux = extractvalue %struct.LmlVec2d %pair, 0
+  %uy = extractvalue %struct.LmlVec2d %pair, 1
+  %e = call double @lml_sample_exponential_f64(double f0x3C80000000000000, double f0x3C80000000000000)
+  %scale = call double @lml_sample_exponential_with_inv_rate_f64(double f0x3C80000000000000, double f0x4360000000000000)
+  %x_ok = fcmp oeq double %x, 0.5
+  %pdf_ok = fcmp oeq double %pdf, 1.0
+  %pass1 = and i1 %x_ok, %pdf_ok
+  %u_ok = fcmp oeq double %u, 0.375
+  %pass2 = and i1 %pass1, %u_ok
+  %y_ok = fcmp oeq double %y, 0.25
+  %pass3 = and i1 %pass2, %y_ok
+  %equal_ok = fcmp oeq double %equal, 0.5
+  %pass4 = and i1 %pass3, %equal_ok
+  %counts_ok = fcmp oeq double %counts, 0.75
+  %pass5 = and i1 %pass4, %counts_ok
+  %px_ok = fcmp oeq double %px, 0.25
+  %pass6 = and i1 %pass5, %px_ok
+  %py_ok = fcmp oeq double %py, 0.75
+  %pass7 = and i1 %pass6, %py_ok
+  %density_ok = fcmp oeq double %density, 1.0
+  %pass8 = and i1 %pass7, %density_ok
+  %ux_ok = fcmp oeq double %ux, 0.25
+  %pass9 = and i1 %pass8, %ux_ok
+  %uy_ok = fcmp oeq double %uy, 0.75
+  %pass10 = and i1 %pass9, %uy_ok
+  %e_ok = fcmp oeq double %e, 1.0
+  %pass11 = and i1 %pass10, %e_ok
+  %scale_ok = fcmp oeq double %scale, 1.0
+  %pass12 = and i1 %pass11, %scale_ok
+  ; With left=0 the quantile is sqrt(u), even when u*b*b would
+  ; underflow after an overly aggressive rescaling of the endpoints.
+  %tiny_x = call double @lml_sample_linear_f64(double f0x1930000000000000, double 0.0, double f0x6110000000000000)
+  %tiny_u = call double @lml_invert_linear_sample_f64(double %tiny_x, double 0.0, double f0x6110000000000000)
+  %draw_ok = fcmp oeq double %tiny_x, f0x2C90000000000000
+  %back_ok = fcmp oeq double %tiny_u, f0x1930000000000000
+  %tiny_ok = and i1 %draw_ok, %back_ok
+  %checked = and i1 %pass12, %tiny_ok
+  %rc = zext i1 %checked to i32
+  ret i32 %rc
+}
+
+define internal void @test_weight_ranges() nounwind {
+entry:
+  %float_ok = call i32 @test_range_float()
+  call void @lml_test_record(ptr @range_float, i32 %float_ok)
+  %double_ok = call i32 @test_range_double()
+  call void @lml_test_record(ptr @range_double, i32 %double_ok)
+  ret void
 }
