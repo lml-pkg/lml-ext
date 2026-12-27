@@ -726,10 +726,10 @@ entry:
   %q = zext i1 %limited to i32
   call void @lml_test_record(ptr @ewa_budget_label, i32 %q)
 
-  ; Every tap in this wide footprint lies to the right of the last column.
-  %right = call i1 @check_mip_pair(ptr @edge, float 1.0e9, float 0.5, float 6.0, float 0.5, double 0.99999, double 1.00001)
-  %left = call i1 @check_mip_pair(ptr @edge, float -1.0e9, float 0.5, float 6.0, float 0.5, double 0.0, double 0.0)
-  %ref = call float @lml_mipmap_lookup_scalar(ptr @edge, float 1.0e9, float 0.5, float 6.0, float 0.0, float 0.0, float 0.5)
+  ; Keep the minor radius below the LOD boundary, including with fused log2.
+  %right = call i1 @check_mip_pair(ptr @edge, float 1.0e9, float 0.5, float 6.0, float 0.375, double 0.99999, double 1.00001)
+  %left = call i1 @check_mip_pair(ptr @edge, float -1.0e9, float 0.5, float 6.0, float 0.375, double 0.0, double 0.0)
+  %ref = call float @lml_mipmap_lookup_scalar(ptr @edge, float 1.0e9, float 0.5, float 6.0, float 0.0, float 0.0, float 0.375)
   %edge_ok = fcmp oeq float %ref, 1.0
   %sides = and i1 %right, %left
   %clamped = and i1 %sides, %edge_ok
