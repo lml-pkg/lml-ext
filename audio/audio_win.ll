@@ -119,8 +119,7 @@ entry:
   br i1 %bad, label %ret_null, label %alloc_st
 
 alloc_st:
-  ; sizeof(lmlWinAudio) = 8+8+4+4+4+4+8+8+96+16+24 = 184 bytes
-  %st = call ptr @lml_alloc_zero(i64 192)
+  %st = call ptr @lml_alloc_zero(i64 ptrtoint (ptr getelementptr (%struct.LmlWinAudio, ptr null, i64 1) to i64))
   %st_ok = icmp ne ptr %st, null
   br i1 %st_ok, label %mk_event, label %ret_null
 

@@ -15,7 +15,7 @@ Release an open window on its owning thread. Null is ignored.
 
 - [Implementation](../../window/window_linux.ll#L1215): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L12): macos-aarch64
-- [Implementation](../../window/window_win.ll#L679): windows-aarch64, windows-x86_64
+- [Implementation](../../window/window_win.ll#L687): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L30)
 
 ## lml_window_open
@@ -28,7 +28,7 @@ Open a native window using a UTF-8 title, initial and minimum sizes. Returns an 
 
 - [Implementation](../../window/window_linux.ll#L878): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L6): macos-aarch64
-- [Implementation](../../window/window_win.ll#L531): windows-aarch64, windows-x86_64
+- [Implementation](../../window/window_win.ll#L539): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L29)
 
 ## lml_window_poll_event
@@ -41,7 +41,7 @@ Poll into a writable 56-byte event record with a millisecond timeout. Return 1 f
 
 - [Implementation](../../window/window_linux.ll#L1279): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L26): macos-aarch64
-- [Implementation](../../window/window_win.ll#L746): windows-aarch64, windows-x86_64
+- [Implementation](../../window/window_win.ll#L754): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L134)
 
 ## lml_window_present
@@ -54,7 +54,7 @@ Present width by height tightly packed XRGB8888 pixels. Return zero on failure.
 
 - [Implementation](../../window/window_linux.ll#L1451): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L33): macos-aarch64
-- [Implementation](../../window/window_win.ll#L828): windows-aarch64, windows-x86_64
+- [Implementation](../../window/window_win.ll#L836): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L135)
 
 ## lml_window_size
@@ -67,5 +67,5 @@ Write the current client size in pixels to two i32 outputs. Null handle yields z
 
 - [Implementation](../../window/window_linux.ll#L1260): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L18): macos-aarch64
-- [Implementation](../../window/window_win.ll#L701): windows-aarch64, windows-x86_64
+- [Implementation](../../window/window_win.ll#L709): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L133)

@@ -57,7 +57,15 @@ declare dllimport i32 @StretchDIBits(ptr, i32, i32, i32, i32, i32, i32, i32, i32
 ], align 1
 @g_win_cls_reg = internal global i32 0, align 4
 
-define internal void @win_queue_push(ptr %win, ptr captures(none) %ev) nounwind {
+; The allocation includes target padding, including the complete event ring.
+define hidden ptr @lml_win_gui_alloc() nounwind {
+entry:
+  %bytes = ptrtoint ptr getelementptr (%struct.LmlWinGui, ptr null, i64 1) to i64
+  %win = call ptr @lml_alloc_zero(i64 %bytes)
+  ret ptr %win
+}
+
+define hidden void @lml_win_queue_push(ptr %win, ptr captures(none) %ev) nounwind {
 entry:
   %cnt_p = getelementptr %struct.LmlWinGui, ptr %win, i64 0, i32 7
   %tail_p = getelementptr %struct.LmlWinGui, ptr %win, i64 0, i32 6
@@ -68,7 +76,7 @@ push:
   %tail = load i32, ptr %tail_p, align 4
   %t64 = zext i32 %tail to i64
   %slot = getelementptr %struct.LmlWinGui, ptr %win, i64 0, i32 9, i64 %t64
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %slot, ptr align 4 %ev, i64 56, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %slot, ptr align 4 %ev, i64 ptrtoint (ptr getelementptr (%struct.LmlOsEvent, ptr null, i64 1) to i64), i1 false)
   %tail1 = add i32 %tail, 1
   %tail_n = and i32 %tail1, 63
   %cnt1 = add i32 %cnt, 1
@@ -79,7 +87,7 @@ done:
   ret void
 }
 
-define internal i32 @win_queue_pop(ptr %win, ptr captures(none) %out_ev) nounwind {
+define hidden i32 @lml_win_queue_pop(ptr %win, ptr captures(none) %out_ev) nounwind {
 entry:
   %cnt_p = getelementptr %struct.LmlWinGui, ptr %win, i64 0, i32 7
   %head_p = getelementptr %struct.LmlWinGui, ptr %win, i64 0, i32 5
@@ -90,7 +98,7 @@ pop:
   %head = load i32, ptr %head_p, align 4
   %h64 = zext i32 %head to i64
   %slot = getelementptr %struct.LmlWinGui, ptr %win, i64 0, i32 9, i64 %h64
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %out_ev, ptr align 4 %slot, i64 56, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %out_ev, ptr align 4 %slot, i64 ptrtoint (ptr getelementptr (%struct.LmlOsEvent, ptr null, i64 1) to i64), i1 false)
   %head1 = add i32 %head, 1
   %head_n = and i32 %head1, 63
   %cnt1 = sub i32 %cnt, 1
@@ -104,7 +112,7 @@ ret0:
 define internal void @win_push_key(ptr %win, i32 %vk, i32 %pressed, i32 %repeat) nounwind {
 entry:
   %ev = alloca %struct.LmlOsEvent, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %ev, i8 0, i64 56, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %ev, i8 0, i64 ptrtoint (ptr getelementptr (%struct.LmlOsEvent, ptr null, i64 1) to i64), i1 false)
   %ks_sh = call i16 @GetKeyState(i32 16) ; VK_SHIFT
   %ks_ct = call i16 @GetKeyState(i32 17) ; VK_CONTROL
   %ks_al = call i16 @GetKeyState(i32 18) ; VK_MENU
@@ -285,14 +293,14 @@ emit:
   store i32 %pressed, ptr %k2, align 4
   store i32 %repeat, ptr %k3, align 4
   store i32 %mods, ptr %k4, align 4
-  call void @win_queue_push(ptr %win, ptr %ev)
+  call void @lml_win_queue_push(ptr %win, ptr %ev)
   ret void
 }
 
 define internal void @win_push_ptr(ptr %win, i32 %pkind, i32 %btn, i32 %x, i32 %y, float %dy, i32 %mods) nounwind {
 entry:
   %ev = alloca %struct.LmlOsEvent, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %ev, i8 0, i64 56, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %ev, i8 0, i64 ptrtoint (ptr getelementptr (%struct.LmlOsEvent, ptr null, i64 1) to i64), i1 false)
   %t_p = getelementptr %struct.LmlOsEvent, ptr %ev, i64 0, i32 0
   %p0 = getelementptr %struct.LmlOsEvent, ptr %ev, i64 0, i32 4, i32 0
   %p1 = getelementptr %struct.LmlOsEvent, ptr %ev, i64 0, i32 4, i32 1
@@ -307,7 +315,7 @@ entry:
   store i32 %y, ptr %p3, align 4
   store float %dy, ptr %p4, align 4
   store i32 %mods, ptr %p5, align 4
-  call void @win_queue_push(ptr %win, ptr %ev)
+  call void @lml_win_queue_push(ptr %win, ptr %ev)
   ret void
 }
 
@@ -355,29 +363,29 @@ on_size:
   %sz_pos = and i1 %nw_pos, %nh_pos
   br i1 %sz_pos, label %push_size, label %ret_zero
 push_size:
-  call void @llvm.memset.p0.i64(ptr align 4 %ev, i8 0, i64 56, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %ev, i8 0, i64 ptrtoint (ptr getelementptr (%struct.LmlOsEvent, ptr null, i64 1) to i64), i1 false)
   %st_p = getelementptr %struct.LmlOsEvent, ptr %ev, i64 0, i32 0
   %sw_p = getelementptr %struct.LmlOsEvent, ptr %ev, i64 0, i32 1
   %sh_p = getelementptr %struct.LmlOsEvent, ptr %ev, i64 0, i32 2
   store i32 2, ptr %st_p, align 4 ; Resize
   store i32 %nw, ptr %sw_p, align 4
   store i32 %nh, ptr %sh_p, align 4
-  call void @win_queue_push(ptr %win, ptr %ev)
+  call void @lml_win_queue_push(ptr %win, ptr %ev)
   br label %ret_zero
 
 on_paint:
   %vr = call i32 @ValidateRect(ptr %hwnd, ptr null)
-  call void @llvm.memset.p0.i64(ptr align 4 %ev, i8 0, i64 56, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %ev, i8 0, i64 ptrtoint (ptr getelementptr (%struct.LmlOsEvent, ptr null, i64 1) to i64), i1 false)
   %pt_p = getelementptr %struct.LmlOsEvent, ptr %ev, i64 0, i32 0
   store i32 5, ptr %pt_p, align 4 ; Expose
-  call void @win_queue_push(ptr %win, ptr %ev)
+  call void @lml_win_queue_push(ptr %win, ptr %ev)
   br label %ret_zero
 
 on_close:
-  call void @llvm.memset.p0.i64(ptr align 4 %ev, i8 0, i64 56, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %ev, i8 0, i64 ptrtoint (ptr getelementptr (%struct.LmlOsEvent, ptr null, i64 1) to i64), i1 false)
   %cl_p = getelementptr %struct.LmlOsEvent, ptr %ev, i64 0, i32 0
   store i32 1, ptr %cl_p, align 4 ; Close
-  call void @win_queue_push(ptr %win, ptr %ev)
+  call void @lml_win_queue_push(ptr %win, ptr %ev)
   br label %ret_zero
 
 on_minmax:
@@ -568,7 +576,7 @@ do_reg:
   br label %after_reg
 
 after_reg:
-  %win = call ptr @lml_alloc_zero(i64 3392)
+  %win = call ptr @lml_win_gui_alloc()
   %w_ok = icmp ne ptr %win, null
   br i1 %w_ok, label %calc_rects, label %ret_null
 
@@ -746,7 +754,7 @@ stored:
 define dso_local i32 @lml_window_poll_event(ptr %win, i32 %timeout_ms, ptr captures(none) %out_ev) nounwind {
 entry:
   %msg = alloca %struct.WinMsg, align 8
-  call void @llvm.memset.p0.i64(ptr align 4 %out_ev, i8 0, i64 56, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %out_ev, i8 0, i64 ptrtoint (ptr getelementptr (%struct.LmlOsEvent, ptr null, i64 1) to i64), i1 false)
   %is_null = icmp eq ptr %win, null
   br i1 %is_null, label %ret_fatal, label %prep
 
@@ -787,7 +795,7 @@ disp_msg:
   br label %pump_loop
 
 try_pop:
-  %popped = call i32 @win_queue_pop(ptr %win, ptr %out_ev)
+  %popped = call i32 @lml_win_queue_pop(ptr %win, ptr %out_ev)
   %got_ev = icmp ne i32 %popped, 0
   br i1 %got_ev, label %ret_ev, label %chk_closed
 

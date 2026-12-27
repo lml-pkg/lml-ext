@@ -14,7 +14,7 @@ declare i32 @lml_tray_add(ptr %tray, ptr %hicon, ptr %tip_w)
 Add the icon for the bound window with UTF-16 tooltip. Keep the icon handle valid and remove before destroying the window.
 
 - [Implementation](../../tray/tray.ll#L56): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L249)
+- [Direct test](../../tests/test_win.ll#L248)
 
 ## lml_tray_get_rect
 
@@ -25,7 +25,7 @@ declare i32 @lml_tray_get_rect(ptr captures(none) %tray, ptr %out_rect)
 Query a registered icon's screen rectangle. Ignore the output on failure (0).
 
 - [Implementation](../../tray/tray.ll#L198): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L253)
+- [Direct test](../../tests/test_win.ll#L252)
 
 ## lml_tray_init
 
@@ -124,7 +124,7 @@ declare i32 @lml_tray_remove(ptr captures(none) %tray)
 Remove the shell icon if registered. The caller retains ownership of the window and icon handle.
 
 - [Implementation](../../tray/tray.ll#L174): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L252)
+- [Direct test](../../tests/test_win.ll#L251)
 
 ## lml_tray_set_icon
 
@@ -135,7 +135,7 @@ declare i32 @lml_tray_set_icon(ptr captures(none) %tray, ptr %hicon)
 Update the cached borrowed HICON. An update before registration need not result in a visible icon.
 
 - [Implementation](../../tray/tray.ll#L103): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L250)
+- [Direct test](../../tests/test_win.ll#L249)
 
 ## lml_tray_set_tooltip
 
@@ -146,4 +146,4 @@ declare i32 @lml_tray_set_tooltip(ptr %tray, ptr %tip_w)
 Update the cached UTF-16 tooltip. An unregistered icon can accept text without a shell notification.
 
 - [Implementation](../../tray/tray.ll#L135): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L251)
+- [Direct test](../../tests/test_win.ll#L250)

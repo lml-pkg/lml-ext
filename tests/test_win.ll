@@ -10,7 +10,6 @@ declare void @lml_test_record(ptr, i32)
 declare void @lml_exit(i32)
 declare i32 @ext_test_run()
 declare dllimport i32 @GetCurrentProcessId()
-declare dllimport i32 @SetConsoleOutputCP(i32)
 
 ; lml-ext/gfx (Windows GDI)
 @win_label = private constant [3 x i16] [i16 76, i16 937, i16 0]
@@ -49,6 +48,7 @@ declare i32 @lml_tray_register_taskbar_created_message(ptr)
 define dso_local void @test_ext_platform_extra() nounwind {
 entry:
   call void @win_contract()
+  call void @test_win_ring()
   %name = alloca [31 x i16], align 2
   %dib = alloca %struct.LmlDib, align 8
   %fc = alloca %struct.LmlFontCache, align 8
@@ -188,7 +188,6 @@ mutex:
 
 define dso_local void @mainCRTStartup() nounwind {
 entry:
-  %cp = call i32 @SetConsoleOutputCP(i32 65001)
   %rc = call i32 @ext_test_run()
   call void @lml_exit(i32 %rc)
   unreachable
@@ -277,3 +276,68 @@ declare void @lml_draw_glyph(ptr, ptr, i16, i32, i32, i32, i32, i32)
 declare ptr @lml_font_create(ptr, float, i32, i32)
 declare ptr @lml_icon_font_family(ptr)
 declare dllimport i32 @DeleteObject(ptr)
+
+@t_ring = private unnamed_addr constant [42 x i8] c"win/ring storage, capacity and wraparound\00"
+
+declare hidden ptr @lml_win_gui_alloc()
+declare hidden void @lml_win_queue_push(ptr, ptr)
+declare hidden i32 @lml_win_queue_pop(ptr, ptr)
+declare void @lml_free(ptr)
+declare dllimport ptr @GetProcessHeap()
+declare dllimport i64 @HeapSize(ptr, i32, ptr)
+
+; No HWND or input device required. Check the backing allocation before
+; touching the last slot, then fill, overfill and drain the real queue twice.
+define internal void @test_win_ring() nounwind {
+entry:
+  %ev = alloca [14 x i32], align 4
+  %last = getelementptr i32, ptr %ev, i64 13
+  %win = call ptr @lml_win_gui_alloc()
+  %valid = icmp ne ptr %win, null
+  br i1 %valid, label %size, label %fail
+size:
+  %heap = call ptr @GetProcessHeap()
+  %bytes = call i64 @HeapSize(ptr %heap, i32 0, ptr %win)
+  %fits = icmp sge i64 %bytes, 3624 ; header + 64 events of 56 bytes
+  br i1 %fits, label %round, label %fail
+round:
+  %base = phi i32 [ 0, %size ], [ 64, %empty ]
+  br label %fill
+fill:
+  %i = phi i32 [ 0, %round ], [ %inc, %fill ]
+  store [14 x i32] zeroinitializer, ptr %ev, align 4
+  %value = add i32 %base, %i
+  store i32 %value, ptr %last, align 4
+  call void @lml_win_queue_push(ptr %win, ptr %ev)
+  %inc = add i32 %i, 1
+  %full = icmp eq i32 %inc, 65
+  br i1 %full, label %pop, label %fill
+pop:
+  %j = phi i32 [ 0, %fill ], [ %next, %advance ]
+  store i32 -1, ptr %last, align 4
+  %read = call i32 @lml_win_queue_pop(ptr %win, ptr %ev)
+  %got = load i32, ptr %last, align 4
+  %want = add i32 %base, %j
+  %same = icmp eq i32 %got, %want
+  %one = icmp eq i32 %read, 1
+  %ok = and i1 %same, %one
+  br i1 %ok, label %advance, label %fail
+advance:
+  %next = add i32 %j, 1
+  %drained = icmp eq i32 %next, 64
+  br i1 %drained, label %check, label %pop
+check:
+  %extra = call i32 @lml_win_queue_pop(ptr %win, ptr %ev)
+  %none = icmp eq i32 %extra, 0
+  br i1 %none, label %empty, label %fail
+empty:
+  %done = icmp eq i32 %base, 64
+  br i1 %done, label %finish, label %round
+fail:
+  br label %finish
+finish:
+  %passed = phi i32 [ 1, %empty ], [ 0, %fail ]
+  call void @lml_free(ptr %win)
+  call void @lml_test_record(ptr @t_ring, i32 %passed)
+  ret void
+}

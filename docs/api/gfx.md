@@ -168,7 +168,7 @@ declare void @lml_dib_begin_canvas(ptr captures(none) %dib, ptr captures(none) %
 Borrow the live bitmap in a canvas. Use dimensions within its allocation and stop drawing before resizing or destroying it.
 
 - [Implementation](../../gfx/gfx_win.ll#L222): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L262)
+- [Direct test](../../tests/test_win.ll#L261)
 
 ## lml_dib_destroy
 
@@ -212,7 +212,7 @@ declare i32 @lml_dib_present(ptr captures(none) %dib, ptr %dst_dc, i32 %w, i32 %
 Copy the requested pixel dimensions to a borrowed destination DC. Check status; no ownership transfer.
 
 - [Implementation](../../gfx/gfx_win.ll#L243): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L265)
+- [Direct test](../../tests/test_win.ll#L264)
 
 ## lml_draw_glyph
 
