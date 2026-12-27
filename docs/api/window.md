@@ -16,7 +16,7 @@ Release an open window on its owning thread. Null is ignored.
 - [Implementation](../../window/window_linux.ll#L1215): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L12): macos-aarch64
 - [Implementation](../../window/window_win.ll#L679): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L136)
+- [Direct test](../../tests/test_macos.ll#L30)
 
 ## lml_window_open
 
@@ -29,7 +29,7 @@ Open a native window using a UTF-8 title, initial and minimum sizes. Returns an 
 - [Implementation](../../window/window_linux.ll#L878): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L6): macos-aarch64
 - [Implementation](../../window/window_win.ll#L531): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L132)
+- [Direct test](../../tests/test_macos.ll#L29)
 
 ## lml_window_poll_event
 
