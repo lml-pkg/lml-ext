@@ -376,7 +376,7 @@ declare void @lml_pc1d_free(ptr captures(none) %pc)
 
 Release owned CDF and distribution storage after sampling completes. The caller owns the descriptor.
 
-- [Implementation](../../sampling/sampling.ll#L1070): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L1069): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L125)
 
 ## lml_pc1d_free_f64
@@ -398,7 +398,7 @@ declare i32 @lml_pc1d_init(ptr noalias captures(address_is_null) %pc, ptr noalia
 
 Copy absolute weights over increasing finite bounds to an owned distribution. On success release with `lml_pc1d_free`.
 
-- [Implementation](../../sampling/sampling.ll#L934): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L933): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L118)
 
 ## lml_pc1d_init_f32_sequential
@@ -409,7 +409,7 @@ declare i32 @lml_pc1d_init_f32_sequential(ptr noalias captures(address_is_null) 
 
 Accumulate sequentially in FP32 with scaled range recovery. Tiny intervals may collapse. On success call `lml_pc1d_free`.
 
-- [Implementation](../../sampling/sampling.ll#L942): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L941): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L220)
 
 ## lml_pc1d_init_sequential_f64
@@ -431,7 +431,7 @@ declare float @lml_pc1d_sample(ptr noalias captures(none) %pc, float %u, ptr noa
 
 Sample a live distribution with u in [0,1). Output PDF is a density over the domain, not a bin probability.
 
-- [Implementation](../../sampling/sampling.ll#L1084): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sampling.ll#L1083): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L122)
 
 ## lml_pc1d_sample_f64

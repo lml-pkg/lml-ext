@@ -606,6 +606,11 @@ record:
 ; Both bins must still have their original probabilities, 1/3 and 2/3.
 @pc_ratio32 = private constant [2 x float] [float f0x00000001, float f0x00000002]
 @pc_ratio64 = private constant [2 x double] [double f0x0000000000000001, double f0x0000000000000002]
+; Sum = 36 units over 9 bins with span 1/8: exactly half one unit.
+@pc_half_unit = private constant [9 x float] [
+  float f0x00000002, float f0x00000008, float f0x0000000A,
+  float f0x00000003, float f0x00000001, float f0x00000008,
+  float f0x00000001, float f0x00000001, float f0x00000002]
 @pc_round_up = private constant [2 x double] [double f0x0000000000000002, double 0.0]
 @pc_round_down = private constant [3 x double] [double f0x0000000000000001, double f0x0000000000000001, double 0.0]
 @t_pc_pdf = private constant [28 x i8] c"sampling/PC1D subnormal PDF\00"
@@ -662,6 +667,7 @@ fail:
 define internal void @test_subnormal_pdf() nounwind {
 entry:
   %pc = alloca { ptr, ptr, double, double, double, i32 }, align 8
+  %fp = alloca { ptr, ptr, float, float, float, i32 }, align 8
   %a = call i1 @check_pc_pdf32(ptr @lml_pc1d_init)
   %b = call i1 @check_pc_pdf32(ptr @lml_pc1d_init_f32_sequential)
   %c = call i1 @check_pc_pdf64()
@@ -675,7 +681,11 @@ entry:
   %down = call i32 @lml_pc1d_init_sequential_f64(ptr %pc, ptr @pc_round_down, i32 3, double 0.0, double 0.625)
   call void @lml_pc1d_free_f64(ptr %pc)
   %diff = sub i32 %up, %down
-  %pass = icmp eq i32 %diff, 1
+  %both = icmp eq i32 %diff, 1
+  %tie = call i32 @lml_pc1d_init_f32_sequential(ptr %fp, ptr @pc_half_unit, i32 9, float 0.0, float 0.125)
+  call void @lml_pc1d_free(ptr %fp)
+  %even = icmp eq i32 %tie, 0
+  %pass = and i1 %both, %even
   %round = zext i1 %pass to i32
   call void @lml_test_record(ptr @t_pc_round, i32 %round)
   ret void

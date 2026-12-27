@@ -174,7 +174,7 @@ done:
   ret void
 }
 
-declare hidden i32 @lml_matrix_checked_copy(ptr captures(none), ptr captures(none), ptr captures(none), i64, i1) nounwind memory(argmem: readwrite)
+declare hidden i32 @lml_matrix_checked_copy(ptr captures(none), ptr captures(none), ptr captures(none), i64, i1, double) nounwind memory(argmem: readwrite)
 declare double @llvm.maxnum.f64(double, double)
 
 ; B = D^-1 A. A positive power of two per row protects products and
@@ -302,7 +302,7 @@ solve:
   %unscaled8 = fdiv double %r8, %sc2
   %dst8 = getelementptr double, ptr %candidate, i64 8
   store double %unscaled8, ptr %dst8, align 8
-  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 3, i1 true)
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 3, i1 true, double f0x3E10000000000000)
   ret i32 %result
 fail:
   ret i32 0
@@ -571,7 +571,7 @@ solve:
   %unscaled15 = fdiv double %r15, %sc3
   %dst15 = getelementptr double, ptr %candidate, i64 15
   store double %unscaled15, ptr %dst15, align 8
-  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 4, i1 true)
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 4, i1 true, double f0x3E10000000000000)
   ret i32 %result
 fail:
   ret i32 0

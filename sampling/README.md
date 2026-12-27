@@ -45,7 +45,8 @@ bounds. Use a fresh or released descriptor. The FP64 count limit is 134217727.
 The regular paths keep their respective accumulation order. If the bin width
 or accumulated area is out of range, or the total is too small to safely
 normalize subnormal areas, the constructors rebuild the CDF from the absolute
-weights relative to their largest value, using double intermediates. The
+weights using the power of two at their largest exponent and double
+intermediates. Scaling by a power of two avoids perturbing exact ties. The
 stored integral and sample density still use the original units. When the
 integral is subnormal, the sampler computes density from the selected CDF
 interval times the bin count divided by the domain width. This avoids using

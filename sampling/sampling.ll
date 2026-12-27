@@ -826,8 +826,8 @@ calc:
 ; ============================================================================
 
 ; The constructors keep their original accumulation order for ordinary
-; inputs. On a range exception rebuild the prefix sums relative to the peak:
-; the common bin width cancels and the new sum is in [1,n] (or all zero).
+; inputs. On a range exception rebuild the prefix sums relative to a
+; common power of two so each term is below 2. The bin width cancels.
 define internal double @pc_weight(ptr captures(none) %values, i64 %i, i1 %wide) nounwind memory(argmem: read) alwaysinline {
 entry:
   br i1 %wide, label %fp64, label %fp32
@@ -844,9 +844,10 @@ fp32:
 
 declare double @lml_ldexp(double, i32) memory(none)
 
-; Nonnegative finite inputs. For subnormals divide by min_normal,
-; leaving a significand of at least 2^-52 for nonzero values.
-define internal { double, i32 } @pc_split(double %v) nounwind memory(none) {
+; Return {2^e, e} for nonnegative finite inputs. Clamp the scale to
+; min_normal so even the smallest positive ratio is at least 2^-52
+; when the peak itself is subnormal.
+define internal { double, i32 } @pc_scale(double %v) nounwind memory(none) {
 entry:
   %bits = bitcast double %v to i64
   %biased = lshr i64 %bits, 52
@@ -854,10 +855,9 @@ entry:
   %b = select i1 %sub, i64 1, i64 %biased
   %power = shl i64 %b, 52
   %scale = bitcast i64 %power to double
-  %sig = fdiv double %v, %scale
   %b32 = trunc i64 %b to i32
   %exp = sub i32 %b32, 1023
-  %a = insertvalue { double, i32 } poison, double %sig, 0
+  %a = insertvalue { double, i32 } poison, double %scale, 0
   %result = insertvalue { double, i32 } %a, i32 %exp, 1
   ret { double, i32 } %result
 }
@@ -876,8 +876,10 @@ peak_loop:
   %more = icmp ult i64 %next, %n
   br i1 %more, label %peak_loop, label %start
 start:
-  %zero = fcmp oeq double %peak, 0.0
-  %den = select i1 %zero, double 1.0, double %peak
+  ; Dividing by the peak itself would round each term and can shift
+  ; an exact half-unit across the final ties-to-even boundary.
+  %a_peak = call { double, i32 } @pc_scale(double %peak)
+  %den = extractvalue { double, i32 } %a_peak, 0
   br label %prefix
 prefix:
   %j = phi i64 [ 0, %start ], [ %j1, %step ]
@@ -908,21 +910,18 @@ finish:
   %half_hi = fmul double %hi, 0.5
   %half = fsub double %half_hi, %half_lo
   %span = select i1 %overflow, double %half, double %diff
-  ; Split off the peak's exponent before multiplying. If span is
-  ; subnormal its exponent must also be removed. Round into the
-  ; subnormal range only at the final ldexp, after division by n.
-  %a_peak = call { double, i32 } @pc_split(double %peak)
-  %a_span = call { double, i32 } @pc_split(double %span)
-  %p = extractvalue { double, i32 } %a_peak, 0
-  %s = extractvalue { double, i32 } %a_span, 0
+  ; Keep the span in range too. Restore both exponents only after
+  ; dividing by the bin count, rounding to subnormal at most once.
+  %a_span = call { double, i32 } @pc_scale(double %span)
+  %unit = extractvalue { double, i32 } %a_span, 0
+  %s = fdiv double %span, %unit
   %pe = extractvalue { double, i32 } %a_peak, 1
   %se = extractvalue { double, i32 } %a_span, 1
   %extra = zext i1 %overflow to i32
   %base = add i32 %pe, %se
   %e = add i32 %base, %extra
   %count = uitofp i64 %n to double
-  %mass = fmul double %p, %sum
-  %weighted = fmul double %s, %mass
+  %weighted = fmul double %s, %sum
   %mean = fdiv double %weighted, %count
   %area = call double @lml_ldexp(double %mean, i32 %e)
   %a = insertvalue { double, double } poison, double %area, 0

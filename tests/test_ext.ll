@@ -816,6 +816,11 @@ entry:
   float 0.0, float f0x21800000, float 0.0, float 0.0,
   float 0.0, float 0.0, float f0x21800000, float 0.0,
   float 0.0, float 0.0, float 0.0, float f0x21800000], align 16
+; A small but nonzero cofactor loses bits before the FP32 divide.
+@mixed3 = private constant [9 x float] [
+  float f0xEFB1092D, float 0.0, float 0.0,
+  float 0.0, float f0x9D89CB11, float 0.0,
+  float 0.0, float 0.0, float f0x9E36778B], align 16
 @t_reject = private constant [33 x i8] c"linalg/FP32 compensated singular\00"
 @t_range = private constant [36 x i8] c"linalg/FP32 scaled inverse and sign\00"
 
@@ -846,7 +851,17 @@ entry:
   %valid = zext i1 %values to i32
   %both = and i32 %large, %small
   %sign = and i32 %both, %neg
-  %result = and i32 %sign, %valid
+  %scaled = and i32 %sign, %valid
+  %mix = call i32 @lml_mat3_invert_compensated(ptr @mixed3, ptr %out)
+  %p = getelementptr float, ptr %out, i64 4
+  %xx = load float, ptr %p, align 4
+  %diag = fmul float %xx, f0x9D89CB11
+  %lo = fcmp ogt float %diag, f0x3F7FFFE0
+  %hi = fcmp olt float %diag, f0x3F800010
+  %close = and i1 %lo, %hi
+  %accurate = zext i1 %close to i32
+  %retry = and i32 %mix, %accurate
+  %result = and i32 %scaled, %retry
   call void @lml_test_record(ptr @t_range, i32 %result)
   ret void
 }

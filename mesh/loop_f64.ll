@@ -690,11 +690,9 @@ entry:
   ret double %max
 }
 
-define internal %MeshEdge @mesh_edge(%struct.LmlVec3d %a, %struct.LmlVec3d %b, i1 %wide) nounwind memory(none) {
+define internal %MeshEdge @mesh_edge(%struct.LmlVec3d %a, %struct.LmlVec3d %b) nounwind memory(none) {
 entry:
   %diff = call %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d %a, %struct.LmlVec3d %b)
-  br i1 %wide, label %check, label %plain
-check:
   %peak = call double @max_component(%struct.LmlVec3d %diff)
   %huge = fcmp oeq double %peak, +inf
   br i1 %huge, label %halve, label %range
@@ -738,9 +736,6 @@ define internal void @add_normal(ptr captures(none) %norms, ptr captures(none) %
 entry:
   %dst = getelementptr %struct.LmlVec3d, ptr %norms, i64 %i
   %old = load %struct.LmlVec3d, ptr %dst, align 8
-  %narrow = icmp eq ptr %powers, null
-  br i1 %narrow, label %sum, label %check
-check:
   %ep = getelementptr i32, ptr %powers, i64 %i
   %prev = load i32, ptr %ep, align 4
   %same = icmp eq i32 %exponent, %prev
@@ -769,8 +764,8 @@ align:
   %scaled = call %struct.LmlVec3d @lml_vec3_make_f64(double %sx, double %sy, double %sz)
   br label %sum
 sum:
-  %a = phi %struct.LmlVec3d [ %old, %entry ], [ %old, %check ], [ %base, %align ]
-  %b = phi %struct.LmlVec3d [ %face, %entry ], [ %face, %check ], [ %scaled, %align ]
+  %a = phi %struct.LmlVec3d [ %old, %entry ], [ %base, %align ]
+  %b = phi %struct.LmlVec3d [ %face, %entry ], [ %scaled, %align ]
   %next = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %a, %struct.LmlVec3d %b)
   store %struct.LmlVec3d %next, ptr %dst, align 8
   br label %done
@@ -778,23 +773,24 @@ done:
   ret void
 }
 
-define internal %struct.LmlVec3d @load_position(ptr captures(none) %verts, i64 %i, i1 %wide) nounwind memory(argmem: read) alwaysinline {
+; Every finite binary32 position difference, cross product and area sum
+; fits in binary64. No exponent bookkeeping is needed on this path.
+define internal <3 x double> @mesh_position32(ptr captures(none) %verts, i64 %i) nounwind memory(argmem: read) alwaysinline {
 entry:
-  br i1 %wide, label %fp64, label %fp32
-fp64:
-  %p = getelementptr %struct.LmlVec3d, ptr %verts, i64 %i
-  %v = load %struct.LmlVec3d, ptr %p, align 8
-  ret %struct.LmlVec3d %v
-fp32:
   %base = mul i64 %i, 3
   %q = getelementptr float, ptr %verts, i64 %base
   %xyz = load <3 x float>, ptr %q, align 4
   %coords = fpext <3 x float> %xyz to <3 x double>
-  %x = extractelement <3 x double> %coords, i32 0
-  %y = extractelement <3 x double> %coords, i32 1
-  %z = extractelement <3 x double> %coords, i32 2
-  %d = call %struct.LmlVec3d @lml_vec3_make_f64(double %x, double %y, double %z)
-  ret %struct.LmlVec3d %d
+  ret <3 x double> %coords
+}
+
+define internal void @accumulate32(ptr captures(none) %norms, i64 %i, <3 x double> %face) nounwind memory(argmem: readwrite) alwaysinline {
+entry:
+  %p = getelementptr %struct.LmlVec3d, ptr %norms, i64 %i
+  %old = load <3 x double>, ptr %p, align 8
+  %sum = fadd <3 x double> %old, %face
+  store <3 x double> %sum, ptr %p, align 8
+  ret void
 }
 
 ; Accumulate unnormalized cross products in FP64 for both storage formats.
@@ -821,7 +817,6 @@ choose:
   %failed = icmp eq ptr %aux, null
   br i1 %failed, label %release, label %alloc_ok
 alloc_ok:
-  %powers = select i1 %wide, ptr %aux, ptr null
   %out = select i1 %wide, ptr %norms, ptr %aux
   %scratch = select i1 %wide, ptr %aux, ptr %norms
   %ip_bad = icmp eq ptr %idx, null
@@ -856,20 +851,41 @@ tri_acc:
   %ia64 = sext i32 %ia to i64
   %ib64 = sext i32 %ib to i64
   %ic64 = sext i32 %ic to i64
-  %va = call %struct.LmlVec3d @load_position(ptr %verts, i64 %ia64, i1 %wide)
-  %vb = call %struct.LmlVec3d @load_position(ptr %verts, i64 %ib64, i1 %wide)
-  %vc = call %struct.LmlVec3d @load_position(ptr %verts, i64 %ic64, i1 %wide)
-  %ab = call %MeshEdge @mesh_edge(%struct.LmlVec3d %vb, %struct.LmlVec3d %va, i1 %wide)
-  %ac = call %MeshEdge @mesh_edge(%struct.LmlVec3d %vc, %struct.LmlVec3d %va, i1 %wide)
+  br i1 %wide, label %double_face, label %float_face
+float_face:
+  %af = call <3 x double> @mesh_position32(ptr %verts, i64 %ia64)
+  %bf = call <3 x double> @mesh_position32(ptr %verts, i64 %ib64)
+  %cf = call <3 x double> @mesh_position32(ptr %verts, i64 %ic64)
+  %u1 = fsub <3 x double> %bf, %af
+  %u2 = fsub <3 x double> %cf, %af
+  %v1 = shufflevector <3 x double> %u1, <3 x double> poison, <3 x i32> <i32 1, i32 2, i32 0>
+  %v2 = shufflevector <3 x double> %u2, <3 x double> poison, <3 x i32> <i32 1, i32 2, i32 0>
+  %lhs = fmul <3 x double> %u1, %v2
+  %rhs = fmul <3 x double> %v1, %u2
+  %face_zxy = fsub <3 x double> %lhs, %rhs
+  %face = shufflevector <3 x double> %face_zxy, <3 x double> poison, <3 x i32> <i32 1, i32 2, i32 0>
+  call void @accumulate32(ptr %norms, i64 %ia64, <3 x double> %face)
+  call void @accumulate32(ptr %norms, i64 %ib64, <3 x double> %face)
+  call void @accumulate32(ptr %norms, i64 %ic64, <3 x double> %face)
+  br label %tri_next
+double_face:
+  %pa64 = getelementptr %struct.LmlVec3d, ptr %verts, i64 %ia64
+  %pb64 = getelementptr %struct.LmlVec3d, ptr %verts, i64 %ib64
+  %pc64 = getelementptr %struct.LmlVec3d, ptr %verts, i64 %ic64
+  %va = load %struct.LmlVec3d, ptr %pa64, align 8
+  %vb = load %struct.LmlVec3d, ptr %pb64, align 8
+  %vc = load %struct.LmlVec3d, ptr %pc64, align 8
+  %ab = call %MeshEdge @mesh_edge(%struct.LmlVec3d %vb, %struct.LmlVec3d %va)
+  %ac = call %MeshEdge @mesh_edge(%struct.LmlVec3d %vc, %struct.LmlVec3d %va)
   %e1 = extractvalue %MeshEdge %ab, 0
   %e2 = extractvalue %MeshEdge %ac, 0
   %ex1 = extractvalue %MeshEdge %ab, 1
   %ex2 = extractvalue %MeshEdge %ac, 1
   %exp = add i32 %ex1, %ex2
   %fn = call %struct.LmlVec3d @lml_vec3_cross_compensated_f64(%struct.LmlVec3d %e1, %struct.LmlVec3d %e2)
-  call void @add_normal(ptr %norms, ptr %powers, i64 %ia64, %struct.LmlVec3d %fn, i32 %exp)
-  call void @add_normal(ptr %norms, ptr %powers, i64 %ib64, %struct.LmlVec3d %fn, i32 %exp)
-  call void @add_normal(ptr %norms, ptr %powers, i64 %ic64, %struct.LmlVec3d %fn, i32 %exp)
+  call void @add_normal(ptr %norms, ptr %aux, i64 %ia64, %struct.LmlVec3d %fn, i32 %exp)
+  call void @add_normal(ptr %norms, ptr %aux, i64 %ib64, %struct.LmlVec3d %fn, i32 %exp)
+  call void @add_normal(ptr %norms, ptr %aux, i64 %ic64, %struct.LmlVec3d %fn, i32 %exp)
   br label %tri_next
 tri_next:
   %t1 = add i32 %t, 1

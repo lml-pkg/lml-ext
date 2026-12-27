@@ -294,15 +294,14 @@ sr_next:
   br i1 %srm, label %sr_loop, label %check_row
 
 check_row:
-  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 %n, i1 false)
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 %n, i1 false, double 0.0009765625)
   ret i32 %result
 }
 
 ; Check the actual rounded inverse. Bound every absolute row sum of
 ; I - A*X by 2^-10 (FP32) or 2^-30 (FP64). Only publish after every row passes.
-define hidden i32 @lml_matrix_checked_copy(ptr captures(none) %m, ptr captures(none) %candidate, ptr captures(none) %out, i64 %n, i1 %wide) nounwind memory(argmem: readwrite) {
+define hidden i32 @lml_matrix_checked_copy(ptr captures(none) %m, ptr captures(none) %candidate, ptr captures(none) %out, i64 %n, i1 %wide, double %limit) nounwind memory(argmem: readwrite) {
 entry:
-  %limit = select i1 %wide, double f0x3E10000000000000, double 0.0009765625
   %shift = select i1 %wide, i64 3, i64 2
   br label %check_row
 check_row:
@@ -1318,7 +1317,7 @@ solve:
   store float %r7, ptr %dst7, align 4
   %dst8 = getelementptr float, ptr %candidate, i64 8
   store float %r8, ptr %dst8, align 4
-  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 3, i1 false)
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 3, i1 false, double f0x3EB0000000000000)
   %valid = icmp ne i32 %result, 0
   br i1 %valid, label %done, label %fail
 done:
@@ -1497,7 +1496,7 @@ solve:
   store float %r14, ptr %dst14, align 4
   %dst15 = getelementptr float, ptr %candidate, i64 15
   store float %r15, ptr %dst15, align 4
-  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 4, i1 false)
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 4, i1 false, double f0x3EB0000000000000)
   %valid = icmp ne i32 %result, 0
   br i1 %valid, label %done, label %fail
 done:
