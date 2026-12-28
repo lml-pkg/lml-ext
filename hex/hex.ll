@@ -14,27 +14,9 @@ declare i32 @llvm.smin.i32(i32, i32) nounwind memory(none)
 declare i64 @llvm.abs.i64(i64, i1 immarg) nounwind memory(none)
 declare i64 @llvm.umax.i64(i64, i64) nounwind memory(none)
 declare i64 @llvm.umin.i64(i64, i64) nounwind memory(none)
-declare double @llvm.fabs.f64(double) nounwind memory(none)
 
 @g_hex_ax_dx = private unnamed_addr constant [6 x i32] [ i32 1, i32 0, i32 -1, i32 -1, i32 0, i32 1 ], align 4
 @g_hex_ax_dy = private unnamed_addr constant [6 x i32] [ i32 0, i32 1, i32 1, i32 0, i32 -1, i32 -1 ], align 4
-
-define internal double @hex_round(double %x) nounwind memory(none) {
-entry:
-  %ax = call double @llvm.fabs.f64(double %x)
-  %big = fcmp oge double %ax, f0x4330000000000000 ; 2^52
-  br i1 %big, label %ret_same, label %do_round
-ret_same:
-  ret double %x
-do_round:
-  %ap = fadd double %ax, 0.5
-  %mag = fptosi double %ap to i64
-  %mag_d = sitofp i64 %mag to double
-  %is_neg = fcmp olt double %x, 0.0
-  %neg_d = fneg double %mag_d
-  %out = select i1 %is_neg, double %neg_d, double %mag_d
-  ret double %out
-}
 
 define internal i64 @hex_cell_hash(i32 %x, i32 %y) nounwind memory(none) {
 entry:
@@ -410,45 +392,22 @@ entry:
   ret void
 }
 
-define internal %struct.LmlIVec2 @hex_round_cell(double %x, double %y, double %z) nounwind memory(none) {
+; One exact step of floor((i * delta + bias) / n). A cube component
+; changes by at most n over the whole line, so a single carry suffices.
+define internal { i64, i64 } @hex_advance(i64 %coord, i64 %error, i64 %delta, i64 %n) nounwind memory(none) alwaysinline {
 entry:
-  %rx0 = call double @hex_round(double %x)
-  %ry0 = call double @hex_round(double %y)
-  %rz0 = call double @hex_round(double %z)
-  %ex = fsub double %rx0, %x
-  %ey = fsub double %ry0, %y
-  %ez = fsub double %rz0, %z
-  %dx = call double @llvm.fabs.f64(double %ex)
-  %dy = call double @llvm.fabs.f64(double %ey)
-  %dz = call double @llvm.fabs.f64(double %ez)
-  %c1a = fcmp ogt double %dx, %dy
-  %c1b = fcmp ogt double %dx, %dz
-  %c1 = and i1 %c1a, %c1b
-  br i1 %c1, label %fix_x, label %chk_y
-fix_x:
-  %nr0 = fneg double %ry0
-  %rx1 = fsub double %nr0, %rz0
-  br label %pack
-chk_y:
-  %c2 = fcmp ogt double %dy, %dz
-  ; Correcting y alone leaves both axial coordinates unchanged.
-  br i1 %c2, label %pack, label %fix_z
-fix_z:
-  %nx1 = fneg double %rx0
-  %rz1 = fsub double %nx1, %ry0
-  br label %pack
-pack:
-  %frx = phi double [ %rx1, %fix_x ], [ %rx0, %chk_y ], [ %rx0, %fix_z ]
-  %frz = phi double [ %rz0, %fix_x ], [ %rz0, %chk_y ], [ %rz1, %fix_z ]
-  %q = fptosi double %frx to i64
-  %r = fptosi double %frz to i64
-  %half = ashr i64 %r, 1
-  %column = add i64 %q, %half
-  %cx = trunc i64 %column to i32
-  %cy = trunc i64 %r to i32
-  %a = insertvalue %struct.LmlIVec2 poison, i32 %cx, 0
-  %cell = insertvalue %struct.LmlIVec2 %a, i32 %cy, 1
-  ret %struct.LmlIVec2 %cell
+  %sum = add nsw i64 %error, %delta
+  %inc = icmp sge i64 %sum, %n
+  %dec = icmp slt i64 %sum, 0
+  %positive = zext i1 %inc to i64
+  %negative = sext i1 %dec to i64
+  %step = or i64 %positive, %negative
+  %next = add nsw i64 %coord, %step
+  %carry = mul nsw i64 %step, %n
+  %remainder = sub nsw i64 %sum, %carry
+  %p = insertvalue { i64, i64 } poison, i64 %next, 0
+  %result = insertvalue { i64, i64 } %p, i64 %remainder, 1
+  ret { i64, i64 } %result
 }
 
 ; The count and prefix queries use the same bound for every shape.
@@ -483,38 +442,41 @@ write0:
   br i1 %more_cells, label %prep, label %done
 prep:
   %ca = call %HexCube @hex_cube(i32 %ax, i32 %ay)
-  %cax_i = extractvalue %HexCube %ca, 0
-  %cay_i = extractvalue %HexCube %ca, 1
-  %caz_i = extractvalue %HexCube %ca, 2
-  %ddx_i = extractvalue %HexCube %delta, 0
-  %ddy_i = extractvalue %HexCube %delta, 1
-  %ddz_i = extractvalue %HexCube %delta, 2
-  %cax = sitofp i64 %cax_i to double
-  %cay = sitofp i64 %cay_i to double
-  %caz = sitofp i64 %caz_i to double
-  %ddx = sitofp i64 %ddx_i to double
-  %ddy = sitofp i64 %ddy_i to double
-  %ddz = sitofp i64 %ddz_i to double
+  %ay0 = extractvalue %HexCube %ca, 1
+  %az0 = extractvalue %HexCube %ca, 2
+  %dy = extractvalue %HexCube %delta, 1
+  %dz = extractvalue %HexCube %delta, 2
+  ; At every step at least one cube coordinate is integral. The other
+  ; two sum to an integer. The original side convention prefers y, then
+  ; x, then z on a tie (reversed for a negative side). Round y and z
+  ; oppositely at exact halves and recover x from x + y + z = 0.
   %pos_side = icmp sge i32 %side, 0
-  %nudge = select i1 %pos_side, double f0x3EB0C6F7A0B5ED8D, double f0xBEB0C6F7A0B5ED8D ; +-1e-6
-  %nudge2 = fmul double %nudge, 2.0
-  %nudge3 = fmul double %nudge, 3.0
-  %nf = sitofp i64 %n to double
+  %prev = sub nuw nsw i64 %n, 1
+  %up = lshr i64 %n, 1
+  %down = lshr i64 %prev, 1
+  %bias_y = select i1 %pos_side, i64 %up, i64 %down
+  %bias_z = select i1 %pos_side, i64 %down, i64 %up
   br label %loop
 loop:
   %i = phi i32 [ 1, %prep ], [ %ni, %loop ]
-  %if = sitofp i32 %i to double
-  %t = fdiv double %if, %nf
-  %lx0 = fmul double %ddx, %t
-  %lx1 = fadd double %cax, %lx0
-  %lx = fadd double %lx1, %nudge
-  %ly0 = fmul double %ddy, %t
-  %ly1 = fadd double %cay, %ly0
-  %ly = fadd double %ly1, %nudge2
-  %lz0 = fmul double %ddz, %t
-  %lz1 = fadd double %caz, %lz0
-  %lz = fsub double %lz1, %nudge3
-  %cell = call %struct.LmlIVec2 @hex_round_cell(double %lx, double %ly, double %lz)
+  %y = phi i64 [ %ay0, %prep ], [ %ny, %loop ]
+  %z = phi i64 [ %az0, %prep ], [ %nz, %loop ]
+  %ey = phi i64 [ %bias_y, %prep ], [ %ry, %loop ]
+  %ez = phi i64 [ %bias_z, %prep ], [ %rz, %loop ]
+  %yp = call { i64, i64 } @hex_advance(i64 %y, i64 %ey, i64 %dy, i64 %n)
+  %zp = call { i64, i64 } @hex_advance(i64 %z, i64 %ez, i64 %dz, i64 %n)
+  %ny = extractvalue { i64, i64 } %yp, 0
+  %ry = extractvalue { i64, i64 } %yp, 1
+  %nz = extractvalue { i64, i64 } %zp, 0
+  %rz = extractvalue { i64, i64 } %zp, 1
+  %neg_y = sub nsw i64 0, %ny
+  %nx = sub nsw i64 %neg_y, %nz
+  %half = ashr i64 %nz, 1
+  %column = add nsw i64 %nx, %half
+  %cx = trunc i64 %column to i32
+  %cy = trunc i64 %nz to i32
+  %pair = insertvalue %struct.LmlIVec2 poison, i32 %cx, 0
+  %cell = insertvalue %struct.LmlIVec2 %pair, i32 %cy, 1
   %i64 = zext i32 %i to i64
   %slot = getelementptr %struct.LmlIVec2, ptr %out_buf, i64 %i64
   store %struct.LmlIVec2 %cell, ptr %slot, align 4

@@ -351,6 +351,7 @@ entry:
   call void @test_audio_loop()
   call void @test_wrap_width()
   call void @test_hex_arithmetic()
+  call void @test_hex_line_ties()
   call void @test_hex_prefix()
 
   ret void
@@ -460,6 +461,41 @@ entry:
   %ok = and i1 %angles, %correct
   %result = zext i1 %ok to i32
   call void @lml_test_record(ptr @hex_arithmetic_name, i32 %result)
+  ret void
+}
+
+@hex_line_name = private constant [14 x i8] c"hex/line_ties\00"
+
+; First step of a nearly half-way line and of a true tie. A small
+; prefix must suffice even when the full line spans a million cells.
+define internal i1 @check_hex_step(i32 %bx, i32 %side, i32 %x, i32 %y) nounwind {
+entry:
+  %cells = alloca [4 x i32], align 4
+  %n = call i32 @lml_hex_line(i32 0, i32 0, i32 %bx, i32 -500000, i32 %side, ptr %cells, i32 2)
+  %xp = getelementptr i32, ptr %cells, i32 2
+  %yp = getelementptr i32, ptr %cells, i32 3
+  %actual_x = load i32, ptr %xp, align 4
+  %actual_y = load i32, ptr %yp, align 4
+  %length = add i32 %bx, 250001
+  %count_ok = icmp eq i32 %n, %length
+  %x_ok = icmp eq i32 %actual_x, %x
+  %y_ok = icmp eq i32 %actual_y, %y
+  %cell_ok = and i1 %x_ok, %y_ok
+  %ok = and i1 %cell_ok, %count_ok
+  ret i1 %ok
+}
+
+define internal void @test_hex_line_ties() nounwind {
+entry:
+  %a = call i1 @check_hex_step(i32 750001, i32 0, i32 1, i32 0)
+  %b = call i1 @check_hex_step(i32 750001, i32 -1, i32 1, i32 0)
+  %c = call i1 @check_hex_step(i32 750000, i32 0, i32 0, i32 -1)
+  %d = call i1 @check_hex_step(i32 750000, i32 -1, i32 1, i32 0)
+  %strict = and i1 %a, %b
+  %tie = and i1 %c, %d
+  %ok = and i1 %strict, %tie
+  %result = zext i1 %ok to i32
+  call void @lml_test_record(ptr @hex_line_name, i32 %result)
   ret void
 }
 
