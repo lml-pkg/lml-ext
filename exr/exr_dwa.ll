@@ -132,7 +132,10 @@ not_found:
 @md_renderTimeSeconds = private unnamed_addr constant [18 x i8] c"renderTimeSeconds\00", align 1
 @md_samplesPerPixel = private unnamed_addr constant [16 x i8] c"samplesPerPixel\00", align 1
 @md_MSE = private unnamed_addr constant [4 x i8] c"MSE\00", align 1
-@exr_attrs = private constant [16 x %struct.ExrAttr] [
+@md_worldToCamera = private unnamed_addr constant [14 x i8] c"worldToCamera\00", align 1
+@md_worldToNDC = private unnamed_addr constant [11 x i8] c"worldToNDC\00", align 1
+@md_m44f = private unnamed_addr constant [5 x i8] c"m44f\00", align 1
+@exr_attrs = private constant [18 x %struct.ExrAttr] [
   %struct.ExrAttr { ptr @s_exr_channels, ptr @s_exr_chlist, i32 0 },
   %struct.ExrAttr { ptr @s_exr_compression, ptr @s_exr_compression, i32 1 },
   %struct.ExrAttr { ptr @s_exr_dataWindow, ptr @s_exr_box2i, i32 16 },
@@ -148,7 +151,9 @@ not_found:
   %struct.ExrAttr { ptr @md_chromaticities, ptr @md_chromaticities, i32 32 },
   %struct.ExrAttr { ptr @md_renderTimeSeconds, ptr @s_exr_float, i32 4 },
   %struct.ExrAttr { ptr @md_samplesPerPixel, ptr @s_exr_int, i32 4 },
-  %struct.ExrAttr { ptr @md_MSE, ptr @s_exr_float, i32 4 }
+  %struct.ExrAttr { ptr @md_MSE, ptr @s_exr_float, i32 4 },
+  %struct.ExrAttr { ptr @md_worldToCamera, ptr @md_m44f, i32 64 },
+  %struct.ExrAttr { ptr @md_worldToNDC, ptr @md_m44f, i32 64 }
 ]
 
 ; Lazy-initialized 65536-entry dwaCompressorToLinear half LUT
@@ -3992,8 +3997,8 @@ fail:
 ; only after checking both names and the complete value extent.
 define internal i64 @exr_attributes(ptr %buf, i64 %len, i64 %start, i64 %limit, i1 %mp, ptr captures(none) %values, ptr captures(none) %sizes) nounwind {
 entry:
-  store [16 x ptr] zeroinitializer, ptr %values, align 8
-  store [16 x i32] zeroinitializer, ptr %sizes, align 4
+  store [18 x ptr] zeroinitializer, ptr %values, align 8
+  store [18 x i32] zeroinitializer, ptr %sizes, align 4
   br label %attr_loop
 attr_loop:
   %pos = phi i64 [ %start, %entry ], [ %next_pos, %next ], [ %next_pos, %unexpected ], [ %next_pos, %save ]
@@ -4050,7 +4055,7 @@ lookup:
   br i1 %found, label %check, label %next
 next:
   %i1 = add i64 %i, 1
-  %more = icmp ult i64 %i1, 16
+  %more = icmp ult i64 %i1, 18
   br i1 %more, label %lookup, label %attr_loop
 
 check:
@@ -4071,7 +4076,7 @@ check:
   %valid = and i1 %a, %size_ok
   br i1 %valid, label %save, label %unexpected
 unexpected:
-  ; These four names are ancillary. Preserve the decoder's historical
+  ; These names are ancillary. Preserve the decoder's historical
   ; behavior for files using a different type or a nonstandard size.
   %optional = icmp uge i64 %i, 12
   br i1 %optional, label %attr_loop, label %fail
@@ -4148,8 +4153,8 @@ finish:
 ; Check every part before exposing any chunk to a decoder. Keep only part 0.
 define hidden i32 @exr_read_headers(ptr %buf, i64 %len, ptr captures(none) %header, ptr captures(none) %chs, ptr %metadata) nounwind {
 entry:
-  %values = alloca [16 x ptr], align 8
-  %sizes = alloca [16 x i32], align 4
+  %values = alloca [18 x ptr], align 8
+  %sizes = alloca [18 x i32], align 4
   %scratch = alloca [64 x %struct.LmlExrChannelDesc], align 8
   %nn = icmp ne ptr %buf, null
   %enough = icmp sge i64 %len, 16
@@ -4878,14 +4883,9 @@ next7:
 }
 
 ; Part zero, complete header only: no offset table or pixel payload needed.
-; API: Inspect part-zero metadata in borrowed EXR bytes. Supply a writable LmlExrMetadata and check success before use.
-define dso_local i32 @lml_exr_read_metadata(ptr %buf, i64 %len, ptr %out) nounwind {
+define internal i1 @exr_read_part_zero(ptr %buf, i64 %len, ptr captures(none) %values) nounwind {
 entry:
-  %values = alloca [16 x ptr], align 8
-  %sizes = alloca [16 x i32], align 4
-  %missing = icmp eq ptr %out, null
-  br i1 %missing, label %fail, label %validate
-validate:
+  %sizes = alloca [18 x i32], align 4
   %nn = icmp ne ptr %buf, null
   %enough = icmp sge i64 %len, 16
   %in = and i1 %nn, %enough
@@ -4915,10 +4915,58 @@ magic:
 read:
   %end = call i64 @exr_attributes(ptr %buf, i64 %len, i64 8, i64 %limit, i1 %mp, ptr %values, ptr %sizes)
   %parsed = icmp ne i64 %end, 0
+  ret i1 %parsed
+fail:
+  ret i1 false
+}
+
+; API: Inspect part-zero metadata in borrowed EXR bytes. Supply a writable LmlExrMetadata and check success before use.
+define dso_local i32 @lml_exr_read_metadata(ptr %buf, i64 %len, ptr %out) nounwind {
+entry:
+  %values = alloca [18 x ptr], align 8
+  %missing = icmp eq ptr %out, null
+  br i1 %missing, label %fail, label %validate
+validate:
+  %parsed = call i1 @exr_read_part_zero(ptr %buf, i64 %len, ptr %values)
   br i1 %parsed, label %copy, label %fail
 copy:
   call void @copy_metadata(ptr %values, ptr %out)
   ret i32 1
 fail:
   ret i32 0
+}
+
+; The presence bit is independent of whether the caller requested a copy.
+define internal i1 @copy_transform(ptr captures(address_is_null) %src, ptr captures(address_is_null) %dst) nounwind memory(argmem: readwrite) {
+entry:
+  %present = icmp ne ptr %src, null
+  %requested = icmp ne ptr %dst, null
+  %copy = and i1 %present, %requested
+  br i1 %copy, label %write, label %done
+write:
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 64, i1 false)
+  br label %done
+done:
+  ret i1 %present
+}
+
+; API: Inspect the first header in borrowed EXR bytes. Return -1 on error or a presence mask (1 for worldToCamera, 2 for worldToNDC). Each output is null or 16 writable floats in file order. Absent attributes leave their outputs untouched.
+define dso_local i32 @lml_exr_read_transforms(ptr %buf, i64 %len, ptr captures(address_is_null) %world_to_camera, ptr captures(address_is_null) %world_to_ndc) nounwind {
+entry:
+  %values = alloca [18 x ptr], align 8
+  %parsed = call i1 @exr_read_part_zero(ptr %buf, i64 %len, ptr %values)
+  br i1 %parsed, label %copy, label %fail
+copy:
+  %cp = getelementptr ptr, ptr %values, i64 16
+  %np = getelementptr ptr, ptr %values, i64 17
+  %camera = load ptr, ptr %cp, align 8
+  %ndc = load ptr, ptr %np, align 8
+  %has_camera = call i1 @copy_transform(ptr %camera, ptr %world_to_camera)
+  %has_ndc = call i1 @copy_transform(ptr %ndc, ptr %world_to_ndc)
+  %lo = zext i1 %has_camera to i32
+  %hi = select i1 %has_ndc, i32 2, i32 0
+  %mask = or i32 %lo, %hi
+  ret i32 %mask
+fail:
+  ret i32 -1
 }

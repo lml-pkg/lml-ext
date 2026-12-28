@@ -3506,5 +3506,86 @@ entry:
   %valid = and i32 %singles, %pairs
   %passed = select i1 %rejected, i32 %valid, i32 0
   call void @lml_test_record(ptr @t_exr_transforms, i32 %passed)
+  call void @test_exr_read_transforms()
+  ret void
+}
+
+@t_exr_read_transforms = private constant [20 x i8] c"exr/read transforms\00"
+
+declare i32 @lml_exr_read_transforms(ptr, i64, ptr, ptr)
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+
+; Seed each destination with the opposite matrix to detect unwanted writes.
+define internal i32 @check_exr_read_transforms(ptr %buf, i64 %len, i32 %mask) nounwind {
+entry:
+  %camera = alloca [16 x float], align 4
+  %ndc = alloca [16 x float], align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr %camera, ptr @ndc_matrix, i64 64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %ndc, ptr @camera_matrix, i64 64, i1 false)
+  %query = call i32 @lml_exr_read_transforms(ptr %buf, i64 %len, ptr null, ptr null)
+  %got = call i32 @lml_exr_read_transforms(ptr %buf, i64 %len, ptr %camera, ptr %ndc)
+  %qa = icmp eq i32 %query, %mask
+  %qb = icmp eq i32 %got, %mask
+  %both = and i1 %qa, %qb
+  %valid = icmp sge i32 %mask, 0
+  %bits = select i1 %valid, i32 %mask, i32 0
+  %has_camera = trunc i32 %bits to i1
+  %has_ndc = icmp uge i32 %bits, 2
+  %c = select i1 %has_camera, ptr @camera_matrix, ptr @ndc_matrix
+  %d = select i1 %has_ndc, ptr @ndc_matrix, ptr @camera_matrix
+  %ok_c = call i32 @lml_slice_eq(ptr %camera, i32 64, ptr %c, i32 64, i32 0)
+  %ok_d = call i32 @lml_slice_eq(ptr %ndc, i32 64, ptr %d, i32 64, i32 0)
+  %values = and i32 %ok_c, %ok_d
+  %ok = select i1 %both, i32 %values, i32 0
+  ret i32 %ok
+}
+
+; Append the two attributes before the tiled fixture's header terminator.
+; No offset table or pixels are supplied to the reader.
+define internal void @test_exr_read_transforms() nounwind {
+entry:
+  %buf = alloca [476 x i8], align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr @c_exr_tiled_decy, i64 304, i1 false)
+  %c = getelementptr i8, ptr %buf, i64 304
+  %camera = getelementptr i8, ptr %c, i64 23
+  %d = getelementptr i8, ptr %camera, i64 64
+  %ndc = getelementptr i8, ptr %d, i64 20
+  %end = getelementptr i8, ptr %ndc, i64 64
+  call void @llvm.memcpy.p0.p0.i64(ptr %c, ptr @camera_attr, i64 23, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %camera, ptr @camera_matrix, i64 64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr @ndc_attr, i64 20, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %ndc, ptr @ndc_matrix, i64 64, i1 false)
+  store i8 0, ptr %end, align 1
+  %none = call i32 @check_exr_read_transforms(ptr @c_exr_tiled_decy, i64 305, i32 0)
+  %both = call i32 @check_exr_read_transforms(ptr %buf, i64 476, i32 3)
+  %missing_end = call i32 @check_exr_read_transforms(ptr %buf, i64 475, i32 -1)
+  %truncated = call i32 @check_exr_read_transforms(ptr %buf, i64 474, i32 -1)
+
+  ; A nonstandard type must not hide the other, correctly typed attribute.
+  %ct = getelementptr i8, ptr %c, i64 17
+  %dt = getelementptr i8, ptr %d, i64 14
+  store i8 100, ptr %ct, align 1
+  %only_ndc = call i32 @check_exr_read_transforms(ptr %buf, i64 476, i32 2)
+  store i8 102, ptr %ct, align 1
+  store i8 100, ptr %dt, align 1
+  %only_camera = call i32 @check_exr_read_transforms(ptr %buf, i64 476, i32 1)
+  store i8 102, ptr %dt, align 1
+
+  ; A complete but undersized m44f is optional. An invalid extent is fatal.
+  %size = getelementptr i8, ptr %d, i64 16
+  %short_end = getelementptr i8, ptr %ndc, i64 63
+  store i32 63, ptr %size, align 1
+  store i8 0, ptr %short_end, align 1
+  %short = call i32 @check_exr_read_transforms(ptr %buf, i64 475, i32 1)
+  store i32 -1, ptr %size, align 1
+  %bad = call i32 @check_exr_read_transforms(ptr %buf, i64 475, i32 -1)
+  %a = and i32 %none, %both
+  %b = and i32 %missing_end, %truncated
+  %e = and i32 %only_camera, %only_ndc
+  %f = and i32 %short, %bad
+  %ab = and i32 %a, %b
+  %ef = and i32 %e, %f
+  %passed = and i32 %ab, %ef
+  call void @lml_test_record(ptr @t_exr_read_transforms, i32 %passed)
   ret void
 }
