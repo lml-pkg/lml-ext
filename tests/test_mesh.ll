@@ -4,6 +4,9 @@ declare void @lml_test_record(ptr, i32)
 @t_refine = private unnamed_addr constant [33 x i8] c"mesh/shared midpoint without UVs\00", align 1
 @t_displace = private unnamed_addr constant [45 x i8] c"mesh/channel mean, normals and inherited IDs\00", align 1
 
+@t_range = private unnamed_addr constant [40 x i8] c"mesh/scaled edges and rounded midpoints\00"
+@t_height = private unnamed_addr constant [38 x i8] c"mesh/finite HDR mean and repeated UVs\00"
+
 define dso_local void @test_mesh_all() nounwind {
 entry:
   %mixed = call i32 @test_mixed_mesh()
@@ -16,6 +19,14 @@ entry:
   call void @lml_test_record(ptr @t_refine, i32 %refine)
   %displace = call i32 @test_displace()
   call void @lml_test_record(ptr @t_displace, i32 %displace)
+  %large = call i32 @mesh_range(float f0x62800000, float 0.0, i1 false)
+  %tiny = call i32 @mesh_range(float f0x12800000, float 0.0, i1 false)
+  %stalled = call i32 @mesh_range(float 2.0, float 16777216.0, i1 false)
+  %sizes = and i32 %large, %tiny
+  %edges = and i32 %sizes, %stalled
+  call void @lml_test_record(ptr @t_range, i32 %edges)
+  %height = call i32 @mesh_range(float 1.0, float 0.0, i1 true)
+  call void @lml_test_record(ptr @t_height, i32 %height)
   ret void
 }
 
@@ -152,6 +163,88 @@ define internal i32 @test_displace() nounwind {
 entry:
   %result = call i32 @refine_square(ptr @displace, i64 276, i1 true)
   ret i32 %result
+}
+
+; Four channels of 2^126 average to 2^126, even though their sum
+; overflows FP32. A scale of 2^-126 should move every vertex by +1.
+@bright = private constant [4 x float] [float f0x7E800000, float f0x7E800000, float f0x7E800000, float f0x7E800000]
+@hdr = private constant %struct.LmlImage { i32 1, i32 1, i32 4, i32 2, i32 0, i32 0, ptr @bright, i64 16 }
+
+define internal i32 @mesh_range(float %side, float %offset, i1 %move) nounwind {
+entry:
+  %m = alloca %struct.LmlPlyTriQuadMesh, align 8
+  %read = call i32 @lml_ply_triquad_read_buf(ptr @displace, i64 276, ptr %m)
+  %loaded = icmp eq i32 %read, 1
+  br i1 %loaded, label %setup, label %fail
+setup:
+  %mesh = load %struct.LmlPlyTriQuadMesh, ptr %m, align 8
+  %pos = extractvalue %struct.LmlPlyTriQuadMesh %mesh, 2
+  %uv = extractvalue %struct.LmlPlyTriQuadMesh %mesh, 4
+  %threshold = fmul float %side, 1.25
+  br label %scale
+scale:
+  %i = phi i64 [ 0, %setup ], [ %next, %scale ]
+  %q = udiv i64 %i, 2
+  %k = add i64 %i, %q
+  %pp = getelementptr float, ptr %pos, i64 %k
+  %up = getelementptr float, ptr %uv, i64 %i
+  %v = load float, ptr %pp, align 4
+  %s = fmul float %v, %side
+  %value = fadd float %s, %offset
+  store float %value, ptr %pp, align 4
+  store float f0x7F000000, ptr %up, align 4
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, 8
+  br i1 %more, label %scale, label %choose
+choose:
+  br i1 %move, label %displace, label %refine
+displace:
+  %d = call i32 @lml_mesh_displace_triquad_from_image_inplace(ptr %m, ptr @hdr, float f0x00800000, float 2.0, float %threshold)
+  br label %check
+refine:
+  %r = call i32 @lml_mesh_refine_triquad_inplace(ptr %m, float %threshold)
+  br label %check
+check:
+  %ok = phi i32 [ %d, %displace ], [ %r, %refine ]
+  %success = icmp eq i32 %ok, 1
+  br i1 %success, label %counts, label %fail
+counts:
+  %result = load %struct.LmlPlyTriQuadMesh, ptr %m, align 8
+  %nv = extractvalue %struct.LmlPlyTriQuadMesh %result, 0
+  %nt = extractvalue %struct.LmlPlyTriQuadMesh %result, 5
+  ; At 2^24 the diagonal midpoint rounds to an existing endpoint.
+  %stuck = fcmp one float %offset, 0.0
+  %expected_v = select i1 %stuck, i32 4, i32 5
+  %expected_t = select i1 %stuck, i32 6, i32 12
+  %vok = icmp eq i32 %nv, %expected_v
+  %tok = icmp eq i32 %nt, %expected_t
+  %valid = and i1 %vok, %tok
+  br i1 %valid, label %verify, label %fail
+verify:
+  br i1 %stuck, label %pass, label %mid
+mid:
+  %points = extractvalue %struct.LmlPlyTriQuadMesh %result, 2
+  %coords = extractvalue %struct.LmlPlyTriQuadMesh %result, 4
+  %px = getelementptr float, ptr %points, i64 12
+  %pz = getelementptr float, ptr %points, i64 14
+  %pu = getelementptr float, ptr %coords, i64 8
+  %x = load float, ptr %px, align 4
+  %z = load float, ptr %pz, align 4
+  %u = load float, ptr %pu, align 4
+  %half = fmul float %side, 0.5
+  %height = select i1 %move, float 1.0, float 0.0
+  %xok = fcmp oeq float %x, %half
+  %zok = fcmp oeq float %z, %height
+  %uok = fcmp oeq float %u, f0x7F000000
+  %xz = and i1 %xok, %zok
+  %all = and i1 %xz, %uok
+  br i1 %all, label %pass, label %fail
+pass:
+  call void @lml_ply_triquad_free(ptr %m)
+  ret i32 1
+fail:
+  call void @lml_ply_triquad_free(ptr %m)
+  ret i32 0
 }
 
 @t_normals = private constant [41 x i8] c"mesh/FP32 weighted normals across scales\00"

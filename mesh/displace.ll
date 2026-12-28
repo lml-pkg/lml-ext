@@ -24,7 +24,9 @@ declare ptr @lml_alloc_zero(i64)
 declare ptr @lml_realloc(ptr, i64)
 declare void @lml_free(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
-declare float @llvm.sqrt.f32(float)
+declare double @llvm.sqrt.f64(double)
+declare double @llvm.fabs.f64(double)
+declare double @lml_floor(double) nounwind memory(none)
 
 declare i64 @lml_mix_bits(i64)
 declare i32 @lml_img_validate(ptr) nounwind memory(argmem: read)
@@ -419,73 +421,65 @@ fail:
 ; Recursive Edge-Bisection Refinement + Parallel Displacement
 ; ============================================================================
 
-define internal float @vert_dist(ptr %p_arr, i32 %a, i32 %b) nounwind memory(read) alwaysinline {
+; All finite FP32 endpoint differences and their squares fit in FP64.
+; Widen before subtracting, including when both endpoints are very large.
+define internal <3 x double> @mesh_xyz(ptr captures(none) %array, i32 %i) nounwind memory(argmem: read) alwaysinline {
 entry:
-  %a64 = sext i32 %a to i64
-  %b64 = sext i32 %b to i64
-  %oa = mul i64 %a64, 3
-  %ob = mul i64 %b64, 3
-  %oa1 = add i64 %oa, 1
-  %oa2 = add i64 %oa, 2
-  %ob1 = add i64 %ob, 1
-  %ob2 = add i64 %ob, 2
-  %paxp = getelementptr float, ptr %p_arr, i64 %oa
-  %payp = getelementptr float, ptr %p_arr, i64 %oa1
-  %pazp = getelementptr float, ptr %p_arr, i64 %oa2
-  %pbxp = getelementptr float, ptr %p_arr, i64 %ob
-  %pbyp = getelementptr float, ptr %p_arr, i64 %ob1
-  %pbzp = getelementptr float, ptr %p_arr, i64 %ob2
-  %ax = load float, ptr %paxp, align 4
-  %ay = load float, ptr %payp, align 4
-  %az = load float, ptr %pazp, align 4
-  %bx = load float, ptr %pbxp, align 4
-  %by = load float, ptr %pbyp, align 4
-  %bz = load float, ptr %pbzp, align 4
-  %dx = fsub float %ax, %bx
-  %dy = fsub float %ay, %by
-  %dz = fsub float %az, %bz
-  %x2 = fmul float %dx, %dx
-  %y2 = fmul float %dy, %dy
-  %z2 = fmul float %dz, %dz
-  %s0 = fadd float %x2, %y2
-  %s = fadd float %s0, %z2
-  %d = call float @llvm.sqrt.f32(float %s)
-  ret float %d
+  %idx = zext i32 %i to i64
+  %off = mul i64 %idx, 3
+  %p = getelementptr float, ptr %array, i64 %off
+  %xyz = load <3 x float>, ptr %p, align 4
+  %wide = fpext <3 x float> %xyz to <3 x double>
+  ret <3 x double> %wide
 }
 
-define internal void @tq_refine(ptr %m, ptr %em, float %max_dist, i32 %v0, i32 %v1, i32 %v2, i32 %depth, ptr %err_p) nounwind {
+define internal double @mesh_len_sq(<3 x double> %v) nounwind memory(none) alwaysinline {
+entry:
+  %sq = fmul <3 x double> %v, %v
+  %x = extractelement <3 x double> %sq, i32 0
+  %y = extractelement <3 x double> %sq, i32 1
+  %z = extractelement <3 x double> %sq, i32 2
+  %xy = fadd double %x, %y
+  %r = fadd double %xy, %z
+  ret double %r
+}
+
+define internal void @tq_refine(ptr %m, ptr %em, double %limit_sq, i32 %v0, i32 %v1, i32 %v2, i32 %depth, ptr %err_p) nounwind {
 entry:
   %ef = load i32, ptr %err_p, align 4
   %has_err = icmp ne i32 %ef, 0
-  br i1 %has_err, label %ret_abort, label %check_edges
+  br i1 %has_err, label %ret_abort, label %check_limit
 ret_abort:
   ret void
-
+check_limit:
+  %at_cap = icmp sge i32 %depth, 32
+  %disabled = fcmp oeq double %limit_sq, 0.0
+  %skip = or i1 %at_cap, %disabled
+  br i1 %skip, label %emit, label %check_edges
 check_edges:
   %pp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 2
   %p_arr = load ptr, ptr %pp, align 8
-  %d01 = call float @vert_dist(ptr %p_arr, i32 %v0, i32 %v1)
-  %d12 = call float @vert_dist(ptr %p_arr, i32 %v1, i32 %v2)
-  %d20 = call float @vert_dist(ptr %p_arr, i32 %v2, i32 %v0)
-
-  ; Stop if depth >= 32, max_dist <= 0 / NaN / Inf, any edge non-finite, or all edges < max_dist
-  %at_cap = icmp sge i32 %depth, 32
-  %nf0 = fcmp uge float %d01, f0x7F800000
-  %nf1 = fcmp uge float %d12, f0x7F800000
-  %nf2 = fcmp uge float %d20, f0x7F800000
+  %p0 = call <3 x double> @mesh_xyz(ptr %p_arr, i32 %v0)
+  %p1 = call <3 x double> @mesh_xyz(ptr %p_arr, i32 %v1)
+  %p2 = call <3 x double> @mesh_xyz(ptr %p_arr, i32 %v2)
+  %e01 = fsub <3 x double> %p0, %p1
+  %e12 = fsub <3 x double> %p1, %p2
+  %e20 = fsub <3 x double> %p2, %p0
+  %d01 = call double @mesh_len_sq(<3 x double> %e01)
+  %d12 = call double @mesh_len_sq(<3 x double> %e12)
+  %d20 = call double @mesh_len_sq(<3 x double> %e20)
+  ; A nonfinite input vertex still disables splitting this triangle.
+  %nf0 = fcmp uge double %d01, +inf
+  %nf1 = fcmp uge double %d12, +inf
+  %nf2 = fcmp uge double %d20, +inf
   %nf01 = or i1 %nf0, %nf1
   %any_nf = or i1 %nf01, %nf2
-  %c0 = fcmp ult float %d01, %max_dist
-  %c1 = fcmp ult float %d12, %max_dist
-  %c2 = fcmp ult float %d20, %max_dist
+  %c0 = fcmp olt double %d01, %limit_sq
+  %c1 = fcmp olt double %d12, %limit_sq
+  %c2 = fcmp olt double %d20, %limit_sq
   %c01 = and i1 %c0, %c1
   %all_ok = and i1 %c01, %c2
-  %bad_md0 = fcmp ule float %max_dist, 0.0
-  %bad_md1 = fcmp uge float %max_dist, f0x7F800000
-  %bad_md = or i1 %bad_md0, %bad_md1
-  %stop0 = or i1 %all_ok, %bad_md
-  %stop1 = or i1 %stop0, %at_cap
-  %stop = or i1 %stop1, %any_nf
+  %stop = or i1 %all_ok, %any_nf
   br i1 %stop, label %emit, label %pick_longest
 emit:
   %pok = call i32 @tq_push_tri(ptr %m, i32 %v0, i32 %v1, i32 %v2)
@@ -498,28 +492,28 @@ ret_ok:
   ret void
 
 pick_longest:
-  %g01_12 = fcmp ogt float %d01, %d12
+  %g01_12 = fcmp ogt double %d01, %d12
   br i1 %g01_12, label %cmp01_20, label %cmp12_20
 cmp01_20:
-  %g01_20 = fcmp ogt float %d01, %d20
+  %g01_20 = fcmp ogt double %d01, %d20
   %a0 = select i1 %g01_20, i32 %v0, i32 %v2
   %b0 = select i1 %g01_20, i32 %v1, i32 %v0
   %c0_v = select i1 %g01_20, i32 %v2, i32 %v1
-  %dmax0 = select i1 %g01_20, float %d01, float %d20
+  %dmax0 = select i1 %g01_20, double %d01, double %d20
   br label %got_order
 cmp12_20:
-  %g12_20 = fcmp ogt float %d12, %d20
+  %g12_20 = fcmp ogt double %d12, %d20
   %a1 = select i1 %g12_20, i32 %v1, i32 %v2
   %b1 = select i1 %g12_20, i32 %v2, i32 %v0
   %c1_v = select i1 %g12_20, i32 %v0, i32 %v1
-  %dmax1 = select i1 %g12_20, float %d12, float %d20
+  %dmax1 = select i1 %g12_20, double %d12, double %d20
   br label %got_order
 
 got_order:
   %va = phi i32 [ %a0, %cmp01_20 ], [ %a1, %cmp12_20 ]
   %vb = phi i32 [ %b0, %cmp01_20 ], [ %b1, %cmp12_20 ]
   %vc = phi i32 [ %c0_v, %cmp01_20 ], [ %c1_v, %cmp12_20 ]
-  %dmax = phi float [ %dmax0, %cmp01_20 ], [ %dmax1, %cmp12_20 ]
+  %dmax = phi double [ %dmax0, %cmp01_20 ], [ %dmax1, %cmp12_20 ]
   %swap = icmp sgt i32 %va, %vb
   %elo = select i1 %swap, i32 %vb, i32 %va
   %ehi = select i1 %swap, i32 %va, i32 %vb
@@ -529,122 +523,103 @@ got_order:
   %ekey = or i64 %ek0, %ehi64
   %found = call i32 @emap_get(ptr %em, i64 %ekey)
   %has_mid = icmp ne i32 %found, -1
-  br i1 %has_mid, label %chk_shorten, label %make_mid
+  br i1 %has_mid, label %recurse, label %make_mid
 
 make_mid:
-  ; Compute midpoint p, n, uv
-  %p_arr2 = load ptr, ptr %pp, align 8
+  %pa = call <3 x double> @mesh_xyz(ptr %p_arr, i32 %va)
+  %pb = call <3 x double> @mesh_xyz(ptr %p_arr, i32 %vb)
+  %sum = fadd <3 x double> %pa, %pb
+  %avg = fmul <3 x double> %sum, <double 0.5, double 0.5, double 0.5>
+  %mid = fptrunc <3 x double> %avg to <3 x float>
+  ; Test the rounded vertex before modifying the mesh or its edge map.
+  ; Both faces sharing a cached midpoint can then reuse it unconditionally.
+  %rounded = fpext <3 x float> %mid to <3 x double>
+  %ea = fsub <3 x double> %pa, %rounded
+  %eb = fsub <3 x double> %pb, %rounded
+  %da = call double @mesh_len_sq(<3 x double> %ea)
+  %db = call double @mesh_len_sq(<3 x double> %eb)
+  %sh_a = fcmp olt double %da, %dmax
+  %sh_b = fcmp olt double %db, %dmax
+  %shortened = and i1 %sh_a, %sh_b
+  br i1 %shortened, label %attributes, label %emit
+
+attributes:
   %np = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 3
   %uvp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 4
   %n_arr = load ptr, ptr %np, align 8
   %uv_arr = load ptr, ptr %uvp, align 8
-  %va64 = sext i32 %va to i64
-  %vb64 = sext i32 %vb to i64
-  %oa = mul i64 %va64, 3
-  %ob = mul i64 %vb64, 3
-  %oa1 = add i64 %oa, 1
-  %oa2 = add i64 %oa, 2
-  %ob1 = add i64 %ob, 1
-  %ob2 = add i64 %ob, 2
-
-  %paxp = getelementptr float, ptr %p_arr2, i64 %oa
-  %payp = getelementptr float, ptr %p_arr2, i64 %oa1
-  %pazp = getelementptr float, ptr %p_arr2, i64 %oa2
-  %pbxp = getelementptr float, ptr %p_arr2, i64 %ob
-  %pbyp = getelementptr float, ptr %p_arr2, i64 %ob1
-  %pbzp = getelementptr float, ptr %p_arr2, i64 %ob2
-  %pax = load float, ptr %paxp, align 4
-  %pay = load float, ptr %payp, align 4
-  %paz = load float, ptr %pazp, align 4
-  %pbx = load float, ptr %pbxp, align 4
-  %pby = load float, ptr %pbyp, align 4
-  %pbz = load float, ptr %pbzp, align 4
-  %spx = fadd float %pax, %pbx
-  %spy = fadd float %pay, %pby
-  %spz = fadd float %paz, %pbz
-  %mpx = fmul float %spx, 0.5
-  %mpy = fmul float %spy, 0.5
-  %mpz = fmul float %spz, 0.5
-
-  ; Midpoint normal (normalized if nonzero)
-  %naxp = getelementptr float, ptr %n_arr, i64 %oa
-  %nayp = getelementptr float, ptr %n_arr, i64 %oa1
-  %nazp = getelementptr float, ptr %n_arr, i64 %oa2
-  %nbxp = getelementptr float, ptr %n_arr, i64 %ob
-  %nbyp = getelementptr float, ptr %n_arr, i64 %ob1
-  %nbzp = getelementptr float, ptr %n_arr, i64 %ob2
-  %nax = load float, ptr %naxp, align 4
-  %nay = load float, ptr %nayp, align 4
-  %naz = load float, ptr %nazp, align 4
-  %nbx = load float, ptr %nbxp, align 4
-  %nby = load float, ptr %nbyp, align 4
-  %nbz = load float, ptr %nbzp, align 4
-  %snx = fadd float %nax, %nbx
-  %sny = fadd float %nay, %nby
-  %snz = fadd float %naz, %nbz
-  %nx2 = fmul float %snx, %snx
-  %ny2 = fmul float %sny, %sny
-  %nz2 = fmul float %snz, %snz
-  %ns0 = fadd float %nx2, %ny2
-  %nlsq = fadd float %ns0, %nz2
-  %npos = fcmp ogt float %nlsq, 0.0
-  %nlen = call float @llvm.sqrt.f32(float %nlsq)
-  %qnx = fdiv float %snx, %nlen
-  %qny = fdiv float %sny, %nlen
-  %qnz = fdiv float %snz, %nlen
-  %mnx = select i1 %npos, float %qnx, float %snx
-  %mny = select i1 %npos, float %qny, float %sny
-  %mnz = select i1 %npos, float %qnz, float %snz
-
-  ; A geometry-only mesh need not provide texture coordinates.
+  %na = call <3 x double> @mesh_xyz(ptr %n_arr, i32 %va)
+  %nb = call <3 x double> @mesh_xyz(ptr %n_arr, i32 %vb)
+  %nsum = fadd <3 x double> %na, %nb
+  %nlsq = call double @mesh_len_sq(<3 x double> %nsum)
+  %npos = fcmp ogt double %nlsq, 0.0
+  %nlen = call double @llvm.sqrt.f64(double %nlsq)
+  %safe = select i1 %npos, double %nlen, double 1.0
+  %one = insertelement <3 x double> poison, double %safe, i32 0
+  %lens = shufflevector <3 x double> %one, <3 x double> poison, <3 x i32> zeroinitializer
+  %unit = fdiv <3 x double> %nsum, %lens
+  %normal = fptrunc <3 x double> %unit to <3 x float>
   %has_uv = icmp ne ptr %uv_arr, null
   br i1 %has_uv, label %midpoint_uv, label %append
 midpoint_uv:
-  %ua = shl i64 %va64, 1
-  %ub = shl i64 %vb64, 1
-  %ua1 = add i64 %ua, 1
-  %ub1 = add i64 %ub, 1
-  %uaxp = getelementptr float, ptr %uv_arr, i64 %ua
-  %uayp = getelementptr float, ptr %uv_arr, i64 %ua1
-  %ubxp = getelementptr float, ptr %uv_arr, i64 %ub
-  %ubyp = getelementptr float, ptr %uv_arr, i64 %ub1
-  %uax = load float, ptr %uaxp, align 4
-  %uay = load float, ptr %uayp, align 4
-  %ubx = load float, ptr %ubxp, align 4
-  %uby = load float, ptr %ubyp, align 4
-  %sux = fadd float %uax, %ubx
-  %suy = fadd float %uay, %uby
-  %mx = fmul float %sux, 0.5
-  %my = fmul float %suy, 0.5
+  %va64 = zext i32 %va to i64
+  %vb64 = zext i32 %vb to i64
+  %uap = getelementptr <2 x float>, ptr %uv_arr, i64 %va64
+  %ubp = getelementptr <2 x float>, ptr %uv_arr, i64 %vb64
+  %ua = load <2 x float>, ptr %uap, align 4
+  %ub = load <2 x float>, ptr %ubp, align 4
+  %uad = fpext <2 x float> %ua to <2 x double>
+  %ubd = fpext <2 x float> %ub to <2 x double>
+  %usum = fadd <2 x double> %uad, %ubd
+  %uavg = fmul <2 x double> %usum, <double 0.5, double 0.5>
+  %uvmid = fptrunc <2 x double> %uavg to <2 x float>
   br label %append
 append:
-  %mux = phi float [ 0.0, %make_mid ], [ %mx, %midpoint_uv ]
-  %muy = phi float [ 0.0, %make_mid ], [ %my, %midpoint_uv ]
-
+  %uv = phi <2 x float> [ zeroinitializer, %attributes ], [ %uvmid, %midpoint_uv ]
+  %mpx = extractelement <3 x float> %mid, i32 0
+  %mpy = extractelement <3 x float> %mid, i32 1
+  %mpz = extractelement <3 x float> %mid, i32 2
+  %mnx = extractelement <3 x float> %normal, i32 0
+  %mny = extractelement <3 x float> %normal, i32 1
+  %mnz = extractelement <3 x float> %normal, i32 2
+  %mux = extractelement <2 x float> %uv, i32 0
+  %muy = extractelement <2 x float> %uv, i32 1
   %new_mid = call i32 @tq_append_vert(ptr %m, float %mpx, float %mpy, float %mpz, float %mnx, float %mny, float %mnz, float %mux, float %muy)
   %mid_bad = icmp slt i32 %new_mid, 0
   br i1 %mid_bad, label %set_err, label %put_mid
 put_mid:
   %em_ok = call i32 @emap_put(ptr %em, i64 %ekey, i32 %new_mid)
   %em_bad = icmp eq i32 %em_ok, 0
-  br i1 %em_bad, label %set_err, label %chk_shorten
-
-chk_shorten:
-  %vmid = phi i32 [ %found, %got_order ], [ %new_mid, %put_mid ]
-  ; Stop splitting if midpoint does not strictly shorten the split edge
-  %p_arr3 = load ptr, ptr %pp, align 8
-  %da_m = call float @vert_dist(ptr %p_arr3, i32 %va, i32 %vmid)
-  %db_m = call float @vert_dist(ptr %p_arr3, i32 %vmid, i32 %vb)
-  %sh_a = fcmp olt float %da_m, %dmax
-  %sh_b = fcmp olt float %db_m, %dmax
-  %shortened = and i1 %sh_a, %sh_b
-  br i1 %shortened, label %recurse, label %emit
+  br i1 %em_bad, label %set_err, label %recurse
 
 recurse:
+  %vmid = phi i32 [ %found, %got_order ], [ %new_mid, %put_mid ]
   %depth1 = add i32 %depth, 1
-  call void @tq_refine(ptr %m, ptr %em, float %max_dist, i32 %va, i32 %vmid, i32 %vc, i32 %depth1, ptr %err_p)
-  call void @tq_refine(ptr %m, ptr %em, float %max_dist, i32 %vmid, i32 %vb, i32 %vc, i32 %depth1, ptr %err_p)
+  call void @tq_refine(ptr %m, ptr %em, double %limit_sq, i32 %va, i32 %vmid, i32 %vc, i32 %depth1, ptr %err_p)
+  call void @tq_refine(ptr %m, ptr %em, double %limit_sq, i32 %vmid, i32 %vb, i32 %vc, i32 %depth1, ptr %err_p)
   ret void
+}
+
+; Form the product exactly before Repeat wrapping. Keep the fraction
+; close to zero when narrowing to preserve sub-texel offsets at the seam.
+define internal float @mesh_repeat_uv(float %uv, double %scale) nounwind memory(none) alwaysinline {
+entry:
+  %coord = fpext float %uv to double
+  %product = fmul double %coord, %scale
+  %mag = call double @llvm.fabs.f64(double %product)
+  %near = fcmp ole double %mag, 0.5
+  br i1 %near, label %done, label %reduce
+reduce:
+  %base = call double @lml_floor(double %product)
+  %frac = fsub double %product, %base
+  %upper = fcmp ogt double %frac, 0.5
+  %back = fsub double %frac, 1.0
+  %wrapped = select i1 %upper, double %back, double %frac
+  br label %done
+done:
+  %v = phi double [ %product, %entry ], [ %wrapped, %reduce ]
+  %r = fptrunc double %v to float
+  ret float %r
 }
 
 define internal void @displace_worker(i64 %start, i64 %end, i32 %tid, ptr %vctx) nounwind {
@@ -667,7 +642,9 @@ entry:
 
   %chp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
   %nch = load i32, ptr %chp, align 4
-  %nch_f = sitofp i32 %nch to float
+  %nch_f = sitofp i32 %nch to double
+  %uv_factor = fpext float %uv_scale to double
+  %height_factor = fpext float %scale to double
   br label %loop
 
 loop:
@@ -681,46 +658,37 @@ body:
   %vp = getelementptr float, ptr %uv_arr, i64 %b2_1
   %u0 = load float, ptr %up, align 4
   %v0 = load float, ptr %vp, align 4
-  %su = fmul float %uv_scale, %u0
-  %sv0 = fmul float %uv_scale, %v0
-  %sv = fsub float 1.0, %sv0
+  %su = call float @mesh_repeat_uv(float %u0, double %uv_factor)
+  %sv0 = call float @mesh_repeat_uv(float %v0, double %uv_factor)
+  ; 1 - v and -v differ by one complete Repeat period.
+  %sv = fneg float %sv0
   ; Average across all image channels with WrapMode::Repeat (2)
   br label %ch_loop
 ch_loop:
   %c = phi i32 [ 0, %body ], [ %c1, %ch_loop ]
-  %acc = phi float [ 0.0, %body ], [ %acc1, %ch_loop ]
+  %acc = phi double [ 0.0, %body ], [ %acc1, %ch_loop ]
   %cv = call float @lml_img_bilerp_channel(ptr %img, float %su, float %sv, i32 %c, i32 2)
-  %acc1 = fadd float %acc, %cv
+  %sample = fpext float %cv to double
+  %acc1 = fadd double %acc, %sample
   %c1 = add i32 %c, 1
   %cm = icmp slt i32 %c1, %nch
   br i1 %cm, label %ch_loop, label %apply
 apply:
-  %d = fdiv float %acc1, %nch_f
-  %ds = fmul float %d, %scale
+  ; A finite average and final position can outlive an FP32 channel
+  ; sum or scaled height. Round only the result written to the mesh.
+  %d = fdiv double %acc1, %nch_f
+  %ds = fmul double %d, %height_factor
+  %v = trunc i64 %i to i32
+  %pos = call <3 x double> @mesh_xyz(ptr %p_arr, i32 %v)
+  %normal = call <3 x double> @mesh_xyz(ptr %n_arr, i32 %v)
+  %first = insertelement <3 x double> poison, double %ds, i32 0
+  %height = shufflevector <3 x double> %first, <3 x double> poison, <3 x i32> zeroinitializer
+  %delta = fmul <3 x double> %height, %normal
+  %moved = fadd <3 x double> %pos, %delta
+  %xyz = fptrunc <3 x double> %moved to <3 x float>
   %b3 = mul i64 %i, 3
-  %b3_1 = add i64 %b3, 1
-  %b3_2 = add i64 %b3, 2
-  %pxp = getelementptr float, ptr %p_arr, i64 %b3
-  %pyp = getelementptr float, ptr %p_arr, i64 %b3_1
-  %pzp = getelementptr float, ptr %p_arr, i64 %b3_2
-  %nxp = getelementptr float, ptr %n_arr, i64 %b3
-  %nyp = getelementptr float, ptr %n_arr, i64 %b3_1
-  %nzp = getelementptr float, ptr %n_arr, i64 %b3_2
-  %px = load float, ptr %pxp, align 4
-  %py = load float, ptr %pyp, align 4
-  %pz = load float, ptr %pzp, align 4
-  %nx = load float, ptr %nxp, align 4
-  %ny = load float, ptr %nyp, align 4
-  %nz = load float, ptr %nzp, align 4
-  %dx = fmul float %ds, %nx
-  %dy = fmul float %ds, %ny
-  %dz = fmul float %ds, %nz
-  %rx = fadd float %px, %dx
-  %ry = fadd float %py, %dy
-  %rz = fadd float %pz, %dz
-  store float %rx, ptr %pxp, align 4
-  store float %ry, ptr %pyp, align 4
-  store float %rz, ptr %pzp, align 4
+  %dst = getelementptr float, ptr %p_arr, i64 %b3
+  store <3 x float> %xyz, ptr %dst, align 4
   br label %next
 next:
   %i1 = add i64 %i, 1
@@ -774,6 +742,12 @@ fail_em:
   call void @lml_free(ptr %old_ti)
   ret i32 0
 ref_start:
+  %positive = fcmp ogt float %edge_len, 0.0
+  %finite = fcmp olt float %edge_len, +inf
+  %enabled = and i1 %positive, %finite
+  %length = fpext float %edge_len to double
+  %sq = fmul double %length, %length
+  %limit_sq = select i1 %enabled, double %sq, double 0.0
   store i32 0, ptr %ntip, align 4
   store i32 0, ptr %ref_err, align 4
   %ntris = sdiv i32 %old_nti, 3
@@ -802,7 +776,7 @@ ref_step:
   %v0 = load i32, ptr %p0, align 4
   %v1 = load i32, ptr %p1, align 4
   %v2 = load i32, ptr %p2, align 4
-  call void @tq_refine(ptr %m, ptr %em, float %edge_len, i32 %v0, i32 %v1, i32 %v2, i32 0, ptr %ref_err)
+  call void @tq_refine(ptr %m, ptr %em, double %limit_sq, i32 %v0, i32 %v1, i32 %v2, i32 0, ptr %ref_err)
   %earlier = load i32, ptr %ref_err, align 4
   %error = icmp ne i32 %earlier, 0
   br i1 %error, label %ref_done, label %inherit
