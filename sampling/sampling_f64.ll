@@ -510,13 +510,10 @@ entry:
 ; The projection tables are rounded pairs. Preserve the separate summations:
 ; recombining hi+lo first loses the residual at a disk boundary.
 declare double @llvm.fmuladd.f64(double, double, double)
-declare double @llvm.fma.f64(double, double, double)
 declare double @llvm.copysign.f64(double, double)
 declare double @lml_asin(double) nounwind memory(none)
 
-; Internal reduction |a| <= 0.856. The low limb is e after folding to positive.
-; Use one rounding at each polynomial and rotation step. Even an earlier
-; coefficient can change the final direction if contraction is optional.
+; Internal reduction |a| <= 0.856; e is the low limb after folding to positive.
 define internal { double, double } @reduced_phase(double %a, double %b) nounwind memory(none) {
 entry:
   %u = call double @llvm.fabs.f64(double %a)
@@ -541,30 +538,30 @@ entry:
   br i1 %small, label %axis, label %rotate
 axis:
   %v = fmul double %u, %u
-  %p3 = call double @llvm.fma.f64(double f0xBE5ADB5450B9DB7F, double %v, double f0x3EC71DE1BF10EB90)
-  %p2 = call double @llvm.fma.f64(double %p3, double %v, double f0xBF2A01A019BCB42B)
-  %p1 = call double @llvm.fma.f64(double %p2, double %v, double f0x3F81111111110DA6)
-  %p = call double @llvm.fma.f64(double %p1, double %v, double f0xBFC5555555555555)
+  %p3 = call double @llvm.fmuladd.f64(double f0xBE5ADB5450B9DB7F, double %v, double f0x3EC71DE1BF10EB90)
+  %p2 = call double @llvm.fmuladd.f64(double %p3, double %v, double f0xBF2A01A019BCB42B)
+  %p1 = call double @llvm.fmuladd.f64(double %p2, double %v, double f0x3F81111111110DA6)
+  %p = call double @llvm.fmuladd.f64(double %p1, double %v, double f0xBFC5555555555555)
   %eh = fmul double %e, -0.5
-  %m0 = call double @llvm.fma.f64(double %u, double %p, double %eh)
-  %corr = call double @llvm.fma.f64(double %v, double %m0, double %e)
+  %m0 = call double @llvm.fmuladd.f64(double %u, double %p, double %eh)
+  %corr = call double @llvm.fmuladd.f64(double %v, double %m0, double %e)
   %small_s = fadd double %u, %corr
   br label %cosine
 rotate:
   %z = fmul double %h, %h
   %hz = fmul double %h, %z
   %he = fmul double %h, %e
-  %t0 = call double @llvm.fma.f64(double %z, double f0xBF2A01A01A01A01A, double f0x3F81111111111111)
-  %t1 = call double @llvm.fma.f64(double %z, double %t0, double f0xBFC5555555555555)
-  %t2 = call double @llvm.fma.f64(double %hz, double %t1, double %e)
+  %t0 = call double @llvm.fmuladd.f64(double %z, double f0xBF2A01A01A01A01A, double f0x3F81111111111111)
+  %t1 = call double @llvm.fmuladd.f64(double %z, double %t0, double f0xBFC5555555555555)
+  %t2 = call double @llvm.fmuladd.f64(double %hz, double %t1, double %e)
   %st = fadd double %h, %t2
-  %f0 = call double @llvm.fma.f64(double %z, double f0x3F56C16C16C16C17, double f0xBFA5555555555555)
-  %f1 = call double @llvm.fma.f64(double %z, double %f0, double f0x3FE0000000000000)
-  %ct = call double @llvm.fma.f64(double %z, double %f1, double %he)
+  %f0 = call double @llvm.fmuladd.f64(double %z, double f0x3F56C16C16C16C17, double f0xBFA5555555555555)
+  %f1 = call double @llvm.fmuladd.f64(double %z, double %f0, double f0x3FE0000000000000)
+  %ct = call double @llvm.fmuladd.f64(double %z, double %f1, double %he)
   %ns = fneg double %s
-  %f2 = call double @llvm.fma.f64(double %st, double %ch, double %sh)
-  %f3 = call double @llvm.fma.f64(double %ns, double %ct, double %f2)
-  %f4 = call double @llvm.fma.f64(double %st, double %c, double %f3)
+  %f2 = call double @llvm.fmuladd.f64(double %st, double %ch, double %sh)
+  %f3 = call double @llvm.fmuladd.f64(double %ns, double %ct, double %f2)
+  %f4 = call double @llvm.fmuladd.f64(double %st, double %c, double %f3)
   %large_s = fadd double %s, %f4
   br label %cosine
 cosine:
@@ -573,17 +570,17 @@ cosine:
   %d = fadd double %h, %e
   %dd = fmul double %d, %d
   %ddd = fmul double %dd, %d
-  %a0 = call double @llvm.fma.f64(double %dd, double f0xBF2A01A01A01A01A, double f0x3F81111111111111)
-  %a1 = call double @llvm.fma.f64(double %dd, double %a0, double f0xBFC5555555555555)
-  %a2 = call double @llvm.fma.f64(double %ddd, double %a1, double %d)
-  %b0 = call double @llvm.fma.f64(double %dd, double f0x3F56C16C16C16C17, double f0xBFA5555555555555)
-  %b1 = call double @llvm.fma.f64(double %dd, double %b0, double f0x3FE0000000000000)
+  %a0 = call double @llvm.fmuladd.f64(double %dd, double f0xBF2A01A01A01A01A, double f0x3F81111111111111)
+  %a1 = call double @llvm.fmuladd.f64(double %dd, double %a0, double f0xBFC5555555555555)
+  %a2 = call double @llvm.fmuladd.f64(double %ddd, double %a1, double %d)
+  %b0 = call double @llvm.fmuladd.f64(double %dd, double f0x3F56C16C16C16C17, double f0xBFA5555555555555)
+  %b1 = call double @llvm.fmuladd.f64(double %dd, double %b0, double f0x3FE0000000000000)
   %b2 = fmul double %dd, %b1
   %nc = fneg double %c
   %nt = fneg double %a2
-  %c0 = call double @llvm.fma.f64(double %nt, double %sh, double %ch)
-  %c1 = call double @llvm.fma.f64(double %nc, double %b2, double %c0)
-  %c2 = call double @llvm.fma.f64(double %nt, double %s, double %c1)
+  %c0 = call double @llvm.fmuladd.f64(double %nt, double %sh, double %ch)
+  %c1 = call double @llvm.fmuladd.f64(double %nc, double %b2, double %c0)
+  %c2 = call double @llvm.fmuladd.f64(double %nt, double %s, double %c1)
   %cos = fadd double %c, %c2
   %pair = insertvalue { double, double } poison, double %sin, 0
   %result = insertvalue { double, double } %pair, double %cos, 1

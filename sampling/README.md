@@ -30,11 +30,10 @@ The uniform sphere, hemisphere and cone samplers compute the radius from
 the draw near a pole. The axial component can round to one even when the
 direction still has a nonzero radial component.
 
-The binary64 sampling kernel uses fused multiply-adds to evaluate reduced
-angles through `3π`. This preserves the rounding order on targets with
-and without hardware FMA. The `lml/math` manifest includes the zero-CRT
-fallback. When linking IR files directly, include `math/compiler_rt.ll`
-from `lml-std` along with the other math modules.
+The binary64 sampling kernel permits hardware multiply-add contraction
+when evaluating reduced angles through `3π`. Targets without an FMA
+instruction use separate multiplication and addition. The last bit of a
+sampled direction may therefore depend on the target CPU.
 
 ### Reuse a linear distribution
 

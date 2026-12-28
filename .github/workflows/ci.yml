@@ -245,6 +245,19 @@ jobs:
           LML_DIR="$PWD/_lml" LML_STD_DIR="$PWD/_lml-std" tools/build-bench.sh
           build/microbench --check
 
+      - name: Check baseline x86-64 sampling for software FMA calls
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+            obj="$RUNNER_TEMP/sampling-$target.o"
+            clang -target "$target" -march=x86-64 -O2 -Wno-override-module -Werror -c sampling/sampling_f64.ll -o "$obj"
+            imports=$(llvm-nm --undefined-only --just-symbol-name "$obj")
+            if grep -Eq '^_?fma$' <<< "$imports"; then
+              echo "Unexpected software FMA call in FP64 sampling on $target" >&2
+              exit 1
+            fi
+          done
+
       - name: Verify IR (LLVM 23), bootstrap lml & run lml lint
         run: |
           set -euo pipefail
