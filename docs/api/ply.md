@@ -12,7 +12,7 @@ declare void @lml_ply_free(ptr captures(address_is_null) %mesh)
 Release fields in a triangle-only LmlPlyMesh. Not for mixed meshes or the descriptor itself.
 
 - [Implementation](../../ply/ply.ll#L127): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L486)
+- [Direct test](../../tests/test_ext.ll#L1064)
 
 ## lml_ply_read_buf
 
@@ -34,7 +34,7 @@ declare i32 @lml_ply_read_file(ptr %path, ptr captures(address_is_null) %out_mes
 Parse a PLY path into a triangle-only LmlPlyMesh. Check status before use, then release with `lml_ply_free`.
 
 - [Implementation](../../ply/ply.ll#L1931): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L365)
+- [Direct test](../../tests/test_ext.ll#L1037)
 
 ## lml_ply_triangle_mesh_compute_smooth_normals
 
@@ -44,7 +44,7 @@ declare i32 @lml_ply_triangle_mesh_compute_smooth_normals(ptr captures(address_i
 
 Update normals in a writable triangle-only LmlPlyMesh. Do not pass the mixed layout even though both use ptr.
 
-- [Implementation](../../ply/ply.ll#L2775): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2760): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L464)
 
 ## lml_ply_triquad_compute_smooth_normals
@@ -55,7 +55,7 @@ declare i32 @lml_ply_triquad_compute_smooth_normals(ptr captures(address_is_null
 
 Update normals in a writable LmlPlyTriQuadMesh with separate triangle and quad fields. Not a triangle-only descriptor.
 
-- [Implementation](../../ply/ply.ll#L2731): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2716): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L463)
 
 ## lml_ply_triquad_free
@@ -99,8 +99,8 @@ declare i32 @lml_ply_triquad_triangulate_inplace(ptr captures(address_is_null) %
 
 Replace mixed index arrays with triangles. Retain the LmlPlyTriQuadMesh layout; reload pointers and use its destructor.
 
-- [Implementation](../../ply/ply.ll#L2457): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L525)
+- [Implementation](../../ply/ply.ll#L2442): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ext.ll#L529)
 
 ## lml_ply_triquad_write_file
 
@@ -110,7 +110,7 @@ declare i32 @lml_ply_triquad_write_file(ptr %path, ptr captures(address_is_null)
 
 Serialize a mixed LmlPlyTriQuadMesh to the specified path. The caller retains ownership of the mesh and its buffers.
 
-- [Implementation](../../ply/ply.ll#L2419): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2404): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L514)
 
 ## lml_ply_write_file
@@ -121,5 +121,5 @@ declare i32 @lml_ply_write_file(ptr %path, ptr captures(address_is_null) %mesh)
 
 Serialize a triangle-only LmlPlyMesh to the specified path. The caller retains ownership of the mesh and its buffers.
 
-- [Implementation](../../ply/ply.ll#L2395): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L367)
+- [Implementation](../../ply/ply.ll#L2380): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ext.ll#L1035)

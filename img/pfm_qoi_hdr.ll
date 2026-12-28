@@ -3,6 +3,7 @@
 %struct.LmlImage = type { i32, i32, i32, i32, i32, i32, ptr, i64 }
 %struct.LmlByteBuf = type { ptr, i32, i32 }
 
+declare i32 @lml_slice_eq(ptr captures(address_is_null), i32, ptr captures(address_is_null), i32, i32) nounwind memory(argmem: read)
 declare ptr @lml_alloc(i64)
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
@@ -41,29 +42,6 @@ declare float @lml_img_get_channel(ptr, i32, i32, i32, i32)
 @s_hdr_fmt_pfx = private unnamed_addr constant [7 x i8] c"FORMAT=", align 1
 @s_hdr_fmt_rgbe = private unnamed_addr constant [15 x i8] c"32-bit_rle_rgbe", align 1
 @s_hdr_exp_pfx = private unnamed_addr constant [9 x i8] c"EXPOSURE=", align 1
-
-define internal i32 @bytes_eq_n(ptr captures(none) %a, ptr captures(none) %b, i64 %n) nounwind memory(read) {
-entry:
-  br label %loop
-loop:
-  %i = phi i64 [ 0, %entry ], [ %i1, %step ]
-  %done = icmp sge i64 %i, %n
-  br i1 %done, label %ret1, label %cmp
-cmp:
-  %pa = getelementptr i8, ptr %a, i64 %i
-  %pb = getelementptr i8, ptr %b, i64 %i
-  %va = load i8, ptr %pa, align 1
-  %vb = load i8, ptr %pb, align 1
-  %eq = icmp eq i8 %va, %vb
-  br i1 %eq, label %step, label %ret0
-step:
-  %i1 = add i64 %i, 1
-  br label %loop
-ret1:
-  ret i32 1
-ret0:
-  ret i32 0
-}
 
 ; ============================================================================
 ; PFM Decoder & Encoder (bottom-to-top rows matching pbrt-v4)
@@ -1120,7 +1098,7 @@ chk_fmt_pfx:
   br i1 %ge7, label %cmp_fmt_pfx, label %chk_exp_pfx
 cmp_fmt_pfx:
   %lp_f = getelementptr i8, ptr %buf, i64 %lstart
-  %eq_fp = call i32 @bytes_eq_n(ptr %lp_f, ptr @s_hdr_fmt_pfx, i64 7)
+  %eq_fp = call i32 @lml_slice_eq(ptr %lp_f, i32 7, ptr @s_hdr_fmt_pfx, i32 7, i32 0)
   %is_fp = icmp ne i32 %eq_fp, 0
   br i1 %is_fp, label %parse_fmt_skip, label %chk_exp_pfx
 
@@ -1161,7 +1139,7 @@ fmt_cmp:
   br i1 %flen15, label %fmt_cmp_str, label %fail
 fmt_cmp_str:
   %fvp = getelementptr i8, ptr %buf, i64 %fs
-  %feq = call i32 @bytes_eq_n(ptr %fvp, ptr @s_hdr_fmt_rgbe, i64 15)
+  %feq = call i32 @lml_slice_eq(ptr %fvp, i32 15, ptr @s_hdr_fmt_rgbe, i32 15, i32 0)
   %matches = icmp ne i32 %feq, 0
   %first_fmt = xor i1 %seen_fmt, true
   %f_ok = and i1 %matches, %first_fmt
@@ -1172,7 +1150,7 @@ chk_exp_pfx:
   br i1 %ge9, label %cmp_exp_pfx, label %hdr_next
 cmp_exp_pfx:
   %lp_e = getelementptr i8, ptr %buf, i64 %lstart
-  %eq_ep = call i32 @bytes_eq_n(ptr %lp_e, ptr @s_hdr_exp_pfx, i64 9)
+  %eq_ep = call i32 @lml_slice_eq(ptr %lp_e, i32 9, ptr @s_hdr_exp_pfx, i32 9, i32 0)
   %is_ep = icmp ne i32 %eq_ep, 0
   br i1 %is_ep, label %parse_exp_skip, label %hdr_next
 

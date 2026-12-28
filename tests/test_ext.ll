@@ -520,7 +520,11 @@ write:
   %roundtrip = icmp eq i32 %done, 1
   %again = call i1 @check_mixed(ptr %mesh)
   %valid = and i1 %roundtrip, %again
-  br i1 %valid, label %split, label %fail
+  br i1 %valid, label %boundary, label %fail
+boundary:
+  %stream = call i32 @test_ply_large(ptr %path)
+  call void @lml_test_record(ptr @t_ply_bulk, i32 %stream)
+  br label %split
 split:
   %converted = call i32 @lml_ply_triquad_triangulate_inplace(ptr %mesh)
   %m = load %struct.LmlPlyTriQuadMesh, ptr %mesh, align 8
@@ -1002,4 +1006,64 @@ entry:
   %rc = zext i1 %all to i32
   call void @lml_test_record(ptr @t_view, i32 %rc)
   ret void
+}
+
+@t_ply_bulk = private constant [19 x i8] c"ply/large_transfer\00"
+@bulk_faces = private constant [3 x i32] [i32 0, i32 1, i32 5999], align 4
+declare ptr @lml_alloc_zero(i64)
+declare void @lml_free(ptr)
+declare i32 @lml_ply_write_file(ptr, ptr)
+declare i32 @lml_ply_read_file(ptr, ptr)
+
+; 72,000 position bytes bypass the 64 KiB staging buffer. The triangle
+; after the direct write must still reach the file in the right order.
+define internal i32 @test_ply_large(ptr %path) nounwind {
+entry:
+  %in = alloca %struct.LmlPlyMesh, align 8
+  %out = alloca %struct.LmlPlyMesh, align 8
+  store %struct.LmlPlyMesh zeroinitializer, ptr %out, align 8
+  %data = call ptr @lml_alloc_zero(i64 72000)
+  %allocated = icmp ne ptr %data, null
+  br i1 %allocated, label %setup, label %fail
+setup:
+  %second = getelementptr float, ptr %data, i32 3
+  %last = getelementptr float, ptr %data, i32 17999
+  store float 1.0, ptr %second, align 4
+  store float 42.5, ptr %last, align 4
+  %mesh = insertvalue %struct.LmlPlyMesh {i32 6000, i32 1, ptr null, ptr null, ptr null, ptr @bulk_faces}, ptr %data, 2
+  store %struct.LmlPlyMesh %mesh, ptr %in, align 8
+  %w = call i32 @lml_ply_write_file(ptr %path, ptr %in)
+  call void @lml_free(ptr %data)
+  %r = call i32 @lml_ply_read_file(ptr %path, ptr %out)
+  %rm = call i32 @lml_fs_remove(ptr %path)
+  %rw = and i32 %r, %w
+  %all = and i32 %rw, %rm
+  %valid = icmp eq i32 %all, 1
+  br i1 %valid, label %shape, label %cleanup
+shape:
+  %result = load %struct.LmlPlyMesh, ptr %out, align 8
+  %nv = extractvalue %struct.LmlPlyMesh %result, 0
+  %nt = extractvalue %struct.LmlPlyMesh %result, 1
+  %points = extractvalue %struct.LmlPlyMesh %result, 2
+  %faces = extractvalue %struct.LmlPlyMesh %result, 5
+  %many = icmp eq i32 %nv, 6000
+  %one = icmp eq i32 %nt, 1
+  %match = and i1 %many, %one
+  br i1 %match, label %values, label %cleanup
+values:
+  %zptr = getelementptr float, ptr %points, i32 17999
+  %iptr = getelementptr i32, ptr %faces, i32 2
+  %z = load float, ptr %zptr, align 4
+  %i = load i32, ptr %iptr, align 4
+  %position = fcmp oeq float %z, 42.5
+  %triangle = icmp eq i32 %i, 5999
+  %ok = and i1 %position, %triangle
+  br label %cleanup
+cleanup:
+  %success = phi i1 [ false, %setup ], [ false, %shape ], [ %ok, %values ]
+  call void @lml_ply_free(ptr %out)
+  %pass = zext i1 %success to i32
+  ret i32 %pass
+fail:
+  ret i32 0
 }

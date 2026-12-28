@@ -41,7 +41,7 @@ declare i32 @lml_parse_i64_slice(ptr, i64, ptr captures(address_is_null), ptr ca
 declare i32 @lml_parse_f64_slice(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null))
 declare void @lml_fmt_i64(ptr captures(none), i64)
 declare i64 @lml_fs_open(ptr, i32, i32)
-declare i64 @lml_fs_write(i64, ptr, i64)
+declare i32 @lml_fs_write_all(i64, ptr, i64, ptr captures(address_is_null)) nounwind
 declare i32 @lml_fs_close(i64)
 declare ptr @lml_fs_read_file_alloc(ptr captures(address_is_null), ptr captures(address_is_null))
 declare i32 @lml_gzip_decompress_alloc(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null))
@@ -1984,32 +1984,6 @@ ret0:
 ; Unified Streaming 64 KiB Buffered Binary Little-Endian PLY Writer
 ; ============================================================================
 
-define internal i32 @ply_write_all_fd(i64 %fd, ptr %buf, i64 %len) nounwind {
-entry:
-  br label %loop
-loop:
-  %off = phi i64 [ 0, %entry ], [ %off_n, %adv ]
-  %done = icmp sge i64 %off, %len
-  br i1 %done, label %ret1, label %step
-step:
-  %rem = sub i64 %len, %off
-  %big = icmp sgt i64 %rem, 1073741824
-  %chunk = select i1 %big, i64 1073741824, i64 %rem
-  %p = getelementptr i8, ptr %buf, i64 %off
-  %w = call i64 @lml_fs_write(i64 %fd, ptr %p, i64 %chunk)
-  %bad_lo = icmp sle i64 %w, 0
-  %bad_hi = icmp sgt i64 %w, %chunk
-  %bad = or i1 %bad_lo, %bad_hi
-  br i1 %bad, label %ret0, label %adv
-adv:
-  %off_n = add i64 %off, %w
-  br label %loop
-ret1:
-  ret i32 1
-ret0:
-  ret i32 0
-}
-
 define internal i32 @ply_stream_flush(ptr captures(none) %st) nounwind {
 entry:
   %ep = getelementptr %struct.PlyStream, ptr %st, i64 0, i32 3
@@ -2026,9 +2000,9 @@ do_wr:
   %bp = getelementptr %struct.PlyStream, ptr %st, i64 0, i32 1
   %fd = load i64, ptr %fdp, align 8
   %buf = load ptr, ptr %bp, align 8
-  %ok = call i32 @ply_write_all_fd(i64 %fd, ptr %buf, i64 %pos)
+  %ok = call i32 @lml_fs_write_all(i64 %fd, ptr %buf, i64 %pos, ptr null)
   store i64 0, ptr %pp, align 8
-  %good = icmp ne i32 %ok, 0
+  %good = icmp eq i32 %ok, 1
   br i1 %good, label %ret1, label %set_err
 set_err:
   store i32 1, ptr %ep, align 4
@@ -2077,8 +2051,8 @@ copy_empty:
   ret i32 1
 direct_wr:
   %fd = load i64, ptr %fdp, align 8
-  %dw = call i32 @ply_write_all_fd(i64 %fd, ptr %src, i64 %n)
-  %dw_ok = icmp ne i32 %dw, 0
+  %dw = call i32 @lml_fs_write_all(i64 %fd, ptr %src, i64 %n, ptr null)
+  %dw_ok = icmp eq i32 %dw, 1
   br i1 %dw_ok, label %ret1, label %dw_err
 dw_err:
   store i32 1, ptr %ep, align 4
@@ -2279,10 +2253,21 @@ init_stream:
   %wh = call i32 @ply_stream_write(ptr %st, ptr %hdata, i64 %hlen)
   call void @lml_buf_free(ptr %hdr)
   %wh_ok = icmp ne i32 %wh, 0
-  br i1 %wh_ok, label %v_loop, label %fail_wr
+  br i1 %wh_ok, label %layout, label %fail_wr
+
+layout:
+  ; Positions alone are already packed in the file's little-endian layout.
+  ; Keep the interleaving loop for separate normal and UV arrays.
+  %interleave = or i1 %has_n, %has_uv
+  br i1 %interleave, label %v_loop, label %positions
+positions:
+  %position_bytes = mul i64 %nv64, 12
+  %bulk = call i32 @ply_stream_write(ptr %st, ptr %p_arr, i64 %position_bytes)
+  %bulk_ok = icmp ne i32 %bulk, 0
+  br i1 %bulk_ok, label %tri_loop, label %fail_wr
 
 v_loop:
-  %vi = phi i32 [ 0, %init_stream ], [ %vi1, %v_next ]
+  %vi = phi i32 [ 0, %layout ], [ %vi1, %v_next ]
   %vm = icmp slt i32 %vi, %nv
   br i1 %vm, label %v_body, label %tri_loop
 v_body:
@@ -2312,7 +2297,7 @@ v_next:
   br label %v_loop
 
 tri_loop:
-  %ti = phi i32 [ 0, %v_loop ], [ %ti1, %tri_next ]
+  %ti = phi i32 [ 0, %v_loop ], [ 0, %positions ], [ %ti1, %tri_next ]
   %tm = icmp slt i32 %ti, %ntris
   br i1 %tm, label %tri_body, label %quad_loop
 tri_body:

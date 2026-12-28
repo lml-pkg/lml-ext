@@ -13,7 +13,7 @@ declare void @lml_window_close(ptr %win)
 
 Release an open window on its owning thread. Null is ignored.
 
-- [Implementation](../../window/window_linux.ll#L1215): linux-aarch64, linux-x86_64
+- [Implementation](../../window/window_linux.ll#L1192): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L12): macos-aarch64
 - [Implementation](../../window/window_win.ll#L687): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L30)
@@ -26,7 +26,7 @@ declare ptr @lml_window_open(ptr captures(address_is_null) %title, i32 %init_w, 
 
 Open a native window using a UTF-8 title, initial and minimum sizes. Returns an owned handle or null, including on macOS.
 
-- [Implementation](../../window/window_linux.ll#L878): linux-aarch64, linux-x86_64
+- [Implementation](../../window/window_linux.ll#L855): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L6): macos-aarch64
 - [Implementation](../../window/window_win.ll#L539): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L29)
@@ -39,7 +39,7 @@ declare i32 @lml_window_poll_event(ptr %win, i32 %timeout_ms, ptr captures(none)
 
 Poll into a writable 56-byte event record with a millisecond timeout. Return 1 for an event, 0 for timeout, negative for failure.
 
-- [Implementation](../../window/window_linux.ll#L1279): linux-aarch64, linux-x86_64
+- [Implementation](../../window/window_linux.ll#L1256): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L26): macos-aarch64
 - [Implementation](../../window/window_win.ll#L754): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L140)
@@ -52,7 +52,7 @@ declare i32 @lml_window_present(ptr %win, ptr captures(none) %xrgb_u32, i32 %w, 
 
 Present width by height tightly packed XRGB8888 pixels. Return zero on failure.
 
-- [Implementation](../../window/window_linux.ll#L1451): linux-aarch64, linux-x86_64
+- [Implementation](../../window/window_linux.ll#L1428): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L33): macos-aarch64
 - [Implementation](../../window/window_win.ll#L836): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L141)
@@ -65,7 +65,7 @@ declare void @lml_window_size(ptr %win, ptr captures(none) %out_w, ptr captures(
 
 Write the current client size in pixels to two i32 outputs. Null handle yields zeros.
 
-- [Implementation](../../window/window_linux.ll#L1260): linux-aarch64, linux-x86_64
+- [Implementation](../../window/window_linux.ll#L1237): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L18): macos-aarch64
 - [Implementation](../../window/window_win.ll#L709): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L139)

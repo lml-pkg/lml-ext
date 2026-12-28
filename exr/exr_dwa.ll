@@ -34,6 +34,7 @@
 %struct.DwaPrefixSlot = type { ptr, i32, [3 x i32] }
 ; 0: prefix_ptr, 1: prefix_len, 2: idx[3] (-1 if unset)
 
+declare i32 @lml_slice_eq(ptr captures(address_is_null), i32, ptr captures(address_is_null), i32, i32) nounwind memory(argmem: read)
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare i32 @lml_str_len(ptr)
@@ -2155,32 +2156,6 @@ col_pass:
   ret void
 }
 
-define internal i32 @dwa_prefix_eq(ptr captures(none) %a, i32 %alen, ptr captures(none) %b, i32 %blen) nounwind memory(read) {
-entry:
-  %eq_l = icmp eq i32 %alen, %blen
-  br i1 %eq_l, label %chk_z, label %ret0
-chk_z:
-  %is_z = icmp sle i32 %alen, 0
-  br i1 %is_z, label %ret1, label %loop
-loop:
-  %i = phi i32 [ 0, %chk_z ], [ %i1, %next ]
-  %i64 = sext i32 %i to i64
-  %ap = getelementptr i8, ptr %a, i64 %i64
-  %bp = getelementptr i8, ptr %b, i64 %i64
-  %av = load i8, ptr %ap, align 1
-  %bv = load i8, ptr %bp, align 1
-  %eq = icmp eq i8 %av, %bv
-  br i1 %eq, label %next, label %ret0
-next:
-  %i1 = add i32 %i, 1
-  %m = icmp slt i32 %i1, %alen
-  br i1 %m, label %loop, label %ret1
-ret1:
-  ret i32 1
-ret0:
-  ret i32 0
-}
-
 ; Populate the 25 legacy DWA v0/v1 rules into %rules (must have capacity >= 25).
 define internal void @dwa_fill_legacy_rules(ptr captures(none) %rules) nounwind {
 entry:
@@ -3115,7 +3090,7 @@ pfx_fcmp:
   %sp_l = getelementptr %struct.DwaPrefixSlot, ptr %pfx_slots, i64 %mi64, i32 1
   %sp_ptr = load ptr, ptr %sp_p, align 8
   %sp_len = load i32, ptr %sp_l, align 4
-  %peq = call i32 @dwa_prefix_eq(ptr %sp_ptr, i32 %sp_len, ptr %cname, i32 %pfx_len)
+  %peq = call i32 @lml_slice_eq(ptr %sp_ptr, i32 %sp_len, ptr %cname, i32 %pfx_len, i32 0)
   %is_peq = icmp ne i32 %peq, 0
   br i1 %is_peq, label %pfx_found, label %pfx_order
 pfx_order:
@@ -4324,11 +4299,11 @@ part_type:
 check_type:
   %flat_type = select i1 %has_tiles, ptr @s_exr_tiledimage, ptr @s_exr_scanlineimage
   %flat_size = select i1 %has_tiles, i32 10, i32 13
-  %flat_match = call i32 @dwa_prefix_eq(ptr %type, i32 %type_size, ptr %flat_type, i32 %flat_size)
+  %flat_match = call i32 @lml_slice_eq(ptr %type, i32 %type_size, ptr %flat_type, i32 %flat_size, i32 0)
   %flat = icmp ne i32 %flat_match, 0
   %deep_type = select i1 %has_tiles, ptr @s_exr_deeptile, ptr @s_exr_deepscanline
   %deep_size = select i1 %has_tiles, i32 8, i32 12
-  %deep_match = call i32 @dwa_prefix_eq(ptr %type, i32 %type_size, ptr %deep_type, i32 %deep_size)
+  %deep_match = call i32 @lml_slice_eq(ptr %type, i32 %type_size, ptr %deep_type, i32 %deep_size, i32 0)
   %is_deep = icmp ne i32 %deep_match, 0
   %deep_allowed = select i1 %first, i1 false, i1 %deep
   %skip_deep = and i1 %is_deep, %deep_allowed

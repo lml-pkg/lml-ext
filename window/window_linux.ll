@@ -26,6 +26,7 @@
   i32     ; 16: pad
 }
 
+declare i32 @lml_slice_eq(ptr captures(address_is_null), i32, ptr captures(address_is_null), i32, i32) nounwind memory(argmem: read)
 declare ptr @lml_alloc(i64)
 declare ptr @lml_alloc_zero(i64)
 declare ptr @lml_realloc(ptr, i64)
@@ -109,30 +110,6 @@ define internal void @wr_u32_le(ptr captures(none) %p, i32 %v) nounwind memory(a
 entry:
   store i32 %v, ptr %p, align 1
   ret void
-}
-
-define internal i32 @bytes_eq(ptr captures(none) %a, ptr captures(none) %b, i32 %n) nounwind memory(argmem: read) {
-entry:
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
-  %done = icmp sge i32 %i, %n
-  br i1 %done, label %ret1, label %cmp
-cmp:
-  %i64 = zext i32 %i to i64
-  %pa = getelementptr i8, ptr %a, i64 %i64
-  %pb = getelementptr i8, ptr %b, i64 %i64
-  %ca = load i8, ptr %pa, align 1
-  %cb = load i8, ptr %pb, align 1
-  %eq = icmp eq i8 %ca, %cb
-  br i1 %eq, label %next, label %ret0
-next:
-  %i1 = add i32 %i, 1
-  br label %loop
-ret1:
-  ret i32 1
-ret0:
-  ret i32 0
 }
 
 define internal i32 @x11_write_all(i64 %fd, ptr captures(none) %buf, i32 %len) nounwind {
@@ -404,7 +381,7 @@ chk_cookie:
 cmp_nm:
   %nm_64 = zext i32 %name_off to i64
   %pnm = getelementptr i8, ptr %data, i64 %nm_64
-  %nm_eq = call i32 @bytes_eq(ptr %pnm, ptr @s_mit_cookie, i32 18)
+  %nm_eq = call i32 @lml_slice_eq(ptr %pnm, i32 18, ptr @s_mit_cookie, i32 18, i32 0)
   %is_mit = icmp ne i32 %nm_eq, 0
   br i1 %is_mit, label %chk_disp_match, label %no_match
 chk_disp_match:
@@ -419,7 +396,7 @@ chk_num_bytes:
 cmp_num:
   %nu_64 = zext i32 %num_off to i64
   %pnu = getelementptr i8, ptr %data, i64 %nu_64
-  %nu_eq = call i32 @bytes_eq(ptr %pnu, ptr %num_str, i32 %num_len)
+  %nu_eq = call i32 @lml_slice_eq(ptr %pnu, i32 %num_len, ptr %num_str, i32 %num_len, i32 0)
   %nu_ok = icmp ne i32 %nu_eq, 0
   br i1 %nu_ok, label %exact_hit, label %maybe_fb
 exact_hit:
