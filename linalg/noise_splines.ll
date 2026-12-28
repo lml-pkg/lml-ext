@@ -155,6 +155,25 @@ eval:
   ret float %res
 }
 
+; Only the sign of the rounding error matters at a subnormal tie.
+define internal float @bezier_narrow(double %value, double %excess) nounwind memory(none) {
+entry:
+  %rounded = fptrunc double %value to float
+  %wide = fpext float %rounded to double
+  %error = fsub double %value, %wide
+  %lower = fcmp oeq double %error, f0xB690000000000000 ; -2^-150
+  %upper = fcmp oeq double %error, f0x3690000000000000
+  %positive = fcmp ogt double %excess, 0.0
+  %negative = fcmp olt double %excess, 0.0
+  %down = and i1 %lower, %positive
+  %up = and i1 %upper, %negative
+  %adjust = or i1 %down, %up
+  %other = fadd double %value, %error
+  %alternate = fptrunc double %other to float
+  %result = select i1 %adjust, float %alternate, float %rounded
+  ret float %result
+}
+
 ; Evaluate the quadratic derivative on differences before rounding positions.
 define internal float @bezier_derivative(float %a, float %b, float %c, float %d, float %u) nounwind memory(none) {
 entry:
@@ -177,24 +196,20 @@ entry:
   %xy = fadd double %x, %y
   %sum = fadd double %xy, %z
   %der = fmul double %sum, 3.0
-  %r = fptrunc double %der to float
+  ; If 1-t rounded to one, the derivative in that weight has
+  ; the sign of x + y/2. Its missing -t can break a tie.
+  %positive = fcmp ogt double %t, 0.0
+  %unit = fcmp oeq double %s, 1.0
+  %lost = and i1 %positive, %unit
+  br i1 %lost, label %check, label %regular
+regular:
+  %rounded = fptrunc double %der to float
+  ret float %rounded
+check:
+  %half = fmul double %y, 0.5
+  %left = fadd double %x, %half
+  %r = call float @bezier_narrow(double %der, double %left)
   ret float %r
-}
-
-; Test the high exponent bits of all four coordinates together.
-; The sign and fraction cannot affect whether scaling is necessary.
-define internal i1 @bezier_tiny(float %p0, float %p1, float %p2, float %p3) nounwind memory(none) alwaysinline {
-entry:
-  %b0 = bitcast float %p0 to i32
-  %b1 = bitcast float %p1 to i32
-  %b2 = bitcast float %p2 to i32
-  %b3 = bitcast float %p3 to i32
-  %ab = or i32 %b0, %b1
-  %cd = or i32 %b2, %b3
-  %all = or i32 %ab, %cd
-  %high = and i32 %all, 2013265920
-  %small = icmp eq i32 %high, 0
-  ret i1 %small
 }
 
 ; Keep the de Casteljau operation order for ordinary coordinates.
@@ -206,17 +221,12 @@ entry:
   ret float %sum
 }
 
-; Scale each coordinate separately. A large X cannot suppress a tiny Y.
-define internal float @bezier_eval(float %p0, float %p1, float %p2, float %p3, float %t) nounwind memory(none) alwaysinline {
+define internal double @bezier_mix_wide(double %a, double %b, double %s, double %t) nounwind memory(none) alwaysinline {
 entry:
-  %s = fsub float 1.0, %t
-  %q0 = call float @bezier_mix(float %p0, float %p1, float %s, float %t)
-  %q1 = call float @bezier_mix(float %p1, float %p2, float %s, float %t)
-  %q2 = call float @bezier_mix(float %p2, float %p3, float %s, float %t)
-  %r0 = call float @bezier_mix(float %q0, float %q1, float %s, float %t)
-  %r1 = call float @bezier_mix(float %q1, float %q2, float %s, float %t)
-  %v0 = call float @bezier_mix(float %r0, float %r1, float %s, float %t)
-  ret float %v0
+  %x = fmul double %a, %s
+  %y = fmul double %b, %t
+  %sum = fadd double %x, %y
+  ret double %sum
 }
 
 define internal float @bezier_point(float %p0, float %p1, float %p2, float %p3, float %t) nounwind memory(none) alwaysinline {
@@ -226,21 +236,49 @@ entry:
   %eq02 = fcmp oeq float %p0, %p2
   %pairs = and i1 %eq01, %eq23
   %same = and i1 %pairs, %eq02
-  %tiny = call i1 @bezier_tiny(float %p0, float %p1, float %p2, float %p3)
-  br i1 %tiny, label %scale, label %regular
+  br i1 %same, label %constant, label %evaluate
+constant:
+  ret float %p0
+evaluate:
+  %s = fsub float 1.0, %t
+  %q0 = call float @bezier_mix(float %p0, float %p1, float %s, float %t)
+  %q1 = call float @bezier_mix(float %p1, float %p2, float %s, float %t)
+  %q2 = call float @bezier_mix(float %p2, float %p3, float %s, float %t)
+  %r0 = call float @bezier_mix(float %q0, float %q1, float %s, float %t)
+  %r1 = call float @bezier_mix(float %q1, float %q2, float %s, float %t)
+  %point = call float @bezier_mix(float %r0, float %r1, float %s, float %t)
+  %abs = call float @llvm.fabs.f32(float %point)
+  %small = fcmp olt float %abs, f0x10000000
+  br i1 %small, label %scale, label %regular
 regular:
-  %point = call float @bezier_eval(float %p0, float %p1, float %p2, float %p3, float %t)
-  %value = select i1 %same, float %p0, float %point
-  ret float %value
+  ret float %point
 scale:
-  %a0 = fmul float %p0, f0x5F800000
-  %a1 = fmul float %p1, f0x5F800000
-  %a2 = fmul float %p2, f0x5F800000
-  %a3 = fmul float %p3, f0x5F800000
-  %scaled = call float @bezier_eval(float %a0, float %a1, float %a2, float %a3, float %t)
-  %restored = fmul float %scaled, f0x1F800000
-  %exact = select i1 %same, float %p0, float %restored
-  ret float %exact
+  ; Recompute tiny points before rounding the intermediate coordinates.
+  %td = fpext float %t to double
+  %sd = fsub double 1.0, %td
+  %a = fpext float %p0 to double
+  %b = fpext float %p1 to double
+  %c = fpext float %p2 to double
+  %d = fpext float %p3 to double
+  %q0d = call double @bezier_mix_wide(double %a, double %b, double %sd, double %td)
+  %q1d = call double @bezier_mix_wide(double %b, double %c, double %sd, double %td)
+  %q2d = call double @bezier_mix_wide(double %c, double %d, double %sd, double %td)
+  %r0d = call double @bezier_mix_wide(double %q0d, double %q1d, double %sd, double %td)
+  %r1d = call double @bezier_mix_wide(double %q1d, double %q2d, double %sd, double %td)
+  ; Retain the last addition's error for halfway rounding. When
+  ; 1-t rounded to one, its missing term has the sign of -r0d.
+  %x = fmul double %r0d, %sd
+  %y = fmul double %r1d, %td
+  %wide = fadd double %x, %y
+  %yh = fsub double %wide, %x
+  %xh = fsub double %wide, %yh
+  %xe = fsub double %xh, %x
+  %ye = fsub double %yh, %y
+  %excess = fadd double %xe, %ye
+  %unit = fcmp oeq double %sd, 1.0
+  %sign = select i1 %unit, double %r0d, double %excess
+  %result = call float @bezier_narrow(double %wide, double %sign)
+  ret float %result
 }
 
 ; Cubic Bezier evaluation at u in [0, 1] (also writes optional derivative if out_deriv != null)

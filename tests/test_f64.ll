@@ -1372,6 +1372,19 @@ entry:
   ret void
 }
 
+@tag_small_parameter = private constant [35 x i8] c"linalg/Bezier small parameter FP64\00"
+@small_parameter_cp = private constant [4 x %struct.LmlVec3d] [
+  %struct.LmlVec3d zeroinitializer,
+  %struct.LmlVec3d zeroinitializer,
+  %struct.LmlVec3d { double 1.0, double 0.0, double 0.0 },
+  %struct.LmlVec3d { double 0.0, double f0x7E70000000000000, double f0x0820000000000000 }
+], align 8
+@near_tie_cp = private constant [4 x %struct.LmlVec3d] [
+  %struct.LmlVec3d zeroinitializer,
+  %struct.LmlVec3d zeroinitializer,
+  %struct.LmlVec3d { double 2.0, double -2.0, double 0.0 },
+  %struct.LmlVec3d { double 0.0, double 0.0, double f0x7FD0000000000000 }
+], align 8
 @curve_extreme = private constant [4 x %struct.LmlVec3d] [
   %struct.LmlVec3d { double f0x0000000000000001, double f0x7FEFFFFFFFFFFFFF, double 0.0 },
   %struct.LmlVec3d { double f0x0000000000000001, double f0xFFEFFFFFFFFFFFFF, double 1.0 },
@@ -1425,6 +1438,41 @@ entry:
   %curves = and i1 %curve, %high_ok
   %test_curve = zext i1 %curves to i32
   call void @lml_test_record(ptr @tag_curve, i32 %test_curve)
+  ; 3*(1-t)*t^2*p2 rounds to one minimum-subnormal unit.
+  %small_pt = call %struct.LmlVec3d @lml_eval_cubic_bezier_f64(ptr @small_parameter_cp, double f0x1E50000000000000, ptr null)
+  %small_x = extractvalue %struct.LmlVec3d %small_pt, 0
+  %point_ok = fcmp oeq double %small_x, f0x0000000000000001
+  ; p3.y = 2^1000 and t = 2^-600. Squaring t first loses the tangent.
+  %power_pt = call %struct.LmlVec3d @lml_eval_cubic_bezier_f64(ptr @small_parameter_cp, double f0x1A70000000000000, ptr %deriv)
+  %power_y = extractvalue %struct.LmlVec3d %power_pt, 1
+  %power_vec = load %struct.LmlVec3d, ptr %deriv, align 8
+  %power_dy = extractvalue %struct.LmlVec3d %power_vec, 1
+  %height_ok = fcmp oeq double %power_y, f0x0DF0000000000000
+  %slope_ok = fcmp oeq double %power_dy, f0x3388000000000000
+  ; The last factor of three raises half a unit to a tie that rounds to two.
+  %half_pt = call %struct.LmlVec3d @lml_eval_cubic_bezier_f64(ptr @small_parameter_cp, double f0x3A40000000000000, ptr %deriv)
+  %half_vec = load %struct.LmlVec3d, ptr %deriv, align 8
+  %half_dz = extractvalue %struct.LmlVec3d %half_vec, 2
+  %half_ok = fcmp oeq double %half_dz, f0x0000000000000002
+  %pos_ok = and i1 %point_ok, %height_ok
+  %slopes_ok = and i1 %slope_ok, %half_ok
+  %small_ok = and i1 %pos_ok, %slopes_ok
+  ; A factor of (1-t) puts each magnitude just below 1.5 units.
+  %tie_pt = call %struct.LmlVec3d @lml_eval_cubic_bezier_f64(ptr @near_tie_cp, double f0x1E50000000000000, ptr null)
+  %tie_x = extractvalue %struct.LmlVec3d %tie_pt, 0
+  %tie_y = extractvalue %struct.LmlVec3d %tie_pt, 1
+  %tie_pos = fcmp oeq double %tie_x, f0x0000000000000001
+  %tie_neg = fcmp oeq double %tie_y, f0x8000000000000001
+  %tie_ok = and i1 %tie_pos, %tie_neg
+  %tiny_values = and i1 %small_ok, %tie_ok
+  ; t^2 would be nonzero but lose its fraction before multiplication.
+  %frac_pt = call %struct.LmlVec3d @lml_eval_cubic_bezier_f64(ptr @near_tie_cp, double f0x1E64000000000000, ptr %deriv)
+  %frac_vec = load %struct.LmlVec3d, ptr %deriv, align 8
+  %frac_dz = extractvalue %struct.LmlVec3d %frac_vec, 2
+  %frac_ok = fcmp oeq double %frac_dz, f0x3CD2C00000000000
+  %combined_ok = and i1 %tiny_values, %frac_ok
+  %small_rc = zext i1 %combined_ok to i32
+  call void @lml_test_record(ptr @tag_small_parameter, i32 %small_rc)
   %hit = call i32 @lml_bounds3_intersects_ray_f64(ptr @wide_box, %struct.LmlVec3d { double f0xFFE0000000000000, double 0.0, double 0.0 }, %struct.LmlVec3d { double f0x0008000000000000, double +inf, double +inf }, double 3.0, i32 0)
   %cut = call i32 @lml_bounds3_intersects_ray_f64(ptr @wide_box, %struct.LmlVec3d { double f0xFFE0000000000000, double 0.0, double 0.0 }, %struct.LmlVec3d { double f0x0008000000000000, double +inf, double +inf }, double 2.0, i32 0)
   %hit_ok = icmp eq i32 %hit, 1

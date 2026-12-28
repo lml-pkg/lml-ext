@@ -1070,6 +1070,19 @@ fail:
 
 declare float @lml_sum_of_products_compensated(float, float, float, float)
 
+@tag_small_parameter = private constant [35 x i8] c"linalg/Bezier small parameter FP32\00"
+@small_parameter_cp = private constant [4 x %struct.LmlVec3f] [
+  %struct.LmlVec3f zeroinitializer,
+  %struct.LmlVec3f zeroinitializer,
+  %struct.LmlVec3f { float f0x7F000000, float 0.0, float 0.0 },
+  %struct.LmlVec3f zeroinitializer
+], align 4
+@near_tie_cp = private constant [4 x %struct.LmlVec3f] [
+  %struct.LmlVec3f zeroinitializer,
+  %struct.LmlVec3f zeroinitializer,
+  %struct.LmlVec3f { float f0x7E800000, float f0xFE800000, float f0x29800000 },
+  %struct.LmlVec3f { float 0.0, float 0.0, float f0x29800000 }
+], align 4
 @curve_extreme = private constant [4 x %struct.LmlVec3f] [
   %struct.LmlVec3f { float f0x00000001, float f0x7F7FFFFF, float 0.0 },
   %struct.LmlVec3f { float f0x00000001, float f0xFF7FFFFF, float 1.0 },
@@ -1123,6 +1136,31 @@ entry:
   %curves = and i1 %curve, %high_ok
   %test_curve = zext i1 %curves to i32
   call void @lml_test_record(ptr @tag_curve, i32 %test_curve)
+  ; 3*(1-t)*t^2*p2 rounds to one minimum-subnormal unit.
+  %small_pt = call %struct.LmlVec3f @lml_eval_cubic_bezier(ptr @small_parameter_cp, float f0x00000400, ptr null)
+  %small_x = extractvalue %struct.LmlVec3f %small_pt, 0
+  %point_ok = fcmp oeq float %small_x, f0x00000001
+  ; A factor of (1-t) puts each magnitude just below 1.5 units.
+  %tie_pt = call %struct.LmlVec3f @lml_eval_cubic_bezier(ptr @near_tie_cp, float f0x00000800, ptr null)
+  %tie_x = extractvalue %struct.LmlVec3f %tie_pt, 0
+  %tie_y = extractvalue %struct.LmlVec3f %tie_pt, 1
+  %tie_pos = fcmp oeq float %tie_x, f0x00000001
+  %tie_neg = fcmp oeq float %tie_y, f0x80000001
+  %tie_ok = and i1 %tie_pos, %tie_neg
+  %tiny_values = and i1 %point_ok, %tie_ok
+  ; The z controls form a smooth step. Test the final addition's
+  ; rounding error and a derivative just below a subnormal tie.
+  %step_pt = call %struct.LmlVec3f @lml_eval_cubic_bezier(ptr @near_tie_cp, float f0x25000000, ptr null)
+  %step_z = extractvalue %struct.LmlVec3f %step_pt, 2
+  %step_point_ok = fcmp oeq float %step_z, f0x00000001
+  %step_der = call %struct.LmlVec3f @lml_eval_cubic_bezier(ptr @near_tie_cp, float f0x0A000000, ptr %deriv)
+  %step_vec = load %struct.LmlVec3f, ptr %deriv, align 4
+  %step_dz = extractvalue %struct.LmlVec3f %step_vec, 2
+  %step_slope_ok = fcmp oeq float %step_dz, f0x00000001
+  %step_ok = and i1 %step_point_ok, %step_slope_ok
+  %all_tiny = and i1 %tiny_values, %step_ok
+  %small_rc = zext i1 %all_tiny to i32
+  call void @lml_test_record(ptr @tag_small_parameter, i32 %small_rc)
   %hit = call i32 @lml_bounds3_intersects_ray(ptr @wide_box, %struct.LmlVec3f { float f0xFF000000, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x00400000, float +inf, float +inf }, float 3.0, i32 0)
   %cut = call i32 @lml_bounds3_intersects_ray(ptr @wide_box, %struct.LmlVec3f { float f0xFF000000, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x00400000, float +inf, float +inf }, float 2.0, i32 0)
   %hit_ok = icmp eq i32 %hit, 1

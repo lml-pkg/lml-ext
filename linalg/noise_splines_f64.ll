@@ -157,31 +157,71 @@ eval:
   ret double %res
 }
 
-define internal double @bezier_tangent(double %p0, double %p1, double %p2, double %p3, double %t) nounwind memory(none) alwaysinline {
+; Restore the exponent after scaling the point or derivative by 2^128.
+; The left term gives the sign of the derivative in the weight 1-t.
+define internal double @bezier_restore(double %scaled, double %left, double %t) nounwind memory(none) {
+entry:
+  %rounded = fmul double %scaled, f0x37F0000000000000
+  ; When 1-t rounds to one, its missing -t is still enough to
+  ; break a subnormal tie. Half a scaled unit is 2^-947.
+  %rescaled = fmul double %rounded, f0x47F0000000000000
+  %error = fsub double %scaled, %rescaled
+  %lower = fcmp oeq double %error, f0x84C0000000000000
+  %upper = fcmp oeq double %error, f0x04C0000000000000
+  %positive = fcmp ogt double %left, 0.0
+  %negative = fcmp olt double %left, 0.0
+  %down = and i1 %lower, %positive
+  %up = and i1 %upper, %negative
+  %tie = or i1 %down, %up
+  %inside = fcmp ogt double %t, 0.0
+  %unit = fcmp ole double %t, f0x3C90000000000000
+  %lost = and i1 %inside, %unit
+  %adjust = and i1 %tie, %lost
+  %other = fadd double %scaled, %error
+  %chosen = select i1 %adjust, double %other, double %scaled
+  %restored = fmul double %chosen, f0x37F0000000000000
+  ret double %restored
+}
+
+define internal { double, double } @bezier_tangent(double %p0, double %p1, double %p2, double %p3, double %t, double %boost) nounwind memory(none) alwaysinline {
 entry:
   %s = fsub double 1.0, %t
   %d0 = fsub double %p1, %p0
   %d1 = fsub double %p2, %p1
   %d2 = fsub double %p3, %p2
-  %ss = fmul double %s, %s
-  %st = fmul double %s, %t
-  %tt = fmul double %t, %t
+  %sb = fmul double %s, %boost
+  %tb = fmul double %t, %boost
+  %ss = fmul double %sb, %s
+  %st = fmul double %sb, %t
+  ; If t^2 would be subnormal, multiply the difference first.
+  %at = call double @llvm.fabs.f64(double %t)
+  %small_t = fcmp olt double %at, f0x2000000000000000 ; 2^-511
+  %lhs = select i1 %small_t, double %d2, double %t
+  %rhs = select i1 %small_t, double %t, double %d2
+  %pair = fmul double %tb, %lhs
   %mid = fmul double %st, 2.0
   %x = fmul double %ss, %d0
   %y = fmul double %mid, %d1
-  %z = fmul double %tt, %d2
+  %z = fmul double %pair, %rhs
   %xy = fadd double %x, %y
   %sum = fadd double %xy, %z
   %der = fmul double %sum, 3.0
-  ret double %der
+  ; At 1-t = 1, the sign of the missing weight correction is
+  ; determined by x + y/2. The ordinary path needs only the value.
+  %half = fmul double %y, 0.5
+  %left = fadd double %x, %half
+  %head = insertvalue { double, double } poison, double %der, 0
+  %pair_out = insertvalue { double, double } %head, double %left, 1
+  ret { double, double } %pair_out
 }
 
 define internal double @bezier_derivative_f64(double %p0, double %p1, double %p2, double %p3, double %t) nounwind memory(none) alwaysinline {
 entry:
-  %direct = call double @bezier_tangent(double %p0, double %p1, double %p2, double %p3, double %t)
+  %direct_pair = call { double, double } @bezier_tangent(double %p0, double %p1, double %p2, double %p3, double %t, double 1.0)
+  %direct = extractvalue { double, double } %direct_pair, 0
   %abs = call double @llvm.fabs.f64(double %direct)
   %bad = fcmp uge double %abs, +inf
-  %tiny = call i1 @bezier_tiny(double %p0, double %p1, double %p2, double %p3)
+  %tiny = fcmp olt double %abs, f0x03F0000000000000
   %retry = or i1 %bad, %tiny
   br i1 %retry, label %check, label %regular
 regular:
@@ -204,31 +244,28 @@ end:
   ret double %v1
 interior:
   ; One eighth leaves room for both the difference and factor of three.
-  %scale = select i1 %tiny, double f0x47F0000000000000, double 0.125
+  ; For a tiny result, scale the weights instead of the control
+  ; points, which may be large. Restore the exponent after the 3.
+  %scale = select i1 %tiny, double 1.0, double 0.125
+  %boost = select i1 %tiny, double f0x47F0000000000000, double 1.0
   %q0 = fmul double %p0, %scale
   %q1 = fmul double %p1, %scale
   %q2 = fmul double %p2, %scale
   %q3 = fmul double %p3, %scale
-  %scaled = call double @bezier_tangent(double %q0, double %q1, double %q2, double %q3, double %t)
-  %back = select i1 %tiny, double f0x37F0000000000000, double 8.0
-  %value = fmul double %scaled, %back
-  ret double %value
-}
-
-; Test the high exponent bits of all four coordinates together.
-; The sign and fraction cannot affect whether scaling is necessary.
-define internal i1 @bezier_tiny(double %p0, double %p1, double %p2, double %p3) nounwind memory(none) alwaysinline {
-entry:
-  %b0 = bitcast double %p0 to i64
-  %b1 = bitcast double %p1 to i64
-  %b2 = bitcast double %p2 to i64
-  %b3 = bitcast double %p3 to i64
-  %ab = or i64 %b0, %b1
-  %cd = or i64 %b2, %b3
-  %all = or i64 %ab, %cd
-  %high = and i64 %all, 8646911284551352320
-  %small = icmp eq i64 %high, 0
-  ret i1 %small
+  %pair = call { double, double } @bezier_tangent(double %q0, double %q1, double %q2, double %q3, double %t, double %boost)
+  %scaled = extractvalue { double, double } %pair, 0
+  br i1 %tiny, label %restore, label %large
+large:
+  %back = fmul double %scaled, 8.0
+  ret double %back
+restore:
+  %left = extractvalue { double, double } %pair, 1
+  %value = call double @bezier_restore(double %scaled, double %left, double %t)
+  ; Scaling must not disturb exact cancellation of large terms.
+  %magnitude = call double @llvm.fabs.f64(double %value)
+  %overflow = fcmp uge double %magnitude, +inf
+  %result = select i1 %overflow, double %direct, double %value
+  ret double %result
 }
 
 ; Keep the de Casteljau operation order for ordinary coordinates.
@@ -241,16 +278,22 @@ entry:
 }
 
 ; Scale each coordinate separately. A large X cannot suppress a tiny Y.
-define internal double @bezier_eval(double %p0, double %p1, double %p2, double %p3, double %t) nounwind memory(none) alwaysinline {
+define internal { double, double } @bezier_eval(double %p0, double %p1, double %p2, double %p3, double %t, double %boost) nounwind memory(none) alwaysinline {
 entry:
   %s = fsub double 1.0, %t
-  %q0 = call double @bezier_mix(double %p0, double %p1, double %s, double %t)
+  ; With a tiny t, carry the scale only on the left edge of the
+  ; de Casteljau triangle. No large right-hand control is scaled.
+  %sb = fmul double %s, %boost
+  %tb = fmul double %t, %boost
+  %q0 = call double @bezier_mix(double %p0, double %p1, double %sb, double %tb)
   %q1 = call double @bezier_mix(double %p1, double %p2, double %s, double %t)
   %q2 = call double @bezier_mix(double %p2, double %p3, double %s, double %t)
-  %r0 = call double @bezier_mix(double %q0, double %q1, double %s, double %t)
+  %r0 = call double @bezier_mix(double %q0, double %q1, double %s, double %tb)
   %r1 = call double @bezier_mix(double %q1, double %q2, double %s, double %t)
-  %v0 = call double @bezier_mix(double %r0, double %r1, double %s, double %t)
-  ret double %v0
+  %v0 = call double @bezier_mix(double %r0, double %r1, double %s, double %tb)
+  %first = insertvalue { double, double } poison, double %v0, 0
+  %both = insertvalue { double, double } %first, double %r0, 1
+  ret { double, double } %both
 }
 
 define internal double @bezier_point(double %p0, double %p1, double %p2, double %p3, double %t) nounwind memory(none) alwaysinline {
@@ -260,21 +303,34 @@ entry:
   %eq02 = fcmp oeq double %p0, %p2
   %pairs = and i1 %eq01, %eq23
   %same = and i1 %pairs, %eq02
-  %tiny = call i1 @bezier_tiny(double %p0, double %p1, double %p2, double %p3)
-  br i1 %tiny, label %scale, label %regular
+  br i1 %same, label %constant, label %evaluate
+constant:
+  ret double %p0
+evaluate:
+  %regular_pair = call { double, double } @bezier_eval(double %p0, double %p1, double %p2, double %p3, double %t, double 1.0)
+  %point = extractvalue { double, double } %regular_pair, 0
+  %abs = call double @llvm.fabs.f64(double %point)
+  %small = fcmp olt double %abs, f0x03F0000000000000
+  br i1 %small, label %scale, label %regular
 regular:
-  %point = call double @bezier_eval(double %p0, double %p1, double %p2, double %p3, double %t)
-  %value = select i1 %same, double %p0, double %point
-  ret double %value
+  ret double %point
 scale:
-  %a0 = fmul double %p0, f0x47F0000000000000
-  %a1 = fmul double %p1, f0x47F0000000000000
-  %a2 = fmul double %p2, f0x47F0000000000000
-  %a3 = fmul double %p3, f0x47F0000000000000
-  %scaled = call double @bezier_eval(double %a0, double %a1, double %a2, double %a3, double %t)
-  %restored = fmul double %scaled, f0x37F0000000000000
-  %exact = select i1 %same, double %p0, double %restored
-  ret double %exact
+  %at = call double @llvm.fabs.f64(double %t)
+  %near = fcmp olt double %at, f0x37F0000000000000
+  %factor = select i1 %near, double 1.0, double f0x47F0000000000000
+  %boost = select i1 %near, double f0x47F0000000000000, double 1.0
+  %a0 = fmul double %p0, %factor
+  %a1 = fmul double %p1, %factor
+  %a2 = fmul double %p2, %factor
+  %a3 = fmul double %p3, %factor
+  %scaled_pair = call { double, double } @bezier_eval(double %a0, double %a1, double %a2, double %a3, double %t, double %boost)
+  %scaled = extractvalue { double, double } %scaled_pair, 0
+  %left = extractvalue { double, double } %scaled_pair, 1
+  %restored = call double @bezier_restore(double %scaled, double %left, double %t)
+  %magnitude = call double @llvm.fabs.f64(double %restored)
+  %finite = fcmp olt double %magnitude, +inf
+  %result = select i1 %finite, double %restored, double %point
+  ret double %result
 }
 
 ; API: FP64: Evaluate four double cubic Bezier control points at parameter u with optional derivative.

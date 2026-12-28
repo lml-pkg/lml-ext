@@ -67,7 +67,7 @@ declare i32 @lml_bounds3_intersects_ray(ptr captures(none) %bounds_p, %struct.Lm
 Test bounds against an origin, reciprocal direction, t limit and direction sign mask. Returns a predicate, not the entry or exit distance.
 
 - [Implementation](../../linalg/vecmath.ll#L711): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L1126)
+- [Direct test](../../tests/test_ext.ll#L1164)
 
 ## lml_bounds3_intersects_ray_f64
 
@@ -78,7 +78,7 @@ declare i32 @lml_bounds3_intersects_ray_f64(ptr captures(none) %bounds_p, %struc
 FP64: Test double bounds against a ray with gamma(3) padding and NaN-safe grazing handling.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L630): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1428)
+- [Direct test](../../tests/test_f64.ll#L1476)
 
 ## lml_bounds3_longest_axis
 
@@ -89,7 +89,7 @@ declare i32 @lml_bounds3_longest_axis(%struct.LmlBounds3f %b)
 Return an axis index (0=x, 1=y, 2=z), not the extent in coordinate units.
 
 - [Implementation](../../linalg/vecmath.ll#L638): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L1140)
+- [Direct test](../../tests/test_ext.ll#L1178)
 
 ## lml_bounds3_longest_axis_f64
 
@@ -100,7 +100,7 @@ declare i32 @lml_bounds3_longest_axis_f64(%struct.LmlBounds3d %b)
 FP64: Return the longest axis index (0=x, 1=y, 2=z) of a double bounding box.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L561): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1442)
+- [Direct test](../../tests/test_f64.ll#L1490)
 
 ## lml_bounds3_surface_area
 
@@ -111,7 +111,7 @@ declare float @lml_bounds3_surface_area(%struct.LmlBounds3f %b)
 Return box surface area in squared coordinate units. Supply ordered bounds.
 
 - [Implementation](../../linalg/vecmath.ll#L564): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L1141)
+- [Direct test](../../tests/test_ext.ll#L1179)
 
 ## lml_bounds3_surface_area_f64
 
@@ -122,7 +122,7 @@ declare double @lml_bounds3_surface_area_f64(%struct.LmlBounds3d %b)
 FP64: Return the surface area of an ordered double bounding box.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L487): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1443)
+- [Direct test](../../tests/test_f64.ll#L1491)
 
 ## lml_bounds3_union_box
 
@@ -187,8 +187,8 @@ declare %struct.LmlVec3f @lml_eval_cubic_bezier(ptr captures(none) %cp4, float %
 
 Evaluate four control points at parameter u in [0,1]. Optional derivative output is with respect to u, not arc length.
 
-- [Implementation](../../linalg/noise_splines.ll#L248): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L1105)
+- [Implementation](../../linalg/noise_splines.ll#L286): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ext.ll#L1118)
 
 ## lml_eval_cubic_bezier_f64
 
@@ -198,8 +198,8 @@ declare %struct.LmlVec3d @lml_eval_cubic_bezier_f64(ptr captures(none) %cp4, dou
 
 FP64: Evaluate four double cubic Bezier control points at parameter u with optional derivative.
 
-- [Implementation](../../linalg/noise_splines_f64.ll#L281): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1407)
+- [Implementation](../../linalg/noise_splines_f64.ll#L337): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_f64.ll#L1420)
 
 ## lml_frame_from_local
 
@@ -650,7 +650,7 @@ declare float @lml_perlin_noise3(float %x, float %y, float %z)
 Evaluate coherent gradient noise at continuous 3D coordinates. The result is not a normalized probability.
 
 - [Implementation](../../linalg/noise_splines.ll#L99): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L1092)
+- [Direct test](../../tests/test_ext.ll#L1105)
 
 ## lml_perlin_noise3_f64
 
@@ -661,7 +661,7 @@ declare double @lml_perlin_noise3_f64(double %x, double %y, double %z)
 FP64: Evaluate coherent 3D gradient Perlin noise at double coordinates.
 
 - [Implementation](../../linalg/noise_splines_f64.ll#L98): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1394)
+- [Direct test](../../tests/test_f64.ll#L1407)
 
 ## lml_quadratic_compensated
 
@@ -683,7 +683,7 @@ declare float @lml_sum_of_products_compensated(float %a, float %b, float %c, flo
 Compute a*b + c*d with a correction for rounding in the second product. Returns FP32.
 
 - [Implementation](../../linalg/matrix.ll#L1633): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L1156)
+- [Direct test](../../tests/test_ext.ll#L1194)
 
 ## lml_vec3_abs_dot
 
@@ -749,7 +749,7 @@ declare %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f %a, %struc
 Evaluate the oriented cross product with corrected product differences. Normalize separately if required.
 
 - [Implementation](../../linalg/vecmath.ll#L138): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L1153)
+- [Direct test](../../tests/test_ext.ll#L1191)
 
 ## lml_vec3_cross_compensated_f64
 
@@ -760,7 +760,7 @@ declare %struct.LmlVec3d @lml_vec3_cross_compensated_f64(%struct.LmlVec3d %a, %s
 FP64: Return the oriented cross product using compensated double product differences.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L109): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1455)
+- [Direct test](../../tests/test_f64.ll#L1503)
 
 ## lml_vec3_dot
 
