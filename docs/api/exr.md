@@ -101,7 +101,7 @@ declare i32 @lml_exr_encode(ptr %img, ptr %out_buf, ptr %out_len)
 
 Encode a borrowed image as EXR. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
-- [Implementation](../../exr/exr.ll#L1552): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../exr/exr.ll#L1583): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2598)
 
 ## lml_exr_encode_with_compression_and_time
@@ -123,8 +123,19 @@ declare i32 @lml_exr_encode_with_metadata(ptr %img, i32 %compression, ptr %metad
 
 Borrow the image and initialized metadata with explicit compression. Check success and free the encoded allocation with `lml_free`.
 
-- [Implementation](../../exr/exr.ll#L1030): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../exr/exr.ll#L1048): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2785)
+
+## lml_exr_encode_with_transforms
+
+```llvm
+declare i32 @lml_exr_encode_with_transforms(ptr %img, i32 %compression, ptr %metadata, ptr %world_to_camera, ptr %world_to_ndc, ptr %out_buf, ptr %out_len)
+```
+
+Encode with optional metadata and camera transforms. Supply null or 16 borrowed floats in file order for each of `worldToCamera` and `worldToNDC`. Free the result with `lml_free` on success (1).
+
+- [Implementation](../../exr/exr.ll#L1055): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L3451)
 
 ## lml_exr_huffman_decompress_u16
 

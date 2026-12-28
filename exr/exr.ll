@@ -1016,7 +1016,7 @@ entry:
 ; API: Select compression and seconds for this call only. On success free the allocated bytes with `lml_free`.
 define dso_local i32 @lml_exr_encode_with_compression_and_time(ptr %img, i32 %compression, float %render_time, ptr %out_buf, ptr %out_len) nounwind {
 entry:
-  %r = call i32 @encode_metadata(ptr %img, i32 %compression, float %render_time, ptr @empty_metadata, ptr %out_buf, ptr %out_len)
+  %r = call i32 @encode_metadata(ptr %img, i32 %compression, float %render_time, ptr @empty_metadata, ptr null, ptr null, ptr %out_buf, ptr %out_len)
   ret i32 %r
 }
 
@@ -1026,8 +1026,33 @@ entry:
 @md_MSE = private unnamed_addr constant [4 x i8] c"MSE\00", align 1
 @md_int = private unnamed_addr constant [4 x i8] c"int\00", align 1
 
+@md_worldToCamera = private unnamed_addr constant [14 x i8] c"worldToCamera\00", align 1
+@md_worldToNDC = private unnamed_addr constant [11 x i8] c"worldToNDC\00", align 1
+@md_m44f = private unnamed_addr constant [5 x i8] c"m44f\00", align 1
+
+; All supported targets are little-endian. Copy the 16 binary32 values
+; exactly in the supplied file order, with no arithmetic or transpose.
+define internal i1 @exr_push_transform(ptr captures(none) %eb, ptr %name, ptr %matrix) nounwind {
+entry:
+  %absent = icmp eq ptr %matrix, null
+  br i1 %absent, label %omit, label %emit
+omit:
+  ret i1 true
+emit:
+  %wrote = call i32 @exr_push_attr(ptr %eb, ptr %name, ptr @md_m44f, ptr %matrix, i32 64)
+  %ok = icmp ne i32 %wrote, 0
+  ret i1 %ok
+}
+
 ; API: Borrow the image and initialized metadata with explicit compression. Check success and free the encoded allocation with `lml_free`.
 define dso_local i32 @lml_exr_encode_with_metadata(ptr %img, i32 %compression, ptr %metadata, ptr %out_buf, ptr %out_len) nounwind {
+entry:
+  %r = call i32 @lml_exr_encode_with_transforms(ptr %img, i32 %compression, ptr %metadata, ptr null, ptr null, ptr %out_buf, ptr %out_len)
+  ret i32 %r
+}
+
+; API: Encode with optional metadata and camera transforms. Supply null or 16 borrowed floats in file order for each of `worldToCamera` and `worldToNDC`. Free the result with `lml_free` on success (1).
+define dso_local i32 @lml_exr_encode_with_transforms(ptr %img, i32 %compression, ptr %metadata, ptr %world_to_camera, ptr %world_to_ndc, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %missing = icmp eq ptr %metadata, null
   %md = select i1 %missing, ptr @empty_metadata, ptr %metadata
@@ -1037,7 +1062,7 @@ entry:
   %p = getelementptr %struct.LmlExrMetadata, ptr %md, i64 0, i32 5
   %time = load float, ptr %p, align 4
   %rt = select i1 %has, float %time, float -1.0
-  %r = call i32 @encode_metadata(ptr %img, i32 %compression, float %rt, ptr %md, ptr %out_buf, ptr %out_len)
+  %r = call i32 @encode_metadata(ptr %img, i32 %compression, float %rt, ptr %md, ptr %world_to_camera, ptr %world_to_ndc, ptr %out_buf, ptr %out_len)
   ret i32 %r
 }
 
@@ -1056,7 +1081,7 @@ entry:
 
 declare i1 @llvm.vector.reduce.and.v2i1(<2 x i1>)
 
-define internal i32 @encode_metadata(ptr %img, i32 %compression, float %render_time, ptr %md, ptr %out_buf, ptr %out_len) nounwind {
+define internal i32 @encode_metadata(ptr %img, i32 %compression, float %render_time, ptr %md, ptr %world_to_camera, ptr %world_to_ndc, ptr %out_buf, ptr %out_len) nounwind {
 entry:
   %eb = alloca %struct.ExrBuf, align 8
   %chb = alloca %struct.ExrBuf, align 8
@@ -1338,6 +1363,12 @@ emit7:
   %good7 = icmp ne i32 %wrote7, 0
   br i1 %good7, label %next7, label %fail_eb
 next7:
+  %camera_ok = call i1 @exr_push_transform(ptr %eb, ptr @md_worldToCamera, ptr %world_to_camera)
+  br i1 %camera_ok, label %emit_ndc, label %fail_eb
+emit_ndc:
+  %ndc_ok = call i1 @exr_push_transform(ptr %eb, ptr @md_worldToNDC, ptr %world_to_ndc)
+  br i1 %ndc_ok, label %end_attributes, label %fail_eb
+end_attributes:
   %e_end = call i32 @exr_eb_push_u8(ptr %eb, i8 0)
   %h_fin = and i32 %h_all, %e_end
   %h_good = icmp ne i32 %h_fin, 0

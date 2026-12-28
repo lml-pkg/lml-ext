@@ -1981,7 +1981,7 @@ entry:
   ; H4: Direct encoder metadata and output argument guards
   %h4r = call i32 @test_h4_encoders()
   call void @lml_test_record(ptr @t_img_h4, i32 %h4r)
-
+  call void @test_exr_transforms()
   ; H5: QOI & HDR error-path cleanup (must free out_img and zero pixels ptr)
   %h5_pixp = getelementptr %struct.LmlImage, ptr %im, i64 0, i32 6
   %h5_q = call i32 @lml_qoi_decode(ptr @c_qoi_trunc, i64 26, ptr %im)
@@ -3388,4 +3388,123 @@ check:
   ret i32 %result
 fail:
   ret i32 0
+}
+
+; Distinct non-symmetric matrices reveal transposition and swapped attributes.
+@camera_matrix = private constant [16 x float] [
+  float 1.0, float -0.0, float -2.0, float 3.0,
+  float 4.0, float -5.0, float 6.0, float 7.0,
+  float 8.0, float 9.0, float -10.0, float 11.0,
+  float -12.0, float 13.0, float 14.0, float 1.0
+]
+@ndc_matrix = private constant [16 x float] [
+  float -0.25, float 0.5, float 0.125, float 1.0,
+  float 2.0, float 4.0, float 8.0, float 16.0,
+  float 32.0, float 64.0, float 128.0, float 256.0,
+  float 512.0, float 1024.0, float 2048.0, float -0.0
+]
+@camera_attr = private constant [23 x i8] c"worldToCamera\00m44f\00\40\00\00\00"
+@ndc_attr = private constant [20 x i8] c"worldToNDC\00m44f\00\40\00\00\00"
+@t_exr_transforms = private constant [22 x i8] c"exr/camera transforms\00"
+
+declare i32 @lml_exr_encode_with_transforms(ptr, i32, ptr, ptr, ptr, ptr, ptr)
+declare i32 @lml_slice_eq(ptr captures(address_is_null), i32, ptr captures(address_is_null), i32, i32) nounwind memory(argmem: read)
+
+; Search the small fixture for the complete name, type and byte count.
+; Compare all 64 payload bytes, including the sign bit of each zero.
+define internal i32 @check_exr_matrix(ptr captures(address_is_null) %data, i64 %len, ptr captures(address_is_null) %tag, i32 %size, ptr captures(address_is_null) %expected) nounwind memory(argmem: read) {
+entry:
+  %header = zext i32 %size to i64
+  %extent = add i64 %header, 64
+  %absent = icmp eq ptr %expected, null
+  br label %loop
+loop:
+  %at = phi i64 [ 8, %entry ], [ %next, %match ]
+  %end = add i64 %at, %extent
+  %fits = icmp ule i64 %end, %len
+  br i1 %fits, label %match, label %missing
+match:
+  %p = getelementptr i8, ptr %data, i64 %at
+  %same = call i32 @lml_slice_eq(ptr %p, i32 %size, ptr %tag, i32 %size, i32 0)
+  %found = icmp ne i32 %same, 0
+  %next = add i64 %at, 1
+  br i1 %found, label %value, label %loop
+value:
+  %matrix = getelementptr i8, ptr %p, i64 %header
+  %ok = call i32 @lml_slice_eq(ptr %matrix, i32 64, ptr %expected, i32 64, i32 0)
+  ret i32 %ok
+missing:
+  %omitted = zext i1 %absent to i32
+  ret i32 %omitted
+}
+
+define internal i32 @check_exr_transforms(i32 %compression, ptr %md, ptr %camera, ptr %ndc) nounwind {
+entry:
+  %buf = alloca ptr, align 8
+  %len = alloca i64, align 8
+  %r = call i32 @lml_exr_encode_with_metadata(ptr @half_image, i32 %compression, ptr %md, ptr %buf, ptr %len)
+  %encoded = icmp eq i32 %r, 1
+  br i1 %encoded, label %encode, label %fail
+encode:
+  %base = load ptr, ptr %buf, align 8
+  %n = load i64, ptr %len, align 8
+  %rw = call i32 @lml_exr_encode_with_transforms(ptr @half_image, i32 %compression, ptr %md, ptr %camera, ptr %ndc, ptr %buf, ptr %len)
+  %written = icmp eq i32 %rw, 1
+  br i1 %written, label %check, label %free_base
+check:
+  %p = load ptr, ptr %buf, align 8
+  %bytes = load i64, ptr %len, align 8
+  %has_camera = icmp ne ptr %camera, null
+  %has_ndc = icmp ne ptr %ndc, null
+  %a = select i1 %has_camera, i64 87, i64 0
+  %b = select i1 %has_ndc, i64 84, i64 0
+  %extra = add i64 %a, %b
+  %total = add i64 %n, %extra
+  %size = icmp eq i64 %total, %bytes
+  br i1 %size, label %compare, label %free_output
+compare:
+  %no_transforms = icmp eq i64 %extra, 0
+  br i1 %no_transforms, label %unchanged, label %transforms
+unchanged:
+  %count = trunc i64 %n to i32
+  %same = call i32 @lml_slice_eq(ptr %p, i32 %count, ptr %base, i32 %count, i32 0)
+  br label %decode
+transforms:
+  %cam = call i32 @check_exr_matrix(ptr %p, i64 %bytes, ptr @camera_attr, i32 23, ptr %camera)
+  %screen = call i32 @check_exr_matrix(ptr %p, i64 %bytes, ptr @ndc_attr, i32 20, ptr %ndc)
+  %attrs = and i32 %cam, %screen
+  br label %decode
+decode:
+  %header = phi i32 [ %same, %unchanged ], [ %attrs, %transforms ]
+  %pixels = call i32 @check_decode(ptr @lml_exr_decode, ptr %p, i64 %bytes, ptr @half_rgb, i32 1, i32 2, i32 3, i32 1, i32 0, i64 12)
+  %ok = and i32 %header, %pixels
+  br label %free_output
+free_output:
+  %checked = phi i32 [ 0, %check ], [ %ok, %decode ]
+  call void @lml_free(ptr %p)
+  br label %free_base
+free_base:
+  %result = phi i32 [ 0, %encode ], [ %checked, %free_output ]
+  call void @lml_free(ptr %base)
+  ret i32 %result
+fail:
+  ret i32 0
+}
+
+define internal void @test_exr_transforms() nounwind {
+entry:
+  %buf = alloca ptr, align 8
+  %len = alloca i64, align 8
+  %bad = call i32 @lml_exr_encode_with_transforms(ptr @half_image, i32 1, ptr null, ptr @camera_matrix, ptr @ndc_matrix, ptr %buf, ptr %len)
+  %rejected = icmp eq i32 %bad, 0
+  %none = call i32 @check_exr_transforms(i32 3, ptr @md_sample, ptr null, ptr null)
+  %camera = call i32 @check_exr_transforms(i32 0, ptr null, ptr @camera_matrix, ptr null)
+  %ndc = call i32 @check_exr_transforms(i32 2, ptr null, ptr null, ptr @ndc_matrix)
+  %both = call i32 @check_exr_transforms(i32 3, ptr @md_sample, ptr @camera_matrix, ptr @ndc_matrix)
+  %singles = and i32 %camera, %ndc
+  %pairs = and i32 %none, %both
+  %valid = and i32 %singles, %pairs
+  %passed = select i1 %rejected, i32 %valid, i32 0
+  call void @lml_test_record(ptr @t_exr_transforms, i32 %passed)
+  ret void
 }

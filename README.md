@@ -20,7 +20,7 @@ Omit `--write` to check for drift and missing direct tests.
 |---|---|---|
 | [`lml-ext/linalg`](linalg/) | Windows, Linux, macOS | 3D vectors and transforms, matrices, noise and splines. |
 | [`lml-ext/imgproc`](imgproc/README.md) | Windows, Linux, macOS | Bilinear and Lanczos resize, linear FP32 pyramid generation, EWA, FLIP and image operations. |
-| [`lml-ext/exr`](exr/README.md) | Windows, Linux, macOS | OpenEXR codecs, data and display windows, chromaticities and render metadata. |
+| [`lml-ext/exr`](exr/README.md) | Windows, Linux, macOS | OpenEXR codecs, data and display windows, chromaticities, render metadata and camera matrix output. |
 | [`lml-ext/ply`](ply/) | Windows, Linux, macOS | ASCII and binary PLY meshes with triangle and quad face IDs. |
 | [`lml-ext/color`](color/README.md) | Windows, Linux, macOS | Linear RGB, CIE XYZ and Bradford white balance. |
 | [`lml-ext/sampling`](sampling/README.md) | Windows, Linux, macOS | Monte Carlo sampling, inverse CDFs, and scalar and SIMD low-discrepancy sequences. |
