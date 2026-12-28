@@ -2040,6 +2040,8 @@ entry:
   %resize = call i32 @test_resize()
   call void @lml_test_record(ptr @t_resize, i32 %resize)
   call void @test_half_storage()
+  %oct = call i32 @test_oct_wrap()
+  call void @lml_test_record(ptr @t_oct_wrap, i32 %oct)
   %f32_bilerp = call i32 @test_bilerp_f32()
   call void @lml_test_record(ptr @t_bilerp_f32, i32 %f32_bilerp)
   %fp32_ewa = call i32 @test_fp32_ewa()
@@ -2904,6 +2906,43 @@ declare {float, float, float} @lml_mipmap_lookup_ewa_f32(ptr, float, float, floa
 declare {float, float, float} @lml_img_bilerp_rgb_f32(ptr, float, float, i32)
 declare float @lml_img_bilerp_channel_f32(ptr, float, float, i32, i32)
 declare {float, float, float} @lml_mipmap_lookup_rgb_f32(ptr, float, float, float, float, float, float)
+
+@t_oct_wrap = private unnamed_addr constant [35 x i8] c"img/oct wrap across multiple seams\00"
+declare float @lml_img_bilerp_channel(ptr, float, float, i32, i32)
+declare double @lml_img_bilerp_channel_f64(ptr, double, double, i32, i32)
+
+define internal i32 @test_oct_wrap() nounwind {
+entry:
+  %x = alloca i32, align 4
+  %y = alloca i32, align 4
+  ; Two horizontal folds return to the original row on a rectangular map.
+  %a = call i32 @lml_img_remap_coords(i32 8, i32 0, i32 4, i32 3, i32 3, ptr %x, ptr %y)
+  %ax = load i32, ptr %x, align 4
+  %ay = load i32, ptr %y, align 4
+  %xy = or i32 %ax, %ay
+  %origin = icmp eq i32 %xy, 0
+  ; Both tile numbers are odd, so the local coordinates are unchanged.
+  %b = call i32 @lml_img_remap_coords(i32 -2147483648, i32 2147483647, i32 3, i32 2, i32 3, ptr %x, ptr %y)
+  %bx = load i32, ptr %x, align 4
+  %by = load i32, ptr %y, align 4
+  %bxok = icmp eq i32 %bx, 1
+  %byok = icmp eq i32 %by, 1
+  %both = and i1 %bxok, %byok
+  %ints = and i1 %origin, %both
+  ; These are all the red texel at (0.75, 0.25) on the 2x2 map.
+  %c = call float @lml_img_bilerp_channel(ptr @ewa_f32_image, float 2.75, float 0.25, i32 0, i32 3)
+  %d = call float @lml_img_bilerp_channel_f32(ptr @ewa_f32_image, float -1.25, float 4.25, i32 0, i32 3)
+  %e = call double @lml_img_bilerp_channel_f64(ptr @ewa_f32_image, double 4294967296.75, double -1.75, i32 0, i32 3)
+  %cok = fcmp oeq float %c, 1.0
+  %dok = fcmp oeq float %d, 1.0
+  %eok = fcmp oeq double %e, 1.0
+  %cd = and i1 %cok, %dok
+  %uv = and i1 %cd, %eok
+  %ok = and i1 %uv, %ints
+  %valid = and i32 %a, %b
+  %result = select i1 %ok, i32 %valid, i32 0
+  ret i32 %result
+}
 
 @t_bilerp_f32 = private unnamed_addr constant [32 x i8] c"imgproc/FP32 bilerp and mip RGB\00"
 

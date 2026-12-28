@@ -55,8 +55,29 @@ declare double @lml_dclamp(double, double, double) memory(none)
 declare i32 @lml_img_validate(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare <4 x float> @lml_img_get_channels_rgba(ptr, i32, i32, i32) nounwind memory(read)
 
-; Reduce finite double UV coordinates so large Repeat/Clamp offsets (e.g., udelta=1e6)
-; retain full fractional precision and avoid i32 overflow.
+; For finite inputs, subtract whole two-tile periods before scaling. Keep
+; (-1, 1] unchanged to preserve tiny negative offsets and the upper seam.
+; Individual taps still cross edges with their original orientation.
+define hidden double @lml_oct_reduce_uv(double %x) nounwind memory(none) {
+entry:
+  %lo = fcmp ogt double %x, -1.0
+  %hi = fcmp ole double %x, 1.0
+  %near = and i1 %lo, %hi
+  br i1 %near, label %pass, label %reduce
+pass:
+  ret double %x
+reduce:
+  %half = fmul double %x, 0.5
+  %cycles = call double @lml_floor(double %half)
+  %base = fmul double %cycles, 2.0
+  %frac = fsub double %x, %base
+  %upper = fcmp ogt double %frac, 1.0
+  %back = fsub double %frac, 2.0
+  %v = select i1 %upper, double %back, double %frac
+  ret double %v
+}
+
+; Reduce finite UVs before multiplying by the image dimensions.
 define internal double @wrap_uv_f64(double %x, i32 %wrap, i1 %clamp_unit) nounwind memory(none) alwaysinline {
 entry:
   %finite = call i1 @llvm.is.fpclass.f64(double %x, i32 504)
@@ -66,15 +87,16 @@ entry:
   %adjust = and i1 %finite, %outside
   br i1 %adjust, label %dispatch, label %pass
 dispatch:
-  %is_rep = icmp eq i32 %wrap, 2
-  br i1 %is_rep, label %do_repeat, label %chk_clamp
+  switch i32 %wrap, label %pass [ i32 1, label %do_clamp
+                                  i32 2, label %do_repeat
+                                  i32 3, label %oct ]
+oct:
+  %folded = call double @lml_oct_reduce_uv(double %x)
+  ret double %folded
 do_repeat:
   %fl = call double @lml_floor(double %x)
   %frac = fsub double %x, %fl
   ret double %frac
-chk_clamp:
-  %is_clamp = icmp eq i32 %wrap, 1
-  br i1 %is_clamp, label %do_clamp, label %pass
 do_clamp:
   %edge = select i1 %low, double 0.0, double 1.0
   %cl = select i1 %clamp_unit, double %edge, double %x

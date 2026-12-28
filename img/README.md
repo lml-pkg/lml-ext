@@ -29,7 +29,7 @@ Run `lml decls` in your project to generate exact LLVM IR `declare` signatures.
 
 `@lml_img_validate` returns 1 for a non-null 40-byte image descriptor with a non-null pixel pointer, positive dimensions and channel count, a supported format and encoding, and enough declared storage. It checks `width × height × nchannels × bytes_per_sample` for overflow against `byte_len`. Callers supplying their own storage must ensure the pointer and length describe a live, tightly packed buffer.
 
-U8 supports Linear and sRGB. **Half and Float require Linear** (`encoding = 0`). Channel 3 is linear alpha whenever there are at least four channels. PNG and QOI encoders reject images with more than four channels. Coordinate wrapping accepts 0 (Black), 1 (Clamp), 2 (Repeat), and 3 (OctahedralSphere).
+U8 supports Linear and sRGB. **Half and Float require Linear** (`encoding = 0`). Channel 3 is linear alpha whenever there are at least four channels. PNG and QOI encoders reject images with more than four channels. Coordinate wrapping accepts 0 (Black), 1 (Clamp), 2 (Repeat), and 3 (OctahedralSphere). Each octahedral edge crossing mirrors both coordinates. The pattern repeats every two widths and every two heights, including for negative coordinates.
 
 Pass an empty output descriptor to initialization and decoding. Free any previous owned image with `@lml_img_free` before reusing the descriptor. On failure, decoders clear all 40 bytes of a non-null output. On success, the caller owns the image and releases it with `@lml_img_free`.
 

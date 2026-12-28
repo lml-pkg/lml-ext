@@ -251,6 +251,29 @@ ret_done:
   ret void
 }
 
+; Return the local coordinate and the parity of the tile number. Correct
+; truncating division to floor division without negating INT_MIN.
+define internal { i32, i1 } @oct_axis(i32 %x, i32 %size) nounwind memory(none) alwaysinline {
+entry:
+  %inside = icmp ult i32 %x, %size
+  br i1 %inside, label %done, label %reduce
+reduce:
+  %q = sdiv i32 %x, %size
+  %r = srem i32 %x, %size
+  %negative = icmp slt i32 %r, 0
+  %adjusted = add i32 %r, %size
+  %local = select i1 %negative, i32 %adjusted, i32 %r
+  %bit = trunc i32 %q to i1
+  %odd = xor i1 %bit, %negative
+  br label %done
+done:
+  %coord = phi i32 [ %x, %entry ], [ %local, %reduce ]
+  %flip = phi i1 [ false, %entry ], [ %odd, %reduce ]
+  %a = insertvalue { i32, i1 } poison, i32 %coord, 0
+  %b = insertvalue { i32, i1 } %a, i1 %flip, 1
+  ret { i32, i1 } %b
+}
+
 ; Remap integer pixel coordinate with WrapMode (0=Black, 1=Clamp, 2=Repeat, 3=OctahedralSphere)
 ; Returns 1 if valid (writes *out_x, *out_y), 0 if Black out-of-bounds or invalid args.
 ; API: Rewrite pixel coordinates according to wrap mode. Check the result before accessing storage at the remapped location.
@@ -272,46 +295,20 @@ dispatch:
   br i1 %is_oct, label %do_oct, label %do_sep
 
 do_oct:
-  ; Mirror flip when crossing octahedral boundary (computed in i64 to avoid i32 overflow)
-  %x64 = sext i32 %x_in to i64
-  %y64 = sext i32 %y_in to i64
-  %w64 = zext i32 %w to i64
-  %h64 = zext i32 %h to i64
-  %x_lo = icmp slt i64 %x64, 0
-  %x_hi = icmp sge i64 %x64, %w64
-  %x_oob = or i1 %x_lo, %x_hi
-  %wm1 = sub i64 %w64, 1
-  %hm1 = sub i64 %h64, 1
-  %x_neg = sub i64 -1, %x64
-  %x_ovr1 = shl i64 %w64, 1
-  %x_ovr = sub i64 %x_ovr1, 1
-  %x_ovr2 = sub i64 %x_ovr, %x64
-  %x1 = select i1 %x_lo, i64 %x_neg, i64 %x64
-  %x2 = select i1 %x_hi, i64 %x_ovr2, i64 %x1
-  %y_flip = sub i64 %hm1, %y64
-  %y1 = select i1 %x_oob, i64 %y_flip, i64 %y64
-  %y1_lo = icmp slt i64 %y1, 0
-  %y1_hi = icmp sge i64 %y1, %h64
-  %y1_oob = or i1 %y1_lo, %y1_hi
-  %y_neg = sub i64 -1, %y1
-  %y_ovr1 = shl i64 %h64, 1
-  %y_ovr = sub i64 %y_ovr1, 1
-  %y_ovr2 = sub i64 %y_ovr, %y1
-  %y2 = select i1 %y1_lo, i64 %y_neg, i64 %y1
-  %y3 = select i1 %y1_hi, i64 %y_ovr2, i64 %y2
-  %x_flip = sub i64 %wm1, %x2
-  %x3 = select i1 %y1_oob, i64 %x_flip, i64 %x2
-  ; Clamp safeguard
-  %xc0 = icmp slt i64 %x3, 0
-  %xc1 = icmp sgt i64 %x3, %wm1
-  %xf0 = select i1 %xc0, i64 0, i64 %x3
-  %xf64 = select i1 %xc1, i64 %wm1, i64 %xf0
-  %yc0 = icmp slt i64 %y3, 0
-  %yc1 = icmp sgt i64 %y3, %hm1
-  %yf0 = select i1 %yc0, i64 0, i64 %y3
-  %yf64 = select i1 %yc1, i64 %hm1, i64 %yf0
-  %xf = trunc i64 %xf64 to i32
-  %yf = trunc i64 %yf64 to i32
+  ; Crossing either edge reverses both axes. Two crossings cancel.
+  %tx = call { i32, i1 } @oct_axis(i32 %x_in, i32 %w)
+  %ty = call { i32, i1 } @oct_axis(i32 %y_in, i32 %h)
+  %x = extractvalue { i32, i1 } %tx, 0
+  %y = extractvalue { i32, i1 } %ty, 0
+  %odd_x = extractvalue { i32, i1 } %tx, 1
+  %odd_y = extractvalue { i32, i1 } %ty, 1
+  %flip = xor i1 %odd_x, %odd_y
+  %wm1 = sub i32 %w, 1
+  %hm1 = sub i32 %h, 1
+  %xrfl = sub i32 %wm1, %x
+  %yrfl = sub i32 %hm1, %y
+  %xf = select i1 %flip, i32 %xrfl, i32 %x
+  %yf = select i1 %flip, i32 %yrfl, i32 %y
   store i32 %xf, ptr %out_x, align 4
   store i32 %yf, ptr %out_y, align 4
   ret i32 1

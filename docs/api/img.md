@@ -36,7 +36,7 @@ declare i64 @lml_img_bytes_per_channel(i32 %fmt)
 Return bytes per channel (U8:1, HALF:2, FLOAT:4). Multiply by channel count for a packed pixel.
 
 - [Implementation](../../img/img.ll#L109): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2699)
+- [Direct test](../../tests/test_img.ll#L2701)
 
 ## lml_img_decode
 
@@ -46,7 +46,7 @@ declare i32 @lml_img_decode(ptr %data, i64 %len, ptr %out_img)
 
 Decode the selected image format bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
-- [Implementation](../../img/img.ll#L942): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/img.ll#L939): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L153)
 
 ## lml_img_decode_with_flags
@@ -57,8 +57,8 @@ declare i32 @lml_img_decode_with_flags(ptr %data, i64 %len, ptr %out_img, i32 %f
 
 Decode the selected image format bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
-- [Implementation](../../img/img.ll#L860): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L3004)
+- [Implementation](../../img/img.ll#L857): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L3043)
 
 ## lml_img_encode
 
@@ -68,7 +68,7 @@ declare i32 @lml_img_encode(ptr %img, i32 %fmt_id, ptr %out_buf, ptr %out_len)
 
 Encode a borrowed image as the selected image format. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
-- [Implementation](../../img/img.ll#L951): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/img.ll#L948): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L146)
 
 ## lml_img_free
@@ -90,7 +90,7 @@ declare float @lml_img_get_channel(ptr %img, i32 %x_in, i32 %y_in, i32 %c, i32 %
 
 Read one channel at integer pixel coordinates under the requested wrap mode. Channel indices start at zero.
 
-- [Implementation](../../img/img.ll#L404): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/img.ll#L401): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_image_contracts.ll#L234)
 
 ## lml_img_get_channels_rgb
@@ -101,7 +101,7 @@ declare void @lml_img_get_channels_rgb(ptr %img, i32 %x_in, i32 %y_in, i32 %wrap
 
 Read a wrapped pixel into three caller-provided floats in RGB order. Supply room for all three components.
 
-- [Implementation](../../img/img.ll#L489): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/img.ll#L486): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_image_contracts.ll#L153)
 
 ## lml_img_get_channels_rgba
@@ -112,7 +112,7 @@ declare <4 x float> @lml_img_get_channels_rgba(ptr %img, i32 %x_in, i32 %y_in, i
 
 Read one pixel as four float lanes under the selected wrap policy. No allocation or ownership transfer.
 
-- [Implementation](../../img/img.ll#L628): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/img.ll#L625): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_image_contracts.ll#L156)
 
 ## lml_img_init
@@ -134,7 +134,7 @@ declare i32 @lml_img_remap_coords(i32 %x_in, i32 %y_in, i32 %w, i32 %h, i32 %wra
 
 Rewrite pixel coordinates according to wrap mode. Check the result before accessing storage at the remapped location.
 
-- [Implementation](../../img/img.ll#L257): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/img.ll#L280): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L1921)
 
 ## lml_img_set_channel
@@ -145,7 +145,7 @@ declare void @lml_img_set_channel(ptr %img, i32 %x, i32 %y, i32 %c, float %val)
 
 Store a float at integer pixel coordinates. Use a valid channel; destination format and encoding control quantization.
 
-- [Implementation](../../img/img.ll#L777): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/img.ll#L774): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L777)
 
 ## lml_img_srgb_u8_to_linear
@@ -168,7 +168,7 @@ declare i32 @lml_img_validate(ptr captures(address_is_null) %img)
 Check consistency of dimensions, format, storage and encoding. Does not take ownership or inspect pixel finiteness.
 
 - [Implementation](../../img/img.ll#L159): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2158)
+- [Direct test](../../tests/test_img.ll#L2160)
 
 ## lml_pfm_decode
 
@@ -212,7 +212,7 @@ declare i32 @lml_png_decode_with_flags(ptr %buf, i64 %len, ptr %out_img, i32 %fo
 Decode PNG bytes into a fresh LmlImage, optionally forcing linear decoding (`force_linear != 0`). On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
 - [Implementation](../../img/png.ll#L862): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2983)
+- [Direct test](../../tests/test_img.ll#L3022)
 
 ## lml_png_encode
 
@@ -245,4 +245,4 @@ declare i32 @lml_qoi_encode(ptr %img, ptr %out_buf, ptr %out_len)
 Encode a borrowed image as QOI. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
 - [Implementation](../../img/pfm_qoi_hdr.ll#L779): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2255)
+- [Direct test](../../tests/test_img.ll#L2257)

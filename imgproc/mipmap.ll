@@ -534,6 +534,8 @@ declare i1 @llvm.is.fpclass.f64(double, i32 immarg)
 declare double @llvm.sqrt.f64(double)
 declare double @llvm.fabs.f64(double)
 
+declare hidden double @lml_oct_reduce_uv(double) nounwind memory(none)
+
 ; Normalize each axis before scaling. Non-finite UVs fail the ordered
 ; range checks below. Binary32 coordinates beyond 2^23 are integral.
 define internal double @wrap_axis(double %x, i32 %wrap) nounwind memory(none) alwaysinline {
@@ -542,7 +544,11 @@ entry:
   br i1 %finite, label %dispatch, label %other
 dispatch:
   switch i32 %wrap, label %other [ i32 1, label %clamp
-                                     i32 2, label %repeat ]
+                                     i32 2, label %repeat
+                                     i32 3, label %oct ]
+oct:
+  %folded = call double @lml_oct_reduce_uv(double %x)
+  ret double %folded
 clamp:
   %neg = fcmp olt double %x, 0.0
   %lo = select i1 %neg, double 0.0, double %x
@@ -4003,7 +4009,13 @@ entry:
   br i1 %adjust, label %dispatch, label %pass
 dispatch:
   switch i32 %wrap, label %pass [ i32 1, label %clamp
-                                  i32 2, label %repeat ]
+                                  i32 2, label %repeat
+                                  i32 3, label %oct ]
+oct:
+  %wide = fpext float %x to double
+  %reduced = call double @lml_oct_reduce_uv(double %wide)
+  %folded = fptrunc double %reduced to float
+  ret float %folded
 clamp:
   %edge = select i1 %low, float 0.0, float 1.0
   %cl = select i1 %clamp_unit, float %edge, float %x
