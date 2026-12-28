@@ -913,6 +913,7 @@ entry:
 
 define internal void @test_matrix_range() nounwind {
 entry:
+  call void @test_view()
   %out = alloca [16 x float], align 16
   store float 17.0, ptr %out, align 4
   %r3 = call i32 @lml_mat3_invert_compensated(ptr @dependent3, ptr %out)
@@ -950,5 +951,55 @@ entry:
   %retry = and i32 %mix, %accurate
   %result = and i32 %scaled, %retry
   call void @lml_test_record(ptr @t_range, i32 %result)
+  ret void
+}
+
+@t_view = private constant [25 x i8] c"linalg/FP32 distant view\00"
+
+declare void @lml_xform_look_at(%struct.LmlVec3f, %struct.LmlVec3f, %struct.LmlVec3f, ptr)
+declare void @lml_xform_look_at_compensated(%struct.LmlVec3f, %struct.LmlVec3f, %struct.LmlVec3f, ptr)
+
+; The origin is sqrt(14)*k units ahead. The inverse must place the
+; camera back at the original world position, even for large k.
+define internal i1 @distant_view(ptr %xf) nounwind memory(argmem: read) {
+entry:
+  %zp = getelementptr float, ptr %xf, i64 11
+  %ip = getelementptr float, ptr %xf, i64 23
+  %z = load float, ptr %zp, align 4
+  %iy = load float, ptr %ip, align 4
+  %lo = fcmp ogt float %z, 374165.0
+  %hi = fcmp olt float %z, 374166.0
+  %depth = and i1 %lo, %hi
+  %back = fcmp oeq float %iy, -200000.0
+  %ok = and i1 %depth, %back
+  ret i1 %ok
+}
+
+define internal void @test_view() nounwind {
+entry:
+  %xf = alloca [32 x float], align 16
+  %p0 = insertvalue %struct.LmlVec3f poison, float 100000.0, 0
+  %p1 = insertvalue %struct.LmlVec3f %p0, float -200000.0, 1
+  %pos = insertvalue %struct.LmlVec3f %p1, float 300000.0, 2
+  %up = insertvalue %struct.LmlVec3f zeroinitializer, float 1.0, 1
+  call void @lml_xform_look_at(%struct.LmlVec3f %pos, %struct.LmlVec3f zeroinitializer, %struct.LmlVec3f %up, ptr %xf)
+  %a = call i1 @distant_view(ptr %xf)
+  call void @lml_xform_look_at_compensated(%struct.LmlVec3f %pos, %struct.LmlVec3f zeroinitializer, %struct.LmlVec3f %up, ptr %xf)
+  %b = call i1 @distant_view(ptr %xf)
+  %ok = and i1 %a, %b
+  ; Looking along (1,1,1), the last two products overflow when
+  ; summed before the negative first term. The final depth fits.
+  call void @lml_xform_look_at_compensated(
+      %struct.LmlVec3f { float f0xFEE00000, float f0x7F600000, float f0x7F600000 },
+      %struct.LmlVec3f { float f0xFEC00000, float f0x7F700000, float f0x7F700000 }, %struct.LmlVec3f %up, ptr %xf)
+  %zp = getelementptr float, ptr %xf, i64 11
+  %depth = load float, ptr %zp, align 4
+  %scaled = fdiv float %depth, f0x7F600000
+  %lo = fcmp ogt float %scaled, -0.875
+  %hi = fcmp olt float %scaled, -0.859375
+  %within = and i1 %lo, %hi
+  %all = and i1 %ok, %within
+  %rc = zext i1 %all to i32
+  call void @lml_test_record(ptr @t_view, i32 %rc)
   ret void
 }

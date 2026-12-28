@@ -15,8 +15,10 @@ declare <4 x float> @llvm.fmuladd.v4f32(<4 x float>, <4 x float>, <4 x float>)
 declare void @lml_sincosf(float, ptr captures(none), ptr captures(none))
 declare float @lml_tanf(float) memory(none)
 declare %struct.LmlVec3f @lml_vec3_make(float, float, float)
+declare %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f, float) memory(none)
 declare %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f, %struct.LmlVec3f)
 declare %struct.LmlVec3f @lml_vec3_cross(%struct.LmlVec3f, %struct.LmlVec3f)
+declare float @lml_vec3_len_sq(%struct.LmlVec3f) memory(none)
 declare %struct.LmlVec3f @lml_vec3_normalize_f32(%struct.LmlVec3f) memory(none)
 declare %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f, %struct.LmlVec3f) memory(none)
 declare %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f)
@@ -948,12 +950,43 @@ done:
   ret %struct.LmlBounds3f %updated
 }
 
+; Keep the compensated view's usual binary32 normalization. When
+; squaring its components would lose range, use the wide length.
+define internal %struct.LmlVec3f @view_normalize(%struct.LmlVec3f %v) nounwind memory(none) {
+entry:
+  %sq = call float @lml_vec3_len_sq(%struct.LmlVec3f %v)
+  %normal = fcmp oge float %sq, f0x00800000
+  %finite = fcmp olt float %sq, +inf
+  %usual = and i1 %normal, %finite
+  %normalize = select i1 %usual, ptr @lml_vec3_normalize_f32, ptr @lml_vec3_normalize
+  %r = call %struct.LmlVec3f %normalize(%struct.LmlVec3f %v)
+  ret %struct.LmlVec3f %r
+}
+
 define internal void @xform_look_at_impl(i1 %comp, %struct.LmlVec3f %pos, %struct.LmlVec3f %look, %struct.LmlVec3f %up, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
-  %vec3_normalize_fn = select i1 %comp, ptr @lml_vec3_normalize_f32, ptr @lml_vec3_normalize
+  %vec3_normalize_fn = select i1 %comp, ptr @view_normalize, ptr @lml_vec3_normalize
   %vec3_cross_fn = select i1 %comp, ptr @lml_vec3_cross_compensated, ptr @lml_vec3_cross
-  %c2w = alloca %struct.LmlMat4, align 16
-  %dir0 = call %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %look, %struct.LmlVec3f %pos)
+  %basis = alloca [9 x float], align 16
+  %inverse = alloca [9 x float], align 16
+  %delta = call %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %look, %struct.LmlVec3f %pos)
+  ; Opposite, finite endpoints can have a nonfinite difference.
+  %sx = extractvalue %struct.LmlVec3f %delta, 0
+  %sy = extractvalue %struct.LmlVec3f %delta, 1
+  %sz = extractvalue %struct.LmlVec3f %delta, 2
+  %fx = call i1 @finite_float(float %sx)
+  %fy = call i1 @finite_float(float %sy)
+  %fz = call i1 @finite_float(float %sz)
+  %fxy = and i1 %fx, %fy
+  %ordinary = and i1 %fxy, %fz
+  br i1 %ordinary, label %frame, label %halve
+halve:
+  %p = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %pos, float 0.5)
+  %q = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %look, float 0.5)
+  %half = call %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %q, %struct.LmlVec3f %p)
+  br label %frame
+frame:
+  %dir0 = phi %struct.LmlVec3f [ %delta, %entry ], [ %half, %halve ]
   %dir = call %struct.LmlVec3f %vec3_normalize_fn(%struct.LmlVec3f %dir0)
   %upn = call %struct.LmlVec3f %vec3_normalize_fn(%struct.LmlVec3f %up)
   %r0 = call %struct.LmlVec3f %vec3_cross_fn(%struct.LmlVec3f %upn, %struct.LmlVec3f %dir)
@@ -971,44 +1004,74 @@ entry:
   %px = extractvalue %struct.LmlVec3f %pos, 0
   %py = extractvalue %struct.LmlVec3f %pos, 1
   %pz = extractvalue %struct.LmlVec3f %pos, 2
-  %v0a = insertelement <4 x float> poison, float %rx, i32 0
-  %v0b = insertelement <4 x float> %v0a, float %ux, i32 1
-  %v0c = insertelement <4 x float> %v0b, float %dx, i32 2
-  %row0 = insertelement <4 x float> %v0c, float %px, i32 3
-  %v1a = insertelement <4 x float> poison, float %ry, i32 0
-  %v1b = insertelement <4 x float> %v1a, float %uy, i32 1
-  %v1c = insertelement <4 x float> %v1b, float %dy, i32 2
-  %row1 = insertelement <4 x float> %v1c, float %py, i32 3
-  %v2a = insertelement <4 x float> poison, float %rz, i32 0
-  %v2b = insertelement <4 x float> %v2a, float %uz, i32 1
-  %v2c = insertelement <4 x float> %v2b, float %dz, i32 2
-  %row2 = insertelement <4 x float> %v2c, float %pz, i32 3
-  %p0 = getelementptr %struct.LmlMat4, ptr %c2w, i64 0, i32 0, i64 0
-  %p1 = getelementptr %struct.LmlMat4, ptr %c2w, i64 0, i32 0, i64 1
-  %p2 = getelementptr %struct.LmlMat4, ptr %c2w, i64 0, i32 0, i64 2
-  %p3 = getelementptr %struct.LmlMat4, ptr %c2w, i64 0, i32 0, i64 3
-  store <4 x float> %row0, ptr %p0, align 16
-  store <4 x float> %row1, ptr %p1, align 16
-  store <4 x float> %row2, ptr %p2, align 16
-  store <4 x float> <float 0.0, float 0.0, float 0.0, float 1.0>, ptr %p3, align 16
-  %m = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 0
+  ; Invert only the camera basis. A residual threshold for the basis
+  ; must not depend on the units chosen for the world position.
+  %row0 = call %struct.LmlVec3f @lml_vec3_make(float %rx, float %ux, float %dx)
+  %bp0 = getelementptr float, ptr %basis, i64 0
+  store %struct.LmlVec3f %row0, ptr %bp0, align 4
+  %row1 = call %struct.LmlVec3f @lml_vec3_make(float %ry, float %uy, float %dy)
+  %bp1 = getelementptr float, ptr %basis, i64 3
+  store %struct.LmlVec3f %row1, ptr %bp1, align 4
+  %row2 = call %struct.LmlVec3f @lml_vec3_make(float %rz, float %uz, float %dz)
+  %bp2 = getelementptr float, ptr %basis, i64 6
+  store %struct.LmlVec3f %row2, ptr %bp2, align 4
+  %invert = select i1 %comp, ptr @lml_mat3_invert_compensated, ptr @lml_mat3_invert
+  %ok = call i32 %invert(ptr %basis, ptr %inverse)
+  %valid = icmp ne i32 %ok, 0
+  br i1 %valid, label %begin, label %fail
+begin:
+  ; [B p; 0 1] has inverse [B^-1 -B^-1*p; 0 1].
   %mi = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 1
-  br i1 %comp, label %accurate, label %pivot
-accurate:
-  %ac = call i32 @lml_mat4_invert_compensated(ptr %c2w, ptr %m)
-  br label %check
-pivot:
-  %pv = call i32 @lml_mat4_invert(ptr %c2w, ptr %m)
-  br label %check
-check:
-  %ok = phi i32 [ %ac, %accurate ], [ %pv, %pivot ]
-  %ok_b = icmp ne i32 %ok, 0
-  br i1 %ok_b, label %la_ok, label %la_fail
-la_ok:
-  %cval = load %struct.LmlMat4, ptr %c2w, align 16
-  store %struct.LmlMat4 %cval, ptr %mi, align 16
+  %tx = getelementptr float, ptr %mi, i64 3
+  %ty = getelementptr float, ptr %mi, i64 7
+  %tz = getelementptr float, ptr %mi, i64 11
+  store float %px, ptr %tx, align 4
+  store float %py, ptr %ty, align 4
+  store float %pz, ptr %tz, align 4
+  br label %rows
+rows:
+  %i = phi i64 [ 0, %begin ], [ %next, %write ]
+  %j = mul i64 %i, 3
+  %k = mul i64 %i, 4
+  %src = getelementptr float, ptr %inverse, i64 %j
+  %row = load %struct.LmlVec3f, ptr %src, align 4
+  %x = extractvalue %struct.LmlVec3f %row, 0
+  %y = extractvalue %struct.LmlVec3f %row, 1
+  %z = extractvalue %struct.LmlVec3f %row, 2
+  %direct = call float @matrix_dot3(float %x, float %px, float %y, float %py, float %z, float %pz)
+  %fits = call i1 @finite_float(float %direct)
+  br i1 %fits, label %write, label %retry
+retry:
+  ; A partial sum can overflow before the final term cancels it.
+  ; Scale only that row so unrelated small translations remain intact.
+  %small_x = fmul float %px, 0.25
+  %small_y = fmul float %py, 0.25
+  %small_z = fmul float %pz, 0.25
+  %sum = call float @matrix_dot3(float %x, float %small_x, float %y, float %small_y, float %z, float %small_z)
+  %restored = fmul float %sum, 4.0
+  %finite = call i1 @finite_float(float %restored)
+  br i1 %finite, label %write, label %fail
+write:
+  %offset = phi float [ %direct, %rows ], [ %restored, %retry ]
+  %neg = fneg float %offset
+  %mrow = getelementptr float, ptr %out, i64 %k
+  %last = getelementptr float, ptr %mrow, i64 3
+  store %struct.LmlVec3f %row, ptr %mrow, align 4
+  store float %neg, ptr %last, align 4
+  %orig = getelementptr float, ptr %basis, i64 %j
+  %back = load %struct.LmlVec3f, ptr %orig, align 4
+  %irow = getelementptr float, ptr %mi, i64 %k
+  store %struct.LmlVec3f %back, ptr %irow, align 4
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, 3
+  br i1 %more, label %rows, label %done
+done:
+  %m3 = getelementptr float, ptr %out, i64 12
+  %i3 = getelementptr float, ptr %mi, i64 12
+  store [4 x float] [float 0.0, float 0.0, float 0.0, float 1.0], ptr %m3, align 4
+  store [4 x float] [float 0.0, float 0.0, float 0.0, float 1.0], ptr %i3, align 4
   ret void
-la_fail:
+fail:
   call void @lml_xform_identity(ptr %out)
   ret void
 }

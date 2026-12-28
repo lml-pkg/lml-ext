@@ -198,6 +198,10 @@ Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
   strictly between 0 and 180 degrees and finite planes with `0 < near < far`.
   They build the inverse directly from the scale and depth coefficients.
   Invalid parameters or unrepresentable coefficients yield identity.
+* **View transforms:** the look-at constructors invert the 3×3 camera
+  basis independently of translation. The compensated FP32 path uses a
+  wider length when a squared length loses range. A degenerate basis or
+  unrepresentable translation yields identity.
 * **Matrix inverse validity:** compensated 3×3 and 4×4 inverses stage the
   result and check the absolute row sums of `I - A*X` in double precision
   (maximum `2^-10` for FP32 results and `2^-30` for FP64). On failure

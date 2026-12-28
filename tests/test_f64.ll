@@ -1221,6 +1221,8 @@ entry:
 
 define internal void @test_matrix_range() nounwind {
 entry:
+  call void @test_view()
+  call void @test_invalid_transform()
   %out = alloca [16 x double], align 16
   store double 17.0, ptr %out, align 8
   %r3 = call i32 @lml_mat3_invert_compensated_f64(ptr @dependent3, ptr %out)
@@ -1274,5 +1276,97 @@ entry:
   %passed = and i1 %lengths, %units
   %rc = zext i1 %passed to i32
   call void @lml_test_record(ptr @t_norm_range, i32 %rc)
+  ret void
+}
+
+@t_view = private constant [25 x i8] c"linalg/FP64 distant view\00"
+
+; The origin is sqrt(14)*k units ahead. The inverse must place the
+; camera back at the original world position, even for large k.
+define internal i1 @distant_view(ptr %xf) nounwind memory(argmem: read) {
+entry:
+  %zp = getelementptr double, ptr %xf, i64 11
+  %ip = getelementptr double, ptr %xf, i64 23
+  %z = load double, ptr %zp, align 8
+  %iy = load double, ptr %ip, align 8
+  %lo = fcmp ogt double %z, 37416573.0
+  %hi = fcmp olt double %z, 37416575.0
+  %depth = and i1 %lo, %hi
+  %back = fcmp oeq double %iy, -20000000.0
+  %ok = and i1 %depth, %back
+  ret i1 %ok
+}
+
+define internal void @test_view() nounwind {
+entry:
+  %xf = alloca [32 x double], align 16
+  %p0 = insertvalue %struct.LmlVec3d poison, double 10000000.0, 0
+  %p1 = insertvalue %struct.LmlVec3d %p0, double -20000000.0, 1
+  %pos = insertvalue %struct.LmlVec3d %p1, double 30000000.0, 2
+  %up = insertvalue %struct.LmlVec3d zeroinitializer, double 1.0, 1
+  call void @lml_xform_look_at_compensated_f64(%struct.LmlVec3d %pos, %struct.LmlVec3d zeroinitializer, %struct.LmlVec3d %up, ptr %xf)
+  %ok = call i1 @distant_view(ptr %xf)
+  ; Looking along (1,1,1), the last two products overflow when
+  ; summed before the negative first term. The final depth fits.
+  call void @lml_xform_look_at_compensated_f64(
+      %struct.LmlVec3d { double f0xFFDC000000000000, double f0x7FEC000000000000, double f0x7FEC000000000000 },
+      %struct.LmlVec3d { double f0xFFD8000000000000, double f0x7FEE000000000000, double f0x7FEE000000000000 }, %struct.LmlVec3d %up, ptr %xf)
+  %zp = getelementptr double, ptr %xf, i64 11
+  %depth = load double, ptr %zp, align 8
+  %scaled = fdiv double %depth, f0x7FEC000000000000
+  %lo = fcmp ogt double %scaled, -0.875
+  %hi = fcmp olt double %scaled, -0.859375
+  %within = and i1 %lo, %hi
+  %all = and i1 %ok, %within
+  %rc = zext i1 %all to i32
+  call void @lml_test_record(ptr @t_view, i32 %rc)
+  ret void
+}
+
+@t_invalid_transform = private constant [36 x i8] c"linalg/FP64 invalid axes and scales\00"
+
+define internal i1 @is_identity_pair(ptr %xf) nounwind memory(argmem: read) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %inc, %next ]
+  %j = and i64 %i, 15
+  %r = urem i64 %j, 5
+  %diag = icmp eq i64 %r, 0
+  %expect = select i1 %diag, double 1.0, double 0.0
+  %p = getelementptr double, ptr %xf, i64 %i
+  %actual = load double, ptr %p, align 8
+  %eq = fcmp oeq double %expect, %actual
+  br i1 %eq, label %next, label %fail
+next:
+  %inc = add i64 %i, 1
+  %more = icmp ult i64 %inc, 32
+  br i1 %more, label %loop, label %done
+fail:
+  ret i1 false
+done:
+  ret i1 true
+}
+
+define internal void @test_invalid_transform() nounwind {
+entry:
+  %xf = alloca [32 x double], align 16
+  %axis = insertvalue %struct.LmlVec3d zeroinitializer, double 1.0, 0
+  call void @lml_xform_rotate_deg_f64(double 90.0, %struct.LmlVec3d zeroinitializer, ptr %xf)
+  %a = call i1 @is_identity_pair(ptr %xf)
+  call void @lml_xform_rotate_deg_f64(double +inf, %struct.LmlVec3d %axis, ptr %xf)
+  %b = call i1 @is_identity_pair(ptr %xf)
+  call void @lml_xform_scale_f64(double 2.0, double 0.0, double 3.0, ptr %xf)
+  %c = call i1 @is_identity_pair(ptr %xf)
+  call void @lml_xform_scale_f64(double +inf, double 3.0, double 4.0, ptr %xf)
+  %d = call i1 @is_identity_pair(ptr %xf)
+  call void @lml_xform_scale_f64(double 1.0, double 2.0, double f0x0000000000000001, ptr %xf)
+  %e = call i1 @is_identity_pair(ptr %xf)
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %abcd = and i1 %ab, %cd
+  %ok = and i1 %abcd, %e
+  %rc = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_invalid_transform, i32 %rc)
   ret void
 }

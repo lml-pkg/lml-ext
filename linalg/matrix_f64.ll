@@ -14,6 +14,7 @@ declare double @lml_diff_of_products_f64(double, double, double, double) memory(
 declare void @lml_sincos(double, ptr captures(none), ptr captures(none))
 declare double @lml_tan(double) memory(none)
 declare %struct.LmlVec3d @lml_vec3_make_f64(double, double, double) memory(none)
+declare %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d, double) memory(none)
 declare %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d, %struct.LmlVec3d) memory(none)
 declare %struct.LmlVec3d @lml_vec3_cross_compensated_f64(%struct.LmlVec3d, %struct.LmlVec3d) memory(none)
 declare %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d) memory(none)
@@ -746,10 +747,30 @@ entry:
   ret void
 }
 
-; API: FP64: Build a double scale transform and its inverse.
+define internal i1 @valid_reciprocal(double %x) nounwind memory(none) {
+entry:
+  %abs = call double @llvm.fabs.f64(double %x)
+  %pos = fcmp ogt double %abs, 0.0
+  %finite = fcmp olt double %abs, +inf
+  %ok = and i1 %pos, %finite
+  ret i1 %ok
+}
+
+; API: FP64: Use finite nonzero scales with finite reciprocals. Otherwise both matrices default to identity.
 define dso_local void @lml_xform_scale_f64(double %sx, double %sy, double %sz, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
   call void @lml_xform_identity_f64(ptr %out)
+  %ix = fdiv double 1.0, %sx
+  %iy = fdiv double 1.0, %sy
+  %iz = fdiv double 1.0, %sz
+  ; A finite nonzero reciprocal also excludes infinite input.
+  %x = call i1 @valid_reciprocal(double %ix)
+  %y = call i1 @valid_reciprocal(double %iy)
+  %z = call i1 @valid_reciprocal(double %iz)
+  %xy = and i1 %x, %y
+  %valid = and i1 %xy, %z
+  br i1 %valid, label %write, label %done
+write:
   %m = getelementptr %struct.LmlTransformd, ptr %out, i64 0, i32 0
   %mi = getelementptr %struct.LmlTransformd, ptr %out, i64 0, i32 1
   %p0 = getelementptr double, ptr %m, i64 0
@@ -758,19 +779,18 @@ entry:
   store double %sx, ptr %p0, align 8
   store double %sy, ptr %p5, align 8
   store double %sz, ptr %p10, align 8
-  %ix = fdiv double 1.0, %sx
-  %iy = fdiv double 1.0, %sy
-  %iz = fdiv double 1.0, %sz
   %q0 = getelementptr double, ptr %mi, i64 0
   %q5 = getelementptr double, ptr %mi, i64 5
   %q10 = getelementptr double, ptr %mi, i64 10
   store double %ix, ptr %q0, align 8
   store double %iy, ptr %q5, align 8
   store double %iz, ptr %q10, align 8
+  br label %done
+done:
   ret void
 }
 
-; API: FP64: Build a double rotation transform around an axis given an angle in degrees.
+; API: FP64: Rotate around a finite nonzero axis in degrees. An invalid axis or nonfinite angle yields identity.
 define dso_local void @lml_xform_rotate_deg_f64(double %theta_deg, %struct.LmlVec3d %axis, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
   %sp = alloca double, align 8
@@ -779,6 +799,17 @@ entry:
   %ax = extractvalue %struct.LmlVec3d %a, 0
   %ay = extractvalue %struct.LmlVec3d %a, 1
   %az = extractvalue %struct.LmlVec3d %a, 2
+  ; Normalization maps both zero and nonfinite axes to zero.
+  %vx = fcmp one double %ax, 0.0
+  %vy = fcmp one double %ay, 0.0
+  %vz = fcmp one double %az, 0.0
+  %xy = or i1 %vx, %vy
+  %axis_ok = or i1 %xy, %vz
+  %angle_ok = call i1 @finite_double(double %theta_deg)
+  %valid = and i1 %axis_ok, %angle_ok
+  call void @lml_xform_identity_f64(ptr %out)
+  br i1 %valid, label %rotate, label %done
+rotate:
   %rad = fmul double %theta_deg, f0x3F91DF46A2529D39
   call void @lml_sincos(double %rad, ptr %sp, ptr %cp)
   %s = load double, ptr %sp, align 8
@@ -811,7 +842,6 @@ entry:
   %m20 = fsub double %axz_o, %ys
   %m12 = fsub double %ayz_o, %xs
   %m21 = fadd double %ayz_o, %xs
-  call void @lml_xform_identity_f64(ptr %out)
   %m = getelementptr %struct.LmlTransformd, ptr %out, i64 0, i32 0
   %mi = getelementptr %struct.LmlTransformd, ptr %out, i64 0, i32 1
   %p0 = getelementptr double, ptr %m, i64 0
@@ -833,6 +863,8 @@ entry:
   store double %m21, ptr %p9, align 8
   store double %m22, ptr %p10, align 8
   call void @lml_mat4_transpose_f64(ptr %m, ptr %mi)
+  br label %done
+done:
   ret void
 }
 
@@ -911,8 +943,26 @@ fail:
 ; API: FP64: Build a compensated double view transform from position, target and up vectors.
 define dso_local void @lml_xform_look_at_compensated_f64(%struct.LmlVec3d %pos, %struct.LmlVec3d %look, %struct.LmlVec3d %up, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
-  %c2w = alloca %struct.LmlMat4d, align 8
-  %dir0 = call %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d %look, %struct.LmlVec3d %pos)
+  %basis = alloca [9 x double], align 16
+  %inverse = alloca [9 x double], align 16
+  %delta = call %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d %look, %struct.LmlVec3d %pos)
+  ; Opposite, finite endpoints can have a nonfinite difference.
+  %sx = extractvalue %struct.LmlVec3d %delta, 0
+  %sy = extractvalue %struct.LmlVec3d %delta, 1
+  %sz = extractvalue %struct.LmlVec3d %delta, 2
+  %fx = call i1 @finite_double(double %sx)
+  %fy = call i1 @finite_double(double %sy)
+  %fz = call i1 @finite_double(double %sz)
+  %fxy = and i1 %fx, %fy
+  %ordinary = and i1 %fxy, %fz
+  br i1 %ordinary, label %frame, label %halve
+halve:
+  %p = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %pos, double 0.5)
+  %q = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %look, double 0.5)
+  %half = call %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d %q, %struct.LmlVec3d %p)
+  br label %frame
+frame:
+  %dir0 = phi %struct.LmlVec3d [ %delta, %entry ], [ %half, %halve ]
   %dir = call %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d %dir0)
   %upn = call %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d %up)
   %r0 = call %struct.LmlVec3d @lml_vec3_cross_compensated_f64(%struct.LmlVec3d %upn, %struct.LmlVec3d %dir)
@@ -930,40 +980,73 @@ entry:
   %px = extractvalue %struct.LmlVec3d %pos, 0
   %py = extractvalue %struct.LmlVec3d %pos, 1
   %pz = extractvalue %struct.LmlVec3d %pos, 2
-  call void @lml_mat4_identity_f64(ptr %c2w)
-  %q0 = getelementptr double, ptr %c2w, i64 0
-  %q1 = getelementptr double, ptr %c2w, i64 1
-  %q2 = getelementptr double, ptr %c2w, i64 2
-  %q3 = getelementptr double, ptr %c2w, i64 3
-  %q4 = getelementptr double, ptr %c2w, i64 4
-  %q5 = getelementptr double, ptr %c2w, i64 5
-  %q6 = getelementptr double, ptr %c2w, i64 6
-  %q7 = getelementptr double, ptr %c2w, i64 7
-  %q8 = getelementptr double, ptr %c2w, i64 8
-  %q9 = getelementptr double, ptr %c2w, i64 9
-  %q10 = getelementptr double, ptr %c2w, i64 10
-  %q11 = getelementptr double, ptr %c2w, i64 11
-  store double %rx, ptr %q0, align 8
-  store double %ux, ptr %q1, align 8
-  store double %dx, ptr %q2, align 8
-  store double %px, ptr %q3, align 8
-  store double %ry, ptr %q4, align 8
-  store double %uy, ptr %q5, align 8
-  store double %dy, ptr %q6, align 8
-  store double %py, ptr %q7, align 8
-  store double %rz, ptr %q8, align 8
-  store double %uz, ptr %q9, align 8
-  store double %dz, ptr %q10, align 8
-  store double %pz, ptr %q11, align 8
-  %m = getelementptr %struct.LmlTransformd, ptr %out, i64 0, i32 0
+  ; Invert only the camera basis. A residual threshold for the basis
+  ; must not depend on the units chosen for the world position.
+  %row0 = call %struct.LmlVec3d @lml_vec3_make_f64(double %rx, double %ux, double %dx)
+  %bp0 = getelementptr double, ptr %basis, i64 0
+  store %struct.LmlVec3d %row0, ptr %bp0, align 8
+  %row1 = call %struct.LmlVec3d @lml_vec3_make_f64(double %ry, double %uy, double %dy)
+  %bp1 = getelementptr double, ptr %basis, i64 3
+  store %struct.LmlVec3d %row1, ptr %bp1, align 8
+  %row2 = call %struct.LmlVec3d @lml_vec3_make_f64(double %rz, double %uz, double %dz)
+  %bp2 = getelementptr double, ptr %basis, i64 6
+  store %struct.LmlVec3d %row2, ptr %bp2, align 8
+  %ok = call i32 @lml_mat3_invert_compensated_f64(ptr %basis, ptr %inverse)
+  %valid = icmp ne i32 %ok, 0
+  br i1 %valid, label %begin, label %fail
+begin:
+  ; [B p; 0 1] has inverse [B^-1 -B^-1*p; 0 1].
   %mi = getelementptr %struct.LmlTransformd, ptr %out, i64 0, i32 1
-  %ok = call i32 @lml_mat4_invert_compensated_f64(ptr %c2w, ptr %m)
-  %ok_b = icmp ne i32 %ok, 0
-  br i1 %ok_b, label %la_ok, label %la_fail
-la_ok:
-  call void @llvm.memcpy.p0.p0.i64(ptr %mi, ptr %c2w, i64 128, i1 false)
+  %tx = getelementptr double, ptr %mi, i64 3
+  %ty = getelementptr double, ptr %mi, i64 7
+  %tz = getelementptr double, ptr %mi, i64 11
+  store double %px, ptr %tx, align 8
+  store double %py, ptr %ty, align 8
+  store double %pz, ptr %tz, align 8
+  br label %rows
+rows:
+  %i = phi i64 [ 0, %begin ], [ %next, %write ]
+  %j = mul i64 %i, 3
+  %k = mul i64 %i, 4
+  %src = getelementptr double, ptr %inverse, i64 %j
+  %row = load %struct.LmlVec3d, ptr %src, align 8
+  %x = extractvalue %struct.LmlVec3d %row, 0
+  %y = extractvalue %struct.LmlVec3d %row, 1
+  %z = extractvalue %struct.LmlVec3d %row, 2
+  %direct = call double @mat_dot3_64(double %x, double %px, double %y, double %py, double %z, double %pz)
+  %fits = call i1 @finite_double(double %direct)
+  br i1 %fits, label %write, label %retry
+retry:
+  ; A partial sum can overflow before the final term cancels it.
+  ; Scale only that row so unrelated small translations remain intact.
+  %small_x = fmul double %px, f0x3DF0000000000000
+  %small_y = fmul double %py, f0x3DF0000000000000
+  %small_z = fmul double %pz, f0x3DF0000000000000
+  %sum = call double @mat_dot3_64(double %x, double %small_x, double %y, double %small_y, double %z, double %small_z)
+  %restored = fmul double %sum, 4294967296.0
+  %finite = call i1 @finite_double(double %restored)
+  br i1 %finite, label %write, label %fail
+write:
+  %offset = phi double [ %direct, %rows ], [ %restored, %retry ]
+  %neg = fneg double %offset
+  %mrow = getelementptr double, ptr %out, i64 %k
+  %last = getelementptr double, ptr %mrow, i64 3
+  store %struct.LmlVec3d %row, ptr %mrow, align 8
+  store double %neg, ptr %last, align 8
+  %orig = getelementptr double, ptr %basis, i64 %j
+  %back = load %struct.LmlVec3d, ptr %orig, align 8
+  %irow = getelementptr double, ptr %mi, i64 %k
+  store %struct.LmlVec3d %back, ptr %irow, align 8
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, 3
+  br i1 %more, label %rows, label %done
+done:
+  %m3 = getelementptr double, ptr %out, i64 12
+  %i3 = getelementptr double, ptr %mi, i64 12
+  store [4 x double] [double 0.0, double 0.0, double 0.0, double 1.0], ptr %m3, align 8
+  store [4 x double] [double 0.0, double 0.0, double 0.0, double 1.0], ptr %i3, align 8
   ret void
-la_fail:
+fail:
   call void @lml_xform_identity_f64(ptr %out)
   ret void
 }
