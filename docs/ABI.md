@@ -153,6 +153,14 @@ Ptex v1 quad/triangle textures, lazy tile decoding and UV filters. See the [pack
 `lml_bounds3_intersects_ray(bounds, origin, invDirection, tMax, signMask)`
 returns `i32` 0 or 1. Pass the reciprocal ray direction and set bits 0, 1
 and 2 for negative X, Y and Z directions. Entry at exactly `tMax` is excluded.
+Both precisions handle finite slab offsets that overflow the coordinate type
+and rescale the interval if the exit time would lose precision near zero.
+Surface area uses the original thin dimensions even if another extent overflows.
+
+The Perlin lattice repeats every 256 units on each axis, including at large
+finite coordinates. A non-finite coordinate returns zero. Cubic Bézier evaluation
+preserves constant coordinates and computes the optional derivative with
+respect to the parameter in [0, 1].
 
 ### `lml-ext/mesh`
 
@@ -186,7 +194,9 @@ Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
   `lml_xform_{mul,look_at}`, `lml_mat4_swaps_handedness`, `lml_vec3_cross`,
   `lml_{diff,sum}_of_products` and `lml_quadratic` use compensated FP32
   operations. A portable fused multiply-add emulates the single binary32
-  rounding with wider temporaries; it is not a double-precision accumulator.
+  rounding with wider temporaries. If the second product overflows or
+  enters the subnormal range, the product pair uses exact widened products
+  and a final FP32 rounding. Matrix accumulation remains in FP32.
   `lml_vec3_{len,normalize}_f32`, `lml_angle_between_unit_vectors_rad_f32`,
   `lml_octahedral_decode_f32` and `lml_xform_rotate_deg_f32` and `lml_xform_perspective_fov_deg_f32` use
   FP32 intermediates. For squared lengths outside the binary32 range use

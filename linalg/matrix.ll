@@ -1221,10 +1221,27 @@ entry:
   ret float %r
 }
 
+declare float @lml_diff_of_products(float, float, float, float) nounwind memory(none)
+
 ; API: Compute a*b - c*d with a correction for rounding in the second product. Returns FP32.
 define dso_local float @lml_diff_of_products_compensated(float %a, float %b, float %c, float %d) nounwind memory(none) {
 entry:
   %cd = fmul float %c, %d
+  ; A non-finite rounded product cannot supply a finite correction.
+  ; Very small products can also lose all residual bits before addition.
+  %abs = call float @llvm.fabs.f32(float %cd)
+  %over = fcmp uge float %abs, +inf
+  %tiny = fcmp olt float %abs, f0x00800000
+  %cnz = fcmp one float %c, 0.0
+  %dnz = fcmp one float %d, 0.0
+  %nonzero = and i1 %cnz, %dnz
+  %small = and i1 %tiny, %nonzero
+  %risk = or i1 %over, %small
+  br i1 %risk, label %wide, label %regular
+wide:
+  %value = call float @lml_diff_of_products(float %a, float %b, float %c, float %d)
+  ret float %value
+regular:
   %neg = fneg float %cd
   %v = call float @matrix_fma32(float %a, float %b, float %neg)
   %nc = fneg float %c

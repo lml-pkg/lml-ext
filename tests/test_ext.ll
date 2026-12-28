@@ -324,7 +324,7 @@ entry:
   call void @lml_test_record(ptr @t_comp, i32 %comp)
   %geom32 = call i32 @test_geom32()
   call void @lml_test_record(ptr @t_geom, i32 %geom32)
-
+  call void @test_coordinate_range()
   %empty = call %struct.LmlBounds3f @lml_bounds3_empty()
   %area = call float @lml_bounds3_surface_area(%struct.LmlBounds3f %empty)
   %zero = fcmp oeq float %area, 0.0
@@ -1066,4 +1066,97 @@ cleanup:
   ret i32 %pass
 fail:
   ret i32 0
+}
+
+declare float @lml_sum_of_products_compensated(float, float, float, float)
+
+@curve_extreme = private constant [4 x %struct.LmlVec3f] [
+  %struct.LmlVec3f { float f0x00000001, float f0x7F7FFFFF, float 0.0 },
+  %struct.LmlVec3f { float f0x00000001, float f0xFF7FFFFF, float 1.0 },
+  %struct.LmlVec3f { float f0x00000001, float f0x7F7FFFFF, float f0xFF7FFFFF },
+  %struct.LmlVec3f { float f0x00000001, float f0xFF7FFFFF, float f0x7F7FFFFF }
+], align 4
+@tag_noise = private constant [34 x i8] c"linalg/Perlin lattice period FP32\00"
+@tag_curve = private constant [46 x i8] c"linalg/cubic Bezier point and derivative FP32\00"
+@tiny_box = private constant %struct.LmlBounds3f { %struct.LmlVec3f { float 0.0, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x00000001, float 1.0, float 1.0 } }, align 4
+@disjoint_box = private constant %struct.LmlBounds3f { %struct.LmlVec3f { float 0.0, float f0x00000001, float 0.0 }, %struct.LmlVec3f { float f0x00000001, float 1.0, float 1.0 } }, align 4
+@constant_cp = private constant [4 x %struct.LmlVec3f] [%struct.LmlVec3f { float f0x7F7FFFFF, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x7F7FFFFF, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x7F7FFFFF, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x7F7FFFFF, float 0.0, float 0.0 }], align 4
+@wide_box = private constant %struct.LmlBounds3f { %struct.LmlVec3f { float f0x7F000000, float -1.0, float -1.0 }, %struct.LmlVec3f { float f0x7F7FFFFF, float 1.0, float 1.0 } }, align 4
+@tag_slab = private constant [51 x i8] c"linalg/finite ray interval across wide bounds FP32\00"
+@tag_area = private constant [46 x i8] c"linalg/wide and subnormal box dimensions FP32\00"
+@tag_cross = private constant [52 x i8] c"linalg/overflow cancellation in cross products FP32\00"
+
+define internal void @test_coordinate_range() nounwind {
+entry:
+  %deriv = alloca %struct.LmlVec3f, align 4
+  %regular = call float @lml_perlin_noise3(float 0.0, float 0.5, float 0.25)
+  %large = call float @lml_perlin_noise3(float 1073741824.0, float 0.5, float 0.25)
+  %limit = call float @lml_perlin_noise3(float f0xFF7FFFFF, float 0.5, float 0.25)
+  %nonfinite = call float @lml_perlin_noise3(float +inf, float 0.5, float 0.25)
+  %nonzero = fcmp one float %regular, 0.0
+  %same = fcmp oeq float %regular, %large
+  %same_limit = fcmp oeq float %regular, %limit
+  %ignored = fcmp oeq float %nonfinite, 0.0
+  %a0 = and i1 %nonzero, %same
+  %a1 = and i1 %same_limit, %ignored
+  %periodic = and i1 %a0, %a1
+  %test_noise = zext i1 %periodic to i32
+  call void @lml_test_record(ptr @tag_noise, i32 %test_noise)
+  %pt = call %struct.LmlVec3f @lml_eval_cubic_bezier(ptr @curve_extreme, float 0.5, ptr %deriv)
+  %x = extractvalue %struct.LmlVec3f %pt, 0
+  %y = extractvalue %struct.LmlVec3f %pt, 1
+  %dyv = load %struct.LmlVec3f, ptr %deriv, align 4
+  %dy = extractvalue %struct.LmlVec3f %dyv, 1
+  %start = call %struct.LmlVec3f @lml_eval_cubic_bezier(ptr @curve_extreme, float 0.0, ptr %deriv)
+  %dzv = load %struct.LmlVec3f, ptr %deriv, align 4
+  %dz = extractvalue %struct.LmlVec3f %dzv, 2
+  %constant = fcmp oeq float %x, f0x00000001
+  %center = fcmp oeq float %y, 0.0
+  %flat = fcmp oeq float %dy, 0.0
+  %tangent = fcmp oeq float %dz, 3.0
+  %b0 = and i1 %constant, %center
+  %b1 = and i1 %flat, %tangent
+  %curve = and i1 %b0, %b1
+  %high = call %struct.LmlVec3f @lml_eval_cubic_bezier(ptr @constant_cp, float 0.375, ptr null)
+  %hx = extractvalue %struct.LmlVec3f %high, 0
+  %high_ok = fcmp oeq float %hx, f0x7F7FFFFF
+  %curves = and i1 %curve, %high_ok
+  %test_curve = zext i1 %curves to i32
+  call void @lml_test_record(ptr @tag_curve, i32 %test_curve)
+  %hit = call i32 @lml_bounds3_intersects_ray(ptr @wide_box, %struct.LmlVec3f { float f0xFF000000, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x00400000, float +inf, float +inf }, float 3.0, i32 0)
+  %cut = call i32 @lml_bounds3_intersects_ray(ptr @wide_box, %struct.LmlVec3f { float f0xFF000000, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x00400000, float +inf, float +inf }, float 2.0, i32 0)
+  %hit_ok = icmp eq i32 %hit, 1
+  %cut_ok = icmp eq i32 %cut, 0
+  %rays = and i1 %hit_ok, %cut_ok
+  ; Both x exit and y entry can round to zero, with disjoint intervals.
+  %inside = call i32 @lml_bounds3_intersects_ray(ptr @tiny_box, %struct.LmlVec3f zeroinitializer, %struct.LmlVec3f { float 0.5, float 1.0, float 1.0 }, float 1.0, i32 0)
+  %miss = call i32 @lml_bounds3_intersects_ray(ptr @disjoint_box, %struct.LmlVec3f zeroinitializer, %struct.LmlVec3f { float 0.25, float 0.5, float 1.0 }, float 1.0, i32 0)
+  %inside_ok = icmp eq i32 %inside, 1
+  %miss_ok = icmp eq i32 %miss, 0
+  %small_rays = and i1 %inside_ok, %miss_ok
+  %both = and i1 %rays, %small_rays
+  %test_slab = zext i1 %both to i32
+  call void @lml_test_record(ptr @tag_slab, i32 %test_slab)
+  %axis = call i32 @lml_bounds3_longest_axis(%struct.LmlBounds3f { %struct.LmlVec3f { float f0xFF7FFFFF, float f0xFF000000, float 0.0 }, %struct.LmlVec3f { float f0x7F7FFFFF, float f0x7F000000, float 0.0 } })
+  %area = call float @lml_bounds3_surface_area(%struct.LmlBounds3f { %struct.LmlVec3f { float f0xFF000000, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x7F000000, float f0x00400000, float 0.0 } })
+  %line = call float @lml_bounds3_surface_area(%struct.LmlBounds3f { %struct.LmlVec3f { float f0xFF000000, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x7F000000, float 0.0, float 0.0 } })
+  %tiny = call float @lml_bounds3_surface_area(%struct.LmlBounds3f { %struct.LmlVec3f { float 0.0, float 0.0, float 0.0 }, %struct.LmlVec3f { float f0x00000001, float 0.5, float 0.0 } })
+  %axis_ok = icmp eq i32 %axis, 0
+  %area_ok = fcmp oeq float %area, 4.0
+  %line_ok = fcmp oeq float %line, 0.0
+  %tiny_ok = fcmp oeq float %tiny, f0x00000001
+  %c0 = and i1 %axis_ok, %area_ok
+  %c1 = and i1 %line_ok, %tiny_ok
+  %bounds = and i1 %c0, %c1
+  %test_area = zext i1 %bounds to i32
+  call void @lml_test_record(ptr @tag_area, i32 %test_area)
+  %cross = call %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f { float f0x7F7FFFFF, float f0x7F7FFFFF, float 0.0 }, %struct.LmlVec3f { float 2.0, float 2.0, float 0.0 })
+  %cx = extractvalue %struct.LmlVec3f %cross, 2
+  %cross_ok = fcmp oeq float %cx, 0.0
+  %small = call float @lml_sum_of_products_compensated(float f0x00000001, float 0.5, float f0x00000001, float 0.5)
+  %small_ok = fcmp oeq float %small, f0x00000001
+  %combined = and i1 %cross_ok, %small_ok
+  %test_cross = zext i1 %combined to i32
+  call void @lml_test_record(ptr @tag_cross, i32 %test_cross)
+  ret void
 }

@@ -542,6 +542,24 @@ entry:
   ret %struct.LmlBounds3f %u1
 }
 
+define internal %struct.LmlVec3f @half_diagonal(%struct.LmlVec3f %p0, %struct.LmlVec3f %p1) nounwind memory(none) {
+entry:
+  %lo = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %p0, float 0.5)
+  %hi = call %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %p1, float 0.5)
+  %v = call %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %hi, %struct.LmlVec3f %lo)
+  ret %struct.LmlVec3f %v
+}
+
+define internal float @box_sum(float %dx, float %dy, float %dz) nounwind memory(none) alwaysinline {
+entry:
+  %xy = fmul float %dx, %dy
+  %xz = fmul float %dx, %dz
+  %yz = fmul float %dy, %dz
+  %s0 = fadd float %xy, %xz
+  %s1 = fadd float %s0, %yz
+  ret float %s1
+}
+
 ; API: Return box surface area in squared coordinate units. Supply ordered bounds.
 define dso_local float @lml_bounds3_surface_area(%struct.LmlBounds3f %b) nounwind memory(none) {
 entry:
@@ -560,12 +578,59 @@ entry:
 zero:
   ret float 0.0
 area:
-  %xy = fmul float %dx, %dy
-  %xz = fmul float %dx, %dz
-  %yz = fmul float %dy, %dz
-  %s0 = fadd float %xy, %xz
-  %s1 = fadd float %s0, %yz
-  %res = fmul float 2.0, %s1
+  %sum = call float @box_sum(float %dx, float %dy, float %dz)
+  %normal = fcmp oge float %sum, f0x0F800000
+  %finite = fcmp olt float %sum, +inf
+  %regular = and i1 %normal, %finite
+  br i1 %regular, label %finish, label %check
+check:
+  %ox = fcmp oeq float %dx, +inf
+  %oy = fcmp oeq float %dy, +inf
+  %oz = fcmp oeq float %dz, +inf
+  %oxy = or i1 %ox, %oy
+  %wide = or i1 %oxy, %oz
+  br i1 %wide, label %large, label %check_tiny
+large:
+  ; Halve only the overflowing extent. The other widths may be
+  ; subnormal, so halving the entire box would lose finite areas.
+  %half = call %struct.LmlVec3f @half_diagonal(%struct.LmlVec3f %p0, %struct.LmlVec3f %p1)
+  %hx = extractvalue %struct.LmlVec3f %half, 0
+  %hy = extractvalue %struct.LmlVec3f %half, 1
+  %hz = extractvalue %struct.LmlVec3f %half, 2
+  %hyz = select i1 %oy, float %hy, float %hz
+  %w = select i1 %ox, float %hx, float %hyz
+  %u = select i1 %ox, float %dy, float %dx
+  %v = select i1 %oxy, float %dz, float %dy
+  %uv = fadd float %u, %v
+  ; The full width already exceeds the largest finite value.
+  %over = fcmp ogt float %uv, 0.5
+  br i1 %over, label %infinite, label %thin
+infinite:
+  ret float +inf
+thin:
+  %strip = fmul float %w, %uv
+  %sides = fmul float %strip, 4.0
+  %face = fmul float %u, %v
+  %ends = fmul float %face, 2.0
+  %total = fadd float %sides, %ends
+  ret float %total
+check_tiny:
+  ; A tiny product can lose its last bit before doubling. Leave
+  ; single-axis lines with extremely large extents unscaled.
+  %mxy = call float @llvm.maxnum.f32(float %dx, float %dy)
+  %m = call float @llvm.maxnum.f32(float %mxy, float %dz)
+  %safe = fcmp olt float %m, f0x5F800000
+  %tiny = and i1 %finite, %safe
+  br i1 %tiny, label %rescale, label %finish
+rescale:
+  %sx = fmul float %dx, f0x5F800000
+  %sy = fmul float %dy, f0x5F800000
+  %sz = fmul float %dz, f0x5F800000
+  %scaled = call float @box_sum(float %sx, float %sy, float %sz)
+  %small = fmul float %scaled, f0x00400000
+  ret float %small
+finish:
+  %res = fmul float 2.0, %sum
   ret float %res
 }
 
@@ -578,16 +643,70 @@ entry:
   %dx = extractvalue %struct.LmlVec3f %d, 0
   %dy = extractvalue %struct.LmlVec3f %d, 1
   %dz = extractvalue %struct.LmlVec3f %d, 2
-  %x_gt_y = fcmp ogt float %dx, %dy
-  %x_gt_z = fcmp ogt float %dx, %dz
+  %ox = fcmp oeq float %dx, +inf
+  %oy = fcmp oeq float %dy, +inf
+  %oz = fcmp oeq float %dz, +inf
+  %oxy = or i1 %ox, %oy
+  %wide = or i1 %oxy, %oz
+  br i1 %wide, label %scale, label %compare
+scale:
+  %half = call %struct.LmlVec3f @half_diagonal(%struct.LmlVec3f %p0, %struct.LmlVec3f %p1)
+  br label %compare
+compare:
+  %delta = phi %struct.LmlVec3f [ %d, %entry ], [ %half, %scale ]
+  %x = extractvalue %struct.LmlVec3f %delta, 0
+  %y = extractvalue %struct.LmlVec3f %delta, 1
+  %z = extractvalue %struct.LmlVec3f %delta, 2
+  %x_gt_y = fcmp ogt float %x, %y
+  %x_gt_z = fcmp ogt float %x, %z
   %is_x = and i1 %x_gt_y, %x_gt_z
-  %y_gt_z = fcmp ogt float %dy, %dz
+  %y_gt_z = fcmp ogt float %y, %z
   %yz = select i1 %y_gt_z, i32 1, i32 2
   %res = select i1 %is_x, i32 0, i32 %yz
   ret i32 %res
 }
 
-; Fast SIMD branchless ray-AABB intersection (gamma(3) pad + NaN-safe for 0*Inf grazing rays)
+declare <4 x i1> @llvm.is.fpclass.v4f32(<4 x float>, i32 immarg)
+
+; A finite slab offset may overflow before a small reciprocal direction
+; scales it back into range. Preserve the usual rounded subtraction and
+; product on every other axis, including grazing 0 * infinity.
+define internal <4 x float> @ray_time(<4 x float> %wall, <4 x float> %o, <4 x float> %inv) nounwind memory(none) alwaysinline {
+entry:
+  %delta = fsub <4 x float> %wall, %o
+  %ordinary = fmul <4 x float> %delta, %inv
+  %wide = call <4 x i1> @llvm.is.fpclass.v4f32(<4 x float> %delta, i32 516)
+  %bits = bitcast <4 x i1> %wide to i4
+  %any = icmp ne i4 %bits, 0
+  br i1 %any, label %scale, label %normal
+normal:
+  ret <4 x float> %ordinary
+scale:
+  %a = fmul <4 x float> %wall, <float 0.5, float 0.5, float 0.5, float 0.5>
+  %b = fmul <4 x float> %o, <float 0.5, float 0.5, float 0.5, float 0.5>
+  %d = fsub <4 x float> %a, %b
+  %m = fmul <4 x float> %inv, <float 2.0, float 2.0, float 2.0, float 2.0>
+  %scaled = fmul <4 x float> %d, %m
+  %result = select <4 x i1> %wide, <4 x float> %scaled, <4 x float> %ordinary
+  ret <4 x float> %result
+}
+
+; Restore a common time scale for a subnormal intersection interval.
+; Two factors of 2^96 bring even the product of two minimum
+; subnormals into the normal range. Keep exact zero offsets intact if
+; scaling an unrelated large reciprocal direction creates an infinity.
+define internal <4 x float> @tiny_ray_time(<4 x float> %wall, <4 x float> %o, <4 x float> %inv, <4 x float> %old) nounwind memory(none) alwaysinline {
+entry:
+  %delta = fsub <4 x float> %wall, %o
+  %a = fmul <4 x float> %delta, <float f0x6F800000, float f0x6F800000, float f0x6F800000, float f0x6F800000>
+  %b = fmul <4 x float> %inv, <float f0x6F800000, float f0x6F800000, float f0x6F800000, float f0x6F800000>
+  %time = fmul <4 x float> %a, %b
+  %valid = fcmp ord <4 x float> %time, %time
+  %result = select <4 x i1> %valid, <4 x float> %time, <4 x float> %old
+  ret <4 x float> %result
+}
+
+; SIMD ray-AABB intersection (gamma(3) pad + NaN-safe for 0*Inf grazing rays)
 ; API: Test bounds against an origin, reciprocal direction, t limit and direction sign mask. Returns a predicate, not the entry or exit distance.
 define dso_local i32 @lml_bounds3_intersects_ray(ptr captures(none) %bounds_p, %struct.LmlVec3f %ray_o, %struct.LmlVec3f %inv_d, float %ray_tmax, i32 %dir_is_neg_mask) nounwind memory(argmem: read) alwaysinline {
 entry:
@@ -635,10 +754,20 @@ entry:
   %v_i1 = insertelement <4 x float> %v_i0, float %iy, i32 1
   %v_i2 = insertelement <4 x float> %v_i1, float %iz, i32 2
   %v_i = insertelement <4 x float> %v_i2, float 0.0, i32 3
-  %dmin = fsub <4 x float> %v_min, %v_o
-  %dmax = fsub <4 x float> %v_max, %v_o
-  %vtmin = fmul <4 x float> %dmin, %v_i
-  %vtmax_raw = fmul <4 x float> %dmax, %v_i
+  %vtmin_0 = call <4 x float> @ray_time(<4 x float> %v_min, <4 x float> %v_o, <4 x float> %v_i)
+  %vtmax_raw_0 = call <4 x float> @ray_time(<4 x float> %v_max, <4 x float> %v_o, <4 x float> %v_i)
+  br label %reduce
+scale_times:
+  %vtmin_1 = call <4 x float> @tiny_ray_time(<4 x float> %v_min, <4 x float> %v_o, <4 x float> %v_i, <4 x float> %vtmin_0)
+  %vtmax_raw_1 = call <4 x float> @tiny_ray_time(<4 x float> %v_max, <4 x float> %v_o, <4 x float> %v_i, <4 x float> %vtmax_raw_0)
+  %limit0 = fmul float %ray_tmax, f0x6F800000
+  %limit1 = fmul float %limit0, f0x6F800000
+  br label %reduce
+reduce:
+  %first = phi i1 [ true, %entry ], [ false, %scale_times ]
+  %limit = phi float [ %ray_tmax, %entry ], [ %limit1, %scale_times ]
+  %vtmin = phi <4 x float> [ %vtmin_0, %entry ], [ %vtmin_1, %scale_times ]
+  %vtmax_raw = phi <4 x float> [ %vtmax_raw_0, %entry ], [ %vtmax_raw_1, %scale_times ]
   ; 1 + 2 * gamma(3) = 1.0000003576278687 = 0x3FF0000060000000
   %vtmax = fmul <4 x float> %vtmax_raw, <float f0x3F800003, float f0x3F800003, float f0x3F800003, float 1.0>
   %tx0 = extractelement <4 x float> %vtmin, i32 0
@@ -656,8 +785,8 @@ entry:
   %t0_xy = select i1 %c_ty0, float %ty0, float %t0_x
   %c_tz0 = fcmp ogt float %tz0, %t0_xy
   %t0 = select i1 %c_tz0, float %tz0, float %t0_xy
-  %c_tx1 = fcmp olt float %tx1, %ray_tmax
-  %t1_x = select i1 %c_tx1, float %tx1, float %ray_tmax
+  %c_tx1 = fcmp olt float %tx1, %limit
+  %t1_x = select i1 %c_tx1, float %tx1, float %limit
   %c_ty1 = fcmp olt float %ty1, %t1_x
   %t1_xy = select i1 %c_ty1, float %ty1, float %t1_x
   %c_tz1 = fcmp olt float %tz1, %t1_xy
@@ -668,8 +797,14 @@ entry:
   %all_ord_v = and <4 x i1> %oi_ord, %b_ord
   %all_ord_m = bitcast <4 x i1> %all_ord_v to i4
   %inputs_ok = icmp eq i4 %all_ord_m, -1
+  %nonnegative = fcmp oge float %t1, 0.0
+  %small = fcmp olt float %t1, f0x00800000
+  %tiny = and i1 %nonnegative, %small
+  %retry = and i1 %tiny, %first
+  br i1 %retry, label %scale_times, label %test
+test:
   %ok0 = fcmp ole float %t0, %t1
-  %ok1 = fcmp olt float %t0, %ray_tmax
+  %ok1 = fcmp olt float %t0, %limit
   %ok2 = fcmp ogt float %t1, 0.0
   %ok01 = and i1 %ok0, %ok1
   %hit0 = and i1 %ok01, %ok2

@@ -465,6 +465,24 @@ entry:
   ret %struct.LmlBounds3d %u1
 }
 
+define internal %struct.LmlVec3d @half_diagonal(%struct.LmlVec3d %p0, %struct.LmlVec3d %p1) nounwind memory(none) {
+entry:
+  %lo = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p0, double 0.5)
+  %hi = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p1, double 0.5)
+  %v = call %struct.LmlVec3d @lml_vec3_sub_f64(%struct.LmlVec3d %hi, %struct.LmlVec3d %lo)
+  ret %struct.LmlVec3d %v
+}
+
+define internal double @box_sum(double %dx, double %dy, double %dz) nounwind memory(none) alwaysinline {
+entry:
+  %xy = fmul double %dx, %dy
+  %xz = fmul double %dx, %dz
+  %yz = fmul double %dy, %dz
+  %s0 = fadd double %xy, %xz
+  %s1 = fadd double %s0, %yz
+  ret double %s1
+}
+
 ; API: FP64: Return the surface area of an ordered double bounding box.
 define dso_local double @lml_bounds3_surface_area_f64(%struct.LmlBounds3d %b) nounwind memory(none) {
 entry:
@@ -483,12 +501,59 @@ entry:
 zero:
   ret double 0.0
 area:
-  %xy = fmul double %dx, %dy
-  %xz = fmul double %dx, %dz
-  %yz = fmul double %dy, %dz
-  %s0 = fadd double %xy, %xz
-  %s1 = fadd double %s0, %yz
-  %res = fmul double 2.0, %s1
+  %sum = call double @box_sum(double %dx, double %dy, double %dz)
+  %normal = fcmp oge double %sum, f0x07B0000000000000
+  %finite = fcmp olt double %sum, +inf
+  %regular = and i1 %normal, %finite
+  br i1 %regular, label %finish, label %check
+check:
+  %ox = fcmp oeq double %dx, +inf
+  %oy = fcmp oeq double %dy, +inf
+  %oz = fcmp oeq double %dz, +inf
+  %oxy = or i1 %ox, %oy
+  %wide = or i1 %oxy, %oz
+  br i1 %wide, label %large, label %check_tiny
+large:
+  ; Halve only the overflowing extent. The other widths may be
+  ; subnormal, so halving the entire box would lose finite areas.
+  %half = call %struct.LmlVec3d @half_diagonal(%struct.LmlVec3d %p0, %struct.LmlVec3d %p1)
+  %hx = extractvalue %struct.LmlVec3d %half, 0
+  %hy = extractvalue %struct.LmlVec3d %half, 1
+  %hz = extractvalue %struct.LmlVec3d %half, 2
+  %hyz = select i1 %oy, double %hy, double %hz
+  %w = select i1 %ox, double %hx, double %hyz
+  %u = select i1 %ox, double %dy, double %dx
+  %v = select i1 %oxy, double %dz, double %dy
+  %uv = fadd double %u, %v
+  ; The full width already exceeds the largest finite value.
+  %over = fcmp ogt double %uv, 0.5
+  br i1 %over, label %infinite, label %thin
+infinite:
+  ret double +inf
+thin:
+  %strip = fmul double %w, %uv
+  %sides = fmul double %strip, 4.0
+  %face = fmul double %u, %v
+  %ends = fmul double %face, 2.0
+  %total = fadd double %sides, %ends
+  ret double %total
+check_tiny:
+  ; A tiny product can lose its last bit before doubling. Leave
+  ; single-axis lines with extremely large extents unscaled.
+  %mxy = call double @llvm.maxnum.f64(double %dx, double %dy)
+  %m = call double @llvm.maxnum.f64(double %mxy, double %dz)
+  %safe = fcmp olt double %m, f0x5FF0000000000000
+  %tiny = and i1 %finite, %safe
+  br i1 %tiny, label %rescale, label %finish
+rescale:
+  %sx = fmul double %dx, f0x5FF0000000000000
+  %sy = fmul double %dy, f0x5FF0000000000000
+  %sz = fmul double %dz, f0x5FF0000000000000
+  %scaled = call double @box_sum(double %sx, double %sy, double %sz)
+  %small = fmul double %scaled, f0x0008000000000000
+  ret double %small
+finish:
+  %res = fmul double 2.0, %sum
   ret double %res
 }
 
@@ -501,13 +566,64 @@ entry:
   %dx = extractvalue %struct.LmlVec3d %d, 0
   %dy = extractvalue %struct.LmlVec3d %d, 1
   %dz = extractvalue %struct.LmlVec3d %d, 2
-  %x_gt_y = fcmp ogt double %dx, %dy
-  %x_gt_z = fcmp ogt double %dx, %dz
+  %ox = fcmp oeq double %dx, +inf
+  %oy = fcmp oeq double %dy, +inf
+  %oz = fcmp oeq double %dz, +inf
+  %oxy = or i1 %ox, %oy
+  %wide = or i1 %oxy, %oz
+  br i1 %wide, label %scale, label %compare
+scale:
+  %half = call %struct.LmlVec3d @half_diagonal(%struct.LmlVec3d %p0, %struct.LmlVec3d %p1)
+  br label %compare
+compare:
+  %delta = phi %struct.LmlVec3d [ %d, %entry ], [ %half, %scale ]
+  %x = extractvalue %struct.LmlVec3d %delta, 0
+  %y = extractvalue %struct.LmlVec3d %delta, 1
+  %z = extractvalue %struct.LmlVec3d %delta, 2
+  %x_gt_y = fcmp ogt double %x, %y
+  %x_gt_z = fcmp ogt double %x, %z
   %is_x = and i1 %x_gt_y, %x_gt_z
-  %y_gt_z = fcmp ogt double %dy, %dz
+  %y_gt_z = fcmp ogt double %y, %z
   %yz = select i1 %y_gt_z, i32 1, i32 2
   %res = select i1 %is_x, i32 0, i32 %yz
   ret i32 %res
+}
+
+declare i1 @llvm.is.fpclass.f64(double, i32 immarg)
+
+; A finite slab offset may overflow before a small reciprocal direction
+; scales it back into range. Preserve the usual rounded subtraction and
+; product on every other axis, including grazing 0 * infinity.
+define internal double @ray_time(double %wall, double %o, double %inv) nounwind memory(none) alwaysinline {
+entry:
+  %delta = fsub double %wall, %o
+  %ordinary = fmul double %delta, %inv
+  %wide = call i1 @llvm.is.fpclass.f64(double %delta, i32 516)
+  br i1 %wide, label %scale, label %normal
+normal:
+  ret double %ordinary
+scale:
+  %a = fmul double %wall, 0.5
+  %b = fmul double %o, 0.5
+  %d = fsub double %a, %b
+  %m = fmul double %inv, 2.0
+  %scaled = fmul double %d, %m
+  ret double %scaled
+}
+
+; Restore a common time scale for a subnormal intersection interval.
+; Two factors of 2^576 bring even the product of two minimum
+; subnormals into the normal range. Keep exact zero offsets intact if
+; scaling an unrelated large reciprocal direction creates an infinity.
+define internal double @tiny_ray_time(double %wall, double %o, double %inv, double %old) nounwind memory(none) alwaysinline {
+entry:
+  %delta = fsub double %wall, %o
+  %a = fmul double %delta, f0x63F0000000000000
+  %b = fmul double %inv, f0x63F0000000000000
+  %time = fmul double %a, %b
+  %valid = fcmp ord double %time, %time
+  %result = select i1 %valid, double %time, double %old
+  ret double %result
 }
 
 ; API: FP64: Test double bounds against a ray with gamma(3) padding and NaN-safe grazing handling.
@@ -538,18 +654,32 @@ entry:
   %ix = extractvalue %struct.LmlVec3d %inv_d, 0
   %iy = extractvalue %struct.LmlVec3d %inv_d, 1
   %iz = extractvalue %struct.LmlVec3d %inv_d, 2
-  %dx0 = fsub double %minx, %ox
-  %dy0 = fsub double %miny, %oy
-  %dz0 = fsub double %minz, %oz
-  %dx1 = fsub double %maxx, %ox
-  %dy1 = fsub double %maxy, %oy
-  %dz1 = fsub double %maxz, %oz
-  %tx0 = fmul double %dx0, %ix
-  %ty0 = fmul double %dy0, %iy
-  %tz0 = fmul double %dz0, %iz
-  %tx1_r = fmul double %dx1, %ix
-  %ty1_r = fmul double %dy1, %iy
-  %tz1_r = fmul double %dz1, %iz
+  %tx0_0 = call double @ray_time(double %minx, double %ox, double %ix)
+  %ty0_0 = call double @ray_time(double %miny, double %oy, double %iy)
+  %tz0_0 = call double @ray_time(double %minz, double %oz, double %iz)
+  %tx1_r_0 = call double @ray_time(double %maxx, double %ox, double %ix)
+  %ty1_r_0 = call double @ray_time(double %maxy, double %oy, double %iy)
+  %tz1_r_0 = call double @ray_time(double %maxz, double %oz, double %iz)
+  br label %reduce
+scale_times:
+  %tx0_1 = call double @tiny_ray_time(double %minx, double %ox, double %ix, double %tx0_0)
+  %ty0_1 = call double @tiny_ray_time(double %miny, double %oy, double %iy, double %ty0_0)
+  %tz0_1 = call double @tiny_ray_time(double %minz, double %oz, double %iz, double %tz0_0)
+  %tx1_r_1 = call double @tiny_ray_time(double %maxx, double %ox, double %ix, double %tx1_r_0)
+  %ty1_r_1 = call double @tiny_ray_time(double %maxy, double %oy, double %iy, double %ty1_r_0)
+  %tz1_r_1 = call double @tiny_ray_time(double %maxz, double %oz, double %iz, double %tz1_r_0)
+  %limit0 = fmul double %ray_tmax, f0x63F0000000000000
+  %limit1 = fmul double %limit0, f0x63F0000000000000
+  br label %reduce
+reduce:
+  %first = phi i1 [ true, %entry ], [ false, %scale_times ]
+  %limit = phi double [ %ray_tmax, %entry ], [ %limit1, %scale_times ]
+  %tx0 = phi double [ %tx0_0, %entry ], [ %tx0_1, %scale_times ]
+  %ty0 = phi double [ %ty0_0, %entry ], [ %ty0_1, %scale_times ]
+  %tz0 = phi double [ %tz0_0, %entry ], [ %tz0_1, %scale_times ]
+  %tx1_r = phi double [ %tx1_r_0, %entry ], [ %tx1_r_1, %scale_times ]
+  %ty1_r = phi double [ %ty1_r_0, %entry ], [ %ty1_r_1, %scale_times ]
+  %tz1_r = phi double [ %tz1_r_0, %entry ], [ %tz1_r_1, %scale_times ]
   %tx1 = fmul double %tx1_r, f0x3FF0000000000003
   %ty1 = fmul double %ty1_r, f0x3FF0000000000003
   %tz1 = fmul double %tz1_r, f0x3FF0000000000003
@@ -559,8 +689,8 @@ entry:
   %t0_xy = select i1 %c_ty0, double %ty0, double %t0_x
   %c_tz0 = fcmp ogt double %tz0, %t0_xy
   %t0 = select i1 %c_tz0, double %tz0, double %t0_xy
-  %c_tx1 = fcmp olt double %tx1, %ray_tmax
-  %t1_x = select i1 %c_tx1, double %tx1, double %ray_tmax
+  %c_tx1 = fcmp olt double %tx1, %limit
+  %t1_x = select i1 %c_tx1, double %tx1, double %limit
   %c_ty1 = fcmp olt double %ty1, %t1_x
   %t1_xy = select i1 %c_ty1, double %ty1, double %t1_x
   %c_tz1 = fcmp olt double %tz1, %t1_xy
@@ -571,15 +701,21 @@ entry:
   %bx_o = fcmp ord double %minx, %maxx
   %by_o = fcmp ord double %miny, %maxy
   %bz_o = fcmp ord double %minz, %maxz
-  %t_o = fcmp ord double %ray_tmax, %ray_tmax
+  %t_o = fcmp ord double %limit, %limit
   %a0 = and i1 %oix, %oiy
   %a1 = and i1 %oiz, %bx_o
   %a2 = and i1 %by_o, %bz_o
   %a3 = and i1 %a0, %a1
   %a4 = and i1 %a2, %t_o
   %inputs_ok = and i1 %a3, %a4
+  %nonnegative = fcmp oge double %t1, 0.0
+  %small = fcmp olt double %t1, f0x0010000000000000
+  %tiny = and i1 %nonnegative, %small
+  %retry = and i1 %tiny, %first
+  br i1 %retry, label %scale_times, label %test
+test:
   %ok0 = fcmp ole double %t0, %t1
-  %ok1 = fcmp olt double %t0, %ray_tmax
+  %ok1 = fcmp olt double %t0, %limit
   %ok2 = fcmp ogt double %t1, 0.0
   %ok01 = and i1 %ok0, %ok1
   %hit0 = and i1 %ok01, %ok2

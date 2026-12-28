@@ -7,8 +7,6 @@ declare %struct.LmlVec3d @lml_vec3_make_f64(double, double, double) memory(none)
 declare double @llvm.fabs.f64(double)
 declare double @lml_floor(double) memory(none)
 declare double @lml_lerp_f64(double, double, double) memory(none)
-declare %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d, %struct.LmlVec3d) memory(none)
-declare %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d, double) memory(none)
 
 @g_perm = private unnamed_addr constant [512 x i8] [
   i8 151, i8 160, i8 137, i8 91, i8 90, i8 15, i8 131, i8 13, i8 201, i8 95, i8 96, i8 53, i8 194, i8 233, i8 7, i8 225,
@@ -102,24 +100,36 @@ entry:
   %ax = call double @llvm.fabs.f64(double %x)
   %ay = call double @llvm.fabs.f64(double %y)
   %az = call double @llvm.fabs.f64(double %z)
-  %bx = fcmp uge double %ax, f0x41D0000000000000
-  %by = fcmp uge double %ay, f0x41D0000000000000
-  %bz = fcmp uge double %az, f0x41D0000000000000
+  %bx = fcmp uge double %ax, +inf
+  %by = fcmp uge double %ay, +inf
+  %bz = fcmp uge double %az, +inf
   %bxy = or i1 %bx, %by
   %bad = or i1 %bxy, %bz
   br i1 %bad, label %ret0, label %eval
 ret0:
   ret double 0.0
 eval:
-  %fx = call double @lml_floor(double %x)
-  %fy = call double @lml_floor(double %y)
-  %fz = call double @lml_floor(double %z)
-  %ix = fptosi double %fx to i32
-  %iy = fptosi double %fy to i32
-  %iz = fptosi double %fz to i32
-  %dx = fsub double %x, %fx
-  %dy = fsub double %y, %fy
-  %dz = fsub double %z, %fz
+  ; The lattice repeats every 256 cells. At |coordinate| >= 2^60
+  ; all representable values are multiples of 256. Reduce only that
+  ; axis and retain fractional coordinates on the other axes.
+  %periodx = fcmp oge double %ax, f0x43B0000000000000
+  %ux = select i1 %periodx, double 0.0, double %x
+  %periody = fcmp oge double %ay, f0x43B0000000000000
+  %uy = select i1 %periody, double 0.0, double %y
+  %periodz = fcmp oge double %az, f0x43B0000000000000
+  %uz = select i1 %periodz, double 0.0, double %z
+  %fx = call double @lml_floor(double %ux)
+  %fy = call double @lml_floor(double %uy)
+  %fz = call double @lml_floor(double %uz)
+  %cellx = fptosi double %fx to i64
+  %ix = trunc i64 %cellx to i32
+  %celly = fptosi double %fy to i64
+  %iy = trunc i64 %celly to i32
+  %cellz = fptosi double %fz to i64
+  %iz = trunc i64 %cellz to i32
+  %dx = fsub double %ux, %fx
+  %dy = fsub double %uy, %fy
+  %dz = fsub double %uz, %fz
   %dx1 = fsub double %dx, 1.0
   %dy1 = fsub double %dy, 1.0
   %dz1 = fsub double %dz, 1.0
@@ -147,7 +157,7 @@ eval:
   ret double %res
 }
 
-define internal double @bezier_derivative_f64(double %p0, double %p1, double %p2, double %p3, double %t) nounwind memory(none) {
+define internal double @bezier_tangent(double %p0, double %p1, double %p2, double %p3, double %t) nounwind memory(none) alwaysinline {
 entry:
   %s = fsub double 1.0, %t
   %d0 = fsub double %p1, %p0
@@ -166,6 +176,107 @@ entry:
   ret double %der
 }
 
+define internal double @bezier_derivative_f64(double %p0, double %p1, double %p2, double %p3, double %t) nounwind memory(none) alwaysinline {
+entry:
+  %direct = call double @bezier_tangent(double %p0, double %p1, double %p2, double %p3, double %t)
+  %abs = call double @llvm.fabs.f64(double %direct)
+  %bad = fcmp uge double %abs, +inf
+  %tiny = call i1 @bezier_tiny(double %p0, double %p1, double %p2, double %p3)
+  %retry = or i1 %bad, %tiny
+  br i1 %retry, label %check, label %regular
+regular:
+  ret double %direct
+check:
+  ; At an endpoint an unrelated difference can overflow, even when
+  ; the requested tangent is small and representable.
+  %at0 = fcmp oeq double %t, 0.0
+  br i1 %at0, label %start, label %end_test
+start:
+  %first = fsub double %p1, %p0
+  %v0 = fmul double %first, 3.0
+  ret double %v0
+end_test:
+  %at1 = fcmp oeq double %t, 1.0
+  br i1 %at1, label %end, label %interior
+end:
+  %last = fsub double %p3, %p2
+  %v1 = fmul double %last, 3.0
+  ret double %v1
+interior:
+  ; One eighth leaves room for both the difference and factor of three.
+  %scale = select i1 %tiny, double f0x47F0000000000000, double 0.125
+  %q0 = fmul double %p0, %scale
+  %q1 = fmul double %p1, %scale
+  %q2 = fmul double %p2, %scale
+  %q3 = fmul double %p3, %scale
+  %scaled = call double @bezier_tangent(double %q0, double %q1, double %q2, double %q3, double %t)
+  %back = select i1 %tiny, double f0x37F0000000000000, double 8.0
+  %value = fmul double %scaled, %back
+  ret double %value
+}
+
+; Test the high exponent bits of all four coordinates together.
+; The sign and fraction cannot affect whether scaling is necessary.
+define internal i1 @bezier_tiny(double %p0, double %p1, double %p2, double %p3) nounwind memory(none) alwaysinline {
+entry:
+  %b0 = bitcast double %p0 to i64
+  %b1 = bitcast double %p1 to i64
+  %b2 = bitcast double %p2 to i64
+  %b3 = bitcast double %p3 to i64
+  %ab = or i64 %b0, %b1
+  %cd = or i64 %b2, %b3
+  %all = or i64 %ab, %cd
+  %high = and i64 %all, 8646911284551352320
+  %small = icmp eq i64 %high, 0
+  ret i1 %small
+}
+
+; Keep the de Casteljau operation order for ordinary coordinates.
+define internal double @bezier_mix(double %a, double %b, double %s, double %t) nounwind memory(none) alwaysinline {
+entry:
+  %x = fmul double %a, %s
+  %y = fmul double %b, %t
+  %sum = fadd double %x, %y
+  ret double %sum
+}
+
+; Scale each coordinate separately. A large X cannot suppress a tiny Y.
+define internal double @bezier_eval(double %p0, double %p1, double %p2, double %p3, double %t) nounwind memory(none) alwaysinline {
+entry:
+  %s = fsub double 1.0, %t
+  %q0 = call double @bezier_mix(double %p0, double %p1, double %s, double %t)
+  %q1 = call double @bezier_mix(double %p1, double %p2, double %s, double %t)
+  %q2 = call double @bezier_mix(double %p2, double %p3, double %s, double %t)
+  %r0 = call double @bezier_mix(double %q0, double %q1, double %s, double %t)
+  %r1 = call double @bezier_mix(double %q1, double %q2, double %s, double %t)
+  %v0 = call double @bezier_mix(double %r0, double %r1, double %s, double %t)
+  ret double %v0
+}
+
+define internal double @bezier_point(double %p0, double %p1, double %p2, double %p3, double %t) nounwind memory(none) alwaysinline {
+entry:
+  %eq01 = fcmp oeq double %p0, %p1
+  %eq23 = fcmp oeq double %p2, %p3
+  %eq02 = fcmp oeq double %p0, %p2
+  %pairs = and i1 %eq01, %eq23
+  %same = and i1 %pairs, %eq02
+  %tiny = call i1 @bezier_tiny(double %p0, double %p1, double %p2, double %p3)
+  br i1 %tiny, label %scale, label %regular
+regular:
+  %point = call double @bezier_eval(double %p0, double %p1, double %p2, double %p3, double %t)
+  %value = select i1 %same, double %p0, double %point
+  ret double %value
+scale:
+  %a0 = fmul double %p0, f0x47F0000000000000
+  %a1 = fmul double %p1, f0x47F0000000000000
+  %a2 = fmul double %p2, f0x47F0000000000000
+  %a3 = fmul double %p3, f0x47F0000000000000
+  %scaled = call double @bezier_eval(double %a0, double %a1, double %a2, double %a3, double %t)
+  %restored = fmul double %scaled, f0x37F0000000000000
+  %exact = select i1 %same, double %p0, double %restored
+  ret double %exact
+}
+
 ; API: FP64: Evaluate four double cubic Bezier control points at parameter u with optional derivative.
 define dso_local %struct.LmlVec3d @lml_eval_cubic_bezier_f64(ptr captures(none) %cp4, double %u, ptr captures(address_is_null) %out_deriv) nounwind memory(argmem: readwrite) {
 entry:
@@ -176,46 +287,31 @@ entry:
   %p2 = load %struct.LmlVec3d, ptr %cp2p, align 8
   %cp3p = getelementptr %struct.LmlVec3d, ptr %cp4, i64 3
   %p3 = load %struct.LmlVec3d, ptr %cp3p, align 8
-  %omu = fsub double 1.0, %u
-  %a0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p0, double %omu)
-  %a1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p1, double %u)
-  %q0 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %a0, %struct.LmlVec3d %a1)
-  %b0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p1, double %omu)
-  %b1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p2, double %u)
-  %q1 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %b0, %struct.LmlVec3d %b1)
-  %c0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p2, double %omu)
-  %c1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %p3, double %u)
-  %q2 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %c0, %struct.LmlVec3d %c1)
-  %d0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %q0, double %omu)
-  %d1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %q1, double %u)
-  %r0 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %d0, %struct.LmlVec3d %d1)
-  %e0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %q1, double %omu)
-  %e1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %q2, double %u)
-  %r1 = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %e0, %struct.LmlVec3d %e1)
-  %has_d = icmp ne ptr %out_deriv, null
-  br i1 %has_d, label %emit_d, label %final_pt
-emit_d:
   %p0x = extractvalue %struct.LmlVec3d %p0, 0
   %p1x = extractvalue %struct.LmlVec3d %p1, 0
   %p2x = extractvalue %struct.LmlVec3d %p2, 0
   %p3x = extractvalue %struct.LmlVec3d %p3, 0
-  %dx = call double @bezier_derivative_f64(double %p0x, double %p1x, double %p2x, double %p3x, double %u)
   %p0y = extractvalue %struct.LmlVec3d %p0, 1
   %p1y = extractvalue %struct.LmlVec3d %p1, 1
   %p2y = extractvalue %struct.LmlVec3d %p2, 1
   %p3y = extractvalue %struct.LmlVec3d %p3, 1
-  %dy = call double @bezier_derivative_f64(double %p0y, double %p1y, double %p2y, double %p3y, double %u)
   %p0z = extractvalue %struct.LmlVec3d %p0, 2
   %p1z = extractvalue %struct.LmlVec3d %p1, 2
   %p2z = extractvalue %struct.LmlVec3d %p2, 2
   %p3z = extractvalue %struct.LmlVec3d %p3, 2
+  %has_d = icmp ne ptr %out_deriv, null
+  br i1 %has_d, label %emit_d, label %final_pt
+emit_d:
+  %dx = call double @bezier_derivative_f64(double %p0x, double %p1x, double %p2x, double %p3x, double %u)
+  %dy = call double @bezier_derivative_f64(double %p0y, double %p1y, double %p2y, double %p3y, double %u)
   %dz = call double @bezier_derivative_f64(double %p0z, double %p1z, double %p2z, double %p3z, double %u)
   %der = call %struct.LmlVec3d @lml_vec3_make_f64(double %dx, double %dy, double %dz)
   store %struct.LmlVec3d %der, ptr %out_deriv, align 8
   br label %final_pt
 final_pt:
-  %f0 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %r0, double %omu)
-  %f1 = call %struct.LmlVec3d @lml_vec3_scale_f64(%struct.LmlVec3d %r1, double %u)
-  %pt = call %struct.LmlVec3d @lml_vec3_add_f64(%struct.LmlVec3d %f0, %struct.LmlVec3d %f1)
+  %vx = call double @bezier_point(double %p0x, double %p1x, double %p2x, double %p3x, double %u)
+  %vy = call double @bezier_point(double %p0y, double %p1y, double %p2y, double %p3y, double %u)
+  %vz = call double @bezier_point(double %p0z, double %p1z, double %p2z, double %p3z, double %u)
+  %pt = call %struct.LmlVec3d @lml_vec3_make_f64(double %vx, double %vy, double %vz)
   ret %struct.LmlVec3d %pt
 }
