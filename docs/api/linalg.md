@@ -12,7 +12,7 @@ declare float @lml_angle_between_unit_vectors_rad(%struct.LmlVec3f %v1, %struct.
 Return the unsigned angle in radians. Normalize both vectors first.
 
 - [Implementation](../../linalg/vecmath.ll#L310): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L727)
+- [Direct test](../../tests/test_ext.ll#L729)
 
 ## lml_angle_between_unit_vectors_rad_f32
 
@@ -23,7 +23,7 @@ declare float @lml_angle_between_unit_vectors_rad_f32(%struct.LmlVec3f %v1, %str
 Return the angle in radians using FP32 intermediates. Supply two unit vectors.
 
 - [Implementation](../../linalg/vecmath.ll#L317): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L728)
+- [Direct test](../../tests/test_ext.ll#L730)
 
 ## lml_angle_between_unit_vectors_rad_f64
 
@@ -45,7 +45,7 @@ declare %struct.LmlBounds3f @lml_bounds3_empty()
 Return an empty box suitable for accumulating unions, not a box containing the origin.
 
 - [Implementation](../../linalg/vecmath.ll#L475): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L326)
+- [Direct test](../../tests/test_ext.ll#L328)
 
 ## lml_bounds3_empty_f64
 
@@ -67,7 +67,7 @@ declare i32 @lml_bounds3_intersects_ray(ptr captures(none) %bounds_p, %struct.Lm
 Test bounds against an origin, reciprocal direction, t limit and direction sign mask. Returns a predicate, not the entry or exit distance.
 
 - [Implementation](../../linalg/vecmath.ll#L592): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L341)
+- [Direct test](../../tests/test_ext.ll#L343)
 
 ## lml_bounds3_intersects_ray_f64
 
@@ -89,7 +89,7 @@ declare i32 @lml_bounds3_longest_axis(%struct.LmlBounds3f %b)
 Return an axis index (0=x, 1=y, 2=z), not the extent in coordinate units.
 
 - [Implementation](../../linalg/vecmath.ll#L573): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L746)
+- [Direct test](../../tests/test_ext.ll#L748)
 
 ## lml_bounds3_longest_axis_f64
 
@@ -111,7 +111,7 @@ declare float @lml_bounds3_surface_area(%struct.LmlBounds3f %b)
 Return box surface area in squared coordinate units. Supply ordered bounds.
 
 - [Implementation](../../linalg/vecmath.ll#L546): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L327)
+- [Direct test](../../tests/test_ext.ll#L329)
 
 ## lml_bounds3_surface_area_f64
 
@@ -133,7 +133,7 @@ declare %struct.LmlBounds3f @lml_bounds3_union_box(%struct.LmlBounds3f %a, %stru
 Return the smallest axis-aligned box containing both input boxes.
 
 - [Implementation](../../linalg/vecmath.ll#L518): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L330)
+- [Direct test](../../tests/test_ext.ll#L332)
 
 ## lml_bounds3_union_box_f64
 
@@ -176,7 +176,7 @@ declare float @lml_diff_of_products_compensated(float %a, float %b, float %c, fl
 
 Compute a*b - c*d with a correction for rounding in the second product. Returns FP32.
 
-- [Implementation](../../linalg/matrix.ll#L1141): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix.ll#L1162): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L416)
 
 ## lml_eval_cubic_bezier
@@ -188,7 +188,7 @@ declare %struct.LmlVec3f @lml_eval_cubic_bezier(ptr captures(none) %cp4, float %
 Evaluate four control points at parameter u in [0,1]. Optional derivative output is with respect to u, not arc length.
 
 - [Implementation](../../linalg/noise_splines.ll#L180): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L363)
+- [Direct test](../../tests/test_ext.ll#L365)
 
 ## lml_eval_cubic_bezier_f64
 
@@ -232,7 +232,7 @@ declare %struct.LmlFrame @lml_frame_from_unit_z(%struct.LmlVec3f %z)
 Build an orthonormal frame with the supplied unit vector as its z axis.
 
 - [Implementation](../../linalg/vecmath.ll#L328): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L721)
+- [Direct test](../../tests/test_ext.ll#L723)
 
 ## lml_frame_from_unit_z_f64
 
@@ -298,7 +298,7 @@ declare i32 @lml_mat3_invert(ptr captures(none) %m, ptr captures(none) %out)
 Invert a 3×3 matrix with default arithmetic. Supply distinct output storage and check success before using the inverse.
 
 - [Implementation](../../linalg/matrix.ll#L370): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L315)
+- [Direct test](../../tests/test_ext.ll#L317)
 
 ## lml_mat3_invert_compensated
 
@@ -308,8 +308,8 @@ declare i32 @lml_mat3_invert_compensated(ptr captures(none) %m, ptr captures(non
 
 Invert a 3×3 matrix with compensated FP32 arithmetic. Supply distinct output storage and check success before using the inverse.
 
-- [Implementation](../../linalg/matrix.ll#L1264): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L661)
+- [Implementation](../../linalg/matrix.ll#L1285): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ext.ll#L663)
 
 ## lml_mat3_invert_compensated_f64
 
@@ -320,7 +320,7 @@ declare i32 @lml_mat3_invert_compensated_f64(ptr captures(none) %m, ptr captures
 FP64: Invert a 3×3 double matrix with compensated arithmetic. Returns 1 on success.
 
 - [Implementation](../../linalg/matrix_f64.ll#L230): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1177)
+- [Direct test](../../tests/test_f64.ll#L1226)
 
 ## lml_mat3_mul
 
@@ -341,8 +341,8 @@ declare void @lml_mat3_mul_compensated(ptr captures(none) %a, ptr captures(none)
 
 Multiply row-major 3×3 matrices in argument order using compensated FP32 arithmetic. Supply separate output storage.
 
-- [Implementation](../../linalg/matrix.ll#L1223): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L668)
+- [Implementation](../../linalg/matrix.ll#L1244): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ext.ll#L670)
 
 ## lml_mat3_mul_compensated_f64
 
@@ -452,7 +452,7 @@ declare i32 @lml_mat4_invert(ptr captures(none) %m, ptr captures(none) %out)
 Invert a 4×4 matrix with default arithmetic. Supply distinct output storage and check success before using the inverse.
 
 - [Implementation](../../linalg/matrix.ll#L491): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L316)
+- [Direct test](../../tests/test_ext.ll#L318)
 
 ## lml_mat4_invert_compensated
 
@@ -462,8 +462,8 @@ declare i32 @lml_mat4_invert_compensated(ptr captures(none) %m, ptr captures(non
 
 Invert a 4×4 matrix with compensated FP32 arithmetic. Supply distinct output storage and check success before using the inverse.
 
-- [Implementation](../../linalg/matrix.ll#L1378): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L677)
+- [Implementation](../../linalg/matrix.ll#L1399): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ext.ll#L679)
 
 ## lml_mat4_invert_compensated_f64
 
@@ -474,7 +474,7 @@ declare i32 @lml_mat4_invert_compensated_f64(ptr captures(none) %m, ptr captures
 FP64: Invert a 4×4 double matrix with compensated arithmetic. Returns 1 on success.
 
 - [Implementation](../../linalg/matrix_f64.ll#L425): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1180)
+- [Direct test](../../tests/test_f64.ll#L1229)
 
 ## lml_mat4_mul
 
@@ -495,7 +495,7 @@ declare void @lml_mat4_mul_compensated(ptr captures(none) %a, ptr captures(none)
 
 Multiply row-major 4×4 matrices in argument order using compensated FP32 arithmetic. Supply separate output storage.
 
-- [Implementation](../../linalg/matrix.ll#L1333): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix.ll#L1354): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L402)
 
 ## lml_mat4_mul_compensated_f64
@@ -528,8 +528,8 @@ declare i32 @lml_mat4_swaps_handedness_compensated(ptr captures(none) %m)
 
 Test orientation using a compensated 3×3 determinant. Zero does not imply an invertible transform.
 
-- [Implementation](../../linalg/matrix.ll#L1648): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L785)
+- [Implementation](../../linalg/matrix.ll#L1663): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ext.ll#L787)
 
 ## lml_mat4_swaps_handedness_f64
 
@@ -540,7 +540,7 @@ declare i32 @lml_mat4_swaps_handedness_f64(ptr captures(none) %m)
 FP64: Test orientation using the compensated 3×3 determinant of a 4×4 double matrix.
 
 - [Implementation](../../linalg/matrix_f64.ll#L677): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1193)
+- [Direct test](../../tests/test_f64.ll#L1242)
 
 ## lml_mat4_transpose
 
@@ -628,7 +628,7 @@ declare void @lml_orthonormal_basis_from_unit_vector(%struct.LmlVec3f %v1, ptr c
 Supply a unit vector and writable storage for two perpendicular unit directions.
 
 - [Implementation](../../linalg/vecmath.ll#L257): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L718)
+- [Direct test](../../tests/test_ext.ll#L720)
 
 ## lml_orthonormal_basis_from_unit_vector_f64
 
@@ -650,7 +650,7 @@ declare float @lml_perlin_noise3(float %x, float %y, float %z)
 Evaluate coherent gradient noise at continuous 3D coordinates. The result is not a normalized probability.
 
 - [Implementation](../../linalg/noise_splines.ll#L101): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L748)
+- [Direct test](../../tests/test_ext.ll#L750)
 
 ## lml_perlin_noise3_f64
 
@@ -671,8 +671,8 @@ declare i32 @lml_quadratic_compensated(float %a, float %b, float %c, ptr capture
 
 Solve the real quadratic with a compensated discriminant. Use two float result slots only on success.
 
-- [Implementation](../../linalg/matrix.ll#L1538): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L772)
+- [Implementation](../../linalg/matrix.ll#L1561): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ext.ll#L774)
 
 ## lml_sum_of_products_compensated
 
@@ -682,7 +682,7 @@ declare float @lml_sum_of_products_compensated(float %a, float %b, float %c, flo
 
 Compute a*b + c*d with a correction for rounding in the second product. Returns FP32.
 
-- [Implementation](../../linalg/matrix.ll#L1530): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix.ll#L1553): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L415)
 
 ## lml_vec3_abs_dot
@@ -749,7 +749,7 @@ declare %struct.LmlVec3f @lml_vec3_cross_compensated(%struct.LmlVec3f %a, %struc
 Evaluate the oriented cross product with corrected product differences. Normalize separately if required.
 
 - [Implementation](../../linalg/vecmath.ll#L138): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L769)
+- [Direct test](../../tests/test_ext.ll#L771)
 
 ## lml_vec3_cross_compensated_f64
 
@@ -826,7 +826,7 @@ declare float @lml_vec3_len_f32(%struct.LmlVec3f %a)
 Euclidean length with FP32 intermediates. Large component squares can overflow.
 
 - [Implementation](../../linalg/vecmath.ll#L154): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L764)
+- [Direct test](../../tests/test_ext.ll#L766)
 
 ## lml_vec3_len_f64
 
@@ -914,7 +914,7 @@ declare %struct.LmlVec3f @lml_vec3_normalize(%struct.LmlVec3f %a)
 Normalize a nonzero vector. Use the explicit f32 variant when intermediate rounding must match FP32 arithmetic.
 
 - [Implementation](../../linalg/vecmath.ll#L216): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L353)
+- [Direct test](../../tests/test_ext.ll#L355)
 
 ## lml_vec3_normalize_f32
 
@@ -925,7 +925,7 @@ declare %struct.LmlVec3f @lml_vec3_normalize_f32(%struct.LmlVec3f %a)
 Return the unit direction of a nonzero vector with FP32 intermediates. Avoid underflowing squared lengths.
 
 - [Implementation](../../linalg/vecmath.ll#L162): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L766)
+- [Direct test](../../tests/test_ext.ll#L768)
 
 ## lml_vec3_normalize_f64
 
@@ -936,7 +936,7 @@ declare %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d %a)
 FP64: Normalize a nonzero finite double vector, even if its length overflows. Zero and nonfinite inputs yield zero.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L193): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1213)
+- [Direct test](../../tests/test_f64.ll#L1262)
 
 ## lml_vec3_scale
 
@@ -991,7 +991,7 @@ declare %struct.LmlBounds3f @lml_xform_apply_bounds(ptr captures(none) %m, %stru
 Enclose the transformed box in axis-aligned bounds. Rotations may enlarge the enclosure.
 
 - [Implementation](../../linalg/matrix.ll#L876): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L348)
+- [Direct test](../../tests/test_ext.ll#L350)
 
 ## lml_xform_apply_bounds_f64
 
@@ -1001,7 +1001,7 @@ declare %struct.LmlBounds3d @lml_xform_apply_bounds_f64(ptr captures(none) %m, %
 
 FP64: Transform an axis-aligned double bounding box across all eight corners.
 
-- [Implementation](../../linalg/matrix_f64.ll#L972): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L996): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L288)
 
 ## lml_xform_apply_normal
@@ -1023,7 +1023,7 @@ declare %struct.LmlVec3d @lml_xform_apply_normal_f64(ptr captures(none) %xf, %st
 
 FP64: Transform a double surface normal using the transpose of the inverse matrix.
 
-- [Implementation](../../linalg/matrix_f64.ll#L948): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L972): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L287)
 
 ## lml_xform_identity
@@ -1078,7 +1078,7 @@ declare void @lml_xform_look_at_compensated_f64(%struct.LmlVec3d %pos, %struct.L
 
 FP64: Build a compensated double view transform from position, target and up vectors.
 
-- [Implementation](../../linalg/matrix_f64.ll#L888): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L912): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L286)
 
 ## lml_xform_mul
@@ -1100,7 +1100,7 @@ declare void @lml_xform_mul_compensated(ptr captures(none) %t1, ptr captures(non
 
 Compose transforms using compensated dot products and the reversed inverse order. Use a distinct output transform.
 
-- [Implementation](../../linalg/matrix.ll#L1511): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix.ll#L1532): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L386)
 
 ## lml_xform_mul_compensated_f64
@@ -1123,7 +1123,7 @@ declare void @lml_xform_perspective_fov_deg(float %fov_deg, float %n, float %f, 
 Construct a perspective transform with field of view in degrees and distinct positive near/far distances.
 
 - [Implementation](../../linalg/matrix.ll#L1031): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L347)
+- [Direct test](../../tests/test_ext.ll#L349)
 
 ## lml_xform_perspective_fov_deg_f32
 
@@ -1133,8 +1133,8 @@ declare void @lml_xform_perspective_fov_deg_f32(float %fov_deg, float %n, float 
 
 Construct the projection using FP32 intermediates. Pass degrees, not radians, and separate positive near and far planes.
 
-- [Implementation](../../linalg/matrix.ll#L1590): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L780)
+- [Implementation](../../linalg/matrix.ll#L1646): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ext.ll#L782)
 
 ## lml_xform_perspective_fov_deg_f64
 
@@ -1145,7 +1145,7 @@ declare void @lml_xform_perspective_fov_deg_f64(double %fov_deg, double %n, doub
 FP64: Build a double perspective projection transform for FOV in degrees and near/far planes.
 
 - [Implementation](../../linalg/matrix_f64.ll#L840): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L285)
+- [Direct test](../../tests/test_f64.ll#L1179)
 
 ## lml_xform_rotate_deg
 
@@ -1156,7 +1156,7 @@ declare void @lml_xform_rotate_deg(float %theta_deg, %struct.LmlVec3f %axis, ptr
 Build a rotation about the supplied nonzero axis. The angle is degrees, not radians.
 
 - [Implementation](../../linalg/matrix.ll#L817): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L736)
+- [Direct test](../../tests/test_ext.ll#L738)
 
 ## lml_xform_rotate_deg_f32
 
@@ -1167,7 +1167,7 @@ declare void @lml_xform_rotate_deg_f32(float %theta_deg, %struct.LmlVec3f %axis,
 Use FP32 intermediates for an axis rotation. Supply degrees and a nonzero axis.
 
 - [Implementation](../../linalg/matrix.ll#L824): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L737)
+- [Direct test](../../tests/test_ext.ll#L739)
 
 ## lml_xform_rotate_deg_f64
 

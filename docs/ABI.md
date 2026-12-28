@@ -191,7 +191,13 @@ Humphreys; [Apache-2.0](../LICENSES/Apache-2.0.txt)).
   `lml_octahedral_decode_f32` and `lml_xform_rotate_deg_f32` and `lml_xform_perspective_fov_deg_f32` use
   FP32 intermediates. For squared lengths outside the binary32 range use
   the wider variants. The compensated FP32 inverse can retry using the
-  scaled FP64 elimination path; orientation can retry in FP64.
+  scaled FP64 elimination path. Orientation can retry in FP64. When the
+  compensated FP32 discriminant is zero, subnormal or non-finite, the
+  quadratic solver recomputes the roots in FP64 before rounding to FP32.
+* **Perspective transforms:** the constructors require a field of view
+  strictly between 0 and 180 degrees and finite planes with `0 < near < far`.
+  They build the inverse directly from the scale and depth coefficients.
+  Invalid parameters or unrepresentable coefficients yield identity.
 * **Matrix inverse validity:** compensated 3×3 and 4×4 inverses stage the
   result and check the absolute row sums of `I - A*X` in double precision
   (maximum `2^-10` for FP32 results and `2^-30` for FP64). On failure

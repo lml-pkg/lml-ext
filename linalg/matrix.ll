@@ -13,7 +13,7 @@ declare double @llvm.fabs.f64(double)
 declare float @llvm.fmuladd.f32(float, float, float)
 declare <4 x float> @llvm.fmuladd.v4f32(<4 x float>, <4 x float>, <4 x float>)
 declare void @lml_sincosf(float, ptr captures(none), ptr captures(none))
-declare float @lml_tanf(float)
+declare float @lml_tanf(float) memory(none)
 declare %struct.LmlVec3f @lml_vec3_make(float, float, float)
 declare %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f, %struct.LmlVec3f)
 declare %struct.LmlVec3f @lml_vec3_cross(%struct.LmlVec3f, %struct.LmlVec3f)
@@ -1028,10 +1028,14 @@ entry:
 }
 
 ; API: Construct a perspective transform with field of view in degrees and distinct positive near/far distances.
-define dso_local void @lml_xform_perspective_fov_deg(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+define dso_local void @lml_xform_perspective_fov_deg(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
-  %persp = alloca %struct.LmlMat4, align 16
-  call void @lml_mat4_identity(ptr %persp)
+  call void @perspective_impl(i1 false, float %fov_deg, float %n, float %f, ptr %out)
+  ret void
+}
+
+define internal void @perspective_impl(i1 %single, float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: write) {
+entry:
   %near_ok = fcmp ogt float %n, 0.0
   %far_ok = fcmp ogt float %f, %n
   %finite = call i1 @finite_float(float %f)
@@ -1041,62 +1045,79 @@ entry:
   %range = and i1 %near_ok, %far_ok
   %valid = and i1 %range, %finite
   %ok_args = and i1 %valid, %fov_ok
-  br i1 %ok_args, label %build, label %persp_fail
+  br i1 %ok_args, label %build, label %fail
 build:
+  br i1 %single, label %native, label %wide
+wide:
   %nd = fpext float %n to double
   %fd = fpext float %f to double
   %fmn = fsub double %fd, %nd
   %ratio = fdiv double %fd, %fmn
   %minus_n = fneg double %nd
   %offset = fmul double %minus_n, %ratio
-  %m22 = fptrunc double %ratio to float
-  %m23 = fptrunc double %offset to float
-  %half_rad = fmul float %fov_deg, f0x3C0EFA35 ; pi/360
-  %t = call float @lml_tanf(float %half_rad)
-  %inv_t = fdiv float 1.0, %t
-  %p0 = getelementptr float, ptr %persp, i64 0
-  %p5 = getelementptr float, ptr %persp, i64 5
-  %p10 = getelementptr float, ptr %persp, i64 10
-  %p11 = getelementptr float, ptr %persp, i64 11
-  %p14 = getelementptr float, ptr %persp, i64 14
-  %p15 = getelementptr float, ptr %persp, i64 15
-  store float %inv_t, ptr %p0, align 4
-  store float %inv_t, ptr %p5, align 4
-  store float %m22, ptr %p10, align 4
-  store float %m23, ptr %p11, align 4
-  store float 1.0, ptr %p14, align 4
-  store float 0.0, ptr %p15, align 4
-  %m = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 0
-  %mi = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 1
-  %positive = fcmp ogt float %inv_t, 0.0
-  %scale_ok = call i1 @finite_float(float %inv_t)
-  %depth_ok = call i1 @finite_float(float %m23)
+  %ratio32 = fptrunc double %ratio to float
+  %offset32 = fptrunc double %offset to float
+  br label %project
+native:
+  %d = fsub float %f, %n
+  %a = fdiv float %f, %d
+  ; Preserve the usual rounding unless f*n loses range. The ratio is
+  ; always at least one, so multiplying it by -n avoids that loss.
+  %fn = fmul float %f, %n
+  %normal = fcmp oge float %fn, f0x00800000
+  %bounded = call i1 @finite_float(float %fn)
+  %direct = and i1 %normal, %bounded
+  %quotient = fdiv float %fn, %d
+  %scaled = fmul float %a, %n
+  %z = select i1 %direct, float %quotient, float %scaled
+  %b = fneg float %z
+  br label %project
+project:
+  %m22 = phi float [ %a, %native ], [ %ratio32, %wide ]
+  %m23 = phi float [ %b, %native ], [ %offset32, %wide ]
+  %rad = fmul float %fov_deg, f0x3C0EFA35
+  %t = call float @lml_tanf(float %rad)
+  %s = fdiv float 1.0, %t
+  %reciprocal = fdiv float 1.0, %s
+  %inv_scale = select i1 %single, float %reciprocal, float %t
+  ; Invert the depth block [a b; 1 0] analytically. The other two
+  ; diagonal entries have no coupling to the depth range.
   %inv_depth = fdiv float 1.0, %m23
   %inv_bias = fdiv float %m22, %m23
   %bias = fneg float %inv_bias
+  %positive = fcmp ogt float %s, 0.0
+  %scale_ok = call i1 @finite_float(float %s)
+  %depth_ok = call i1 @finite_float(float %m23)
   %id_ok = call i1 @finite_float(float %inv_depth)
   %ib_ok = call i1 @finite_float(float %bias)
-  %a = and i1 %positive, %scale_ok
-  %b = and i1 %depth_ok, %id_ok
-  %ab = and i1 %a, %b
-  %ok = and i1 %ab, %ib_ok
-  br i1 %ok, label %persp_ok, label %persp_fail
-persp_ok:
-  %pv = load %struct.LmlMat4, ptr %persp, align 16
-  store %struct.LmlMat4 %pv, ptr %m, align 16
-  ; Inverse of the depth block [a b; 1 0] is [0 1; 1/b -a/b].
-  store %struct.LmlMat4 zeroinitializer, ptr %mi, align 16
+  %xy = and i1 %positive, %scale_ok
+  %depth = and i1 %depth_ok, %id_ok
+  %both = and i1 %xy, %depth
+  %ok = and i1 %both, %ib_ok
+  br i1 %ok, label %commit, label %fail
+commit:
+  store %struct.LmlTransform zeroinitializer, ptr %out, align 16
+  %mi = getelementptr %struct.LmlTransform, ptr %out, i64 0, i32 1
+  store float %s, ptr %out, align 4
+  %m5 = getelementptr float, ptr %out, i64 5
+  store float %s, ptr %m5, align 4
+  %m10 = getelementptr float, ptr %out, i64 10
+  store float %m22, ptr %m10, align 4
+  %m11 = getelementptr float, ptr %out, i64 11
+  store float %m23, ptr %m11, align 4
+  %m14 = getelementptr float, ptr %out, i64 14
+  store float 1.0, ptr %m14, align 4
+  store float %inv_scale, ptr %mi, align 4
   %i5 = getelementptr float, ptr %mi, i64 5
+  store float %inv_scale, ptr %i5, align 4
   %i11 = getelementptr float, ptr %mi, i64 11
-  %i14 = getelementptr float, ptr %mi, i64 14
-  %i15 = getelementptr float, ptr %mi, i64 15
-  store float %t, ptr %mi, align 4
-  store float %t, ptr %i5, align 4
   store float 1.0, ptr %i11, align 4
+  %i14 = getelementptr float, ptr %mi, i64 14
   store float %inv_depth, ptr %i14, align 4
+  %i15 = getelementptr float, ptr %mi, i64 15
   store float %bias, ptr %i15, align 4
   ret void
-persp_fail:
+fail:
   call void @lml_xform_identity(ptr %out)
   ret void
 }
@@ -1525,6 +1546,8 @@ entry:
 ; discriminant uses two rounded FMAs, not a single exact dot product.
 declare float @llvm.sqrt.f32(float)
 declare float @llvm.copysign.f32(float, float)
+declare double @llvm.sqrt.f64(double)
+declare double @llvm.copysign.f64(double, double)
 
 ; API: Compute a*b + c*d with a correction for rounding in the second product. Returns FP32.
 define dso_local float @lml_sum_of_products_compensated(float %a, float %b, float %c, float %d) nounwind memory(none) {
@@ -1553,6 +1576,14 @@ line:
 quad:
   %a4 = fmul float 4.0, %a
   %disc = call float @lml_diff_of_products_compensated(float %b, float %b, float %a4, float %c)
+  ; A zero or subnormal difference can have lost its sign. Overflow of
+  ; 4*a or either product can also hide two representable roots.
+  %mag = call float @llvm.fabs.f32(float %disc)
+  %normal = fcmp oge float %mag, f0x00800000
+  %finite = fcmp olt float %mag, +inf
+  %ordinary = and i1 %normal, %finite
+  br i1 %ordinary, label %sign, label %wide
+sign:
   %real = fcmp oge float %disc, 0.0
   br i1 %real, label %roots, label %fail
 roots:
@@ -1560,19 +1591,45 @@ roots:
   %rs = call float @llvm.copysign.f32(float %r, float %b)
   %br = fadd float %b, %rs
   %q = fmul float -0.5, %br
-  %t0 = fdiv float %q, %a
-  %t1 = fdiv float %c, %q
-  %zero = fcmp oeq float %q, 0.0
-  %zero_c = fcmp oeq float %c, 0.0
-  %repeat = and i1 %zero, %zero_c
-  %other = select i1 %repeat, float %t0, float %t1
+  %first = fdiv float %q, %a
+  %second = fdiv float %c, %q
+  br label %sort
+wide:
+  ; Both products of binary32 inputs are exact in binary64. Keep q in
+  ; that format until after division, including for subnormal inputs.
+  %ad = fpext float %a to double
+  %bd = fpext float %b to double
+  %cd = fpext float %c to double
+  %bb = fmul double %bd, %bd
+  %a4d = fmul double 4.0, %ad
+  %ac = fmul double %a4d, %cd
+  %delta = fsub double %bb, %ac
+  %nonnegative = fcmp oge double %delta, 0.0
+  br i1 %nonnegative, label %wide_roots, label %fail
+wide_roots:
+  %rd = call double @llvm.sqrt.f64(double %delta)
+  %rsd = call double @llvm.copysign.f64(double %rd, double %bd)
+  %sum = fadd double %bd, %rsd
+  %qd = fmul double -0.5, %sum
+  %xd = fdiv double %qd, %ad
+  ; q = 0 only for a*x^2 = 0. Both roots then equal zero.
+  %zero = fcmp oeq double %qd, 0.0
+  %denom = select i1 %zero, double 1.0, double %qd
+  %yd = fdiv double %cd, %denom
+  %yd1 = select i1 %zero, double %xd, double %yd
+  %narrow_x = fptrunc double %xd to float
+  %narrow_y = fptrunc double %yd1 to float
+  br label %sort
+sort:
+  %t0 = phi float [ %first, %roots ], [ %narrow_x, %wide_roots ]
+  %other = phi float [ %second, %roots ], [ %narrow_y, %wide_roots ]
   %swap = fcmp ogt float %t0, %other
   %x = select i1 %swap, float %other, float %t0
   %y = select i1 %swap, float %t0, float %other
   br label %validate
 validate:
-  %u = phi float [ %t, %line ], [ %x, %roots ]
-  %v = phi float [ %t, %line ], [ %y, %roots ]
+  %u = phi float [ %t, %line ], [ %x, %sort ]
+  %v = phi float [ %t, %line ], [ %y, %sort ]
   %fu = call i1 @finite_float(float %u)
   %fv = call i1 @finite_float(float %v)
   %ok = and i1 %fu, %fv
@@ -1585,52 +1642,10 @@ fail:
   ret i32 0
 }
 
-; Build the projective block before composing the field-of-view scale.
 ; API: Construct the projection using FP32 intermediates. Pass degrees, not radians, and separate positive near and far planes.
-define dso_local void @lml_xform_perspective_fov_deg_f32(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+define dso_local void @lml_xform_perspective_fov_deg_f32(float %fov_deg, float %n, float %f, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
-  %proj = alloca %struct.LmlTransform, align 16
-  %scale = alloca %struct.LmlTransform, align 16
-  %near_ok = fcmp ogt float %n, 0.0
-  %far_ok = fcmp ogt float %f, %n
-  %lo = fcmp ogt float %fov_deg, 0.0
-  %hi = fcmp olt float %fov_deg, 180.0
-  %fov_ok = and i1 %lo, %hi
-  %range = and i1 %near_ok, %far_ok
-  %valid = and i1 %range, %fov_ok
-  br i1 %valid, label %build, label %fail
-build:
-  %d = fsub float %f, %n
-  %m22 = fdiv float %f, %d
-  %minus_f = fneg float %f
-  %fn = fmul float %minus_f, %n
-  %m23 = fdiv float %fn, %d
-  call void @lml_mat4_identity(ptr %proj)
-  %p10 = getelementptr float, ptr %proj, i64 10
-  %p11 = getelementptr float, ptr %proj, i64 11
-  %p14 = getelementptr float, ptr %proj, i64 14
-  %p15 = getelementptr float, ptr %proj, i64 15
-  store float %m22, ptr %p10, align 4
-  store float %m23, ptr %p11, align 4
-  store float 1.0, ptr %p14, align 4
-  store float 0.0, ptr %p15, align 4
-  %ip = getelementptr %struct.LmlTransform, ptr %proj, i64 0, i32 1
-  %success = call i32 @lml_mat4_invert_compensated(ptr %proj, ptr %ip)
-  %ok = icmp eq i32 %success, 1
-  %rad = fmul float %fov_deg, f0x3C0EFA35
-  %t = call float @lml_tanf(float %rad)
-  %s = fdiv float 1.0, %t
-  %pos = fcmp ogt float %s, 0.0
-  %finite = call i1 @finite_float(float %s)
-  %scale_ok = and i1 %pos, %finite
-  %usable = and i1 %scale_ok, %ok
-  br i1 %usable, label %compose, label %fail
-compose:
-  call void @lml_xform_scale(float %s, float %s, float 1.0, ptr %scale)
-  call void @lml_xform_mul_compensated(ptr %scale, ptr %proj, ptr %out)
-  ret void
-fail:
-  call void @lml_xform_identity(ptr %out)
+  call void @perspective_impl(i1 true, float %fov_deg, float %n, float %f, ptr %out)
   ret void
 }
 

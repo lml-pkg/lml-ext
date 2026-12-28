@@ -837,47 +837,71 @@ entry:
 }
 
 ; API: FP64: Build a double perspective projection transform for FOV in degrees and near/far planes.
-define dso_local void @lml_xform_perspective_fov_deg_f64(double %fov_deg, double %n, double %f, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
+define dso_local void @lml_xform_perspective_fov_deg_f64(double %fov_deg, double %n, double %f, ptr captures(none) %out) nounwind memory(argmem: write) {
 entry:
-  %proj = alloca %struct.LmlTransformd, align 8
-  %scale = alloca %struct.LmlTransformd, align 8
   %near_ok = fcmp ogt double %n, 0.0
   %far_ok = fcmp ogt double %f, %n
+  %finite = call i1 @finite_double(double %f)
   %lo = fcmp ogt double %fov_deg, 0.0
   %hi = fcmp olt double %fov_deg, 180.0
   %fov_ok = and i1 %lo, %hi
   %range = and i1 %near_ok, %far_ok
-  %valid = and i1 %range, %fov_ok
-  br i1 %valid, label %build, label %fail
+  %valid = and i1 %range, %finite
+  %ok_args = and i1 %valid, %fov_ok
+  br i1 %ok_args, label %build, label %fail
 build:
   %d = fsub double %f, %n
-  %m22 = fdiv double %f, %d
-  %minus_f = fneg double %f
-  %fn = fmul double %minus_f, %n
-  %m23 = fdiv double %fn, %d
-  call void @lml_mat4_identity_f64(ptr %proj)
-  %p10 = getelementptr double, ptr %proj, i64 10
-  %p11 = getelementptr double, ptr %proj, i64 11
-  %p14 = getelementptr double, ptr %proj, i64 14
-  %p15 = getelementptr double, ptr %proj, i64 15
-  store double %m22, ptr %p10, align 8
-  store double %m23, ptr %p11, align 8
-  store double 1.0, ptr %p14, align 8
-  store double 0.0, ptr %p15, align 8
-  %ip = getelementptr %struct.LmlTransformd, ptr %proj, i64 0, i32 1
-  %success = call i32 @lml_mat4_invert_compensated_f64(ptr %proj, ptr %ip)
-  %ok = icmp eq i32 %success, 1
+  %a = fdiv double %f, %d
+  ; Preserve the usual rounding unless f*n loses range. The ratio is
+  ; always at least one, so multiplying it by -n avoids that loss.
+  %fn = fmul double %f, %n
+  %normal = fcmp oge double %fn, f0x0010000000000000
+  %bounded = call i1 @finite_double(double %fn)
+  %direct = and i1 %normal, %bounded
+  %quotient = fdiv double %fn, %d
+  %scaled = fmul double %a, %n
+  %z = select i1 %direct, double %quotient, double %scaled
+  %b = fneg double %z
   %rad = fmul double %fov_deg, f0x3F81DF46A2529D39
   %t = call double @lml_tan(double %rad)
   %s = fdiv double 1.0, %t
-  %pos = fcmp ogt double %s, 0.0
-  %finite = call i1 @finite_double(double %s)
-  %scale_ok = and i1 %pos, %finite
-  %usable = and i1 %scale_ok, %ok
-  br i1 %usable, label %compose, label %fail
-compose:
-  call void @lml_xform_scale_f64(double %s, double %s, double 1.0, ptr %scale)
-  call void @lml_xform_mul_compensated_f64(ptr %scale, ptr %proj, ptr %out)
+  %inv_scale = fdiv double 1.0, %s
+  ; Invert the depth block [a b; 1 0] analytically. The other two
+  ; diagonal entries have no coupling to the depth range.
+  %inv_depth = fdiv double 1.0, %b
+  %inv_bias = fdiv double %a, %b
+  %bias = fneg double %inv_bias
+  %positive = fcmp ogt double %s, 0.0
+  %scale_ok = call i1 @finite_double(double %s)
+  %depth_ok = call i1 @finite_double(double %b)
+  %id_ok = call i1 @finite_double(double %inv_depth)
+  %ib_ok = call i1 @finite_double(double %bias)
+  %xy = and i1 %positive, %scale_ok
+  %depth = and i1 %depth_ok, %id_ok
+  %both = and i1 %xy, %depth
+  %ok = and i1 %both, %ib_ok
+  br i1 %ok, label %commit, label %fail
+commit:
+  store %struct.LmlTransformd zeroinitializer, ptr %out, align 8
+  %mi = getelementptr %struct.LmlTransformd, ptr %out, i64 0, i32 1
+  store double %s, ptr %out, align 8
+  %m5 = getelementptr double, ptr %out, i64 5
+  store double %s, ptr %m5, align 8
+  %m10 = getelementptr double, ptr %out, i64 10
+  store double %a, ptr %m10, align 8
+  %m11 = getelementptr double, ptr %out, i64 11
+  store double %b, ptr %m11, align 8
+  %m14 = getelementptr double, ptr %out, i64 14
+  store double 1.0, ptr %m14, align 8
+  store double %inv_scale, ptr %mi, align 8
+  %i5 = getelementptr double, ptr %mi, i64 5
+  store double %inv_scale, ptr %i5, align 8
+  %i11 = getelementptr double, ptr %mi, i64 11
+  store double 1.0, ptr %i11, align 8
+  %i14 = getelementptr double, ptr %mi, i64 14
+  store double %inv_depth, ptr %i14, align 8
+  %i15 = getelementptr double, ptr %mi, i64 15
+  store double %bias, ptr %i15, align 8
   ret void
 fail:
   call void @lml_xform_identity_f64(ptr %out)

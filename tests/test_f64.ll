@@ -1123,6 +1123,7 @@ fail_sub:
 define dso_local void @test_f64_all() nounwind {
 entry:
   call void @test_matrix_range()
+  call void @test_projection_range()
   call void @test_vector_range()
   call void @test_coarse_uv()
   call void @test_mip_boundaries()
@@ -1167,6 +1168,54 @@ entry:
   double 0.0, double f0x26F0000000000000, double 0.0, double 0.0,
   double 0.0, double 0.0, double f0x26F0000000000000, double 0.0,
   double 0.0, double 0.0, double 0.0, double f0x26F0000000000000], align 16
+@t_projection_range = private constant [30 x i8] c"linalg/FP64 scaled projection\00"
+
+; For far = 2*near, the exact depth rows are [2, -2*near] and
+; [1, 0]. Check the inverse as well when the plane product loses range.
+define internal i1 @scaled_projection(double %near) nounwind {
+entry:
+  %xf = alloca [32 x double], align 16
+  %far = fmul double %near, 2.0
+  call void @lml_xform_perspective_fov_deg_f64(double 80.0, double %near, double %far, ptr %xf)
+  %ratiop = getelementptr double, ptr %xf, i64 10
+  %ratio = load double, ptr %ratiop, align 8
+  %offsetp = getelementptr double, ptr %xf, i64 11
+  %offset = load double, ptr %offsetp, align 8
+  %wp = getelementptr double, ptr %xf, i64 14
+  %w = load double, ptr %wp, align 8
+  %iwp = getelementptr double, ptr %xf, i64 27
+  %iw = load double, ptr %iwp, align 8
+  %idp = getelementptr double, ptr %xf, i64 30
+  %id = load double, ptr %idp, align 8
+  %ibp = getelementptr double, ptr %xf, i64 31
+  %ib = load double, ptr %ibp, align 8
+  %minus_far = fneg double %far
+  %x = fmul double %id, %near
+  %y = fmul double %ib, %near
+  %a = fcmp oeq double %ratio, 2.0
+  %b = fcmp oeq double %offset, %minus_far
+  %c = fcmp oeq double %w, 1.0
+  %d = fcmp oeq double %iw, 1.0
+  %e = fcmp oeq double %x, -0.5
+  %f = fcmp oeq double %y, 1.0
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %ef = and i1 %e, %f
+  %abcd = and i1 %ab, %cd
+  %valid = and i1 %abcd, %ef
+  ret i1 %valid
+}
+
+define internal void @test_projection_range() nounwind {
+entry:
+  %small = call i1 @scaled_projection(double f0x1A70000000000000)
+  %large = call i1 @scaled_projection(double f0x6570000000000000)
+  %both = and i1 %small, %large
+  %result = zext i1 %both to i32
+  call void @lml_test_record(ptr @t_projection_range, i32 %result)
+  ret void
+}
+
 @t_reject = private constant [33 x i8] c"linalg/FP64 compensated singular\00"
 @t_range = private constant [36 x i8] c"linalg/FP64 scaled inverse and sign\00"
 

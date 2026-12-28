@@ -308,6 +308,8 @@ entry:
 define internal void @test_linalg() nounwind {
 entry:
   call void @test_matrix_range()
+  call void @test_projection_range()
+  call void @test_quadratic_range()
   %ray_box = alloca %struct.LmlBounds3f, align 4
   %out = alloca %struct.LmlMat4, align 16
   %xf = alloca %struct.LmlTransform, align 16
@@ -821,6 +823,91 @@ entry:
   float f0xEFB1092D, float 0.0, float 0.0,
   float 0.0, float f0x9D89CB11, float 0.0,
   float 0.0, float 0.0, float f0x9E36778B], align 16
+@t_projection_range = private constant [30 x i8] c"linalg/FP32 scaled projection\00"
+
+; For far = 2*near, the exact depth rows are [2, -2*near] and
+; [1, 0]. Check the inverse as well when the plane product loses range.
+define internal i1 @scaled_projection(float %near) nounwind {
+entry:
+  %xf = alloca [32 x float], align 16
+  %far = fmul float %near, 2.0
+  call void @lml_xform_perspective_fov_deg_f32(float 80.0, float %near, float %far, ptr %xf)
+  %ratiop = getelementptr float, ptr %xf, i64 10
+  %ratio = load float, ptr %ratiop, align 4
+  %offsetp = getelementptr float, ptr %xf, i64 11
+  %offset = load float, ptr %offsetp, align 4
+  %wp = getelementptr float, ptr %xf, i64 14
+  %w = load float, ptr %wp, align 4
+  %iwp = getelementptr float, ptr %xf, i64 27
+  %iw = load float, ptr %iwp, align 4
+  %idp = getelementptr float, ptr %xf, i64 30
+  %id = load float, ptr %idp, align 4
+  %ibp = getelementptr float, ptr %xf, i64 31
+  %ib = load float, ptr %ibp, align 4
+  %minus_far = fneg float %far
+  %x = fmul float %id, %near
+  %y = fmul float %ib, %near
+  %a = fcmp oeq float %ratio, 2.0
+  %b = fcmp oeq float %offset, %minus_far
+  %c = fcmp oeq float %w, 1.0
+  %d = fcmp oeq float %iw, 1.0
+  %e = fcmp oeq float %x, -0.5
+  %f = fcmp oeq float %y, 1.0
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %ef = and i1 %e, %f
+  %abcd = and i1 %ab, %cd
+  %valid = and i1 %abcd, %ef
+  ret i1 %valid
+}
+
+define internal void @test_projection_range() nounwind {
+entry:
+  %small = call i1 @scaled_projection(float f0x0D800000)
+  %large = call i1 @scaled_projection(float f0x71800000)
+  %both = and i1 %small, %large
+  %result = zext i1 %both to i32
+  call void @lml_test_record(ptr @t_projection_range, i32 %result)
+  ret void
+}
+
+@t_quadratic_range = private constant [30 x i8] c"linalg/scaled quadratic roots\00"
+
+define internal i1 @scaled_roots(float %k) nounwind {
+entry:
+  %lo = alloca float, align 4
+  %hi = alloca float, align 4
+  store float -1.0, ptr %lo, align 4
+  store float -1.0, ptr %hi, align 4
+  %b = fmul float %k, -3.0
+  %c = fmul float %k, 2.0
+  %r = call i32 @lml_quadratic_compensated(float %k, float %b, float %c, ptr %lo, ptr %hi)
+  ; x*x + x + 1 has no real roots. Rejection preserves both earlier roots.
+  %bad = call i32 @lml_quadratic_compensated(float %k, float %k, float %k, ptr %lo, ptr %hi)
+  %x = load float, ptr %lo, align 4
+  %y = load float, ptr %hi, align 4
+  %a = fcmp oeq float %x, 1.0
+  %z = fcmp oeq float %y, 2.0
+  %root = and i1 %a, %z
+  %pass = icmp eq i32 %r, 1
+  %fail = icmp eq i32 %bad, 0
+  %flags = and i1 %pass, %fail
+  %valid = and i1 %root, %flags
+  ret i1 %valid
+}
+
+define internal void @test_quadratic_range() nounwind {
+entry:
+  %tiny = call i1 @scaled_roots(float f0x00000001)
+  %small = call i1 @scaled_roots(float f0x0D800000)
+  %large = call i1 @scaled_roots(float f0x71800000)
+  %pair = and i1 %small, %large
+  %valid = and i1 %pair, %tiny
+  %result = zext i1 %valid to i32
+  call void @lml_test_record(ptr @t_quadratic_range, i32 %result)
+  ret void
+}
+
 @t_reject = private constant [33 x i8] c"linalg/FP32 compensated singular\00"
 @t_range = private constant [36 x i8] c"linalg/FP32 scaled inverse and sign\00"
 
