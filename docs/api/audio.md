@@ -13,7 +13,7 @@ declare void @lml_audio_mix_s16(ptr %mix, ptr %eng, ptr captures(address_is_null
 
 Call mix(ctx,floats,sampleCount,rate,channels) and convert its complete interleaved output to signed PCM16. Null mixer writes silence.
 
-- [Implementation](../../audio/mix.ll#L94): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../audio/mix.ll#L109): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L158)
 
 ## lml_audio_sample_linear

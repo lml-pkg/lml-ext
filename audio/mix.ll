@@ -46,22 +46,37 @@ check:
   %lo = fcmp olt double %pos, 0.0
   %hi = fcmp oge double %pos, %len_f
   %outside = or i1 %lo, %hi
-  br i1 %outside, label %edge, label %interp
+  br i1 %outside, label %edge, label %index
 edge:
   br i1 %wrap, label %reduce, label %ret_zero
 reduce:
-  %wrapped = call double @lml_audio_wrap_position(double %pos, double %len_f)
+  ; Adding a negative remainder to len can round away the fraction.
+  ; Keep the distance positive and reverse only the sample indices.
+  %distance = call double @llvm.fabs.f64(double %pos)
+  %wrapped = call double @lml_fmod(double %distance, double %len_f)
+  br label %index
+index:
+  %p = phi double [ %pos, %check ], [ %wrapped, %reduce ]
+  %whole = fptosi double %p to i32
+  %base = sitofp i32 %whole to double
+  %delta = fsub double %p, %base
+  br i1 %lo, label %reverse, label %forward
+reverse:
+  ; 0 <= whole < len, so from_end is in [1, len].
+  %from_end = sub nsw i32 %len, %whole
+  %first = icmp eq i32 %whole, 0
+  %back0 = select i1 %first, i32 0, i32 %from_end
+  %back1 = sub nsw i32 %from_end, 1
+  br label %interp
+forward:
+  %next = add nsw i32 %whole, 1
+  %last = icmp eq i32 %next, %len
+  %tail = select i1 %wrap, i32 0, i32 %whole
+  %ahead = select i1 %last, i32 %tail, i32 %next
   br label %interp
 interp:
-  ; Both modes now have a finite position in [0, len).
-  %p = phi double [ %pos, %check ], [ %wrapped, %reduce ]
-  %idx0 = fptosi double %p to i32
-  %next = add nsw i32 %idx0, 1
-  %last = icmp eq i32 %next, %len
-  %tail = select i1 %wrap, i32 0, i32 %idx0
-  %idx1 = select i1 %last, i32 %tail, i32 %next
-  %base = sitofp i32 %idx0 to double
-  %delta = fsub double %p, %base
+  %idx0 = phi i32 [ %whole, %forward ], [ %back0, %reverse ]
+  %idx1 = phi i32 [ %ahead, %forward ], [ %back1, %reverse ]
   %idx0_64 = zext i32 %idx0 to i64
   %idx1_64 = zext i32 %idx1 to i64
   %p0 = getelementptr float, ptr %data, i64 %idx0_64

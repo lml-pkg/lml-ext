@@ -350,6 +350,7 @@ entry:
   call void @lml_test_record(ptr @a_path, i32 %pathok)
   call void @test_audio_loop()
   call void @test_audio_precision()
+  call void @test_audio_reverse()
   call void @test_wrap_width()
   call void @test_hex_arithmetic()
   call void @test_hex_line_ties()
@@ -385,6 +386,34 @@ entry:
 
 @loop_samples = private constant [3 x float] [float 0.125, float 0.5, float 0.875], align 4
 @a_loop = private constant [19 x i8] c"audio/loop_offsets\00"
+
+@a_reverse = private constant [30 x i8] c"audio/reverse_fractional_loop\00"
+@reverse_pair = private constant [2 x float] [float 1.0, float -1.0]
+
+define internal void @test_audio_reverse() nounwind {
+entry:
+  ; Adjacent doubles on either side of -0.5 must retain opposite signs.
+  %below = call float @lml_audio_sample_linear(ptr @reverse_pair, i32 2, double f0xBFE0000000000001, i1 true)
+  %above = call float @lml_audio_sample_linear(ptr @reverse_pair, i32 2, double f0xBFDFFFFFFFFFFFFF, i1 true)
+  %tiny = call float @lml_audio_sample_linear(ptr @samples, i32 2, double f0xBC50000000000000, i1 true)
+  %third = call float @lml_audio_sample_linear(ptr @wave, i32 2, double f0xBFD5555555555555, i1 true)
+  %shifted = call float @lml_audio_sample_linear(ptr @loop_samples, i32 3, double -4.25, i1 true)
+  %multiple = call float @lml_audio_sample_linear(ptr @loop_samples, i32 3, double -6.0, i1 true)
+  %a = fcmp oeq float %below, f0xA5800000
+  %b = fcmp oeq float %above, f0x25000000
+  %c = fcmp oeq float %tiny, f0x22800000
+  %d = fcmp oeq float %third, f0x24000000
+  %e = fcmp oeq float %shifted, 0.78125
+  %f = fcmp oeq float %multiple, 0.125
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %ef = and i1 %e, %f
+  %abcd = and i1 %ab, %cd
+  %ok = and i1 %abcd, %ef
+  %rc = zext i1 %ok to i32
+  call void @lml_test_record(ptr @a_reverse, i32 %rc)
+  ret void
+}
 
 define internal void @test_audio_loop() nounwind {
 entry:
