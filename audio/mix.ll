@@ -3,6 +3,8 @@
 declare ptr @lml_alloc(i64) nounwind
 declare void @lml_free(ptr) nounwind
 declare ptr @memset(ptr, i32, i64) nounwind
+declare double @lml_lerp_f64(double, double, double) nounwind memory(none)
+declare double @llvm.fabs.f64(double)
 declare double @lml_fmod(double, double) nounwind memory(none)
 declare i1 @llvm.is.fpclass.f64(double, i32 immarg)
 
@@ -60,17 +62,31 @@ interp:
   %idx1 = select i1 %last, i32 %tail, i32 %next
   %base = sitofp i32 %idx0 to double
   %delta = fsub double %p, %base
-  %fr = fptrunc double %delta to float
   %idx0_64 = zext i32 %idx0 to i64
   %idx1_64 = zext i32 %idx1 to i64
   %p0 = getelementptr float, ptr %data, i64 %idx0_64
   %p1 = getelementptr float, ptr %data, i64 %idx1_64
   %s0 = load float, ptr %p0, align 4
   %s1 = load float, ptr %p1, align 4
-  %inv = fsub float 1.0, %fr
-  %t0 = fmul float %s0, %inv
-  %t1 = fmul float %s1, %fr
-  %out = fadd float %t0, %t1
+  %a = fpext float %s0 to double
+  %b = fpext float %s1 to double
+  %inv = fsub double 1.0, %delta
+  %t0 = fmul double %a, %inv
+  %t1 = fmul double %b, %delta
+  %v = fadd double %t0, %t1
+  ; Binary64 usually leaves 29 spare precision bits before rounding.
+  ; Preserve the residual if cancellation consumes most of them.
+  %abs_v = call double @llvm.fabs.f64(double %v)
+  %abs_a = call double @llvm.fabs.f64(double %a)
+  %cut = fmul double %abs_a, f0x3EB0000000000000 ; 2^-20
+  %small = fcmp olt double %abs_v, %cut
+  br i1 %small, label %recover, label %done
+recover:
+  %refined = call double @lml_lerp_f64(double %delta, double %a, double %b)
+  br label %done
+done:
+  %result = phi double [ %v, %interp ], [ %refined, %recover ]
+  %out = fptrunc double %result to float
   ret float %out
 }
 

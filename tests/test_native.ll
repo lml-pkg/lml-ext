@@ -349,11 +349,37 @@ entry:
   %pathok = zext i1 %path6 to i32
   call void @lml_test_record(ptr @a_path, i32 %pathok)
   call void @test_audio_loop()
+  call void @test_audio_precision()
   call void @test_wrap_width()
   call void @test_hex_arithmetic()
   call void @test_hex_line_ties()
   call void @test_hex_prefix()
 
+  ret void
+}
+
+@a_precision = private constant [34 x i8] c"audio/precise_fractional_position\00"
+@wave = private constant [5 x float] [float 0.5, float -1.0, float 1.0, float 0.0, float f0x00000001]
+
+define internal void @test_audio_precision() nounwind {
+entry:
+  ; The nearest double to one third is slightly less than the crossing.
+  %crossing = call float @lml_audio_sample_linear(ptr @wave, i32 5, double f0x3FD5555555555555, i1 false)
+  %rising = call float @lml_audio_sample_linear(ptr @wave, i32 5, double f0x3FF8000004000000, i1 false)
+  %falling = call float @lml_audio_sample_linear(ptr @wave, i32 5, double f0x4007FFFFFC000000, i1 false)
+  %tail = call float @lml_audio_sample_linear(ptr @wave, i32 5, double 4.5, i1 false)
+  %wrapped = call float @lml_audio_sample_linear(ptr @samples, i32 2, double f0x3FFFFFFFF8000000, i1 true)
+  %a = fcmp oeq float %crossing, f0x24000000
+  %b = fcmp oeq float %rising, f0x33000000
+  %c = fcmp oeq float %falling, f0x33000000
+  %d = fcmp oeq float %tail, f0x00000001
+  %e = fcmp oeq float %wrapped, f0x33000000
+  %ab = and i1 %a, %b
+  %cd = and i1 %c, %d
+  %abcd = and i1 %ab, %cd
+  %ok = and i1 %abcd, %e
+  %rc = zext i1 %ok to i32
+  call void @lml_test_record(ptr @a_precision, i32 %rc)
   ret void
 }
 
