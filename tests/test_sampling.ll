@@ -6,6 +6,10 @@ declare void @lml_test_record(ptr, i32)
 
 define dso_local void @test_sampling_all() nounwind {
 entry:
+  call void @test_sampling_poles()
+  call void @test_min_samples()
+  call void @test_scale_boundaries()
+  call void @test_conditional_rows()
   call void @test_exp_rounding()
   call void @test_prepared_float()
   call void @test_prepared_double()
@@ -688,5 +692,283 @@ entry:
   %pass = and i1 %both, %even
   %round = zext i1 %pass to i32
   call void @lml_test_record(ptr @t_pc_round, i32 %round)
+  ret void
+}
+
+%struct.LmlVec3d = type { double, double, double }
+@pole_f = private unnamed_addr constant [51 x i8] c"sampling/FP32 pole directions and bilinear density\00"
+@corner_11_f = private constant [4 x float] [float 0.0, float 0.0, float 0.0, float 1.0]
+declare %struct.LmlVec3f @lml_sample_uniform_sphere(%struct.LmlVec2f)
+declare %struct.LmlVec3f @lml_sample_uniform_cone(%struct.LmlVec2f, float)
+@pole_d = private unnamed_addr constant [51 x i8] c"sampling/FP64 pole directions and bilinear density\00"
+@corner_11_d = private constant [4 x double] [double 0.0, double 0.0, double 0.0, double 1.0]
+declare %struct.LmlVec3d @lml_sample_uniform_sphere_f64(%struct.LmlVec2d)
+declare %struct.LmlVec3d @lml_sample_uniform_cone_f64(%struct.LmlVec2d, double)
+
+define internal void @test_sampling_poles() nounwind {
+entry:
+
+  ; A quarter draw in the narrowest cone and a sphere draw of 2^-27
+  ; have the same transverse component even when z rounds to one.
+  %conef = call %struct.LmlVec3f @lml_sample_uniform_cone(%struct.LmlVec2f { float 0.25, float 0.0 }, float f0x3F7FFFFF)
+  %spheref = call %struct.LmlVec3f @lml_sample_uniform_sphere(%struct.LmlVec2f { float f0x32000000, float 0.0 })
+  %cxf = extractvalue %struct.LmlVec3f %conef, 0
+  %sxf = extractvalue %struct.LmlVec3f %spheref, 0
+  %clf = fcmp oge float %cxf, f0x393504F0
+  %chf = fcmp ole float %cxf, f0x393504F6
+  %slf = fcmp oge float %sxf, f0x393504F0
+  %shf = fcmp ole float %sxf, f0x393504F6
+  %okcf = and i1 %clf, %chf
+  %oksf = and i1 %slf, %shf
+  %dirsf = and i1 %okcf, %oksf
+  ; Even when u * (1 - cos_max) underflows, its square root is normal.
+  %tinyf = call %struct.LmlVec3f @lml_sample_uniform_cone(%struct.LmlVec2f { float f0x00000001, float 0.0 }, float f0x3F7FFFFF)
+  %txf = extractvalue %struct.LmlVec3f %tinyf, 0
+  %oktf = fcmp oeq float %txf, f0x14800000
+  ; With only corner 11 active, the density is 4*x*y.
+  %pdff = call float @lml_bilinear_pdf(%struct.LmlVec2f { float f0x19800000, float f0x1A000000 }, ptr @corner_11_f)
+  %okpf = fcmp oeq float %pdff, f0x00000001
+  %hemif = call %struct.LmlVec3f @lml_sample_uniform_hemisphere(%struct.LmlVec2f { float f0x3F7FF800, float 0.0 })
+  %hxf = extractvalue %struct.LmlVec3f %hemif, 0
+  %okhf = fcmp oeq float %hxf, f0x3C7FFE00
+  %edgef = and i1 %oktf, %okpf
+  %boundaryf = and i1 %edgef, %okhf
+  %passf = and i1 %dirsf, %boundaryf
+  %rcf = zext i1 %passf to i32
+  call void @lml_test_record(ptr @pole_f, i32 %rcf)
+
+  ; A quarter draw in the narrowest cone and a sphere draw of 2^-56
+  ; have the same transverse component even when z rounds to one.
+  %coned = call %struct.LmlVec3d @lml_sample_uniform_cone_f64(%struct.LmlVec2d { double 0.25, double 0.0 }, double f0x3FEFFFFFFFFFFFFF)
+  %sphered = call %struct.LmlVec3d @lml_sample_uniform_sphere_f64(%struct.LmlVec2d { double f0x3C70000000000000, double 0.0 })
+  %cxd = extractvalue %struct.LmlVec3d %coned, 0
+  %sxd = extractvalue %struct.LmlVec3d %sphered, 0
+  %cld = fcmp oge double %cxd, f0x3E3FFFFFFFFFFFFC
+  %chd = fcmp ole double %cxd, f0x3E40000000000002
+  %sld = fcmp oge double %sxd, f0x3E3FFFFFFFFFFFFC
+  %shd = fcmp ole double %sxd, f0x3E40000000000002
+  %okcd = and i1 %cld, %chd
+  %oksd = and i1 %sld, %shd
+  %dirsd = and i1 %okcd, %oksd
+  ; Even when u * (1 - cos_max) underflows, its square root is normal.
+  %tinyd = call %struct.LmlVec3d @lml_sample_uniform_cone_f64(%struct.LmlVec2d { double f0x0000000000000001, double 0.0 }, double f0x3FEFFFFFFFFFFFFF)
+  %txd = extractvalue %struct.LmlVec3d %tinyd, 0
+  %oktd = fcmp oeq double %txd, f0x1CC0000000000000
+  ; With only corner 11 active, the density is 4*x*y.
+  %pdfd = call double @lml_bilinear_pdf_f64(%struct.LmlVec2d { double f0x1E50000000000000, double f0x1E50000000000000 }, ptr @corner_11_d)
+  %okpd = fcmp oeq double %pdfd, f0x0000000000000001
+  %hemid = call %struct.LmlVec3d @lml_sample_uniform_hemisphere_f64(%struct.LmlVec2d { double f0x3FEFFFFFFC000000, double 0.0 })
+  %hxd = extractvalue %struct.LmlVec3d %hemid, 0
+  %okhd = fcmp oeq double %hxd, f0x3F1FFFFFFF000000
+  %edged = and i1 %oktd, %okpd
+  %boundaryd = and i1 %edged, %okhd
+  %passd = and i1 %dirsd, %boundaryd
+  %rcd = zext i1 %passd to i32
+  call void @lml_test_record(ptr @pole_d, i32 %rcd)
+  ret void
+}
+
+@t_min_f = private unnamed_addr constant [53 x i8] c"sampling/FP32 nearest zero and least positive sample\00"
+@tie_f = private constant [4 x float] [float 0.0, float f0x00000001, float 0.0, float 1.0]
+@wide_tie_f = private constant [4 x float] [float 0.0, float f0x00800000, float 0.0, float f0x7F7FFFFF]
+declare %struct.LmlVec3f @lml_sample_uniform_hemisphere(%struct.LmlVec2f)
+@t_min_d = private unnamed_addr constant [53 x i8] c"sampling/FP64 nearest zero and least positive sample\00"
+@tie_d = private constant [4 x double] [double 0.0, double f0x0000000000000001, double 0.0, double 1.0]
+@wide_tie_d = private constant [4 x double] [double 0.0, double f0x0010000000000000, double 0.0, double f0x7FEFFFFFFFFFFFFF]
+declare %struct.LmlVec3d @lml_sample_uniform_hemisphere_f64(%struct.LmlVec2d)
+
+define internal void @test_min_samples() nounwind {
+entry:
+  %wf = alloca %struct.LmlLinearWeights, align 4
+  %wd = alloca %struct.LmlLinearWeightsd, align 8
+
+  ; A descending linear density maps the least draw just above half
+  ; a unit. For the reverse mapping, 1:3 and 1:4 straddle the same tie.
+  %xf = call float @lml_sample_linear(float f0x00000001, float 1.0, float 0.0)
+  %xokf = fcmp oeq float %xf, f0x00000001
+  call void @lml_prepare_linear(ptr %wf, float f0x00000001, float f0x00000003)
+  %uf = call float @lml_invert_linear_sample_prepared(float f0x00000001, ptr %wf)
+  %uokf = fcmp oeq float %uf, f0x00000001
+  %belowf = call float @lml_invert_linear_sample(float f0x00000001, float 1.0, float 4.0)
+  %bokf = fcmp oeq float %belowf, 0.0
+  ; A second positive corner breaks the tie at 4*x*y = min/2.
+  %pf = call float @lml_bilinear_pdf(%struct.LmlVec2f { float f0x00000001, float 0.125 }, ptr @tie_f)
+  %pokf = fcmp oeq float %pf, f0x00000001
+  %qf = call float @lml_bilinear_pdf(%struct.LmlVec2f { float f0x00000001, float 0.125 }, ptr @corner_11_f)
+  %qokf = fcmp oeq float %qf, 0.0
+  %linearf = and i1 %xokf, %uokf
+  ; The smaller weight disappears if divided by the largest first.
+  %widef = call float @lml_bilinear_pdf(%struct.LmlVec2f { float f0x00000001, float 0.125 }, ptr @wide_tie_f)
+  %wokf = fcmp oeq float %widef, f0x00000001
+  %pairf = and i1 %pokf, %qokf
+  %densityf = and i1 %pairf, %wokf
+  %tiesf = and i1 %linearf, %densityf
+  %allf = and i1 %tiesf, %bokf
+  %rcf = zext i1 %allf to i32
+  call void @lml_test_record(ptr @t_min_f, i32 %rcf)
+
+  ; A descending linear density maps the least draw just above half
+  ; a unit. For the reverse mapping, 1:3 and 1:4 straddle the same tie.
+  %xd = call double @lml_sample_linear_f64(double f0x0000000000000001, double 1.0, double 0.0)
+  %xokd = fcmp oeq double %xd, f0x0000000000000001
+  call void @lml_prepare_linear_f64(ptr %wd, double f0x0000000000000001, double f0x0000000000000003)
+  %ud = call double @lml_invert_linear_sample_prepared_f64(double f0x0000000000000001, ptr %wd)
+  %uokd = fcmp oeq double %ud, f0x0000000000000001
+  %belowd = call double @lml_invert_linear_sample_f64(double f0x0000000000000001, double 1.0, double 4.0)
+  %bokd = fcmp oeq double %belowd, 0.0
+  ; A second positive corner breaks the tie at 4*x*y = min/2.
+  %pd = call double @lml_bilinear_pdf_f64(%struct.LmlVec2d { double f0x0000000000000001, double 0.125 }, ptr @tie_d)
+  %pokd = fcmp oeq double %pd, f0x0000000000000001
+  %qd = call double @lml_bilinear_pdf_f64(%struct.LmlVec2d { double f0x0000000000000001, double 0.125 }, ptr @corner_11_d)
+  %qokd = fcmp oeq double %qd, 0.0
+  %lineard = and i1 %xokd, %uokd
+  ; The smaller weight disappears if divided by the largest first.
+  %wided = call double @lml_bilinear_pdf_f64(%struct.LmlVec2d { double f0x0000000000000001, double 0.125 }, ptr @wide_tie_d)
+  %wokd = fcmp oeq double %wided, f0x0000000000000001
+  %paird = and i1 %pokd, %qokd
+  %densityd = and i1 %paird, %wokd
+  %tiesd = and i1 %lineard, %densityd
+  %alld = and i1 %tiesd, %bokd
+  %rcd = zext i1 %alld to i32
+  call void @lml_test_record(ptr @t_min_d, i32 %rcd)
+  ret void
+}
+
+@t_scale_boundaries_f = private unnamed_addr constant [48 x i8] c"sampling/FP32 density and CDF midpoint rounding\00"
+@round_corner_f = private constant [4 x float] [float f0x33000001, float 0.0, float 0.0, float f0x7F000000]
+@signed_zero_f = private constant [4 x float] [float f0x00000001, float 0.0, float 0.0, float 4.0]
+@fine_corner_f = private constant [4 x float] [float 0.5, float f0x7F000000, float f0x21800000, float 0.0]
+@t_conditional_rows_f = private unnamed_addr constant [52 x i8] c"sampling/FP32 bilinear rows across the finite range\00"
+@tiny_top_f = private constant [4 x float] [float f0x00800000, float 0.0, float 0.0, float f0x7F7FFFFF]
+@tiny_bottom_f = private constant [4 x float] [float f0x7F7FFFFF, float 0.0, float 0.0, float f0x00800000]
+@inner_row_f = private constant [4 x float] [float 0.0, float f0x00400000, float f0x24000000, float 1.0]
+@row_upper_f = private constant [4 x float] [float f0x34000000, float f0x34000000, float 0.0, float f0x7F7FFFFF]
+@row_below_f = private constant [4 x float] [float f0x34000000, float f0x34800000, float 0.0, float f0x7F7FFFFF]
+@row_vertical_f = private constant [4 x float] [float f0x34000000, float 0.0, float f0x407FFFFF, float f0x34000000]
+@t_scale_boundaries_d = private unnamed_addr constant [48 x i8] c"sampling/FP64 density and CDF midpoint rounding\00"
+@round_corner_d = private constant [4 x double] [double f0x3C90000000000001, double 0.0, double 0.0, double f0x7FE0000000000000]
+@signed_zero_d = private constant [4 x double] [double f0x0000000000000001, double 0.0, double 0.0, double 4.0]
+@fine_corner_d = private constant [4 x double] [double 0.5, double f0x7FE0000000000000, double f0x3690000000000000, double 0.0]
+@t_conditional_rows_d = private unnamed_addr constant [52 x i8] c"sampling/FP64 bilinear rows across the finite range\00"
+@tiny_top_d = private constant [4 x double] [double f0x0010000000000000, double 0.0, double 0.0, double f0x7FEFFFFFFFFFFFFF]
+@tiny_bottom_d = private constant [4 x double] [double f0x7FEFFFFFFFFFFFFF, double 0.0, double 0.0, double f0x0010000000000000]
+@inner_row_d = private constant [4 x double] [double 0.0, double f0x0008000000000000, double f0x3690000000000000, double 1.0]
+@row_upper_d = private constant [4 x double] [double f0x3CB0000000000000, double f0x3CB0000000000000, double 0.0, double f0x7FEFFFFFFFFFFFFF]
+@row_below_d = private constant [4 x double] [double f0x3CB0000000000000, double f0x3CC0000000000000, double 0.0, double f0x7FEFFFFFFFFFFFFF]
+@row_vertical_d = private constant [4 x double] [double f0x3CB0000000000000, double 0.0, double f0x400FFFFFFFFFFFFF, double f0x3CB0000000000000]
+
+define internal void @test_scale_boundaries() nounwind {
+entry:
+  %w_f = alloca %struct.LmlLinearWeights, align 4
+  %w_d = alloca %struct.LmlLinearWeightsd, align 8
+  ; The next weight above b*m/4 (or b*m/8 for one corner) must
+  ; survive normalization. Check the prepared opposite endpoint too.
+  %pdf_f = call float @lml_linear_pdf(float 0.0, float f0x33800001, float f0x7F000000)
+  %densityok_f = fcmp oeq float %pdf_f, f0x00000001
+  call void @lml_prepare_linear(ptr %w_f, float f0x7F000000, float f0x33800001)
+  %prepared_f = call float @lml_linear_pdf_prepared(float 1.0, ptr %w_f)
+  %readyok_f = fcmp oeq float %prepared_f, f0x00000001
+  %corner_f = call float @lml_bilinear_pdf(%struct.LmlVec2f { float 0.0, float 0.0 }, ptr @round_corner_f)
+  %gridok_f = fcmp oeq float %corner_f, f0x00000001
+  %signed_f = call float @lml_bilinear_pdf(%struct.LmlVec2f { float -0.0, float 0.0 }, ptr @signed_zero_f)
+  %signok_f = fcmp oeq float %signed_f, f0x00000001
+  ; The third weight breaks a midpoint after interpolation near y=1.
+  %fine_f = call float @lml_bilinear_pdf(%struct.LmlVec2f { float 0.0, float f0x3F7FFFFF }, ptr @fine_corner_f)
+  %tailok_f = fcmp oeq float %fine_f, f0x00000001
+  ; x*x = m/2 exactly. Only a positive left endpoint rounds up.
+  call void @lml_prepare_linear(ptr %w_f, float f0x00000001, float f0x7F000000)
+  %raised_f = call float @lml_invert_linear_sample_prepared(float f0x1A000000, ptr %w_f)
+  %leftok_f = fcmp oeq float %raised_f, f0x00000001
+  %even_f = call float @lml_invert_linear_sample(float f0x1A000000, float 0.0, float f0x7F000000)
+  %tieok_f = fcmp oeq float %even_f, 0.0
+  %ok0_f = and i1 %densityok_f, %readyok_f
+  %ok1_f = and i1 %ok0_f, %gridok_f
+  %ok2_f = and i1 %ok1_f, %signok_f
+  %ok3_f = and i1 %ok2_f, %tailok_f
+  %ok4_f = and i1 %ok3_f, %leftok_f
+  %ok5_f = and i1 %ok4_f, %tieok_f
+  %rc_f = zext i1 %ok5_f to i32
+  call void @lml_test_record(ptr @t_scale_boundaries_f, i32 %rc_f)
+  ; The next weight above b*m/4 (or b*m/8 for one corner) must
+  ; survive normalization. Check the prepared opposite endpoint too.
+  %pdf_d = call double @lml_linear_pdf_f64(double 0.0, double f0x3CA0000000000001, double f0x7FE0000000000000)
+  %densityok_d = fcmp oeq double %pdf_d, f0x0000000000000001
+  call void @lml_prepare_linear_f64(ptr %w_d, double f0x7FE0000000000000, double f0x3CA0000000000001)
+  %prepared_d = call double @lml_linear_pdf_prepared_f64(double 1.0, ptr %w_d)
+  %readyok_d = fcmp oeq double %prepared_d, f0x0000000000000001
+  %corner_d = call double @lml_bilinear_pdf_f64(%struct.LmlVec2d { double 0.0, double 0.0 }, ptr @round_corner_d)
+  %gridok_d = fcmp oeq double %corner_d, f0x0000000000000001
+  %signed_d = call double @lml_bilinear_pdf_f64(%struct.LmlVec2d { double -0.0, double 0.0 }, ptr @signed_zero_d)
+  %signok_d = fcmp oeq double %signed_d, f0x0000000000000001
+  ; The third weight breaks a midpoint after interpolation near y=1.
+  %fine_d = call double @lml_bilinear_pdf_f64(%struct.LmlVec2d { double 0.0, double f0x3FEFFFFFFFFFFFFF }, ptr @fine_corner_d)
+  %tailok_d = fcmp oeq double %fine_d, f0x0000000000000001
+  %ok0_d = and i1 %densityok_d, %readyok_d
+  %ok1_d = and i1 %ok0_d, %gridok_d
+  %ok2_d = and i1 %ok1_d, %signok_d
+  %ok3_d = and i1 %ok2_d, %tailok_d
+  %rc_d = zext i1 %ok3_d to i32
+  call void @lml_test_record(ptr @t_scale_boundaries_d, i32 %rc_d)
+  ret void
+}
+
+define internal void @test_conditional_rows() nounwind {
+entry:
+  ; A tiny selected row must keep its own conditional distribution.
+  %first_f = call %struct.LmlVec2f @lml_sample_bilinear(%struct.LmlVec2f { float 0.75, float 0.0 }, ptr @tiny_top_f)
+  %firstv_f = extractvalue %struct.LmlVec2f %first_f, 0
+  %sampleok_f = fcmp oeq float %firstv_f, 0.5
+  %last_f = call %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f { float 0.5, float 1.0 }, ptr @tiny_bottom_f)
+  %lastv_f = extractvalue %struct.LmlVec2f %last_f, 0
+  %inverseok_f = fcmp oeq float %lastv_f, 0.25
+  ; At y=min_normal the left product underflows before the division.
+  %inner_f = call %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f { float f0x1C800000, float f0x00800000 }, ptr @inner_row_f)
+  %innerv_f = extractvalue %struct.LmlVec2f %inner_f, 0
+  %interiorok_f = fcmp oeq float %innerv_f, f0x012AABAB
+  ; The rounded row sums hide the last bit of the CDF comparison.
+  %upper_f = call %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f { float f0x00800000, float f0x00800000 }, ptr @row_upper_f)
+  %upperv_f = extractvalue %struct.LmlVec2f %upper_f, 0
+  %upperok_f = fcmp oeq float %upperv_f, f0x00000001
+  %below_f = call %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f { float f0x00800000, float f0x00800000 }, ptr @row_below_f)
+  %belowv_f = extractvalue %struct.LmlVec2f %below_f, 0
+  %belowok_f = fcmp oeq float %belowv_f, 0.0
+  %vertical_f = call %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f { float f0x00800000, float f0x00800000 }, ptr @row_vertical_f)
+  %verticalv_f = extractvalue %struct.LmlVec2f %vertical_f, 1
+  %verticalok_f = fcmp oeq float %verticalv_f, f0x00000001
+  %ok0_f = and i1 %sampleok_f, %inverseok_f
+  %ok1_f = and i1 %ok0_f, %interiorok_f
+  %ok2_f = and i1 %ok1_f, %upperok_f
+  %ok3_f = and i1 %ok2_f, %belowok_f
+  %ok4_f = and i1 %ok3_f, %verticalok_f
+  %rc_f = zext i1 %ok4_f to i32
+  call void @lml_test_record(ptr @t_conditional_rows_f, i32 %rc_f)
+  ; A tiny selected row must keep its own conditional distribution.
+  %first_d = call %struct.LmlVec2d @lml_sample_bilinear_f64(%struct.LmlVec2d { double 0.75, double 0.0 }, ptr @tiny_top_d)
+  %firstv_d = extractvalue %struct.LmlVec2d %first_d, 0
+  %sampleok_d = fcmp oeq double %firstv_d, 0.5
+  %last_d = call %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d { double 0.5, double 1.0 }, ptr @tiny_bottom_d)
+  %lastv_d = extractvalue %struct.LmlVec2d %last_d, 0
+  %inverseok_d = fcmp oeq double %lastv_d, 0.25
+  ; At y=min_normal the left product underflows before the division.
+  %inner_d = call %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d { double f0x3230000000000000, double f0x0010000000000000 }, ptr @inner_row_d)
+  %innerv_d = extractvalue %struct.LmlVec2d %inner_d, 0
+  %interiorok_d = fcmp oeq double %innerv_d, f0x28D5555555555555
+  ; The rounded row sums hide the last bit of the CDF comparison.
+  %upper_d = call %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d { double f0x0010000000000000, double f0x0010000000000000 }, ptr @row_upper_d)
+  %upperv_d = extractvalue %struct.LmlVec2d %upper_d, 0
+  %upperok_d = fcmp oeq double %upperv_d, f0x0000000000000001
+  %below_d = call %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d { double f0x0010000000000000, double f0x0010000000000000 }, ptr @row_below_d)
+  %belowv_d = extractvalue %struct.LmlVec2d %below_d, 0
+  %belowok_d = fcmp oeq double %belowv_d, 0.0
+  %vertical_d = call %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d { double f0x0010000000000000, double f0x0010000000000000 }, ptr @row_vertical_d)
+  %verticalv_d = extractvalue %struct.LmlVec2d %vertical_d, 1
+  %verticalok_d = fcmp oeq double %verticalv_d, f0x0000000000000001
+  %ok0_d = and i1 %sampleok_d, %inverseok_d
+  %ok1_d = and i1 %ok0_d, %interiorok_d
+  %ok2_d = and i1 %ok1_d, %upperok_d
+  %ok3_d = and i1 %ok2_d, %belowok_d
+  %ok4_d = and i1 %ok3_d, %verticalok_d
+  %rc_d = zext i1 %ok4_d to i32
+  call void @lml_test_record(ptr @t_conditional_rows_d, i32 %rc_d)
   ret void
 }

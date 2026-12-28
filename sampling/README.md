@@ -20,6 +20,16 @@ when the sum of the two count-weighted densities would overflow. Both
 exponential entry points use `log1p(-u)` when rounding `1-u` loses part of
 the draw, and the original sampling logarithm for exact complements.
 
+Bilinear sampling and inversion rescale a conditional row separately when
+its weights would lose precision relative to the other row. Near zero,
+the inverse CDF and bilinear density compare the original terms to the
+midpoint between zero and the least positive value. An exact tie rounds
+to zero. A positive contribution above the midpoint rounds up.
+
+The uniform sphere, hemisphere and cone samplers compute the radius from
+the draw near a pole. The axial component can round to one even when the
+direction still has a nonzero radial component.
+
 ### Reuse a linear distribution
 
 For a single query, use the ordinary three-argument functions. For many

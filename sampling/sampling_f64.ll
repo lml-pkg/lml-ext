@@ -965,8 +965,15 @@ define dso_local %struct.LmlVec3d @lml_sample_uniform_hemisphere_f64(%struct.Lml
 entry:
   %z = extractvalue %struct.LmlVec2d %u, 0
   %u1 = extractvalue %struct.LmlVec2d %u, 1
+  %minus = fsub double 1.0, %z
+  %plus = fadd double 1.0, %z
+  ; Keep the direct difference near the equator and factor it near
+  ; the pole, where 1-z is exact and z*z would lose the low bits.
+  %adjusted = fmul double %minus, %plus
   %z2 = fmul double %z, %z
-  %rem = fsub double 1.0, %z2
+  %ordinary = fsub double 1.0, %z2
+  %pole = fcmp ogt double %z, 0.5
+  %rem = select i1 %pole, double %adjusted, double %ordinary
   %r = call double @lml_safe_sqrt_f64(double %rem)
   %phi = fmul double f0x401921FB54442D18, %u1
   %sc = call { double, double } @lml_sampling_sincos_f64(double %phi)
@@ -985,8 +992,9 @@ entry:
   %u1 = extractvalue %struct.LmlVec2d %u, 1
   %u02 = fmul double 2.0, %u0
   %z = fsub double 1.0, %u02
-  %z2 = fmul double %z, %z
-  %rem = fsub double 1.0, %z2
+  ; The draw still distinguishes positions when z rounds to one.
+  %other = fsub double 2.0, %u02
+  %rem = fmul double %u02, %other
   %r = call double @lml_safe_sqrt_f64(double %rem)
   %phi = fmul double f0x401921FB54442D18, %u1
   %sc = call { double, double } @lml_sampling_sincos_f64(double %phi)
@@ -1006,9 +1014,25 @@ entry:
   %omu = fsub double 1.0, %u0
   %p1 = fmul double %u0, %cos_theta_max
   %cos_th = fadd double %omu, %p1
+  ; Near the equator, 1-z^2 is well conditioned. Preserve its rounding.
+  %ac = call double @llvm.fabs.f64(double %cos_th)
+  %pole = fcmp ogt double %ac, 0.5
   %c2 = fmul double %cos_th, %cos_th
-  %s2 = fsub double 1.0, %c2
-  %sin_th = call double @lml_safe_sqrt_f64(double %s2)
+  %ordinary = fsub double 1.0, %c2
+  %normal = fmul double %ordinary, f0x4690000000000000
+  ; Compute both factors of sin^2 directly from the draw. Scale u
+  ; by 2^106 so even the smallest draw and cone give a normal product.
+  %scaled = fmul double %u0, f0x4690000000000000
+  %width = fsub double 1.0, %cos_theta_max
+  %minus = fmul double %scaled, %width
+  %height = fadd double 1.0, %cos_theta_max
+  %part = fmul double %u0, %height
+  %twice = fmul double 2.0, %omu
+  %plus = fadd double %twice, %part
+  %adjusted = fmul double %minus, %plus
+  %s2 = select i1 %pole, double %adjusted, double %normal
+  %radius = call double @lml_safe_sqrt_f64(double %s2)
+  %sin_th = fmul double %radius, f0x3CA0000000000000
   %phi = fmul double f0x401921FB54442D18, %u1
   %sc = call { double, double } @lml_sampling_sincos_f64(double %phi)
   %sp = extractvalue { double, double } %sc, 0
@@ -1095,9 +1119,9 @@ entry:
   ret double %res
 }
 
-; Scale by powers of two: the largest finite nonzero endpoint ends in
-; [2^53, 2^54). Even the smallest positive u times that weight is then
-; normal, and squared weights cannot overflow. Lift tiny inputs first
+; Normalize the maximum to [2^55, 2^56). With m the least positive
+; value, even a corner of relative weight m/8 (the bilinear midpoint)
+; is normal, and squared weights cannot overflow. Lift tiny inputs first
 ; because a single scale for a subnormal maximum may not be representable.
 define internal { double, double } @weight_scale(double %m) nounwind memory(none) alwaysinline {
 entry:
@@ -1105,9 +1129,10 @@ entry:
   %lift = select i1 %small, double f0x6FF0000000000000, double 1.0
   %peak = fmul double %m, %lift
   %bits = bitcast double %peak to i64
-  %exp = lshr i64 %bits, 52
-  ; Biased exponent of 2^(53 - floor(log2(peak))). Keep zero weights zero.
-  %target = sub i64 2099, %exp
+  %field = lshr i64 %bits, 52
+  %exp = and i64 %field, 2047
+  ; Biased exponent of 2^(55 - floor(log2(peak))). Keep zero weights zero.
+  %target = sub i64 2101, %exp
   %zero = icmp eq i64 %exp, 0
   %power = select i1 %zero, i64 1023, i64 %target
   %raw = shl i64 %power, 52
@@ -1221,12 +1246,22 @@ ret_unif:
   %u_c = select i1 %u_lt, double %u, double f0x3FEFFFFFFFFFFFFF
   ret double %u_c
 chk_ua:
+  ; A descending density maps the least positive u to the interval
+  ; (u/2, u]. Rounding must give u even when sqrt(1-u) rounds to 1.
+  %tiny = fcmp ole double %u, f0x0000000000000001
+  br i1 %tiny, label %edge, label %calc
+edge:
   %u0 = fcmp oeq double %u, 0.0
   %a0 = fcmp oeq double %a, 0.0
-  %ua0 = and i1 %u0, %a0
-  br i1 %ua0, label %ret0, label %calc
-ret0:
-  ret double 0.0
+  %zero = and i1 %u0, %a0
+  %least = fcmp oeq double %u, f0x0000000000000001
+  %fall = fcmp oge double %a, %b
+  %round = and i1 %least, %fall
+  %known = or i1 %zero, %round
+  br i1 %known, label %ret_u, label %calc
+ret_u:
+  %exact = select i1 %zero, double 0.0, double %u
+  ret double %exact
 calc:
   %a2 = extractvalue %struct.LmlLinearWeightsd %weights, 3
   %b2 = extractvalue %struct.LmlLinearWeightsd %weights, 4
@@ -1262,7 +1297,170 @@ entry:
   ret double %r
 }
 
-define internal double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights) nounwind memory(none) alwaysinline {
+declare ptr @memset(ptr, i32, i64) nounwind memory(argmem: write)
+
+; Split a nonnegative finite double into an integer significand of at
+; most 53 bits and an exponent. Subnormals have no implicit leading bit.
+define internal { i64, i32 } @sample_parts(double %v) alwaysinline nounwind memory(none) {
+entry:
+  %bits = bitcast double %v to i64
+  %field = lshr i64 %bits, 52
+  %biased = and i64 %field, 2047
+  %fraction = and i64 %bits, 4503599627370495
+  %implicit = or i64 %fraction, 4503599627370496
+  %sub = icmp eq i64 %biased, 0
+  %mantissa = select i1 %sub, i64 %fraction, i64 %implicit
+  %adjust = select i1 %sub, i64 1, i64 %biased
+  %exponent = trunc i64 %adjust to i32
+  %power = sub i32 %exponent, 1075
+  %a = insertvalue { i64, i32 } poison, i64 %mantissa, 0
+  %r = insertvalue { i64, i32 } %a, i32 %power, 1
+  ret { i64, i32 } %r
+}
+
+; Add a signed product w*x*y*z*2^shift to a base-2^32 accumulator.
+; Four significands use at most 212 bits, leaving room for alignment.
+; Fewer than 32 signed digits land in any slot. Defer carries to the end.
+define internal void @sample_term(ptr captures(none) %acc, double %w, double %x, double %y, double %z, i32 %shift, i1 %negative) noinline nounwind memory(argmem: readwrite) {
+entry:
+  %a = call { i64, i32 } @sample_parts(double %w)
+  %b = call { i64, i32 } @sample_parts(double %x)
+  %c = call { i64, i32 } @sample_parts(double %y)
+  %d = call { i64, i32 } @sample_parts(double %z)
+  %aw = extractvalue { i64, i32 } %a, 0
+  %ax = extractvalue { i64, i32 } %b, 0
+  %ay = extractvalue { i64, i32 } %c, 0
+  %az = extractvalue { i64, i32 } %d, 0
+  %ew = extractvalue { i64, i32 } %a, 1
+  %ex = extractvalue { i64, i32 } %b, 1
+  %ey = extractvalue { i64, i32 } %c, 1
+  %ez = extractvalue { i64, i32 } %d, 1
+  %e0 = add i32 %ew, %ex
+  %e1 = add i32 %ey, %ez
+  %e2 = add i32 %e0, %e1
+  %e3 = add i32 %e2, %shift
+  %offset = add i32 %e3, 4352
+  %base = lshr i32 %offset, 5
+  %ok = icmp ule i32 %base, 168
+  br i1 %ok, label %product, label %done
+product:
+  %mw = zext i64 %aw to i256
+  %mx = zext i64 %ax to i256
+  %my = zext i64 %ay to i256
+  %mz = zext i64 %az to i256
+  %p0 = mul nuw i256 %mw, %mx
+  %p1 = mul nuw i256 %my, %mz
+  %p2 = mul nuw i256 %p0, %p1
+  %residue = and i32 %offset, 31
+  %amount = zext i32 %residue to i256
+  %value = shl nuw i256 %p2, %amount
+  br label %digits
+digits:
+  %limbs = phi i256 [ %value, %product ], [ %rest, %digits ]
+  %index = phi i32 [ %base, %product ], [ %next, %digits ]
+  %word = trunc i256 %limbs to i32
+  %abs = zext i32 %word to i64
+  %neg = sub i64 0, %abs
+  %signed = select i1 %negative, i64 %neg, i64 %abs
+  %dst = getelementptr i64, ptr %acc, i32 %index
+  %old = load i64, ptr %dst, align 8
+  %sum = add i64 %old, %signed
+  store i64 %sum, ptr %dst, align 8
+  %next = add i32 %index, 1
+  %rest = lshr i256 %limbs, 32
+  %more = icmp ne i256 %rest, 0
+  br i1 %more, label %digits, label %done
+done:
+  ret void
+}
+
+; Horizontal polynomial for one corner, with a remaining factor f.
+; PDF bases are 1-x and x. CDF bases are 2x-x*x and x*x, with
+; half the least subnormal subtracted from each CDF coefficient.
+define internal void @sample_basis(ptr captures(none) %acc, double %w, double %x, double %f, i32 %half, i1 %pdf, i1 %right, i1 %negative) nounwind memory(argmem: readwrite) {
+entry:
+  %z = select i1 %pdf, double 1.0, double %x
+  %lead = select i1 %pdf, i32 0, i32 1
+  br i1 %right, label %both, label %left
+left:
+  call void @sample_term(ptr %acc, double %w, double %z, double %f, double 1.0, i32 %lead, i1 %negative)
+  br label %both
+both:
+  %opposite = xor i1 %negative, true
+  %sign = select i1 %right, i1 %negative, i1 %opposite
+  call void @sample_term(ptr %acc, double %w, double %z, double %f, double %x, i32 0, i1 %sign)
+  br i1 %pdf, label %done, label %cdf
+cdf:
+  call void @sample_term(ptr %acc, double %w, double %f, double 1.0, double 1.0, i32 %half, i1 %opposite)
+  br label %done
+done:
+  ret void
+}
+
+; A tie at m/2 rounds to zero. For an ambiguous result, compare the
+; original dyadic terms exactly, including contributions too small for
+; a normalized weight, row interpolation or intermediate sum.
+; Modes 0, 1 and 2 select the bilinear PDF, conditional CDF and marginal
+; CDF respectively. A linear CDF is a marginal with one column zero.
+; The lowest possible term is 2^-4296. No finite weight reaches 2^1024.
+define hidden i1 @lml_sampling_above_half_min(double %x, double %y, <4 x double> %weights, i32 %half, i32 %mode) noinline nounwind memory(none) {
+entry:
+  %acc = alloca [176 x i64], align 8
+  %pdf = icmp eq i32 %mode, 0
+  %marginal = icmp eq i32 %mode, 2
+  %eighth = sub i32 %half, 2
+  %zeroed = call ptr @memset(ptr %acc, i32 0, i64 1408) nobuiltin
+  br label %corners
+corners:
+  %k = phi i32 [ 0, %entry ], [ %nk, %next ]
+  %w = extractelement <4 x double> %weights, i32 %k
+  %positive = fcmp ogt double %w, 0.0
+  br i1 %positive, label %classify, label %next
+classify:
+  %col = trunc i32 %k to i1
+  %bottom = icmp uge i32 %k, 2
+  %top = xor i1 %bottom, true
+  %right = select i1 %marginal, i1 %bottom, i1 %col
+  %constant = or i1 %top, %marginal
+  br i1 %pdf, label %threshold, label %row
+threshold:
+  ; PDF = 4*sum(w*basis)/sum(w). Subtract m/8 once per weight.
+  call void @sample_term(ptr %acc, double %w, double 1.0, double 1.0, double 1.0, i32 %eighth, i1 true)
+  br label %row
+row:
+  br i1 %constant, label %base, label %factor
+base:
+  call void @sample_basis(ptr %acc, double %w, double %x, double 1.0, i32 %half, i1 %pdf, i1 %right, i1 false)
+  br i1 %marginal, label %next, label %factor
+factor:
+  ; Expand 1-y as two terms to keep the low part of the complement.
+  call void @sample_basis(ptr %acc, double %w, double %x, double %y, i32 %half, i1 %pdf, i1 %right, i1 %top)
+  br label %next
+next:
+  %nk = add i32 %k, 1
+  %end = icmp eq i32 %nk, 4
+  br i1 %end, label %carry, label %corners
+carry:
+  %j = phi i32 [ 0, %next ], [ %nj, %carry ]
+  %cin = phi i64 [ 0, %next ], [ %cout, %carry ]
+  %prior = phi i32 [ 0, %next ], [ %seen, %carry ]
+  %src = getelementptr i64, ptr %acc, i32 %j
+  %digit = load i64, ptr %src, align 8
+  %full = add i64 %digit, %cin
+  %cout = ashr i64 %full, 32
+  %lo = trunc i64 %full to i32
+  %seen = or i32 %prior, %lo
+  %nj = add i32 %j, 1
+  %finish = icmp eq i32 %nj, 176
+  br i1 %finish, label %sign, label %carry
+sign:
+  %nonzero = icmp ne i32 %seen, 0
+  %nonnegative = icmp sge i64 %cout, 0
+  %up = and i1 %nonzero, %nonnegative
+  ret i1 %up
+}
+
+define internal double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights, ptr captures(none) %raw, double %y, i32 %mode) nounwind memory(argmem: read) alwaysinline {
 entry:
   %a = extractvalue %struct.LmlLinearWeightsd %weights, 0
   %b = extractvalue %struct.LmlLinearWeightsd %weights, 1
@@ -1278,6 +1476,32 @@ calc:
   %s = fadd double %t0, %t1
   %num = fmul double %x, %s
   %res = fdiv double %num, %ab
+  ; F(x) >= x*x. The square at this cutoff is at least twice the
+  ; least subnormal, so the comparison can skip ordinary input values.
+  %tiny = fcmp olt double %x, f0x1E70000000000000
+  br i1 %tiny, label %check, label %done, !prof !0
+check:
+  %bits = bitcast double %res to i64
+  %near_zero = icmp ult i64 %bits, 2
+  %positive = fcmp ogt double %x, 0.0
+  %edge = and i1 %near_zero, %positive
+  br i1 %edge, label %refine, label %done
+refine:
+  %linear = icmp eq ptr %raw, null
+  br i1 %linear, label %single, label %grid
+single:
+  %v0 = insertelement <4 x double> zeroinitializer, double %a, i32 0
+  %v1 = insertelement <4 x double> %v0, double %b, i32 2
+  br label %compare
+grid:
+  %original = load <4 x double>, ptr %raw, align 8
+  br label %compare
+compare:
+  %corners = phi <4 x double> [ %v1, %single ], [ %original, %grid ]
+  %up = call i1 @lml_sampling_above_half_min(double %x, double %y, <4 x double> %corners, i32 -1075, i32 %mode)
+  %rounded = select i1 %up, double f0x0000000000000001, double 0.0
+  ret double %rounded
+done:
   ret double %res
 }
 
@@ -1285,7 +1509,7 @@ calc:
 define dso_local double @lml_invert_linear_sample_f64(double %x, double %left, double %right) nounwind memory(none) {
 entry:
   %weights = call %struct.LmlLinearWeightsd @linear_weights(double %left, double %right, double %x)
-  %r = call double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights)
+  %r = call double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights, ptr null, double 0.0, i32 2)
   ret double %r
 }
 
@@ -1293,7 +1517,7 @@ entry:
 define dso_local double @lml_invert_linear_sample_prepared_f64(double %x, ptr captures(none) %src) nounwind memory(argmem: read) {
 entry:
   %weights = load %struct.LmlLinearWeightsd, ptr %src, align 8
-  %r = call double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights)
+  %r = call double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights, ptr null, double 0.0, i32 2)
   ret double %r
 }
 
@@ -1362,10 +1586,14 @@ ret1:
 calc:
   %omx = fsub double 1.0, %px
   %omy = fsub double 1.0, %py
-  %b00 = fmul double %omx, %omy
-  %b10 = fmul double %px, %omy
-  %b01 = fmul double %omx, %py
-  %b11 = fmul double %px, %py
+  ; Delay underflow of the bilinear basis until after normalization.
+  ; The scaled weights leave room for an exact power-of-two shift.
+  %x0 = fmul double %omx, f0x4360000000000000
+  %x1 = fmul double %px, f0x4360000000000000
+  %b00 = fmul double %x0, %omy
+  %b10 = fmul double %x1, %omy
+  %b01 = fmul double %x0, %py
+  %b11 = fmul double %x1, %py
   %t0 = fmul double %b00, %w0
   %t1 = fmul double %b10, %w1
   %t2 = fmul double %b01, %w2
@@ -1373,9 +1601,70 @@ calc:
   %s01 = fadd double %t0, %t1
   %s23 = fadd double %t2, %t3
   %s = fadd double %s01, %s23
-  %num = fmul double 4.0, %s
-  %res = fdiv double %num, %wsum
+  %den = fmul double %wsum, f0x4340000000000000
+  %res = fdiv double %s, %den
+  %bits = bitcast double %res to i64
+  %near_zero = icmp ult i64 %bits, 2
+  br i1 %near_zero, label %check, label %done
+check:
+  %positive = fcmp ogt double %s, 0.0
+  br i1 %positive, label %refine, label %done
+refine:
+  %raw = load <4 x double>, ptr %w, align 8
+  %up = call i1 @lml_sampling_above_half_min(double %px, double %py, <4 x double> %raw, i32 -1075, i32 0)
+  %rounded = select i1 %up, double f0x0000000000000001, double 0.0
+  ret double %rounded
+done:
   ret double %res
+}
+
+declare hidden { double, double } @lml_bilinear_scaled_row(double, <4 x double>, i32) nounwind memory(none)
+
+; A tiny row may have lost its ratio to a shared scale or a small y.
+define internal { double, double } @bilinear_row(double %py, double %w0, double %w1, double %w2, double %w3, ptr captures(none) %w) alwaysinline nounwind memory(argmem: read) {
+entry:
+  %omy = fsub double 1.0, %py
+  %la0 = fmul double %omy, %w0
+  %la1 = fmul double %py, %w2
+  %wa = fadd double %la0, %la1
+  %lb0 = fmul double %omy, %w1
+  %lb1 = fmul double %py, %w3
+  %wb = fadd double %lb0, %lb1
+  %small_a = fcmp olt double %wa, f0x0010000000000000
+  %small_b = fcmp olt double %wb, f0x0010000000000000
+  %check = or i1 %small_a, %small_b
+  br i1 %check, label %inspect, label %done
+inspect:
+  ; An identically zero column needs no higher precision.
+  %p1 = getelementptr double, ptr %w, i64 1
+  %p2 = getelementptr double, ptr %w, i64 2
+  %p3 = getelementptr double, ptr %w, i64 3
+  %v0 = load double, ptr %w, align 8
+  %v1 = load double, ptr %p1, align 8
+  %v2 = load double, ptr %p2, align 8
+  %v3 = load double, ptr %p3, align 8
+  %z0 = fcmp ogt double %v0, 0.0
+  %z1 = fcmp ogt double %v1, 0.0
+  %z2 = fcmp ogt double %v2, 0.0
+  %z3 = fcmp ogt double %v3, 0.0
+  %ca = or i1 %z0, %z2
+  %cb = or i1 %z1, %z3
+  %testa = and i1 %ca, %small_a
+  %testb = and i1 %cb, %small_b
+  %recover = or i1 %testa, %testb
+  br i1 %recover, label %raw, label %done, !prof !0
+raw:
+  %weights = load <4 x double>, ptr %w, align 8
+  %pair = call { double, double } @lml_bilinear_scaled_row(double %py, <4 x double> %weights, i32 160)
+  %a = extractvalue { double, double } %pair, 0
+  %b = extractvalue { double, double } %pair, 1
+  br label %done
+done:
+  %left = phi double [ %wa, %entry ], [ %wa, %inspect ], [ %a, %raw ]
+  %right = phi double [ %wb, %entry ], [ %wb, %inspect ], [ %b, %raw ]
+  %r0 = insertvalue { double, double } poison, double %left, 0
+  %r1 = insertvalue { double, double } %r0, double %right, 1
+  ret { double, double } %r1
 }
 
 ; API: FP64: Sample a unit square with four nonnegative double bilinear weights (00,10,01,11).
@@ -1403,13 +1692,9 @@ ret_unif:
   ret %struct.LmlVec2d %ru1
 calc:
   %py = call double @lml_sample_linear_f64(double %uy, double %w01, double %w23)
-  %omy = fsub double 1.0, %py
-  %la0 = fmul double %omy, %w0
-  %la1 = fmul double %py, %w2
-  %wa = fadd double %la0, %la1
-  %lb0 = fmul double %omy, %w1
-  %lb1 = fmul double %py, %w3
-  %wb = fadd double %lb0, %lb1
+  %row = call { double, double } @bilinear_row(double %py, double %w0, double %w1, double %w2, double %w3, ptr %w)
+  %wa = extractvalue { double, double } %row, 0
+  %wb = extractvalue { double, double } %row, 1
   %px = call double @lml_sample_linear_f64(double %ux, double %wa, double %wb)
   %r0 = insertvalue %struct.LmlVec2d poison, double %px, 0
   %r1 = insertvalue %struct.LmlVec2d %r0, double %py, 1
@@ -1434,15 +1719,16 @@ entry:
 ret_p:
   ret %struct.LmlVec2d %p
 calc:
-  %omy = fsub double 1.0, %py
-  %la0 = fmul double %omy, %w0
-  %la1 = fmul double %py, %w2
-  %wa = fadd double %la0, %la1
-  %lb0 = fmul double %omy, %w1
-  %lb1 = fmul double %py, %w3
-  %wb = fadd double %lb0, %lb1
-  %ux = call double @lml_invert_linear_sample_f64(double %px, double %wa, double %wb)
-  %uy = call double @lml_invert_linear_sample_f64(double %py, double %w01, double %w23)
+  %row = call { double, double } @bilinear_row(double %py, double %w0, double %w1, double %w2, double %w3, ptr %w)
+  %wa = extractvalue { double, double } %row, 0
+  %wb = extractvalue { double, double } %row, 1
+  %xw = call %struct.LmlLinearWeightsd @linear_weights(double %wa, double %wb, double %px)
+  ; The marginal weights already share the normalization of the grid.
+  %row0 = insertvalue %struct.LmlLinearWeightsd poison, double %w01, 0
+  %row1 = insertvalue %struct.LmlLinearWeightsd %row0, double %w23, 1
+  %yw = insertvalue %struct.LmlLinearWeightsd %row1, double %wsum, 2
+  %ux = call double @invert_linear_sample_core(double %px, %struct.LmlLinearWeightsd %xw, ptr %w, double %py, i32 1)
+  %uy = call double @invert_linear_sample_core(double %py, %struct.LmlLinearWeightsd %yw, ptr %w, double 0.0, i32 2)
   %r0 = insertvalue %struct.LmlVec2d poison, double %ux, 0
   %r1 = insertvalue %struct.LmlVec2d %r0, double %uy, 1
   ret %struct.LmlVec2d %r1
@@ -1667,3 +1953,5 @@ ret_val:
   %res = fadd double %r0, %r1
   ret double %res
 }
+
+!0 = !{!"branch_weights", i32 1, i32 1000}
