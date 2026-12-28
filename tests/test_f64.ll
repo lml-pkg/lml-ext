@@ -1128,6 +1128,7 @@ entry:
   call void @test_vector_range()
   call void @test_coarse_uv()
   call void @test_mip_boundaries()
+  call void @test_fused_phase()
   %a = call i1 @check_f64_linalg()
   %ra = zext i1 %a to i32
   call void @lml_test_record(ptr @lbl_f64_linalg, i32 %ra)
@@ -1505,5 +1506,48 @@ entry:
   %cross_ok = fcmp oeq double %cx, 0.0
   %test_cross = zext i1 %cross_ok to i32
   call void @lml_test_record(ptr @tag_cross, i32 %test_cross)
+  ret void
+}
+
+@fused_phase_tag = private unnamed_addr constant [26 x i8] c"f64/fused phase reduction\00", align 1
+
+; Keep these inputs live across LTO. Folding a constant fmuladd can mask
+; a target that rounds twice when executing the same operation at runtime.
+@phase_axis = private constant double f0x4009D1FB54442CFA, align 8
+@phase_near = private constant double f0xC01347944293AF2E, align 8
+@phase_table = private constant double f0xBFD6C00000000016, align 8
+@phase_phi = private constant double f0x400C361BEAB148C6, align 8
+@phase_draw = private constant %struct.LmlVec2d { double f0x3FE9CC9D0E522415, double f0x3FE1F5BCC7839F92 }, align 8
+
+; Pin fused small-angle corrections and both table projections. A one-bit
+; change in a direction can reseed a path.
+define internal void @test_fused_phase() nounwind {
+entry:
+  %axis_x = load volatile double, ptr @phase_axis, align 8
+  %axis = call { double, double } @lml_sampling_sincos_f64(double %axis_x)
+  %axis_sin = extractvalue { double, double } %axis, 0
+  %axis_ok = fcmp oeq double %axis_sin, f0xBFB5F911FD10B371
+  %near_x = load volatile double, ptr @phase_near, align 8
+  %near = call { double, double } @lml_sampling_sincos_f64(double %near_x)
+  %near_cos = extractvalue { double, double } %near, 1
+  %near_ok = fcmp oeq double %near_cos, f0x3FBB785FEC88B2CF
+  %table_x = load volatile double, ptr @phase_table, align 8
+  %table = call { double, double } @lml_sampling_sincos_f64(double %table_x)
+  %table_cos = extractvalue { double, double } %table, 1
+  %table_ok = fcmp oeq double %table_cos, f0x3FEDFFDD4C4E17BB
+  %phi_x = load volatile double, ptr @phase_phi, align 8
+  %phase = call { double, double } @lml_sampling_sincos_f64(double %phi_x)
+  %sin = extractvalue { double, double } %phase, 0
+  %sin_ok = fcmp oeq double %sin, f0xBFD8068BB40CB809
+  %u = load volatile %struct.LmlVec2d, ptr @phase_draw, align 8
+  %sample = call %struct.LmlVec3d @lml_sample_uniform_sphere_f64(%struct.LmlVec2d %u)
+  %y = extractvalue %struct.LmlVec3d %sample, 1
+  %y_ok = fcmp oeq double %y, f0xBFD2FE0ADF5D09C4
+  %small = and i1 %axis_ok, %near_ok
+  %rotated = and i1 %table_ok, %sin_ok
+  %phase_ok = and i1 %small, %rotated
+  %ok = and i1 %phase_ok, %y_ok
+  %result = zext i1 %ok to i32
+  call void @lml_test_record(ptr @fused_phase_tag, i32 %result)
   ret void
 }

@@ -3,23 +3,23 @@
   "packages": {
     "lml/core": {
       "spec": "github:lml-pkg/lml-std@main#core",
-      "commit": "d08ad580fcc987d5ce336219b68bfdd5bc202198"
+      "commit": "e9efa434e38137e115a2a729243a45779a7d7d72"
     },
     "lml/math": {
       "spec": "github:lml-pkg/lml-std@main#math",
-      "commit": "d08ad580fcc987d5ce336219b68bfdd5bc202198"
+      "commit": "e9efa434e38137e115a2a729243a45779a7d7d72"
     },
     "lml/compress": {
       "spec": "github:lml-pkg/lml-std@main#compress",
-      "commit": "d08ad580fcc987d5ce336219b68bfdd5bc202198"
+      "commit": "e9efa434e38137e115a2a729243a45779a7d7d72"
     },
     "lml/fs": {
       "spec": "github:lml-pkg/lml-std@main#fs",
-      "commit": "d08ad580fcc987d5ce336219b68bfdd5bc202198"
+      "commit": "e9efa434e38137e115a2a729243a45779a7d7d72"
     },
     "lml/test": {
       "spec": "github:lml-pkg/lml-std@main#test",
-      "commit": "d08ad580fcc987d5ce336219b68bfdd5bc202198"
+      "commit": "e9efa434e38137e115a2a729243a45779a7d7d72"
     },
     "lml-ext/color": {
       "spec": "path:color"
@@ -67,11 +67,11 @@
     },
     "lml/thread": {
       "spec": "github:lml-pkg/lml-std@main#thread",
-      "commit": "d08ad580fcc987d5ce336219b68bfdd5bc202198"
+      "commit": "e9efa434e38137e115a2a729243a45779a7d7d72"
     },
     "lml/cli": {
       "spec": "github:lml-pkg/lml-std@main#cli",
-      "commit": "d08ad580fcc987d5ce336219b68bfdd5bc202198"
+      "commit": "e9efa434e38137e115a2a729243a45779a7d7d72"
     },
     "lml-ext/audio": {
       "spec": "path:audio"
