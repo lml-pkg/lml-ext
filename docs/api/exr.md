@@ -47,7 +47,7 @@ declare i32 @lml_exr_decompress_block(i32 %comp, ptr %src, i64 %src_len, ptr %ds
 Decode one block using compression code and channel descriptors. Supply the exact output byte size and block dimensions. Use output only on success.
 
 - [Implementation](../../exr/exr_dwa.ll#L3756): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L323)
+- [Direct test](../../tests/test_image_contracts.ll#L366)
 
 ## lml_exr_dwa_decompress
 
@@ -69,7 +69,7 @@ declare void @lml_exr_dwa_idct8x8_inplace(ptr captures(none) %data, i32 %zeroed_
 Overwrite one 8×8 coefficient block with its inverse transform. Only mark rows zeroed if they contain no data.
 
 - [Implementation](../../exr/exr_dwa.ll#L1989): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L428)
+- [Direct test](../../tests/test_image_contracts.ll#L471)
 
 ## lml_exr_dwa_set_global_csc_sort_mode
 
@@ -91,7 +91,7 @@ declare i16 @lml_exr_dwa_to_linear(i16 %h)
 Convert DWA nonlinear half bits to linear half bits. The i16 result is not an integer intensity.
 
 - [Implementation](../../exr/exr_dwa.ll#L1914): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L319)
+- [Direct test](../../tests/test_image_contracts.ll#L362)
 
 ## lml_exr_encode
 
@@ -146,7 +146,7 @@ declare i32 @lml_exr_huffman_decompress_u16(ptr %src, i64 %src_len, ptr %dst_u16
 Unpack Huffman data into caller storage. The destination count is in u16 elements, the source length in bytes. Check status before use.
 
 - [Implementation](../../exr/exr_dwa.ll#L537): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L445)
+- [Direct test](../../tests/test_image_contracts.ll#L488)
 
 ## lml_exr_lines_per_block
 
@@ -157,7 +157,7 @@ declare i32 @lml_exr_lines_per_block(i32 %comp)
 Return scanlines per compression block (DWAB: 256). Zero marks an unsupported compression code.
 
 - [Implementation](../../exr/exr_dwa.ll#L168): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L317)
+- [Direct test](../../tests/test_image_contracts.ll#L360)
 
 ## lml_exr_piz_decompress
 
@@ -168,7 +168,7 @@ declare i32 @lml_exr_piz_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_l
 Decode PIZ with channel types. Supply the exact output byte size and block dimensions. Use output only on success.
 
 - [Implementation](../../exr/exr_dwa.ll#L1332): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L321)
+- [Direct test](../../tests/test_image_contracts.ll#L364)
 
 ## lml_exr_pxr24_decompress
 
@@ -179,7 +179,7 @@ declare i32 @lml_exr_pxr24_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst
 Decode PXR24 with channel types. Supply the exact output byte size and block dimensions. Use output only on success.
 
 - [Implementation](../../exr/exr_dwa.ll#L1593): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L322)
+- [Direct test](../../tests/test_image_contracts.ll#L365)
 
 ## lml_exr_read_metadata
 

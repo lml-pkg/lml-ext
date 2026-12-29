@@ -168,7 +168,7 @@ declare i32 @lml_ptex_open(ptr %path, ptr %out_ptex)
 Open a terminated UTF-8 path into a fresh 112-byte, 8-aligned handle. On success (1) close with `lml_ptex_free`.
 
 - [Implementation](../../ptex/ptex.ll#L862): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L364)
+- [Direct test](../../tests/test_image_contracts.ll#L407)
 
 ## lml_ptex_open_mem
 

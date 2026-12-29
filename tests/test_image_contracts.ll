@@ -24,6 +24,7 @@ entry:
 @label_ops = private unnamed_addr constant [59 x i8] c"imgproc/crop, select, convert and Gaussian DC preservation\00"
 
 @label_codec = private unnamed_addr constant [37 x i8] c"img/encoded signatures and ownership\00"
+@label_hdr_low = private unnamed_addr constant [38 x i8] c"img/HDR normalized RGBE low exponents\00"
 
 @label_exr = private unnamed_addr constant [55 x i8] c"exr/DWAB block size, transfer black and invalid blocks\00"
 
@@ -58,6 +59,7 @@ declare i32 @lml_exr_piz_decompress(ptr, i64, ptr, i64, ptr, i32, i32, i32)
 declare i32 @lml_exr_pxr24_decompress(ptr, i64, ptr, i64, ptr, i32, i32, i32)
 declare void @lml_free(ptr)
 declare i32 @lml_hdr_encode(ptr, ptr, ptr)
+declare i32 @lml_slice_eq(ptr, i32, ptr, i32, i32)
 declare float @lml_img_average(ptr, ptr)
 declare float @lml_img_bilerp_channel(ptr, float, float, i32, i32)
 declare { float, float, float } @lml_img_bilerp_rgb(ptr, float, float, i32)
@@ -105,6 +107,8 @@ entry:
   %codec = call i1 @check_codec()
   %rc_codec = zext i1 %codec to i32
   call void @lml_test_record(ptr @label_codec, i32 %rc_codec)
+  %hdr_low = call i32 @check_hdr_low()
+  call void @lml_test_record(ptr @label_hdr_low, i32 %hdr_low)
   %exr = call i1 @check_exr()
   %rc_exr = zext i1 %exr to i32
   call void @lml_test_record(ptr @label_exr, i32 %rc_exr)
@@ -258,6 +262,45 @@ write:
   %pass6 = and i1 %pass5, %ok_gaussian_filter
   %pass7 = and i1 %pass6, %gaussian_filter
   ret i1 %pass7
+}
+
+; Each nonzero RGBE channel represents mantissa * 2^(E-136). Check the
+; underflow boundary, the two sides of the scale transition and 2^-106.
+@hdr_low_pixels = private constant [15 x float] [
+  float f0x001FFFFF, float 0.0, float 0.0,
+  float f0x00200000, float f0x00004000, float f0x00100000,
+  float f0x037F0000, float 0.0, float f0x00200000,
+  float 0.0, float f0x03800000, float f0x00400000,
+  float f0x07000000, float f0x07800000, float f0x0A800000
+], align 4
+@hdr_low_img = private constant %struct.LmlImage {
+  i32 5, i32 1, i32 3, i32 2, i32 0, i32 0, ptr @hdr_low_pixels, i64 60
+}
+@hdr_low_bytes = private constant [20 x i8] c"\00\00\00\00\80\01\40\01\FF\00\01\08\00\80\01\09\01\02\80\17"
+
+define internal i32 @check_hdr_low() nounwind {
+entry:
+  %data = alloca ptr, align 8
+  %len = alloca i64, align 8
+  %rc = call i32 @lml_hdr_encode(ptr @hdr_low_img, ptr %data, ptr %len)
+  %ok = icmp eq i32 %rc, 1
+  br i1 %ok, label %check, label %fail
+check:
+  %buf = load ptr, ptr %data, align 8
+  %n = load i64, ptr %len, align 8
+  %fits = icmp sge i64 %n, 20
+  br i1 %fits, label %compare, label %cleanup
+compare:
+  %offset = sub i64 %n, 20
+  %raster = getelementptr i8, ptr %buf, i64 %offset
+  %same = call i32 @lml_slice_eq(ptr %raster, i32 20, ptr @hdr_low_bytes, i32 20, i32 0)
+  br label %cleanup
+cleanup:
+  %result = phi i32 [ 0, %check ], [ %same, %compare ]
+  call void @lml_free(ptr %buf)
+  ret i32 %result
+fail:
+  ret i32 0
 }
 
 define internal i1 @check_codec() nounwind {

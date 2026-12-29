@@ -1861,8 +1861,23 @@ px_conv:
   %m0 = select i1 %gt1, float %gf, float %rf
   %gt2 = fcmp ogt float %bf, %m0
   %mv = select i1 %gt2, float %bf, float %m0
-  %tiny = fcmp ule float %mv, f0x0A800000 ; <= 2^-106
-  br i1 %tiny, label %px_store, label %chk_ovf_hi
+  %tiny = fcmp olt float %mv, f0x03800000 ; < 2^-120
+  br i1 %tiny, label %chk_low, label %chk_ovf_hi
+
+chk_low:
+  ; E=1 and mantissa 128 represent 2^-128, the smallest normalized RGBE
+  ; maximum. E=0 is reserved for black.
+  %black = fcmp olt float %mv, f0x00200000
+  br i1 %black, label %px_store, label %scale_low
+
+scale_low:
+  ; Here the scale factor would be 2^128 through 2^135. Move eight
+  ; powers of two into the samples so the factor fits in binary32.
+  %low_max = fmul float %mv, 256.0
+  %low_r = fmul float %rf, 256.0
+  %low_g = fmul float %gf, 256.0
+  %low_b = fmul float %bf, 256.0
+  br label %px_norm
 
 chk_ovf_hi:
   ; Values >= 2^127 (incl. +Inf) would wrap exponent 256 -> 0; clamp to E=255 (scale 2^-119)
@@ -1888,17 +1903,21 @@ px_ovf:
   br label %px_store
 
 px_norm:
-  ; Fast IEEE-754 exponent extraction: mv is positive normal in (2^-106, 2^127).
-  ; ev = exp_biased - 126 => e_enc = ev + 128 = exp_biased + 2;
-  ; scale = 2^(8 - ev) = 2^(134 - exp_biased), biased exp = 261 - exp_biased.
-  %mv_bits = bitcast float %mv to i32
+  %maximum = phi float [ %mv, %chk_ovf_hi ], [ %low_max, %scale_low ]
+  %r_in = phi float [ %rf, %chk_ovf_hi ], [ %low_r, %scale_low ]
+  %g_in = phi float [ %gf, %chk_ovf_hi ], [ %low_g, %scale_low ]
+  %b_in = phi float [ %bf, %chk_ovf_hi ], [ %low_b, %scale_low ]
+  ; The stored exponent is exp_biased + 2 minus any input scaling.
+  %offset = phi i32 [ 2, %chk_ovf_hi ], [ -6, %scale_low ]
+  ; maximum is normal in [2^-120, 2^127), scale = 2^(134 - exp_biased).
+  %mv_bits = bitcast float %maximum to i32
   %exp_b = lshr i32 %mv_bits, 23
   %sc_exp = sub nsw i32 261, %exp_b
   %sc_bits = shl i32 %sc_exp, 23
   %sc = bitcast i32 %sc_bits to float
-  %rs = fmul float %rf, %sc
-  %gs = fmul float %gf, %sc
-  %bs = fmul float %bf, %sc
+  %rs = fmul float %r_in, %sc
+  %gs = fmul float %g_in, %sc
+  %bs = fmul float %b_in, %sc
   %rn_hi = fcmp ogt float %rs, 255.0
   %gn_hi = fcmp ogt float %gs, 255.0
   %bn_hi = fcmp ogt float %bs, 255.0
@@ -1908,7 +1927,7 @@ px_norm:
   %ri = fptosi float %rc to i32
   %gi = fptosi float %gc to i32
   %bi = fptosi float %bc to i32
-  %e_enc = add i32 %exp_b, 2
+  %e_enc = add i32 %exp_b, %offset
   %rb_n = trunc i32 %ri to i8
   %gb_n = trunc i32 %gi to i8
   %bb_n = trunc i32 %bi to i8
@@ -1916,10 +1935,10 @@ px_norm:
   br label %px_store
 
 px_store:
-  %rb = phi i8 [ 0, %px_conv ], [ %rb_o, %px_ovf ], [ %rb_n, %px_norm ]
-  %gb = phi i8 [ 0, %px_conv ], [ %gb_o, %px_ovf ], [ %gb_n, %px_norm ]
-  %bb = phi i8 [ 0, %px_conv ], [ %bb_o, %px_ovf ], [ %bb_n, %px_norm ]
-  %eb = phi i8 [ 0, %px_conv ], [ -1, %px_ovf ], [ %eb_n, %px_norm ]
+  %rb = phi i8 [ 0, %chk_low ], [ %rb_o, %px_ovf ], [ %rb_n, %px_norm ]
+  %gb = phi i8 [ 0, %chk_low ], [ %gb_o, %px_ovf ], [ %gb_n, %px_norm ]
+  %bb = phi i8 [ 0, %chk_low ], [ %bb_o, %px_ovf ], [ %bb_n, %px_norm ]
+  %eb = phi i8 [ 0, %chk_low ], [ -1, %px_ovf ], [ %eb_n, %px_norm ]
   %d1 = getelementptr i8, ptr %dst_px, i64 1
   %d2 = getelementptr i8, ptr %dst_px, i64 2
   %d3 = getelementptr i8, ptr %dst_px, i64 3

@@ -47,7 +47,7 @@ declare float @lml_img_average(ptr %img, ptr %out_avg)
 Return the overall mean and optionally write one float per channel, including for valid external images with more than 64 channels. Use a separate output buffer.
 
 - [Implementation](../../imgproc/img_ops.ll#L845): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L191)
+- [Direct test](../../tests/test_image_contracts.ll#L195)
 
 ## lml_img_bilerp_channel
 
@@ -58,7 +58,7 @@ declare float @lml_img_bilerp_channel(ptr %img, float %u, float %v, i32 %c, i32 
 Interpolate one selected channel at normalized UV with explicit wrap and default arithmetic. Not a mip-level lookup.
 
 - [Implementation](../../imgproc/mipmap.ll#L613): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L159)
+- [Direct test](../../tests/test_image_contracts.ll#L163)
 
 ## lml_img_bilerp_channel_f32
 
@@ -91,7 +91,7 @@ declare { float, float, float } @lml_img_bilerp_rgb(ptr %img, float %u, float %v
 Interpolate three RGB components at normalized UV with explicit wrap and default arithmetic. Not a mip-level lookup.
 
 - [Implementation](../../imgproc/mipmap.ll#L807): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L161)
+- [Direct test](../../tests/test_image_contracts.ll#L165)
 
 ## lml_img_bilerp_rgb_f32
 
@@ -124,7 +124,7 @@ declare i32 @lml_img_clone(ptr %src, ptr %dst)
 Deep copy with independent pixels. Borrow src; use fresh dst and on success release with `lml_img_free`.
 
 - [Implementation](../../imgproc/img_ops.ll#L93): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L195)
+- [Direct test](../../tests/test_image_contracts.ll#L199)
 
 ## lml_img_convert_format
 
@@ -135,7 +135,7 @@ declare i32 @lml_img_convert_format(ptr %src, i32 %new_fmt, i32 %new_enc, ptr %d
 Requantize and convert encoding. Borrow src; use fresh dst and on success release with `lml_img_free`.
 
 - [Implementation](../../imgproc/img_ops.ll#L138): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L242)
+- [Direct test](../../tests/test_image_contracts.ll#L246)
 
 ## lml_img_crop
 
@@ -146,7 +146,7 @@ declare i32 @lml_img_crop(ptr %src, i32 %x0, i32 %y0, i32 %x1, i32 %y1, ptr %dst
 Crop the half-open integer rectangle. Borrow src; use fresh dst and on success release with `lml_img_free`.
 
 - [Implementation](../../imgproc/img_ops.ll#L218): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L232)
+- [Direct test](../../tests/test_image_contracts.ll#L236)
 
 ## lml_img_diff_metric
 
@@ -157,7 +157,7 @@ declare i32 @lml_img_diff_metric(ptr %img, ptr %ref, i32 %metric, ptr %out_err_i
 Compare matching images. Metric 0 is mean absolute error. Supply a float result; free any requested error image with `lml_img_free` after success.
 
 - [Implementation](../../imgproc/img_ops.ll#L946): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L196)
+- [Direct test](../../tests/test_image_contracts.ll#L200)
 
 ## lml_img_flip_y_inplace
 
@@ -179,7 +179,7 @@ declare i32 @lml_img_gaussian_filter(ptr %src, i32 %radius, float %sigma, ptr %d
 Smooth using radius and positive sigma in pixels. Borrow src; use fresh dst and on success release with `lml_img_free`.
 
 - [Implementation](../../imgproc/img_ops.ll#L668): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L247)
+- [Direct test](../../tests/test_image_contracts.ll#L251)
 
 ## lml_img_resize_bilinear
 
@@ -223,7 +223,7 @@ declare i32 @lml_img_select_channels(ptr %src, ptr %ch_idx, i32 %n_ch, ptr %dst)
 Gather n_ch zero-based indices in requested order. Borrow src; use fresh dst and on success release with `lml_img_free`.
 
 - [Implementation](../../imgproc/img_ops.ll#L300): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L237)
+- [Direct test](../../tests/test_image_contracts.ll#L241)
 
 ## lml_imgproc_num_threads
 
@@ -245,7 +245,7 @@ declare void @lml_imgproc_parallel_for(i64 %start, i64 %end, i64 %chunk, ptr %fn
 Run callbacks over [start,end). The caller owns the context through completion; jobs need not execute in order.
 
 - [Implementation](../../imgproc/img_ops.ll#L68): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L127)
+- [Direct test](../../tests/test_image_contracts.ll#L131)
 
 ## lml_imgproc_set_global_parallel_hooks
 

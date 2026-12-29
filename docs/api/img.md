@@ -25,7 +25,7 @@ declare i32 @lml_hdr_encode(ptr %img, ptr %out_buf, ptr %out_len)
 Encode a borrowed image as HDR. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
 - [Implementation](../../img/pfm_qoi_hdr.ll#L1736): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L297)
+- [Direct test](../../tests/test_image_contracts.ll#L285)
 
 ## lml_img_bytes_per_channel
 
@@ -91,7 +91,7 @@ declare float @lml_img_get_channel(ptr %img, i32 %x_in, i32 %y_in, i32 %c, i32 %
 Read one channel at integer pixel coordinates under the requested wrap mode. Channel indices start at zero.
 
 - [Implementation](../../img/img.ll#L401): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L234)
+- [Direct test](../../tests/test_image_contracts.ll#L238)
 
 ## lml_img_get_channels_rgb
 
@@ -102,7 +102,7 @@ declare void @lml_img_get_channels_rgb(ptr %img, i32 %x_in, i32 %y_in, i32 %wrap
 Read a wrapped pixel into three caller-provided floats in RGB order. Supply room for all three components.
 
 - [Implementation](../../img/img.ll#L486): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L153)
+- [Direct test](../../tests/test_image_contracts.ll#L157)
 
 ## lml_img_get_channels_rgba
 
@@ -113,7 +113,7 @@ declare <4 x float> @lml_img_get_channels_rgba(ptr %img, i32 %x_in, i32 %y_in, i
 Read one pixel as four float lanes under the selected wrap policy. No allocation or ownership transfer.
 
 - [Implementation](../../img/img.ll#L625): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L156)
+- [Direct test](../../tests/test_image_contracts.ll#L160)
 
 ## lml_img_init
 
@@ -157,7 +157,7 @@ declare float @lml_img_srgb_u8_to_linear(i8 %b)
 Decode an unsigned sRGB byte to a normalized linear float. Alpha is not color encoded.
 
 - [Implementation](../../img/img.ll#L99): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L151)
+- [Direct test](../../tests/test_image_contracts.ll#L155)
 
 ## lml_img_validate
 
@@ -190,7 +190,7 @@ declare i32 @lml_pfm_encode(ptr %img, ptr %out_buf, ptr %out_len)
 Encode a borrowed image as PFM. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
 - [Implementation](../../img/pfm_qoi_hdr.ll#L291): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L289)
+- [Direct test](../../tests/test_image_contracts.ll#L332)
 
 ## lml_png_decode
 
@@ -223,7 +223,7 @@ declare i32 @lml_png_encode(ptr %img, ptr %out_buf, ptr %out_len)
 Encode a borrowed image as PNG. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
 - [Implementation](../../img/png.ll#L1914): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L281)
+- [Direct test](../../tests/test_image_contracts.ll#L324)
 
 ## lml_qoi_decode
 
