@@ -171,10 +171,88 @@ mul:
   ret void
 }
 
+declare <3 x double> @llvm.fabs.v3f64(<3 x double>)
+declare double @llvm.vector.reduce.fadd.v3f64(double, <3 x double>)
+declare double @llvm.fabs.f64(double)
+declare hidden i1 @lml_mat3_full_rank_f64(ptr captures(none)) nounwind memory(argmem: read)
+
+define internal <3 x double> @color_row(ptr captures(none) %p, i1 %wide) nounwind memory(argmem: read) alwaysinline {
+entry:
+  br i1 %wide, label %fp64, label %fp32
+fp64:
+  %d = load <3 x double>, ptr %p, align 8
+  ret <3 x double> %d
+fp32:
+  %f = load <3 x float>, ptr %p, align 4
+  %v = fpext <3 x float> %f to <3 x double>
+  ret <3 x double> %v
+}
+
+; Each primary must have nonzero weight in the white point. A rounded
+; inverse can hide a zero behind cancellation. Use eight epsilons times
+; the absolute dot product only to select a more precise determinant test.
+define hidden i1 @lml_color_check_weights(ptr captures(none) %basis, ptr captures(none) %inv, ptr captures(none) %white, ptr captures(none) %weights, i1 %wide) nounwind memory(argmem: read) {
+entry:
+  %probe = alloca [9 x double], align 8
+  %w = call <3 x double> @color_row(ptr %white, i1 %wide)
+  %c = call <3 x double> @color_row(ptr %weights, i1 %wide)
+  %step = select i1 %wide, i64 24, i64 12
+  %eps = select i1 %wide, double f0x3CE0000000000000, double f0x3EB0000000000000
+  br label %check
+check:
+  %i = phi i64 [ 0, %entry ], [ %next, %advance ]
+  %offset = mul i64 %step, %i
+  %row = getelementptr i8, ptr %inv, i64 %offset
+  %v = call <3 x double> @color_row(ptr %row, i1 %wide)
+  %terms = fmul <3 x double> %v, %w
+  %abs = call <3 x double> @llvm.fabs.v3f64(<3 x double> %terms)
+  %sum = call double @llvm.vector.reduce.fadd.v3f64(double 0.0, <3 x double> %abs)
+  %limit = fmul double %sum, %eps
+  %weight = extractelement <3 x double> %c, i64 %i
+  %mag = call double @llvm.fabs.f64(double %weight)
+  %resolved = fcmp ogt double %mag, %limit
+  br i1 %resolved, label %advance, label %replace
+replace:
+  ; Cramer's rule. Replace column i with W in the original matrix.
+  %j = phi i64 [ 0, %check ], [ %jn, %replace ]
+  %start = mul i64 %step, %j
+  %src = getelementptr i8, ptr %basis, i64 %start
+  %a = call <3 x double> @color_row(ptr %src, i1 %wide)
+  %wj = extractelement <3 x double> %w, i64 %j
+  %b = insertelement <3 x double> %a, double %wj, i64 %i
+  %at = mul i64 %j, 3
+  %dst = getelementptr double, ptr %probe, i64 %at
+  store <3 x double> %b, ptr %dst, align 8
+  %jn = add i64 %j, 1
+  %more = icmp ult i64 %jn, 3
+  br i1 %more, label %replace, label %det
+det:
+  %nonzero = call i1 @lml_mat3_full_rank_f64(ptr %probe)
+  br i1 %nonzero, label %advance, label %fail
+advance:
+  %next = add i64 %i, 1
+  %again = icmp ult i64 %next, 3
+  br i1 %again, label %check, label %done
+fail:
+  ret i1 false
+done:
+  ret i1 true
+}
+
 ; Accept a measured XYZ white directly; do not renormalize its luminance.
 ; API: Use primary XYZ vectors and white XYZ to write two inverse 3×3 matrices. Check for 1 before reading outputs.
 define dso_local i32 @lml_color_matrices(%struct.LmlVec3f %R, %struct.LmlVec3f %G, %struct.LmlVec3f %B, %struct.LmlVec3f %W, ptr %xyz_from_rgb, ptr %rgb_from_xyz) nounwind {
 entry:
+  %result = call i32 @build_matrices(%struct.LmlVec3f %R, %struct.LmlVec3f %G, %struct.LmlVec3f %B, %struct.LmlVec3f %W, ptr %xyz_from_rgb, ptr %rgb_from_xyz, i1 true)
+  ret i32 %result
+}
+
+; Check degeneracy in the supplied coordinates. For xy inputs two adjacent
+; points can become identical after converting both to unit-Y XYZ.
+define internal i32 @build_matrices(%struct.LmlVec3f %R, %struct.LmlVec3f %G, %struct.LmlVec3f %B, %struct.LmlVec3f %W, ptr %xyz_from_rgb, ptr %rgb_from_xyz, i1 %measured) nounwind {
+entry:
+  %white = alloca %struct.LmlVec3f, align 4
+  %weights = alloca %struct.LmlVec3f, align 4
   %rgb_m = alloca %struct.LmlMat3, align 4
   %rgb_inv = alloca %struct.LmlMat3, align 4
   %diag_m = alloca %struct.LmlMat3, align 4
@@ -210,6 +288,13 @@ entry:
   br i1 %b_ok1, label %inv1_ok, label %fail
 inv1_ok:
   %C = call %struct.LmlVec3f @lml_mat3_mul_vec3(ptr %rgb_inv, %struct.LmlVec3f %W)
+  br i1 %measured, label %validate, label %build
+validate:
+  store %struct.LmlVec3f %W, ptr %white, align 4
+  store %struct.LmlVec3f %C, ptr %weights, align 4
+  %valid = call i1 @lml_color_check_weights(ptr %rgb_m, ptr %rgb_inv, ptr %white, ptr %weights, i1 false)
+  br i1 %valid, label %build, label %fail
+build:
   %Cx = extractvalue %struct.LmlVec3f %C, 0
   %Cy = extractvalue %struct.LmlVec3f %C, 1
   %Cz = extractvalue %struct.LmlVec3f %C, 2
@@ -228,6 +313,20 @@ ok:
   ret i32 1
 fail:
   ret i32 0
+}
+
+; Test xy collinearity before the division by y can perturb it. Negative
+; signed area is valid for both primaries and white points.
+define internal i1 @xy_triangle(double %ax, double %ay, double %bx, double %by, double %cx, double %cy) nounwind memory(none) {
+entry:
+  %ux = fsub double %ax, %cx
+  %uy = fsub double %ay, %cy
+  %vx = fsub double %bx, %cx
+  %vy = fsub double %by, %cy
+  %p = fmul double %ux, %vy
+  %q = fmul double %uy, %vx
+  %ok = fcmp one double %p, %q
+  ret i1 %ok
 }
 
 ; Build into temporaries so singular inputs never partially change a space.
@@ -289,14 +388,32 @@ load_chroma:
   %ok_y1 = and i1 %ok_by, %ok_wy
   %ok_y = and i1 %ok_y0, %ok_y1
   %ok_xy = and i1 %ok_x, %ok_y
-  br i1 %ok_xy, label %compute_mats, label %fail
+  br i1 %ok_xy, label %triangles, label %fail
+
+triangles:
+  %rx64 = fpext float %rx to double
+  %ry64 = fpext float %ry to double
+  %gx64 = fpext float %gx to double
+  %gy64 = fpext float %gy to double
+  %bx64 = fpext float %bx to double
+  %by64 = fpext float %by to double
+  %wx64 = fpext float %wx to double
+  %wy64 = fpext float %wy to double
+  %rgb = call i1 @xy_triangle(double %rx64, double %ry64, double %gx64, double %gy64, double %bx64, double %by64)
+  %rgw = call i1 @xy_triangle(double %rx64, double %ry64, double %gx64, double %gy64, double %wx64, double %wy64)
+  %gbw = call i1 @xy_triangle(double %gx64, double %gy64, double %bx64, double %by64, double %wx64, double %wy64)
+  %brw = call i1 @xy_triangle(double %bx64, double %by64, double %rx64, double %ry64, double %wx64, double %wy64)
+  %half0 = and i1 %rgb, %rgw
+  %half1 = and i1 %gbw, %brw
+  %independent = and i1 %half0, %half1
+  br i1 %independent, label %compute_mats, label %fail
 
 compute_mats:
   %R = call %struct.LmlVec3f @lml_color_xy_to_xyz(float %rx, float %ry)
   %G = call %struct.LmlVec3f @lml_color_xy_to_xyz(float %gx, float %gy)
   %B = call %struct.LmlVec3f @lml_color_xy_to_xyz(float %bx, float %by)
   %W = call %struct.LmlVec3f @lml_color_xy_to_xyz(float %wx, float %wy)
-  %solved = call i32 @lml_color_matrices(%struct.LmlVec3f %R, %struct.LmlVec3f %G, %struct.LmlVec3f %B, %struct.LmlVec3f %W, ptr %xyz_from_rgb, ptr %rgb_from_xyz)
+  %solved = call i32 @build_matrices(%struct.LmlVec3f %R, %struct.LmlVec3f %G, %struct.LmlVec3f %B, %struct.LmlVec3f %W, ptr %xyz_from_rgb, ptr %rgb_from_xyz, i1 false)
   %ok = icmp ne i32 %solved, 0
   br i1 %ok, label %commit_cs, label %fail
 commit_cs:

@@ -6,10 +6,13 @@
 declare void @lml_mat3_mul_compensated_f64(ptr, ptr, ptr)
 declare i32 @lml_mat3_invert_compensated_f64(ptr, ptr)
 declare %struct.LmlVec3d @lml_mat3_mul_vec3_f64(ptr, %struct.LmlVec3d)
+declare hidden i1 @lml_color_check_weights(ptr captures(none), ptr captures(none), ptr captures(none), ptr captures(none), i1) nounwind memory(argmem: read)
 
 ; API: FP64: Compute inverse 3×3 double XYZ/RGB conversion matrices from primaries and white XYZ.
 define dso_local i32 @lml_color_matrices_f64(%struct.LmlVec3d %R, %struct.LmlVec3d %G, %struct.LmlVec3d %B, %struct.LmlVec3d %W, ptr %xyz_from_rgb, ptr %rgb_from_xyz) nounwind {
 entry:
+  %white = alloca %struct.LmlVec3d, align 8
+  %weights = alloca %struct.LmlVec3d, align 8
   %rgb_m = alloca %struct.LmlMat3d, align 8
   %rgb_inv = alloca %struct.LmlMat3d, align 8
   %diag_m = alloca %struct.LmlMat3d, align 8
@@ -45,6 +48,11 @@ entry:
   br i1 %b_ok1, label %inv1_ok, label %fail
 inv1_ok:
   %C = call %struct.LmlVec3d @lml_mat3_mul_vec3_f64(ptr %rgb_inv, %struct.LmlVec3d %W)
+  store %struct.LmlVec3d %W, ptr %white, align 8
+  store %struct.LmlVec3d %C, ptr %weights, align 8
+  %valid = call i1 @lml_color_check_weights(ptr %rgb_m, ptr %rgb_inv, ptr %white, ptr %weights, i1 true)
+  br i1 %valid, label %build, label %fail
+build:
   %Cx = extractvalue %struct.LmlVec3d %C, 0
   %Cy = extractvalue %struct.LmlVec3d %C, 1
   %Cz = extractvalue %struct.LmlVec3d %C, 2

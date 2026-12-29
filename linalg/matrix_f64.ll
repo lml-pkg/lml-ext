@@ -1145,3 +1145,90 @@ project:
 done:
   ret %struct.LmlBounds3d %updated
 }
+
+; Grow an expansion in order of increasing magnitude. TwoSum keeps the
+; low part of each addition. Dropping zero parts lets an empty expansion
+; represent exact cancellation. At most one new part is needed per term.
+define internal i64 @add_part(ptr captures(none) %parts, i64 %len, double %term) nounwind memory(argmem: readwrite) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %in, %step ]
+  %n = phi i64 [ 0, %entry ], [ %nn, %step ]
+  %q = phi double [ %term, %entry ], [ %s, %step ]
+  %more = icmp ult i64 %i, %len
+  br i1 %more, label %step, label %finish
+step:
+  %src = getelementptr double, ptr %parts, i64 %i
+  %x = load double, ptr %src, align 8
+  %s = fadd double %q, %x
+  %b = fsub double %s, %q
+  %a = fsub double %s, %b
+  %da = fsub double %q, %a
+  %db = fsub double %x, %b
+  %lo = fadd double %da, %db
+  %dst = getelementptr double, ptr %parts, i64 %n
+  store double %lo, ptr %dst, align 8
+  %keep = fcmp one double %lo, 0.0
+  %count = zext i1 %keep to i64
+  %nn = add i64 %n, %count
+  %in = add i64 %i, 1
+  br label %loop
+finish:
+  %last = getelementptr double, ptr %parts, i64 %n
+  store double %q, ptr %last, align 8
+  %nz = fcmp one double %q, 0.0
+  %inc = zext i1 %nz to i64
+  %out = add i64 %n, %inc
+  ret i64 %out
+}
+
+define internal i64 @add_triple(ptr captures(none) %parts, i64 %n, double %a, double %b, double %c) nounwind memory(argmem: readwrite) {
+entry:
+  %ab = call %Prod64 @mat_two_prod64(double %a, double %b)
+  %hi = extractvalue %Prod64 %ab, 0
+  %lo = extractvalue %Prod64 %ab, 1
+  %p = call %Prod64 @mat_two_prod64(double %hi, double %c)
+  %q = call %Prod64 @mat_two_prod64(double %lo, double %c)
+  %p0 = extractvalue %Prod64 %p, 0
+  %p1 = extractvalue %Prod64 %p, 1
+  %q0 = extractvalue %Prod64 %q, 0
+  %q1 = extractvalue %Prod64 %q, 1
+  %n1 = call i64 @add_part(ptr %parts, i64 %n, double %p0)
+  %n2 = call i64 @add_part(ptr %parts, i64 %n1, double %p1)
+  %n3 = call i64 @add_part(ptr %parts, i64 %n2, double %q0)
+  %n4 = call i64 @add_part(ptr %parts, i64 %n3, double %q1)
+  ret i64 %n4
+}
+
+; A zero test for ambiguous color weights. Rounding even a single minor
+; can conceal a one-ULP change in W, so keep all six signed products.
+; Each triple contributes at most four doubles after row scaling.
+define hidden i1 @lml_mat3_full_rank_f64(ptr captures(none) %m) nounwind memory(argmem: read) {
+entry:
+  %parts = alloca [24 x double], align 8
+  %scaled = alloca [9 x double], align 8
+  %scales = alloca [3 x double], align 8
+  call void @scale_rows(ptr %m, ptr %scaled, ptr %scales, i64 3, i64 3)
+  %v = load [9 x double], ptr %scaled, align 8
+  %a = extractvalue [9 x double] %v, 0
+  %b = extractvalue [9 x double] %v, 1
+  %c = extractvalue [9 x double] %v, 2
+  %d = extractvalue [9 x double] %v, 3
+  %e = extractvalue [9 x double] %v, 4
+  %f = extractvalue [9 x double] %v, 5
+  %g = extractvalue [9 x double] %v, 6
+  %h = extractvalue [9 x double] %v, 7
+  %i = extractvalue [9 x double] %v, 8
+  %na = fneg double %a
+  %nb = fneg double %b
+  %nc = fneg double %c
+  %n1 = call i64 @add_triple(ptr %parts, i64 0, double %a, double %e, double %i)
+  %n2 = call i64 @add_triple(ptr %parts, i64 %n1, double %b, double %f, double %g)
+  %n3 = call i64 @add_triple(ptr %parts, i64 %n2, double %c, double %d, double %h)
+  %n4 = call i64 @add_triple(ptr %parts, i64 %n3, double %na, double %f, double %h)
+  %n5 = call i64 @add_triple(ptr %parts, i64 %n4, double %nb, double %d, double %i)
+  %n6 = call i64 @add_triple(ptr %parts, i64 %n5, double %nc, double %e, double %g)
+  %nonzero = icmp ne i64 %n6, 0
+  ret i1 %nonzero
+}

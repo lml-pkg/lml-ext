@@ -155,7 +155,7 @@ declare %struct.LmlBounds3f @lml_bounds3_union_pt(%struct.LmlBounds3f %b, %struc
 Extend the bounds to include a point. Returns a new box and does not mutate the original.
 
 - [Implementation](../../linalg/vecmath.ll#L485): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L364)
+- [Direct test](../../tests/test_sample_geometry.ll#L366)
 
 ## lml_bounds3_union_pt_f64
 
@@ -177,7 +177,7 @@ declare float @lml_diff_of_products_compensated(float %a, float %b, float %c, fl
 Compute a*b - c*d with a correction for rounding in the second product. Returns FP32.
 
 - [Implementation](../../linalg/matrix.ll#L1227): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L416)
+- [Direct test](../../tests/test_sample_geometry.ll#L418)
 
 ## lml_eval_cubic_bezier
 
@@ -210,7 +210,7 @@ declare %struct.LmlVec3f @lml_frame_from_local(%struct.LmlFrame %fr, %struct.Lml
 Combine the local coefficients with the frame axes to return the world direction.
 
 - [Implementation](../../linalg/vecmath.ll#L355): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L353)
+- [Direct test](../../tests/test_sample_geometry.ll#L355)
 
 ## lml_frame_from_local_f64
 
@@ -254,7 +254,7 @@ declare %struct.LmlVec3f @lml_frame_to_local(%struct.LmlFrame %fr, %struct.LmlVe
 Project a direction onto a frame's orthonormal axes. Not a position translation.
 
 - [Implementation](../../linalg/vecmath.ll#L342): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L352)
+- [Direct test](../../tests/test_sample_geometry.ll#L354)
 
 ## lml_frame_to_local_f64
 
@@ -276,7 +276,7 @@ declare void @lml_mat3_identity(ptr captures(none) %out)
 Write the 3×3 identity to caller-owned row-major float storage.
 
 - [Implementation](../../linalg/matrix.ll#L33): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L442)
+- [Direct test](../../tests/test_sample_geometry.ll#L444)
 
 ## lml_mat3_identity_f64
 
@@ -331,7 +331,7 @@ declare void @lml_mat3_mul(ptr captures(none) %a, ptr captures(none) %b, ptr cap
 Multiply row-major 3×3 matrices in argument order using default arithmetic. Supply separate output storage.
 
 - [Implementation](../../linalg/matrix.ll#L40): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L441)
+- [Direct test](../../tests/test_sample_geometry.ll#L443)
 
 ## lml_mat3_mul_compensated
 
@@ -364,7 +364,7 @@ declare %struct.LmlVec3f @lml_mat3_mul_vec3(ptr captures(none) %m, %struct.LmlVe
 Apply a 3×3 matrix to a three-component column vector. No translation is added.
 
 - [Implementation](../../linalg/matrix.ll#L86): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L443)
+- [Direct test](../../tests/test_sample_geometry.ll#L445)
 
 ## lml_mat3_mul_vec3_f64
 
@@ -386,7 +386,7 @@ declare %struct.LmlVec3f @lml_mat4_apply_point(ptr captures(none) %m, %struct.Lm
 Apply a 4×4 matrix with homogeneous w=1, including translation and the perspective divide. Avoid zero output w.
 
 - [Implementation](../../linalg/matrix.ll#L500): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L389)
+- [Direct test](../../tests/test_sample_geometry.ll#L391)
 
 ## lml_mat4_apply_point_f64
 
@@ -408,7 +408,7 @@ declare %struct.LmlVec3f @lml_mat4_apply_vec(ptr captures(none) %m, %struct.LmlV
 Transform a direction with w=0. Translation does not affect the result.
 
 - [Implementation](../../linalg/matrix.ll#L568): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L390)
+- [Direct test](../../tests/test_sample_geometry.ll#L392)
 
 ## lml_mat4_apply_vec_f64
 
@@ -430,7 +430,7 @@ declare void @lml_mat4_identity(ptr captures(none) %out)
 Write the 4×4 identity to caller-owned row-major float storage.
 
 - [Implementation](../../linalg/matrix.ll#L383): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L399)
+- [Direct test](../../tests/test_sample_geometry.ll#L401)
 
 ## lml_mat4_identity_f64
 
@@ -485,7 +485,7 @@ declare void @lml_mat4_mul(ptr captures(none) %a, ptr captures(none) %b, ptr cap
 Multiply row-major 4×4 matrices in argument order using default arithmetic. Supply separate output storage.
 
 - [Implementation](../../linalg/matrix.ll#L427): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L400)
+- [Direct test](../../tests/test_sample_geometry.ll#L402)
 
 ## lml_mat4_mul_compensated
 
@@ -496,7 +496,7 @@ declare void @lml_mat4_mul_compensated(ptr captures(none) %a, ptr captures(none)
 Multiply row-major 4×4 matrices in argument order using compensated FP32 arithmetic. Supply separate output storage.
 
 - [Implementation](../../linalg/matrix.ll#L1434): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L402)
+- [Direct test](../../tests/test_sample_geometry.ll#L404)
 
 ## lml_mat4_mul_compensated_f64
 
@@ -518,7 +518,7 @@ declare i32 @lml_mat4_swaps_handedness(ptr captures(none) %m)
 Test for a negative determinant of the linear 3×3 block. Does not test matrix invertibility.
 
 - [Implementation](../../linalg/matrix.ll#L609): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L387)
+- [Direct test](../../tests/test_sample_geometry.ll#L389)
 
 ## lml_mat4_swaps_handedness_compensated
 
@@ -551,7 +551,7 @@ declare void @lml_mat4_transpose(ptr captures(none) %m, ptr captures(none) %out)
 Write the transpose of a row-major 4×4 matrix into separate caller storage.
 
 - [Implementation](../../linalg/matrix.ll#L397): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L401)
+- [Direct test](../../tests/test_sample_geometry.ll#L403)
 
 ## lml_mat4_transpose_f64
 
@@ -573,7 +573,7 @@ declare %struct.LmlVec3f @lml_octahedral_decode(i32 %packed)
 Recover a normalized direction from two packed octahedral coordinates, not an arbitrary vector of the original length.
 
 - [Implementation](../../linalg/vecmath.ll#L457): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L358)
+- [Direct test](../../tests/test_sample_geometry.ll#L360)
 
 ## lml_octahedral_decode_f32
 
@@ -584,7 +584,7 @@ declare %struct.LmlVec3f @lml_octahedral_decode_f32(i32 %packed)
 Decode and normalize a packed direction using FP32 arithmetic. Quantization error remains.
 
 - [Implementation](../../linalg/vecmath.ll#L464): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L359)
+- [Direct test](../../tests/test_sample_geometry.ll#L361)
 
 ## lml_octahedral_decode_f64
 
@@ -606,7 +606,7 @@ declare i32 @lml_octahedral_encode(%struct.LmlVec3f %v)
 Encode a unit direction into a packed pair of 16-bit coordinates. The mapping is lossy.
 
 - [Implementation](../../linalg/vecmath.ll#L387): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L357)
+- [Direct test](../../tests/test_sample_geometry.ll#L359)
 
 ## lml_octahedral_encode_f64
 
@@ -694,7 +694,7 @@ declare float @lml_vec3_abs_dot(%struct.LmlVec3f %a, %struct.LmlVec3f %b)
 Return the absolute value of the dot product, not the sum of absolute component products.
 
 - [Implementation](../../linalg/vecmath.ll#L108): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L341)
+- [Direct test](../../tests/test_sample_geometry.ll#L343)
 
 ## lml_vec3_abs_dot_f64
 
@@ -716,7 +716,7 @@ declare %struct.LmlVec3f @lml_vec3_add(%struct.LmlVec3f %a, %struct.LmlVec3f %b)
 Add components independently; no clamping or normalization.
 
 - [Implementation](../../linalg/vecmath.ll#L35): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L348)
+- [Direct test](../../tests/test_sample_geometry.ll#L350)
 
 ## lml_vec3_add_f64
 
@@ -738,7 +738,7 @@ declare %struct.LmlVec3f @lml_vec3_cross(%struct.LmlVec3f %a, %struct.LmlVec3f %
 Return the oriented cross product. Parallel inputs yield a degenerate vector, not a unit normal.
 
 - [Implementation](../../linalg/vecmath.ll#L117): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L339)
+- [Direct test](../../tests/test_sample_geometry.ll#L341)
 
 ## lml_vec3_cross_compensated
 
@@ -771,7 +771,7 @@ declare float @lml_vec3_dot(%struct.LmlVec3f %a, %struct.LmlVec3f %b)
 Return the signed inner product. This equals cosine only for two unit vectors.
 
 - [Implementation](../../linalg/vecmath.ll#L93): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L344)
+- [Direct test](../../tests/test_sample_geometry.ll#L346)
 
 ## lml_vec3_dot_f64
 
@@ -793,7 +793,7 @@ declare %struct.LmlVec3f @lml_vec3_face_forward(%struct.LmlVec3f %v, %struct.Lml
 Flip the first vector when its dot with the reference is negative. Does not normalize either input.
 
 - [Implementation](../../linalg/vecmath.ll#L243): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L343)
+- [Direct test](../../tests/test_sample_geometry.ll#L345)
 
 ## lml_vec3_face_forward_f64
 
@@ -815,7 +815,7 @@ declare float @lml_vec3_len(%struct.LmlVec3f %a)
 Return the Euclidean length as a float. For squared comparisons use len_sq instead.
 
 - [Implementation](../../linalg/vecmath.ll#L208): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L349)
+- [Direct test](../../tests/test_sample_geometry.ll#L351)
 
 ## lml_vec3_len_f32
 
@@ -848,7 +848,7 @@ declare float @lml_vec3_len_sq(%struct.LmlVec3f %a)
 Return the squared length. Compare with a squared threshold, not a distance.
 
 - [Implementation](../../linalg/vecmath.ll#L183): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L355)
+- [Direct test](../../tests/test_sample_geometry.ll#L357)
 
 ## lml_vec3_len_sq_f64
 
@@ -870,7 +870,7 @@ declare %struct.LmlVec3f @lml_vec3_make(float %x, float %y, float %z)
 Construct a vector in x,y,z order with no normalization.
 
 - [Implementation](../../linalg/vecmath.ll#L26): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L337)
+- [Direct test](../../tests/test_sample_geometry.ll#L339)
 
 ## lml_vec3_make_f64
 
@@ -892,7 +892,7 @@ declare %struct.LmlVec3f @lml_vec3_neg(%struct.LmlVec3f %a)
 Negate all three components. No length normalization.
 
 - [Implementation](../../linalg/vecmath.ll#L80): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L340)
+- [Direct test](../../tests/test_sample_geometry.ll#L342)
 
 ## lml_vec3_neg_f64
 
@@ -947,7 +947,7 @@ declare %struct.LmlVec3f @lml_vec3_scale(%struct.LmlVec3f %a, float %s)
 Multiply all three components by the scalar, preserving its sign.
 
 - [Implementation](../../linalg/vecmath.ll#L67): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L346)
+- [Direct test](../../tests/test_sample_geometry.ll#L348)
 
 ## lml_vec3_scale_f64
 
@@ -969,7 +969,7 @@ declare %struct.LmlVec3f @lml_vec3_sub(%struct.LmlVec3f %a, %struct.LmlVec3f %b)
 Subtract the second vector from the first, component by component.
 
 - [Implementation](../../linalg/vecmath.ll#L51): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L354)
+- [Direct test](../../tests/test_sample_geometry.ll#L356)
 
 ## lml_vec3_sub_f64
 
@@ -1013,7 +1013,7 @@ declare %struct.LmlVec3f @lml_xform_apply_normal(ptr captures(none) %xf, %struct
 Apply the inverse transpose to a normal, ignoring translation. Normalize separately when a unit normal is required.
 
 - [Implementation](../../linalg/matrix.ll#L847): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L391)
+- [Direct test](../../tests/test_sample_geometry.ll#L393)
 
 ## lml_xform_apply_normal_f64
 
@@ -1035,7 +1035,7 @@ declare void @lml_xform_identity(ptr captures(none) %out)
 Write the identity and its inverse to a caller-supplied transform, not just one matrix.
 
 - [Implementation](../../linalg/matrix.ll#L653): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L398)
+- [Direct test](../../tests/test_sample_geometry.ll#L400)
 
 ## lml_xform_identity_f64
 
@@ -1090,7 +1090,7 @@ declare void @lml_xform_mul(ptr captures(none) %t1, ptr captures(none) %t2, ptr 
 Compose t1 with t2 (t2 acts first on points). Supply separate transform storage for the product and its inverse.
 
 - [Implementation](../../linalg/matrix.ll#L833): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L385)
+- [Direct test](../../tests/test_sample_geometry.ll#L387)
 
 ## lml_xform_mul_compensated
 
@@ -1101,7 +1101,7 @@ declare void @lml_xform_mul_compensated(ptr captures(none) %t1, ptr captures(non
 Compose transforms using compensated dot products and the reversed inverse order. Use a distinct output transform.
 
 - [Implementation](../../linalg/matrix.ll#L1612): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L386)
+- [Direct test](../../tests/test_sample_geometry.ll#L388)
 
 ## lml_xform_mul_compensated_f64
 
@@ -1189,7 +1189,7 @@ declare void @lml_xform_scale(float %sx, float %sy, float %sz, ptr captures(none
 Build a scale and its inverse. Use nonzero components to keep both matrices invertible.
 
 - [Implementation](../../linalg/matrix.ll#L711): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L384)
+- [Direct test](../../tests/test_sample_geometry.ll#L386)
 
 ## lml_xform_scale_f64
 
@@ -1211,7 +1211,7 @@ declare void @lml_xform_translate(%struct.LmlVec3f %d, ptr captures(none) %out)
 Build forward and inverse translations from a displacement, in caller transform storage.
 
 - [Implementation](../../linalg/matrix.ll#L663): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_sample_geometry.ll#L383)
+- [Direct test](../../tests/test_sample_geometry.ll#L385)
 
 ## lml_xform_translate_f64
 

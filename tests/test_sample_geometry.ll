@@ -116,6 +116,8 @@ entry:
   %chromaticity = call i1 @check_chromaticity()
   %rc_chromaticity = zext i1 %chromaticity to i32
   call void @lml_test_record(ptr @label_chromaticity, i32 %rc_chromaticity)
+  %white = call i32 @check_white()
+  call void @lml_test_record(ptr @label_white, i32 %white)
   ret void
 }
 
@@ -448,4 +450,62 @@ entry:
   %pass1 = and i1 %xyz, %valid
   %pass2 = and i1 %pass1, %roundtrip
   ret i1 %pass2
+}
+
+%struct.LmlVec3d = type { double, double, double }
+declare i32 @lml_color_init(ptr, ptr)
+declare i32 @lml_color_matrices_f64(%struct.LmlVec3d, %struct.LmlVec3d, %struct.LmlVec3d, %struct.LmlVec3d, ptr, ptr)
+@label_white = private unnamed_addr constant [41 x i8] c"color/singular white and adjacent values\00"
+
+; W is exactly the midpoint of R and G in xy. Conversion to unit-Y XYZ
+; rounds one coordinate, so check degeneracy before dividing by y.
+@edge_xy = private constant [8 x float] [
+  float 0.125, float 0.125, float 0.125, float 0.25,
+  float 0.25, float 0.125, float 0.125, float 0.1875
+]
+
+define internal i32 @check_white() nounwind {
+entry:
+  %cs = alloca [26 x float], align 4
+  %m = alloca [9 x double], align 8
+  %inv = alloca [9 x double], align 8
+  store float 42.0, ptr %cs, align 4
+  %xy = call i32 @lml_color_init(ptr @edge_xy, ptr %cs)
+  %first = load float, ptr %cs, align 4
+  %unchanged = fcmp oeq float %first, 42.0
+  ; In FP32 W = R + G gives the blue primary zero weight.
+  ; Moving only W.x by one ULP must still allow an invertible matrix.
+  %f0 = call i32 @lml_color_matrices(
+    %struct.LmlVec3f { float 3.0, float 2.0, float 2.0 },
+    %struct.LmlVec3f { float 2.0, float 3.0, float 0.0 },
+    %struct.LmlVec3f { float 2.0, float 0.0, float 0.0 },
+    %struct.LmlVec3f { float 5.0, float 5.0, float 2.0 },
+    ptr %m, ptr %inv)
+  %f1 = call i32 @lml_color_matrices(
+    %struct.LmlVec3f { float 3.0, float 2.0, float 2.0 },
+    %struct.LmlVec3f { float 2.0, float 3.0, float 0.0 },
+    %struct.LmlVec3f { float 2.0, float 0.0, float 0.0 },
+    %struct.LmlVec3f { float f0x40A00001, float 5.0, float 2.0 },
+    ptr %m, ptr %inv)
+  ; For FP64, u = 2^-30, R = (2, 3+u, 2), G = (2, 1, 1+u). The
+  ; minors for W = 2R + 3G contain u^2, below double precision here.
+  %d0 = call i32 @lml_color_matrices_f64(
+    %struct.LmlVec3d { double 2.0, double f0x4008000000200000, double 2.0 },
+    %struct.LmlVec3d { double 2.0, double 1.0, double f0x3FF0000000400000 },
+    %struct.LmlVec3d { double 1.0, double 0.0, double 0.0 },
+    %struct.LmlVec3d { double 10.0, double f0x4022000000100000, double f0x401C000000300000 },
+    ptr %m, ptr %inv)
+  %d1 = call i32 @lml_color_matrices_f64(
+    %struct.LmlVec3d { double 2.0, double f0x4008000000200000, double 2.0 },
+    %struct.LmlVec3d { double 2.0, double 1.0, double f0x3FF0000000400000 },
+    %struct.LmlVec3d { double 1.0, double 0.0, double 0.0 },
+    %struct.LmlVec3d { double f0x4024000000000001, double f0x4022000000100000, double f0x401C000000300000 },
+    ptr %m, ptr %inv)
+  %bad0 = or i32 %f0, %d0
+  %bad = or i32 %bad0, %xy
+  %rejected = icmp eq i32 %bad, 0
+  %good = and i32 %f1, %d1
+  %ok = and i1 %rejected, %unchanged
+  %result = select i1 %ok, i32 %good, i32 0
+  ret i32 %result
 }
