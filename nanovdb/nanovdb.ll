@@ -47,11 +47,9 @@ declare void @llvm.memset.p0.i8.i64(ptr, i8, i64, i1)
 declare float @llvm.fmuladd.f32(float, float, float)
 declare <2 x float> @llvm.fmuladd.v2f32(<2 x float>, <2 x float>, <2 x float>)
 declare <4 x float> @llvm.fmuladd.v4f32(<4 x float>, <4 x float>, <4 x float>)
-declare <4 x float> @llvm.fabs.v4f32(<4 x float>)
 declare double @llvm.fmuladd.f64(double, double, double)
 declare <2 x double> @llvm.fmuladd.v2f64(<2 x double>, <2 x double>, <2 x double>)
 declare <4 x double> @llvm.fmuladd.v4f64(<4 x double>, <4 x double>, <4 x double>)
-declare <4 x double> @llvm.fabs.v4f64(<4 x double>)
 declare float @llvm.maxnum.f32(float, float)
 declare <2 x float> @llvm.maxnum.v2f32(<2 x float>, <2 x float>)
 declare <4 x float> @llvm.maxnum.v4f32(<4 x float>, <4 x float>)
@@ -1412,11 +1410,9 @@ entry:
 }
 
 ; ============================================================================
-; Fast Hierarchical Index-Space BBox Max (for 64x64x64 MajorantGrid Build)
-; Skips absent Upper (4096^3) / Lower (128^3) / Leaf (8^3) subtrees in O(1),
-; uses precomputed Node mMaximum (LeafData+84 / LowerData+1060 / UpperData+8228)
-; when GridFlags::HasMinMax (GridData+20 & 4) & Node mFlags & 2 are set,
-; and scans overlapping partial leaf slices directly in LeafData::mValues (+96).
+; Hierarchical index-space box maximum. Skip absent subtrees in O(1) and
+; scan only overlapping leaf slices. Node extrema cover active values only,
+; while a voxel lookup also returns inactive values and constant tiles.
 ; ============================================================================
 
 define internal i64 @nvdb_max_i64(i64 %a, i64 %b) nounwind memory(none) alwaysinline {
@@ -1433,50 +1429,8 @@ entry:
   ret i64 %r
 }
 
-define internal float @nvdb_leaf_box_max(ptr noalias captures(none) %data, i64 %lf_node, i64 %vx0, i64 %vx1, i64 %vy0, i64 %vy1, i64 %vz0, i64 %vz1, i1 %has_minmax, float %bg_pos, float %cur_max) nounwind memory(argmem: read) alwaysinline {
+define internal float @nvdb_leaf_box_max(ptr noalias captures(none) %data, i64 %lf_node, i64 %vx0, i64 %vx1, i64 %vy0, i64 %vy1, i64 %vz0, i64 %vz1, float %cur_max) nounwind memory(argmem: read) alwaysinline {
 entry:
-  br i1 %has_minmax, label %chk_lff, label %scan_init
-
-chk_lff:
-  ; LeafData::mFlags at offset 15 (bit 1 == contains active values)
-  %f_off = add nuw nsw i64 %lf_node, 15
-  %f_p = getelementptr inbounds i8, ptr %data, i64 %f_off
-  %f8 = load i8, ptr %f_p, align 1
-  %f_act = and i8 %f8, 2
-  %has_act = icmp ne i8 %f_act, 0
-  br i1 %has_act, label %chk_lf_max, label %scan_init
-
-chk_lf_max:
-  ; LeafData::mMaximum at offset 84 (verified against NanoVDB.h LeafData<float,Coord,Mask,3>)
-  %m_off = add nuw nsw i64 %lf_node, 84
-  %m_p = getelementptr inbounds i8, ptr %data, i64 %m_off
-  %lf_mx = load float, ptr %m_p, align 1
-  %lf_hi = call float @llvm.maxnum.f32(float %lf_mx, float %bg_pos)
-  %can_prune = fcmp ole float %lf_hi, %cur_max
-  br i1 %can_prune, label %ret_cur, label %chk_full
-
-chk_full:
-  %c0 = icmp eq i64 %vx0, 0
-  %c1 = icmp eq i64 %vx1, 7
-  %c2 = icmp eq i64 %vy0, 0
-  %c3 = icmp eq i64 %vy1, 7
-  %c4 = icmp eq i64 %vz0, 0
-  %c5 = icmp eq i64 %vz1, 7
-  %ca = and i1 %c0, %c1
-  %cb = and i1 %c2, %c3
-  %cc = and i1 %c4, %c5
-  %cab = and i1 %ca, %cb
-  %full = and i1 %cab, %cc
-  br i1 %full, label %ret_hi, label %scan_init
-
-ret_cur:
-  ret float %cur_max
-
-ret_hi:
-  %hi_fin = call float @llvm.maxnum.f32(float %cur_max, float %lf_hi)
-  ret float %hi_fin
-
-scan_init:
   ; Vectorized 8-wide Z-row scan across LeafData::mValues (512 contiguous floats)
   %vbase_off = add nuw nsw i64 %lf_node, 96
   %vbase = getelementptr inbounds i8, ptr %data, i64 %vbase_off
@@ -1494,8 +1448,8 @@ scan_init:
   br label %vx_loop
 
 vx_loop:
-  %vx = phi i64 [ %vx0, %scan_init ], [ %vx_n, %vx_next ]
-  %mx_x = phi <8 x float> [ %vmax_init, %scan_init ], [ %mx_y, %vx_next ]
+  %vx = phi i64 [ %vx0, %entry ], [ %vx_n, %vx_next ]
+  %mx_x = phi <8 x float> [ %vmax_init, %entry ], [ %mx_y, %vx_next ]
   %vx_d = icmp sgt i64 %vx, %vx1
   br i1 %vx_d, label %scan_done, label %vy_init
 
@@ -1536,7 +1490,7 @@ scan_done:
   ret float %sfin
 }
 
-define internal float @nvdb_lower_box_max(ptr noalias captures(none) %data, i64 %dsz, i64 %l_node, i64 %lx_base, i64 %ly_base, i64 %lz_base, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, i1 %has_minmax, float %bg_pos, float %cur_max) nounwind memory(argmem: read) {
+define internal float @nvdb_lower_box_max(ptr noalias captures(none) %data, i64 %dsz, i64 %l_node, i64 %lx_base, i64 %ly_base, i64 %lz_base, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %cur_max) nounwind memory(argmem: read) {
 entry:
   %lx_hi = add i64 %lx_base, 127
   %ly_hi = add i64 %ly_base, 127
@@ -1547,47 +1501,6 @@ entry:
   %dy1 = call i64 @nvdb_min_i64(i64 %by1, i64 %ly_hi)
   %dz0 = call i64 @nvdb_max_i64(i64 %bz0, i64 %lz_base)
   %dz1 = call i64 @nvdb_min_i64(i64 %bz1, i64 %lz_hi)
-  br i1 %has_minmax, label %chk_lm, label %prep_loops
-
-chk_lm:
-  ; LowerData::mFlags at offset 24, mMaximum at offset 1060
-  %lf_off = add i64 %l_node, 24
-  %lf_p = getelementptr i8, ptr %data, i64 %lf_off
-  %lf64 = load i64, ptr %lf_p, align 1
-  %l_act = and i64 %lf64, 2
-  %l_has_act = icmp ne i64 %l_act, 0
-  br i1 %l_has_act, label %chk_lmax, label %prep_loops
-
-chk_lmax:
-  %lmax_off = add i64 %l_node, 1060
-  %lmax_p = getelementptr i8, ptr %data, i64 %lmax_off
-  %l_mx = load float, ptr %lmax_p, align 1
-  %l_hi = call float @llvm.maxnum.f32(float %l_mx, float %bg_pos)
-  %l_prune = fcmp ole float %l_hi, %cur_max
-  br i1 %l_prune, label %ret_cur, label %chk_lfull
-
-chk_lfull:
-  %fc0 = icmp eq i64 %dx0, %lx_base
-  %fc1 = icmp eq i64 %dx1, %lx_hi
-  %fc2 = icmp eq i64 %dy0, %ly_base
-  %fc3 = icmp eq i64 %dy1, %ly_hi
-  %fc4 = icmp eq i64 %dz0, %lz_base
-  %fc5 = icmp eq i64 %dz1, %lz_hi
-  %fca = and i1 %fc0, %fc1
-  %fcb = and i1 %fc2, %fc3
-  %fcc = and i1 %fc4, %fc5
-  %fcab = and i1 %fca, %fcb
-  %lfull = and i1 %fcab, %fcc
-  br i1 %lfull, label %ret_lhi, label %prep_loops
-
-ret_cur:
-  ret float %cur_max
-
-ret_lhi:
-  %lhi_f = call float @llvm.maxnum.f32(float %cur_max, float %l_hi)
-  ret float %lhi_f
-
-prep_loops:
   %rx0 = sub i64 %dx0, %lx_base
   %rx1 = sub i64 %dx1, %lx_base
   %ry0 = sub i64 %dy0, %ly_base
@@ -1607,8 +1520,8 @@ prep_loops:
   br label %li_loop
 
 li_loop:
-  %li = phi i64 [ %li0, %prep_loops ], [ %li_n, %li_next ]
-  %mx_i = phi float [ %cur_max, %prep_loops ], [ %mx_j, %li_next ]
+  %li = phi i64 [ %li0, %entry ], [ %li_n, %li_next ]
+  %mx_i = phi float [ %cur_max, %entry ], [ %mx_j, %li_next ]
   %li_d = icmp sgt i64 %li, %li1
   br i1 %li_d, label %done, label %lj_init
 
@@ -1689,7 +1602,7 @@ lk_leaf:
   %vz1_g = call i64 @nvdb_min_i64(i64 %bz1, i64 %fz_hi)
   %vz0 = sub i64 %vz0_g, %fz_base
   %vz1 = sub i64 %vz1_g, %fz_base
-  %mx_lf = call float @nvdb_leaf_box_max(ptr %data, i64 %lf_node, i64 %vx0, i64 %vx1, i64 %vy0, i64 %vy1, i64 %vz0, i64 %vz1, i1 %has_minmax, float %bg_pos, float %mx_k)
+  %mx_lf = call float @nvdb_leaf_box_max(ptr %data, i64 %lf_node, i64 %vx0, i64 %vx1, i64 %vy0, i64 %vy1, i64 %vz0, i64 %vz1, float %mx_k)
   br label %lk_merge
 
 lk_merge:
@@ -1709,7 +1622,7 @@ done:
   ret float %mx_i
 }
 
-define internal float @nvdb_upper_box_max(ptr noalias captures(none) %data, i64 %dsz, i64 %u_node, i64 %ux, i64 %uy, i64 %uz, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, i1 %has_minmax, float %bg_pos, float %cur_max) nounwind memory(argmem: read) {
+define internal float @nvdb_upper_box_max(ptr noalias captures(none) %data, i64 %dsz, i64 %u_node, i64 %ux, i64 %uy, i64 %uz, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %cur_max) nounwind memory(argmem: read) {
 entry:
   %ux_hi = add i64 %ux, 4095
   %uy_hi = add i64 %uy, 4095
@@ -1720,47 +1633,6 @@ entry:
   %cy1 = call i64 @nvdb_min_i64(i64 %by1, i64 %uy_hi)
   %cz0 = call i64 @nvdb_max_i64(i64 %bz0, i64 %uz)
   %cz1 = call i64 @nvdb_min_i64(i64 %bz1, i64 %uz_hi)
-  br i1 %has_minmax, label %chk_um, label %prep_loops
-
-chk_um:
-  ; UpperData::mFlags at offset 24, mMaximum at offset 8228
-  %uf_off = add i64 %u_node, 24
-  %uf_p = getelementptr i8, ptr %data, i64 %uf_off
-  %uf64 = load i64, ptr %uf_p, align 1
-  %u_act = and i64 %uf64, 2
-  %u_has_act = icmp ne i64 %u_act, 0
-  br i1 %u_has_act, label %chk_umax, label %prep_loops
-
-chk_umax:
-  %umax_off = add i64 %u_node, 8228
-  %umax_p = getelementptr i8, ptr %data, i64 %umax_off
-  %u_mx = load float, ptr %umax_p, align 1
-  %u_hi = call float @llvm.maxnum.f32(float %u_mx, float %bg_pos)
-  %u_prune = fcmp ole float %u_hi, %cur_max
-  br i1 %u_prune, label %ret_cur, label %chk_ufull
-
-chk_ufull:
-  %fc0 = icmp eq i64 %cx0, %ux
-  %fc1 = icmp eq i64 %cx1, %ux_hi
-  %fc2 = icmp eq i64 %cy0, %uy
-  %fc3 = icmp eq i64 %cy1, %uy_hi
-  %fc4 = icmp eq i64 %cz0, %uz
-  %fc5 = icmp eq i64 %cz1, %uz_hi
-  %fca = and i1 %fc0, %fc1
-  %fcb = and i1 %fc2, %fc3
-  %fcc = and i1 %fc4, %fc5
-  %fcab = and i1 %fca, %fcb
-  %ufull = and i1 %fcab, %fcc
-  br i1 %ufull, label %ret_uhi, label %prep_loops
-
-ret_cur:
-  ret float %cur_max
-
-ret_uhi:
-  %uhi_f = call float @llvm.maxnum.f32(float %cur_max, float %u_hi)
-  ret float %uhi_f
-
-prep_loops:
   %rx0 = sub i64 %cx0, %ux
   %rx1 = sub i64 %cx1, %ux
   %ry0 = sub i64 %cy0, %uy
@@ -1780,8 +1652,8 @@ prep_loops:
   br label %ui_loop
 
 ui_loop:
-  %ui = phi i64 [ %ui0, %prep_loops ], [ %ui_n, %ui_next ]
-  %mx_i = phi float [ %cur_max, %prep_loops ], [ %mx_j, %ui_next ]
+  %ui = phi i64 [ %ui0, %entry ], [ %ui_n, %ui_next ]
+  %mx_i = phi float [ %cur_max, %entry ], [ %mx_j, %ui_next ]
   %ui_d = icmp sgt i64 %ui, %ui1
   br i1 %ui_d, label %done, label %uj_init
 
@@ -1847,7 +1719,7 @@ uk_bad:
 uk_lower:
   %lz_rel = shl i64 %uk, 7
   %lz_base = add i64 %uz, %lz_rel
-  %mx_lo = call float @nvdb_lower_box_max(ptr %data, i64 %dsz, i64 %l_node, i64 %lx_base, i64 %ly_base, i64 %lz_base, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, i1 %has_minmax, float %bg_pos, float %mx_k)
+  %mx_lo = call float @nvdb_lower_box_max(ptr %data, i64 %dsz, i64 %l_node, i64 %lx_base, i64 %ly_base, i64 %lz_base, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %mx_k)
   br label %uk_merge
 
 uk_merge:
@@ -1912,12 +1784,6 @@ ret_bg_only:
   ret float %bg_pos
 
 prep_root:
-  ; GridData::mFlags at offset 20 (bit 2 == GridFlags::HasMinMax)
-  %gf_p = getelementptr i8, ptr %data, i64 20
-  %gf32 = load i32, ptr %gf_p, align 1
-  %gf_mm = and i32 %gf32, 4
-  %has_minmax = icmp ne i32 %gf_mm, 0
-
   %bx0 = sext i32 %x0 to i64
   %by0 = sext i32 %y0 to i64
   %bz0 = sext i32 %z0 to i64
@@ -2067,7 +1933,7 @@ do_st_acc:
 
 call_upper:
   %u_node = phi i64 [ %u_cached, %acc_hit ], [ %u_new, %r_st_acc ], [ %u_new, %do_st_acc ]
-  %mx_up = call float @nvdb_upper_box_max(ptr %data, i64 %dsz, i64 %u_node, i64 %ux, i64 %uy, i64 %uz, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, i1 %has_minmax, float %bg_pos, float %mx_z)
+  %mx_up = call float @nvdb_upper_box_max(ptr %data, i64 %dsz, i64 %u_node, i64 %ux, i64 %uy, i64 %uz, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %mx_z)
   br label %uz_merge
 
 uz_merge:
@@ -2348,8 +2214,11 @@ entry:
   ; Lane 3 is padding. Do not let it participate in a branch or fptosi.
   %vxyz = insertelement <4 x float> %xyz_pad, float 0.0, i32 3
   ; Guard nonfinite/out-of-range lanes before converting to signed integers.
-  %vabs = call <4 x float> @llvm.fabs.v4f32(<4 x float> %vxyz)
-  %vok = fcmp ole <4 x float> %vabs, <float f0x4EFFFFFF, float f0x4EFFFFFF, float f0x4EFFFFFF, float f0x4EFFFFFF>
+  ; Require floor(x) and floor(x)+1 to fit in i32 before fptosi.
+  ; The closest FP32 value below 2^31 is already smaller than INT_MAX.
+  %lo = fcmp oge <4 x float> %vxyz, splat (float -2147483648.0)
+  %hi = fcmp olt <4 x float> %vxyz, splat (float 2147483648.0)
+  %vok = and <4 x i1> %lo, %hi
   %vok_bits = bitcast <4 x i1> %vok to i4
   %ok_xyz0 = icmp eq i4 %vok_bits, -1
   %ok_xyz = call i1 @llvm.expect.i1(i1 %ok_xyz0, i1 true)
@@ -3045,8 +2914,10 @@ multi_slow:
 define dso_local double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr noalias captures(none) %acc, ptr captures(none) %grid, ptr %data, i64 %dsz, <4 x double> %xyz_pad) nounwind alwaysinline {
 entry:
   %vxyz = insertelement <4 x double> %xyz_pad, double 0.0, i32 3
-  %vabs = call <4 x double> @llvm.fabs.v4f64(<4 x double> %vxyz)
-  %vok = fcmp ole <4 x double> %vabs, <double f0x41DFFFFFFF800000, double f0x41DFFFFFFF800000, double f0x41DFFFFFFF800000, double f0x41DFFFFFFF800000>
+  ; Require floor(x) and floor(x)+1 to fit in i32 before fptosi.
+  %lo = fcmp oge <4 x double> %vxyz, splat (double -2147483648.0)
+  %hi = fcmp olt <4 x double> %vxyz, splat (double 2147483647.0)
+  %vok = and <4 x i1> %lo, %hi
   %vok_bits = bitcast <4 x i1> %vok to i4
   %ok_xyz0 = icmp eq i4 %vok_bits, -1
   %ok_xyz = call i1 @llvm.expect.i1(i1 %ok_xyz0, i1 true)

@@ -16,6 +16,8 @@ declare void @lml_test_record(ptr, i32)
 @t_cache = private unnamed_addr constant [36 x i8] c"nanovdb/leaf reuse and SIMD padding\00", align 1
 @t_zyx = private unnamed_addr constant [28 x i8] c"nanovdb/trilinear zyx order\00", align 1
 @t_ymm = private unnamed_addr constant [35 x i8] c"nanovdb/boundary preserves ymm f64\00", align 1
+@t_limits = private unnamed_addr constant [30 x i8] c"nanovdb/signed stencil limits\00", align 1
+@t_inactive = private unnamed_addr constant [38 x i8] c"nanovdb/inactive values in box maxima\00", align 1
 @t_f64 = private unnamed_addr constant [33 x i8] c"nanovdb/f64 transform and sample\00", align 1
 %struct.LmlVec3d = type { double, double, double }
 declare %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr, %struct.LmlVec3d)
@@ -42,6 +44,10 @@ entry:
   call void @lml_test_record(ptr @t_ymm, i32 %ymm)
   %f64 = call i32 @test_nanovdb_f64()
   call void @lml_test_record(ptr @t_f64, i32 %f64)
+  %limits = call i32 @test_stencil_limits()
+  call void @lml_test_record(ptr @t_limits, i32 %limits)
+  %inactive = call i32 @test_inactive_max()
+  call void @lml_test_record(ptr @t_inactive, i32 %inactive)
   ret void
 }
 
@@ -406,6 +412,149 @@ go:
   %all = and i1 %a03, %ok_fb
   %res = zext i1 %all to i32
   ret i32 %res
+fail:
+  ret i32 0
+}
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+
+; Move the sole constant tile to one end of an axis before building its hash.
+; Its value (0.75) must be distinguishable from the background (0.25).
+define internal i1 @check_stencil_limit(i32 %axis, i1 %high) nounwind {
+entry:
+  %file = alloca [1032 x i8], align 8
+  %grid = alloca %struct.LmlNanoVDBGrid, align 8
+  %acc = alloca [9 x i64], align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %file, ptr @raw, i64 1032, i1 false)
+  %axis64 = zext i32 %axis to i64
+  %offset = mul i64 %axis64, 21
+  %shift = sub i64 42, %offset
+  %slot = select i1 %high, i64 524287, i64 524288
+  %key = shl i64 %slot, %shift
+  %keyp = getelementptr i8, ptr %file, i64 1000
+  store i64 %key, ptr %keyp, align 8
+  %opened = call i32 @lml_nanovdb_read_mem(ptr %file, i64 1032, ptr @density, ptr %grid)
+  %ok = icmp eq i32 %opened, 1
+  br i1 %ok, label %sample, label %fail
+
+sample:
+  call void @lml_nanovdb_accessor_init(ptr %acc, ptr %grid)
+  %data = load ptr, ptr %grid, align 8
+  ; FP32 rounds INT_MAX to 2^31. In both precisions the preceding
+  ; representable position is the final one with a complete stencil.
+  %in32 = select i1 %high, float f0x4EFFFFFF, float f0xCF000000
+  %out32 = select i1 %high, float f0x4F000000, float f0xCF000001
+  %in64 = select i1 %high, double f0x41DFFFFFFFBFFFFF, double f0xC1E0000000000000
+  %out64 = select i1 %high, double f0x41DFFFFFFFC00000, double f0xC1E0000000000001
+  %p32 = insertelement <4 x float> zeroinitializer, float %in32, i32 %axis
+  %q32 = insertelement <4 x float> zeroinitializer, float %out32, i32 %axis
+  %p64 = insertelement <4 x double> zeroinitializer, double %in64, i32 %axis
+  %q64 = insertelement <4 x double> zeroinitializer, double %out64, i32 %axis
+  %a = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 832, <4 x float> %p32)
+  %b = call float @lml_nanovdb_sample_trilinear_prevalidated_f32x4(ptr %acc, ptr %grid, ptr %data, i64 832, <4 x float> %q32)
+  %c = call double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr %acc, ptr %grid, ptr %data, i64 832, <4 x double> %p64)
+  %d = call double @lml_nanovdb_sample_trilinear_prevalidated_f64x4(ptr %acc, ptr %grid, ptr %data, i64 832, <4 x double> %q64)
+  %aok = fcmp oeq float %a, 0.75
+  %bok = fcmp oeq float %b, 0.25
+  %cok = fcmp oeq double %c, 0.75
+  %dok = fcmp oeq double %d, 0.25
+  %fp32 = and i1 %aok, %bok
+  %fp64 = and i1 %cok, %dok
+  %both = and i1 %fp32, %fp64
+  %nan = call float @lml_nanovdb_sample_trilinear_prevalidated_f32(ptr %acc, ptr %grid, ptr %data, i64 832, float f0x7FC00000, float 0.0, float 0.0)
+  %inf = call double @lml_nanovdb_sample_trilinear_prevalidated_f64(ptr %acc, ptr %grid, ptr %data, i64 832, double 0.0, double f0x7FF0000000000000, double 0.0)
+  %nanok = fcmp oeq float %nan, 0.25
+  %infok = fcmp oeq double %inf, 0.25
+  %nonfinite = and i1 %nanok, %infok
+  %all = and i1 %both, %nonfinite
+  call void @lml_nanovdb_free(ptr %grid)
+  ret i1 %all
+
+fail:
+  ret i1 false
+}
+
+define internal i32 @test_stencil_limits() nounwind {
+entry:
+  br label %axes
+
+axes:
+  %axis = phi i32 [ 0, %entry ], [ %next, %axes ]
+  %passed = phi i1 [ true, %entry ], [ %all, %axes ]
+  %lo = call i1 @check_stencil_limit(i32 %axis, i1 false)
+  %hi = call i1 @check_stencil_limit(i32 %axis, i1 true)
+  %both = and i1 %lo, %hi
+  %all = and i1 %passed, %both
+  %next = add i32 %axis, 1
+  %done = icmp eq i32 %next, 3
+  br i1 %done, label %end, label %axes
+
+end:
+  %result = zext i1 %all to i32
+  ret i32 %result
+}
+
+; Active-value statistics cannot bound inactive values or constant tiles.
+; Each nested box encounters a new maximum at a different tree level.
+define internal i32 @test_inactive_max() nounwind {
+entry:
+  %grid = alloca %struct.LmlNanoVDBGrid, align 8
+  %acc = alloca [9 x i64], align 8
+  %opened = call i32 @lml_nanovdb_read_mem(ptr @leaf_file, i64 628, ptr @density, ptr %grid)
+  %ok = icmp eq i32 %opened, 1
+  br i1 %ok, label %sample, label %fail
+
+sample:
+  %data = load ptr, ptr %grid, align 8
+  %flags = getelementptr i8, ptr %data, i64 20
+  store i32 4, ptr %flags, align 1
+  %leaf = getelementptr i8, ptr %data, i64 305088
+  %lower = getelementptr i8, ptr %data, i64 271232
+  %upper = getelementptr i8, ptr %data, i64 832
+  %lf = getelementptr i8, ptr %leaf, i64 15
+  %lm = getelementptr i8, ptr %leaf, i64 16
+  %lx = getelementptr i8, ptr %leaf, i64 84
+  %lfv = getelementptr i8, ptr %leaf, i64 1120
+  store i8 2, ptr %lf, align 1
+  store i64 3, ptr %lm, align 1
+  store float 0.75, ptr %lx, align 1
+  store float 7.0, ptr %lfv, align 1
+  %lo_flags = getelementptr i8, ptr %lower, i64 24
+  %lo_max = getelementptr i8, ptr %lower, i64 1060
+  %lo_tile = getelementptr i8, ptr %lower, i64 1096
+  store i64 2, ptr %lo_flags, align 1
+  store float 0.75, ptr %lo_max, align 1
+  store float 8.0, ptr %lo_tile, align 1
+  %up_flags = getelementptr i8, ptr %upper, i64 24
+  %up_max = getelementptr i8, ptr %upper, i64 8228
+  %up_tile = getelementptr i8, ptr %upper, i64 8264
+  store i64 2, ptr %up_flags, align 1
+  store float 0.75, ptr %up_max, align 1
+  store float 9.0, ptr %up_tile, align 1
+  call void @lml_nanovdb_accessor_init(ptr %acc, ptr %grid)
+  %value = call float @lml_nanovdb_accessor_get(ptr %acc, i32 4, i32 0, i32 0)
+  %m0 = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %grid, ptr %acc, i32 0, i32 0, i32 0, i32 7, i32 7, i32 7)
+  %m1 = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %grid, ptr %acc, i32 0, i32 0, i32 0, i32 127, i32 127, i32 127)
+  %m2 = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %grid, ptr %acc, i32 0, i32 0, i32 0, i32 4095, i32 4095, i32 4095)
+  ; An empty region within the child is zero. Only a missing root tile
+  ; contributes the nonzero background.
+  %m3 = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %grid, ptr %acc, i32 4095, i32 0, i32 0, i32 4095, i32 0, i32 0)
+  %m4 = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %grid, ptr %acc, i32 4095, i32 0, i32 0, i32 4096, i32 0, i32 0)
+  %okv = fcmp oeq float %value, 7.0
+  %ok0 = fcmp oeq float %m0, %value
+  %ok1 = fcmp oeq float %m1, 8.0
+  %ok2 = fcmp oeq float %m2, 9.0
+  %ok3 = fcmp oeq float %m3, 0.0
+  %ok4 = fcmp oeq float %m4, 0.25
+  %l = and i1 %okv, %ok0
+  %u = and i1 %ok1, %ok2
+  %r = and i1 %ok3, %ok4
+  %child = and i1 %l, %u
+  %all = and i1 %child, %r
+  %result = zext i1 %all to i32
+  call void @lml_nanovdb_free(ptr %grid)
+  ret i32 %result
+
 fail:
   ret i32 0
 }
