@@ -524,8 +524,8 @@ write:
 boundary:
   %stream = call i32 @test_ply_large(ptr %path)
   call void @lml_test_record(ptr @t_ply_bulk, i32 %stream)
-  br label %split
-split:
+  call void @test_ply_file_flags(ptr %path)
+
   %converted = call i32 @lml_ply_triquad_triangulate_inplace(ptr %mesh)
   %m = load %struct.LmlPlyTriQuadMesh, ptr %mesh, align 8
   %n = extractvalue %struct.LmlPlyTriQuadMesh %m, 11
@@ -1196,5 +1196,152 @@ entry:
   %combined = and i1 %cross_ok, %small_ok
   %test_cross = zext i1 %combined to i32
   call void @lml_test_record(ptr @tag_cross, i32 %test_cross)
+  ret void
+}
+
+; File filtering consumes every record but stages only triangles and quads.
+declare i32 @lml_ply_read_file_with_flags(ptr, ptr, i32)
+declare i32 @lml_ply_triquad_read_file_with_flags(ptr, ptr, i32)
+declare i32 @lml_fs_write_file_direct_status(ptr, ptr, i64)
+declare i1 @llvm.vector.reduce.and.v9i1(<9 x i1>)
+
+; Both files interleave unsupported faces before, between and after a
+; quad (ID 42) and a triangle (ID 17). Discarded indices can be out of
+; range. The binary file places faces before vertices and IDs last.
+@filter_ascii = private constant [293 x i8] c"ply\0Aformat ascii 1.0\0Aelement vertex 4\0Aproperty uchar x\0Aproperty uchar y\0Aproperty uchar z\0Aelement face 5\0Aproperty int face_indices\0Aproperty list uchar int vertex_indices\0Aproperty uchar red\0Aend_header\0A0 0 0\0A3 0 0\0A3 3 0\0A0 3 0\0A13 5 -1 19 20 21 22 0\0A42 4 0 1 2 3 1\0A14 0 2\0A17 3 2 3 1 3\0A15 2 18 22 4\0A"
+@filter_le = private constant [272 x i8] c"ply\0Aformat binary_little_endian 1.0\0Aelement face 5\0Aproperty list uchar short vertex_indices\0Aproperty int face_indices\0Aelement vertex 4\0Aproperty uchar x\0Aproperty uchar y\0Aproperty uchar z\0Aend_header\0A\01\08\00\0D\00\00\00\04\00\00\01\00\02\00\03\00*\00\00\00\06\09\00\0A\00\0B\00\0C\00\0D\00\0E\00\0E\00\00\00\03\02\00\03\00\01\00\11\00\00\00\05\02\00\01\00\00\00\FF\FF\FE\FF\0F\00\00\00\00\00\00\03\00\00\03\03\00\00\03\00"
+@filter_be = private constant [204 x i8] c"ply\0Aformat binary_big_endian 1.0\0Aelement vertex 5\0Aproperty uchar x\0Aproperty uchar y\0Aproperty uchar z\0Aelement face 1\0Aproperty list ushort int vertex_indices\0Aend_header\0A\00\00\00\03\00\00\03\03\00\02\01\00\00\03\00\00\05\00\00\00\00\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\04"
+@filter_bad = private constant [200 x i8] c"ply\0Aformat ascii 1.0\0Aelement vertex 4\0Aproperty uchar x\0Aproperty uchar y\0Aproperty uchar z\0Aelement face 2\0Aproperty list uchar int vertex_indices\0Aend_header\0A0 0 0\0A3 0 0\0A3 3 0\0A0 3 0\0A3 0 1 2\0A5 3 1 0 2 1.5\0A"
+@filter_points = private constant [124 x i8] c"ply\0Aformat ascii 1.0\0Aelement vertex 4\0Aproperty uchar x\0Aproperty uchar y\0Aproperty uchar z\0Aend_header\0A0 0 0\0A3 0 0\0A3 3 0\0A0 3 0\0A"
+
+; A failed read preserves the count sentinel and every other field.
+; Releasing either output must leave its entire descriptor clear.
+define internal i1 @ply_empty_fields(ptr captures(none) %mesh, i64 %words, i64 %first) nounwind memory(argmem: read) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %advance ]
+  %expected = phi i64 [ %first, %entry ], [ 0, %advance ]
+  %p = getelementptr i64, ptr %mesh, i64 %i
+  %value = load i64, ptr %p, align 8
+  %match = icmp eq i64 %value, %expected
+  br i1 %match, label %advance, label %fail
+advance:
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, %words
+  br i1 %more, label %loop, label %done
+done:
+  ret i1 true
+fail:
+  ret i1 false
+}
+
+; Accepted fixtures produce three triangles in the triangle-only
+; layout. The mixed reader either clips a pentagon or retains a quad.
+define internal i32 @ply_file_case(ptr %path, ptr %data, i64 %len, i32 %flags, i1 %accept, i1 %pentagon) nounwind {
+entry:
+  %tri = alloca %struct.LmlPlyMesh, align 8
+  %tq = alloca %struct.LmlPlyTriQuadMesh, align 8
+  store %struct.LmlPlyMesh zeroinitializer, ptr %tri, align 8
+  store %struct.LmlPlyTriQuadMesh zeroinitializer, ptr %tq, align 8
+  store i64 123, ptr %tri, align 8
+  store i64 123, ptr %tq, align 8
+  %w = call i32 @lml_fs_write_file_direct_status(ptr %path, ptr %data, i64 %len)
+  %written = icmp eq i32 %w, 0
+  br i1 %written, label %read, label %cleanup
+read:
+  %t = call i32 @lml_ply_read_file_with_flags(ptr %path, ptr %tri, i32 %flags)
+  %q = call i32 @lml_ply_triquad_read_file_with_flags(ptr %path, ptr %tq, i32 %flags)
+  %want = zext i1 %accept to i32
+  %t_ok = icmp eq i32 %t, %want
+  %q_ok = icmp eq i32 %q, %want
+  %status = and i1 %t_ok, %q_ok
+  br i1 %status, label %verify, label %cleanup
+verify:
+  br i1 %accept, label %shape, label %unchanged
+unchanged:
+  %same_t = call i1 @ply_empty_fields(ptr %tri, i64 5, i64 123)
+  %same_q = call i1 @ply_empty_fields(ptr %tq, i64 10, i64 123)
+  %same = and i1 %same_t, %same_q
+  br label %cleanup
+shape:
+  %a = load %struct.LmlPlyMesh, ptr %tri, align 8
+  %b = load %struct.LmlPlyTriQuadMesh, ptr %tq, align 8
+  %nt = extractvalue %struct.LmlPlyMesh %a, 1
+  %ti = extractvalue %struct.LmlPlyMesh %a, 5
+  %ni = extractvalue %struct.LmlPlyTriQuadMesh %b, 5
+  %mi = extractvalue %struct.LmlPlyTriQuadMesh %b, 7
+  %three = icmp eq i32 %nt, 3
+  %has_ti = icmp ne ptr %ti, null
+  %has_mi = icmp ne ptr %mi, null
+  %arrays = and i1 %has_ti, %has_mi
+  %ready = and i1 %three, %arrays
+  br i1 %ready, label %faces, label %cleanup
+faces:
+  br i1 %pentagon, label %clipped, label %mixed_faces
+clipped:
+  %nine = icmp eq i32 %ni, 9
+  br label %cleanup
+mixed_faces:
+  %tagged = call i1 @check_mixed(ptr %tq)
+  br i1 %tagged, label %indices, label %cleanup
+indices:
+  %plain = load <9 x i32>, ptr %ti, align 4
+  %mixed = load <3 x i32>, ptr %mi, align 4
+  %plain_eq = icmp eq <9 x i32> %plain, <i32 0, i32 1, i32 2, i32 0, i32 2, i32 3, i32 2, i32 3, i32 1>
+  %mixed_eq = icmp eq <3 x i32> %mixed, <i32 2, i32 3, i32 1>
+  %plain_ok = call i1 @llvm.vector.reduce.and.v9i1(<9 x i1> %plain_eq)
+  %mixed_ok = call i1 @llvm.vector.reduce.and.v3i1(<3 x i1> %mixed_eq)
+  %ordered = and i1 %plain_ok, %mixed_ok
+  br label %cleanup
+cleanup:
+  %valid = phi i1 [ false, %entry ], [ false, %read ], [ %same, %unchanged ], [ false, %shape ], [ %nine, %clipped ], [ false, %mixed_faces ], [ %ordered, %indices ]
+  call void @lml_ply_free(ptr %tri)
+  call void @lml_ply_triquad_free(ptr %tq)
+  %empty_t = call i1 @ply_empty_fields(ptr %tri, i64 5, i64 0)
+  %empty_q = call i1 @ply_empty_fields(ptr %tq, i64 10, i64 0)
+  %empty = and i1 %empty_t, %empty_q
+  %ok = and i1 %valid, %empty
+  %pass = zext i1 %ok to i32
+  %removed = call i32 @lml_fs_remove(ptr %path)
+  %result = and i32 %pass, %removed
+  ret i32 %result
+}
+
+@t_filter_defaults = private constant [32 x i8] c"ply/file flags polygon defaults\00"
+@t_filter_ascii = private constant [37 x i8] c"ply/file flags ASCII filter and tags\00"
+@t_filter_binary = private constant [38 x i8] c"ply/file flags binary filter and tags\00"
+@t_filter_empty = private constant [39 x i8] c"ply/file flags requires retained faces\00"
+@t_filter_invalid = private constant [29 x i8] c"ply/file flags invalid flags\00"
+@t_filter_broken = private constant [46 x i8] c"ply/file flags truncated or malformed records\00"
+
+define internal void @test_ply_file_flags(ptr %path) nounwind {
+entry:
+  %defaults0 = call i32 @ply_file_case(ptr %path, ptr @concave, i64 196, i32 0, i1 true, i1 true)
+  %defaults1 = call i32 @ply_file_case(ptr %path, ptr @filter_be, i64 204, i32 0, i1 true, i1 true)
+  %defaults1_ok = and i32 %defaults0, %defaults1
+  call void @lml_test_record(ptr @t_filter_defaults, i32 %defaults1_ok)
+  %ascii0 = call i32 @ply_file_case(ptr %path, ptr @filter_ascii, i64 293, i32 1, i1 true, i1 false)
+  call void @lml_test_record(ptr @t_filter_ascii, i32 %ascii0)
+  %binary0 = call i32 @ply_file_case(ptr %path, ptr @filter_le, i64 272, i32 1, i1 true, i1 false)
+  call void @lml_test_record(ptr @t_filter_binary, i32 %binary0)
+  %empty0 = call i32 @ply_file_case(ptr %path, ptr @concave, i64 196, i32 1, i1 false, i1 false)
+  %empty1 = call i32 @ply_file_case(ptr %path, ptr @filter_be, i64 204, i32 1, i1 false, i1 false)
+  %empty1_ok = and i32 %empty0, %empty1
+  %empty2 = call i32 @ply_file_case(ptr %path, ptr @filter_points, i64 124, i32 1, i1 false, i1 false)
+  %empty2_ok = and i32 %empty1_ok, %empty2
+  call void @lml_test_record(ptr @t_filter_empty, i32 %empty2_ok)
+  %invalid0 = call i32 @ply_file_case(ptr %path, ptr @mixed, i64 228, i32 2, i1 false, i1 false)
+  %invalid1 = call i32 @ply_file_case(ptr %path, ptr @mixed, i64 228, i32 -1, i1 false, i1 false)
+  %invalid1_ok = and i32 %invalid0, %invalid1
+  call void @lml_test_record(ptr @t_filter_invalid, i32 %invalid1_ok)
+  %broken0 = call i32 @ply_file_case(ptr %path, ptr @filter_ascii, i64 290, i32 1, i1 false, i1 false)
+  %broken1 = call i32 @ply_file_case(ptr %path, ptr @filter_le, i64 255, i32 1, i1 false, i1 false)
+  %broken1_ok = and i32 %broken0, %broken1
+  %broken2 = call i32 @ply_file_case(ptr %path, ptr @filter_le, i64 259, i32 1, i1 false, i1 false)
+  %broken2_ok = and i32 %broken1_ok, %broken2
+  %broken3 = call i32 @ply_file_case(ptr %path, ptr @filter_bad, i64 200, i32 1, i1 false, i1 false)
+  %broken3_ok = and i32 %broken2_ok, %broken3
+  call void @lml_test_record(ptr @t_filter_broken, i32 %broken3_ok)
   ret void
 }

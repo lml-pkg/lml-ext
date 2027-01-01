@@ -82,6 +82,8 @@ Both mesh types use 8-byte alignment. Positions (`p`) and optional normals (`n`)
 
 In a mixed mesh, `n_tri_idx` and `n_quad_idx` count individual indices. Divide by 3 and 4 respectively to obtain face counts. The index pointers are at offsets 40 and 56. A file quad in perimeter order `0,1,2,3` uses bilinear order `0,1,3,2` in memory. Optional `face_indices` at offset 72 stores one `i32` ID per face, triangles first and quads second. Conversion to triangles duplicates each quad ID for its two triangles.
 
+The file readers `@lml_ply_read_file_with_flags` and `@lml_ply_triquad_read_file_with_flags` take `(ptr path, ptr out_mesh, i32 flags)` and return 1 on success or 0 on failure. Flag value 0 preserves the corresponding ordinary reader's behavior. Value 1 retains only triangles and quads and fails if none remain. Other values fail. The triangle-only reader still splits retained quads. The mixed reader keeps them in bilinear order and stores IDs only for retained faces. Discarded lists must contain complete, correctly typed values, but their unused indices need not refer to vertices.
+
 Read into fresh or empty storage. Failed reads leave the destination unchanged. Release successful reads with `@lml_ply_free` or `@lml_ply_triquad_free` as appropriate.
 
 ## Dynamic Linux Startup Contract (`@lml_linux_save_startup`)

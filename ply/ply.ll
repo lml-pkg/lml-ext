@@ -1098,7 +1098,7 @@ fail:
 ; Unified PLY Parser Core (mode 0 = LmlPlyMesh, mode 1 = LmlPlyTriQuadMesh)
 ; ============================================================================
 
-define internal i32 @ply_parse_core(ptr %data, i64 %in_len, i32 %mode, ptr captures(address_is_null) %out_mesh) nounwind {
+define internal i32 @ply_parse_core(ptr %data, i64 %in_len, i32 %mode, i1 %skip_other_faces, ptr captures(address_is_null) %out_mesh) nounwind {
 entry:
   %gz_buf = alloca ptr, align 8
   %gz_len = alloca i64, align 8
@@ -1722,6 +1722,19 @@ rd_list_disp:
   br i1 %want_vi, label %face_list_mode, label %skip_list_loop
 
 face_list_mode:
+  ; Unsigned subtraction also excludes lists shorter than three.
+  %arity_offset = sub i64 %lc64, 3
+  %other_arity = icmp ugt i64 %arity_offset, 1
+  %skip_face = and i1 %skip_other_faces, %other_arity
+  br i1 %skip_face, label %discard_face, label %stage_face
+
+discard_face:
+  ; Clear the staged record so an ID on either side of this list cannot
+  ; overwrite the previous face. Unused indices need no vertex lookup.
+  store ptr null, ptr %record, align 8
+  br label %skip_list_loop
+
+stage_face:
   ; Stage complete rings in PLY order. Vertices may follow faces.
   %enough = icmp uge i64 %lc64, 3
   %cursor = load i64, ptr %pos, align 8
@@ -1754,9 +1767,9 @@ save_index:
   %more = icmp ult i64 %k1, %lc64
   br i1 %more, label %read_index, label %prop_next
 
-; Skip unknown list property elements accurately
+; Skip ignored lists while validating every scalar against its PLY type.
 skip_list_loop:
-  %sk = phi i64 [ 0, %rd_list_disp ], [ %sk1, %skip_list_next ]
+  %sk = phi i64 [ 0, %rd_list_disp ], [ 0, %discard_face ], [ %sk1, %skip_list_next ]
   %sk_done = icmp sge i64 %sk, %lc64
   br i1 %sk_done, label %prop_next, label %skip_list_rd
 skip_list_rd:
@@ -1839,9 +1852,12 @@ prop_next:
   br label %prop_loop
 
 record_end:
-  br i1 %face_element, label %save_id, label %inst_next
-save_id:
+  br i1 %face_element, label %check_record, label %inst_next
+check_record:
   %face = load ptr, ptr %record, align 8
+  %retained = icmp ne ptr %face, null
+  br i1 %retained, label %save_id, label %inst_next
+save_id:
   %idp = getelementptr i32, ptr %face, i64 1
   %id = load i32, ptr %face_id, align 4
   store i32 %id, ptr %idp, align 4
@@ -1856,6 +1872,13 @@ el_next:
 
 ; ---------------- Finalize Output Struct ----------------
 finish:
+  ; The triangle reader normally accepts a point cloud. Filtering
+  ; explicitly requires at least one retained face in either layout.
+  %first_record = load ptr, ptr %faces, align 8
+  %empty_faces = icmp eq ptr %first_record, null
+  %filtered_empty = and i1 %skip_other_faces, %empty_faces
+  br i1 %filtered_empty, label %fail_all, label %build
+build:
   %built = call i1 @ply_build_faces(ptr %faces, ptr %tmp_mesh, i1 %is_tq, i1 %keep_ids)
   br i1 %built, label %release, label %fail_all
 release:
@@ -1923,16 +1946,17 @@ ret0:
 ; API: Parse borrowed PLY bytes into a triangle-only LmlPlyMesh. Check status before use, then release with `lml_ply_free`.
 define dso_local i32 @lml_ply_read_buf(ptr %data, i64 %len, ptr captures(address_is_null) %out_mesh) nounwind {
 entry:
-  %r = call i32 @ply_parse_core(ptr %data, i64 %len, i32 0, ptr %out_mesh)
+  %r = call i32 @ply_parse_core(ptr %data, i64 %len, i32 0, i1 false, ptr %out_mesh)
   ret i32 %r
 }
 
-; API: Parse a PLY path into a triangle-only LmlPlyMesh. Check status before use, then release with `lml_ply_free`.
-define dso_local i32 @lml_ply_read_file(ptr %path, ptr captures(address_is_null) %out_mesh) nounwind {
+define internal i32 @ply_read_file(ptr %path, ptr captures(address_is_null) %out_mesh, i32 %mode, i32 %flags) nounwind {
 entry:
   %flen = alloca i64, align 8
+  %invalid = icmp ugt i32 %flags, 1
   %null_out = icmp eq ptr %out_mesh, null
-  br i1 %null_out, label %ret0, label %check_input
+  %bad = or i1 %null_out, %invalid
+  br i1 %bad, label %ret0, label %check_input
 check_input:
   %null_path = icmp eq ptr %path, null
   br i1 %null_path, label %ret0, label %read_f
@@ -1943,41 +1967,47 @@ read_f:
   br i1 %no_raw, label %ret0, label %parse_f
 parse_f:
   %rlen = load i64, ptr %flen, align 8
-  %ok = call i32 @ply_parse_core(ptr %raw, i64 %rlen, i32 0, ptr %out_mesh)
+  %skip = icmp eq i32 %flags, 1
+  %ok = call i32 @ply_parse_core(ptr %raw, i64 %rlen, i32 %mode, i1 %skip, ptr %out_mesh)
   call void @lml_free(ptr %raw)
   ret i32 %ok
 ret0:
   ret i32 0
 }
 
+; API: Parse a PLY path into a triangle-only LmlPlyMesh. Check status before use, then release with `lml_ply_free`.
+define dso_local i32 @lml_ply_read_file(ptr %path, ptr captures(address_is_null) %out_mesh) nounwind {
+entry:
+  %r = call i32 @lml_ply_read_file_with_flags(ptr %path, ptr %out_mesh, i32 0)
+  ret i32 %r
+}
+
+; API: Like `lml_ply_read_file` with flags 0. Flag 1 skips all but triangles and quads and requires a retained face. Other flags fail. Release successful output with `lml_ply_free`.
+define dso_local i32 @lml_ply_read_file_with_flags(ptr %path, ptr captures(address_is_null) %out_mesh, i32 %flags) nounwind {
+entry:
+  %r = call i32 @ply_read_file(ptr %path, ptr %out_mesh, i32 0, i32 %flags)
+  ret i32 %r
+}
+
 ; API: Parse borrowed PLY bytes into a mixed LmlPlyTriQuadMesh. Check status before use, then release with `lml_ply_triquad_free`.
 define dso_local i32 @lml_ply_triquad_read_buf(ptr %data, i64 %len, ptr captures(address_is_null) %out_mesh) nounwind {
 entry:
-  %r = call i32 @ply_parse_core(ptr %data, i64 %len, i32 1, ptr %out_mesh)
+  %r = call i32 @ply_parse_core(ptr %data, i64 %len, i32 1, i1 false, ptr %out_mesh)
   ret i32 %r
 }
 
 ; API: Parse a PLY path into a mixed LmlPlyTriQuadMesh. Check status before use, then release with `lml_ply_triquad_free`.
 define dso_local i32 @lml_ply_triquad_read_file(ptr %path, ptr captures(address_is_null) %out_mesh) nounwind {
 entry:
-  %flen = alloca i64, align 8
-  %null_out = icmp eq ptr %out_mesh, null
-  br i1 %null_out, label %ret0, label %check_input
-check_input:
-  %null_path = icmp eq ptr %path, null
-  br i1 %null_path, label %ret0, label %read_f
-read_f:
-  store i64 0, ptr %flen, align 8
-  %raw = call ptr @lml_fs_read_file_alloc(ptr %path, ptr %flen)
-  %no_raw = icmp eq ptr %raw, null
-  br i1 %no_raw, label %ret0, label %parse_f
-parse_f:
-  %rlen = load i64, ptr %flen, align 8
-  %ok = call i32 @ply_parse_core(ptr %raw, i64 %rlen, i32 1, ptr %out_mesh)
-  call void @lml_free(ptr %raw)
-  ret i32 %ok
-ret0:
-  ret i32 0
+  %r = call i32 @lml_ply_triquad_read_file_with_flags(ptr %path, ptr %out_mesh, i32 0)
+  ret i32 %r
+}
+
+; API: Like `lml_ply_triquad_read_file` with flags 0. Flag 1 skips all but triangles and quads and requires a retained face. Other flags fail. Release successful output with `lml_ply_triquad_free`.
+define dso_local i32 @lml_ply_triquad_read_file_with_flags(ptr %path, ptr captures(address_is_null) %out_mesh, i32 %flags) nounwind {
+entry:
+  %r = call i32 @ply_read_file(ptr %path, ptr %out_mesh, i32 1, i32 %flags)
+  ret i32 %r
 }
 
 ; ============================================================================

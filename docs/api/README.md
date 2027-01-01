@@ -21,7 +21,7 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | [linux](linux.md) | 7 |
 | [mesh](mesh.md) | 6 |
 | [nanovdb](nanovdb.md) | 31 |
-| [ply](ply.md) | 11 |
+| [ply](ply.md) | 13 |
 | [portal](portal.md) | 11 |
 | [ptex](ptex.md) | 17 |
 | [sampling](sampling.md) | 83 |
@@ -30,4 +30,4 @@ See [usage notes](../API.md) and [ABI layouts](../ABI.md).
 | [wayland](wayland.md) | 2 |
 | [win](win.md) | 18 |
 | [window](window.md) | 5 |
-| **Total** | **515** |
+| **Total** | **517** |
