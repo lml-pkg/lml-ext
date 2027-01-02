@@ -11,14 +11,14 @@ permissions:
 
 # Bootstrap with this compiler's own lml.lock, never the library under test.
 env:
-  LML_BOOTSTRAP: fbed41dfa13309359067a767d07cacf8f20babd8
+  LML_BOOTSTRAP: e913f09b56ac62e6c0294479a27f9b73113dfd4a
 
 jobs:
   windows:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read lml-std commit from lml.lock
         id: lock
@@ -31,14 +31,14 @@ jobs:
           "lml_std_ref=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Checkout lml-std
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: lml-pkg/lml-std
           ref: ${{ steps.lock.outputs.lml_std_ref }}
           path: _lml-std
 
       - name: Checkout lml
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: lml-pkg/lml
           ref: ${{ env.LML_BOOTSTRAP }}
@@ -46,7 +46,7 @@ jobs:
 
       # LLVM 23.1.8 has no official Windows x64 host archive.
       - name: Cache LLVM 23.1.7
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: C:\llvm-23
           key: llvm-23.1.7-win-x64
@@ -56,11 +56,17 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           if (-not (Test-Path "C:\llvm-23\bin\clang.exe")) {
-            New-Item -ItemType Directory -Force -Path "C:\llvm-23" | Out-Null
             $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz"
             $archive = "$env:RUNNER_TEMP\llvm-23.tar.xz"
-            curl.exe -fsSL --retry 3 -o $archive $url
+            curl.exe -fsSL --retry 5 --retry-all-errors -o $archive $url
             if ($LASTEXITCODE -ne 0) { throw "Failed to download LLVM 23.1.7" }
+            $expectedSha256 = "3e54d03209f260e806a303304766ce1c8451b931f846fbfb94938416c632eac0"
+            $actualSha256 = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualSha256 -ne $expectedSha256) {
+              Remove-Item -Force -ErrorAction SilentlyContinue $archive
+              throw "SHA-256 mismatch for LLVM 23.1.7 archive: expected $expectedSha256, got $actualSha256"
+            }
+            New-Item -ItemType Directory -Force -Path "C:\llvm-23" | Out-Null
             tar -xf $archive --strip-components=1 -C "C:\llvm-23"
             if ($LASTEXITCODE -ne 0) { throw "Failed to extract LLVM 23.1.7" }
             Remove-Item -Force $archive
@@ -190,7 +196,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read lml-std commit from lml.lock
         id: lock
@@ -201,21 +207,21 @@ jobs:
           echo "lml_std_ref=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Checkout lml-std
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: lml-pkg/lml-std
           ref: ${{ steps.lock.outputs.lml_std_ref }}
           path: _lml-std
 
       - name: Checkout lml
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: lml-pkg/lml
           ref: ${{ env.LML_BOOTSTRAP }}
           path: _lml
 
       - name: Cache LLVM 23.1.8
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/llvm-23
           key: llvm-23.1.8-linux-x64
@@ -224,9 +230,14 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -x "$HOME/.local/llvm-23/bin/clang" ]; then
+            ARCHIVE="$RUNNER_TEMP/llvm-23.1.8-linux-x64.tar.xz"
+            trap 'rm -f "$ARCHIVE"' EXIT
+            curl -fsSL --retry 5 --retry-all-errors -o "$ARCHIVE" \
+              "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.xz"
+            echo "086f7f95f2273575072ad9adaabb5336eaa81ea3a9636543c08ef956de4e3d9e  $ARCHIVE" | sha256sum -c -
             mkdir -p "$HOME/.local/llvm-23"
-            curl -fsSL --retry 3 "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.xz" \
-              | tar -xJ --strip-components=1 -C "$HOME/.local/llvm-23"
+            tar -xJf "$ARCHIVE" --strip-components=1 -C "$HOME/.local/llvm-23"
+            rm -f "$ARCHIVE"
           fi
           test -x "$HOME/.local/llvm-23/bin/clang"
           echo "$HOME/.local/llvm-23/bin" >> "$GITHUB_PATH"
@@ -386,7 +397,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read lml-std commit from lml.lock
         id: lock
@@ -397,14 +408,14 @@ jobs:
           echo "lml_std_ref=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Checkout lml-std
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: lml-pkg/lml-std
           ref: ${{ steps.lock.outputs.lml_std_ref }}
           path: _lml-std
 
       - name: Checkout lml
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: lml-pkg/lml
           ref: ${{ env.LML_BOOTSTRAP }}
