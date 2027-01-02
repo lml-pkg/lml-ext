@@ -49,6 +49,7 @@ define dso_local void @test_ext_platform_extra() nounwind {
 entry:
   call void @win_contract()
   call void @test_win_ring()
+  call void @test_win_tray_and_audio()
   %name = alloca [31 x i16], align 2
   %dib = alloca %struct.LmlDib, align 8
   %fc = alloca %struct.LmlFontCache, align 8
@@ -339,5 +340,71 @@ finish:
   %passed = phi i32 [ 1, %empty ], [ 0, %fail ]
   call void @lml_free(ptr %win)
   call void @lml_test_record(ptr @t_ring, i32 %passed)
+  ret void
+}
+
+@t_tray_tip = private unnamed_addr constant [47 x i8] c"tray/unregistered tooltip cache and long dedup\00"
+@t_audio_rate = private unnamed_addr constant [27 x i8] c"audio/win rate upper bound\00"
+declare ptr @lml_audio_start(ptr, ptr, i32, i32)
+
+define internal void @win_dummy_mix(ptr %ctx, ptr %pcm, i32 %frames, i32 %rate, i32 %ch) nounwind {
+entry:
+  ret void
+}
+
+define internal void @test_win_tray_and_audio() nounwind {
+entry:
+  %tray = alloca %struct.LmlTray, align 8
+  %long_tip = alloca [140 x i16], align 2
+  br label %fill
+fill:
+  %i = phi i32 [ 0, %entry ], [ %ni, %fill ]
+  %i64 = zext i32 %i to i64
+  %tp = getelementptr [140 x i16], ptr %long_tip, i64 0, i64 %i64
+  store i16 65, ptr %tp, align 2 ; 'A'
+  %ni = add i32 %i, 1
+  %more = icmp slt i32 %ni, 139
+  br i1 %more, label %fill, label %run
+run:
+  %tend = getelementptr [140 x i16], ptr %long_tip, i64 0, i64 139
+  store i16 0, ptr %tend, align 2
+  ; 1. Unregistered tray must cache truncated tooltip and return 1 without shell notification.
+  call void @lml_tray_init(ptr %tray, ptr null, i32 1, i32 32769)
+  %r_unreg = call i32 @lml_tray_set_tooltip(ptr %tray, ptr %long_tip)
+  %tip0_p = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 6, i64 0
+  %tip126_p = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 6, i64 126
+  %tip127_p = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 6, i64 127
+  %c0 = load i16, ptr %tip0_p, align 2
+  %c126 = load i16, ptr %tip126_p, align 2
+  %c127 = load i16, ptr %tip127_p, align 2
+  ; 2. With shown=1 and invalid sentinel HWND, re-passing same >127-unit tooltip must
+  ;    compare against truncated copy and return 1 without calling Shell_NotifyIconW.
+  %hp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 0
+  %sp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 3
+  store ptr inttoptr (i64 1 to ptr), ptr %hp, align 8
+  store i32 1, ptr %sp, align 4
+  %r_dedup = call i32 @lml_tray_set_tooltip(ptr %tray, ptr %long_tip)
+  store ptr null, ptr %hp, align 8
+  store i32 0, ptr %sp, align 4
+  %k0 = icmp eq i32 %r_unreg, 1
+  %k1 = icmp eq i16 %c0, 65
+  %k2 = icmp eq i16 %c126, 65
+  %k3 = icmp eq i16 %c127, 0
+  %k4 = icmp eq i32 %r_dedup, 1
+  %a0 = and i1 %k0, %k1
+  %a1 = and i1 %k2, %k3
+  %a01 = and i1 %a0, %a1
+  %tip_ok = and i1 %a01, %k4
+  %tip_i = zext i1 %tip_ok to i32
+  call void @lml_test_record(ptr @t_tray_tip, i32 %tip_i)
+
+  ; 3. Excessive sample rates must be rejected before rate * blk_align can overflow i32.
+  %a_hi = call ptr @lml_audio_start(ptr @win_dummy_mix, ptr null, i32 384001, i32 2)
+  %a_max = call ptr @lml_audio_start(ptr @win_dummy_mix, ptr null, i32 2147483647, i32 8)
+  %r0 = icmp eq ptr %a_hi, null
+  %r1 = icmp eq ptr %a_max, null
+  %rate_ok = and i1 %r0, %r1
+  %rate_i = zext i1 %rate_ok to i32
+  call void @lml_test_record(ptr @t_audio_rate, i32 %rate_i)
   ret void
 }

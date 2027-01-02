@@ -767,23 +767,44 @@ ret0:
   ret i32 0
 }
 
-; Consume a line terminator, validating even ignored comment tokens.
+; Consume a line terminator. Comment and obj_info lines allow arbitrary
+; non-NUL text up to the line ending without enforcing the 63-byte token cap.
 define internal i1 @ply_end_line(ptr captures(none) %buf, i64 %len, ptr captures(none) %pos_p, i1 %allow_text) nounwind memory(argmem: readwrite) {
 entry:
   %token = alloca [64 x i8], align 1
-  br label %scan
+  br i1 %allow_text, label %skip_text, label %scan
+skip_text:
+  %p0 = load i64, ptr %pos_p, align 8
+  br label %text_loop
+text_loop:
+  %tp = phi i64 [ %p0, %skip_text ], [ %tp1, %text_step ]
+  %t_in = icmp ult i64 %tp, %len
+  br i1 %t_in, label %text_load, label %fail
+text_load:
+  %tbp = getelementptr i8, ptr %buf, i64 %tp
+  %tb = load i8, ptr %tbp, align 1
+  %t_lf = icmp eq i8 %tb, 10
+  %t_cr = icmp eq i8 %tb, 13
+  %t_eol = or i1 %t_lf, %t_cr
+  br i1 %t_eol, label %text_eol, label %text_chk_nul
+text_chk_nul:
+  %t_nul = icmp eq i8 %tb, 0
+  br i1 %t_nul, label %fail, label %text_step
+text_step:
+  %tp1 = add i64 %tp, 1
+  br label %text_loop
+text_eol:
+  store i64 %tp, ptr %pos_p, align 8
+  br label %consume
 scan:
   %size = call i32 @ply_next_tok(ptr %buf, i64 %len, ptr %pos_p, ptr %token)
-  %text = icmp sgt i32 %size, 0
-  %again = and i1 %allow_text, %text
-  br i1 %again, label %scan, label %end
-end:
-  %p = load i64, ptr %pos_p, align 8
-  %in = icmp ult i64 %p, %len
+  %p_sc = load i64, ptr %pos_p, align 8
+  %in = icmp ult i64 %p_sc, %len
   %eol = icmp eq i32 %size, 0
   %valid = and i1 %in, %eol
   br i1 %valid, label %consume, label %fail
 consume:
+  %p = phi i64 [ %tp, %text_eol ], [ %p_sc, %scan ]
   %bp = getelementptr i8, ptr %buf, i64 %p
   %b = load i8, ptr %bp, align 1
   %cr = icmp eq i8 %b, 13

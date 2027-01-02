@@ -13,8 +13,8 @@ declare i32 @lml_bring_to_foreground(ptr %hwnd)
 
 Request foreground activation for a live window. The OS can reject the request; check the result.
 
-- [Implementation](../../win/win.ll#L471): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L232)
+- [Implementation](../../win/win.ll#L472): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L233)
 
 ## lml_cursor_in_rect
 
@@ -24,8 +24,8 @@ declare i32 @lml_cursor_in_rect(ptr captures(none) %rect)
 
 Test the current pointer against a screen-coordinate rectangle, not client-local coordinates.
 
-- [Implementation](../../win/win.ll#L632): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L245)
+- [Implementation](../../win/win.ll#L633): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L246)
 
 ## lml_dwm_apply_window
 
@@ -35,8 +35,8 @@ declare i32 @lml_dwm_apply_window(ptr %hwnd, i32 %dark_mode, i32 %corner_pref, i
 
 Apply the requested composition preferences to a valid HWND. Check status; support depends on the Windows version.
 
-- [Implementation](../../win/win.ll#L415): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L231)
+- [Implementation](../../win/win.ll#L416): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L232)
 
 ## lml_enable_per_monitor_dpi
 
@@ -47,7 +47,7 @@ declare void @lml_enable_per_monitor_dpi()
 Set process DPI awareness early, before creating application windows. Not a per-window scaling operation.
 
 - [Implementation](../../win/win.ll#L134): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L226)
+- [Direct test](../../tests/test_win.ll#L227)
 
 ## lml_key_is_down
 
@@ -57,8 +57,8 @@ declare i32 @lml_key_is_down(i32 %vk)
 
 Query the current state of a virtual key code. The flag is a snapshot, not a queued key event.
 
-- [Implementation](../../win/win.ll#L623): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L241)
+- [Implementation](../../win/win.ll#L624): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L242)
 
 ## lml_single_instance_acquire
 
@@ -69,7 +69,7 @@ declare i32 @lml_single_instance_acquire(ptr %mutex_name_w, ptr %out_handle)
 Request a named Win32 mutex with a UTF-16 name. Check status and retain the resulting handle until single_instance_release.
 
 - [Implementation](../../win/win.ll#L79): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L164)
+- [Direct test](../../tests/test_win.ll#L165)
 
 ## lml_single_instance_release
 
@@ -80,7 +80,7 @@ declare void @lml_single_instance_release(ptr %handle)
 Release the owned single-instance handle once. A name alone cannot be used as the handle.
 
 - [Implementation](../../win/win.ll#L110): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L167)
+- [Direct test](../../tests/test_win.ll#L168)
 
 ## lml_startup_is_enabled
 
@@ -90,8 +90,8 @@ declare i32 @lml_startup_is_enabled(ptr %value_name_w)
 
 Test the user's Windows startup value by UTF-16 name, not whether its process is running.
 
-- [Implementation](../../win/win.ll#L523): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L228)
+- [Implementation](../../win/win.ll#L524): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L229)
 
 ## lml_startup_set_enabled
 
@@ -101,8 +101,8 @@ declare i32 @lml_startup_set_enabled(ptr %value_name_w, i32 %enabled)
 
 Change a named user startup entry. A nonempty UTF-16 name is required. Check the result before updating UI state.
 
-- [Implementation](../../win/win.ll#L579): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L229)
+- [Implementation](../../win/win.ll#L580): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L230)
 
 ## lml_theme_accent_rgb
 
@@ -113,7 +113,7 @@ declare i32 @lml_theme_accent_rgb(i32 %dark_mode)
 Return a packed accent color using the supplied dark-mode preference for fallback selection.
 
 - [Implementation](../../win/win.ll#L298): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L135)
+- [Direct test](../../tests/test_win.ll#L136)
 
 ## lml_theme_apps_dark
 
@@ -124,7 +124,7 @@ declare i32 @lml_theme_apps_dark()
 Read the Windows application theme preference as a dark-mode flag. Separate from the system shell preference.
 
 - [Implementation](../../win/win.ll#L283): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L235)
+- [Direct test](../../tests/test_win.ll#L236)
 
 ## lml_theme_set_menu_dark
 
@@ -135,7 +135,7 @@ declare void @lml_theme_set_menu_dark(i32 %dark_mode)
 Request dark or light menus for this process. Does not set the global desktop theme.
 
 - [Implementation](../../win/win.ll#L362): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L237)
+- [Direct test](../../tests/test_win.ll#L238)
 
 ## lml_theme_system_dark
 
@@ -146,7 +146,7 @@ declare i32 @lml_theme_system_dark()
 Read the Windows shell theme preference as a dark-mode flag. Separate from application theme.
 
 - [Implementation](../../win/win.ll#L290): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L236)
+- [Direct test](../../tests/test_win.ll#L237)
 
 ## lml_trim_working_set
 
@@ -157,7 +157,7 @@ declare void @lml_trim_working_set()
 Ask Windows to trim this process's resident pages. No guarantee of a particular memory reduction.
 
 - [Implementation](../../win/win.ll#L122): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L227)
+- [Direct test](../../tests/test_win.ll#L228)
 
 ## lml_win_system_dpi_scale
 
@@ -168,7 +168,7 @@ declare float @lml_win_system_dpi_scale()
 Return the system scaling factor relative to 96 DPI. Not the DPI value itself.
 
 - [Implementation](../../win/win.ll#L141): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L131)
+- [Direct test](../../tests/test_win.ll#L132)
 
 ## lml_win_system_icon_sizes_px
 
@@ -179,7 +179,7 @@ declare void @lml_win_system_icon_sizes_px(ptr %out_small, ptr %out_large)
 Write small and large icon sizes in physical pixels to two caller slots.
 
 - [Implementation](../../win/win.ll#L155): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L132)
+- [Direct test](../../tests/test_win.ll#L133)
 
 ## lml_work_area_for_point
 
@@ -190,7 +190,7 @@ declare void @lml_work_area_for_point(i32 %x, i32 %y, ptr captures(none) %out_wa
 Select the monitor for screen coordinates and write its work-area and DPI information to caller storage.
 
 - [Implementation](../../win/win.ll#L180): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L239)
+- [Direct test](../../tests/test_win.ll#L240)
 
 ## lml_work_area_near_cursor
 
@@ -201,4 +201,4 @@ declare void @lml_work_area_near_cursor(ptr captures(none) %out_wa)
 Write work-area and DPI information near the current cursor. This can differ from the primary display.
 
 - [Implementation](../../win/win.ll#L240): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L240)
+- [Direct test](../../tests/test_win.ll#L241)

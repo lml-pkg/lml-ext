@@ -295,7 +295,7 @@ declare i32 @lml_png_encode(ptr, ptr, ptr)
 declare i32 @lml_qoi_encode(ptr, ptr, ptr)
 declare i32 @lml_pfm_encode(ptr, ptr, ptr)
 declare i32 @lml_hdr_encode(ptr, ptr, ptr)
-declare i32 @lml_img_validate(ptr) memory(read)
+declare i32 @lml_img_validate(ptr captures(address_is_null)) nounwind memory(argmem: read)
 declare i32 @lml_exr_encode_with_compression_and_time(ptr, i32, float, ptr, ptr)
 declare i32 @lml_exr_decode(ptr, i64, ptr)
 declare i32 @lml_flip_compute(ptr, ptr, i32, i32, float, ptr, ptr)
@@ -3628,5 +3628,58 @@ entry:
   %ef = and i32 %e, %f
   %passed = and i32 %ab, %ef
   call void @lml_test_record(ptr @t_exr_read_transforms, i32 %passed)
+  call void @test_exr_fail_preserves_metadata()
+  call void @test_qoi_hdr_early_zero()
+  ret void
+}
+
+@t_exr_fail_md = private constant [42 x i8] c"exr/failed header read preserves metadata\00"
+@t_qoi_hdr_zero = private constant [46 x i8] c"img/qoi and hdr zero out_img on early failure\00"
+@img_zero_40 = private constant [40 x i8] zeroinitializer
+@short_bad_hdr = private constant [4 x i8] c"BAD!"
+
+define internal void @test_exr_fail_preserves_metadata() nounwind {
+entry:
+  %md = alloca %struct.LmlExrMetadata, align 4
+  %out = alloca %struct.LmlImage, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %md, ptr @md_sample, i64 84, i1 false)
+  call void @llvm.memset.p0.i8.i64(ptr %out, i8 0, i64 40, i1 false)
+  ; 310 bytes of @c_exr_tiled_decy has a valid header (305 bytes) but truncated offset table.
+  %rc = call i32 @lml_exr_decode_with_metadata(ptr @c_exr_tiled_decy, i64 310, ptr %out, ptr %md)
+  %same = call i32 @lml_slice_eq(ptr %md, i32 84, ptr @md_sample, i32 84, i32 0)
+  %k0 = icmp eq i32 %rc, 0
+  %k1 = icmp eq i32 %same, 1
+  %ok = and i1 %k0, %k1
+  %res = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_exr_fail_md, i32 %res)
+  ret void
+}
+
+define internal void @test_qoi_hdr_early_zero() nounwind {
+entry:
+  %im = alloca %struct.LmlImage, align 8
+  call void @llvm.memset.p0.i8.i64(ptr %im, i8 90, i64 40, i1 false)
+  %q0 = call i32 @lml_qoi_decode(ptr null, i64 0, ptr %im)
+  %qz0 = call i32 @lml_slice_eq(ptr %im, i32 40, ptr @img_zero_40, i32 40, i32 0)
+  call void @llvm.memset.p0.i8.i64(ptr %im, i8 90, i64 40, i1 false)
+  %q1 = call i32 @lml_qoi_decode(ptr @short_bad_hdr, i64 4, ptr %im)
+  %qz1 = call i32 @lml_slice_eq(ptr %im, i32 40, ptr @img_zero_40, i32 40, i32 0)
+  call void @llvm.memset.p0.i8.i64(ptr %im, i8 90, i64 40, i1 false)
+  %h0 = call i32 @lml_hdr_decode(ptr null, i64 0, ptr %im)
+  %hz0 = call i32 @lml_slice_eq(ptr %im, i32 40, ptr @img_zero_40, i32 40, i32 0)
+  call void @llvm.memset.p0.i8.i64(ptr %im, i8 90, i64 40, i1 false)
+  %h1 = call i32 @lml_hdr_decode(ptr @short_bad_hdr, i64 4, ptr %im)
+  %hz1 = call i32 @lml_slice_eq(ptr %im, i32 40, ptr @img_zero_40, i32 40, i32 0)
+  %r01 = or i32 %q0, %q1
+  %r23 = or i32 %h0, %h1
+  %rall = or i32 %r01, %r23
+  %z01 = and i32 %qz0, %qz1
+  %z23 = and i32 %hz0, %hz1
+  %zall = and i32 %z01, %z23
+  %rok = icmp eq i32 %rall, 0
+  %zok = icmp eq i32 %zall, 1
+  %ok = and i1 %rok, %zok
+  %res = zext i1 %ok to i32
+  call void @lml_test_record(ptr @t_qoi_hdr_zero, i32 %res)
   ret void
 }

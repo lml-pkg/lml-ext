@@ -118,9 +118,11 @@ entry:
   %wfx = alloca %struct.WinWaveFormatEx, align 4
   %hwo_out = alloca ptr, align 8
   %bad_cb = icmp eq ptr %mix_cb, null
-  %bad_r = icmp sle i32 %rate, 0
+  %bad_r0 = icmp sle i32 %rate, 0
+  %bad_r1 = icmp sgt i32 %rate, 384000
   %bad_c0 = icmp sle i32 %channels, 0
   %bad_c1 = icmp sgt i32 %channels, 8
+  %bad_r = or i1 %bad_r0, %bad_r1
   %bad0 = or i1 %bad_cb, %bad_r
   %bad1 = or i1 %bad_c0, %bad_c1
   %bad = or i1 %bad0, %bad1

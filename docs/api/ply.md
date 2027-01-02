@@ -22,8 +22,8 @@ declare i32 @lml_ply_read_buf(ptr %data, i64 %len, ptr captures(address_is_null)
 
 Parse borrowed PLY bytes into a triangle-only LmlPlyMesh. Check status before use, then release with `lml_ply_free`.
 
-- [Implementation](../../ply/ply.ll#L1947): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ext.ll#L458)
+- [Implementation](../../ply/ply.ll#L1968): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ext.ll#L1360)
 
 ## lml_ply_read_file
 
@@ -33,7 +33,7 @@ declare i32 @lml_ply_read_file(ptr %path, ptr captures(address_is_null) %out_mes
 
 Parse a PLY path into a triangle-only LmlPlyMesh. Check status before use, then release with `lml_ply_free`.
 
-- [Implementation](../../ply/ply.ll#L1979): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2000): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L1037)
 
 ## lml_ply_read_file_with_flags
@@ -44,7 +44,7 @@ declare i32 @lml_ply_read_file_with_flags(ptr %path, ptr captures(address_is_nul
 
 Like `lml_ply_read_file` with flags 0. Flag 1 skips all but triangles and quads and requires a retained face. Other flags fail. Release successful output with `lml_ply_free`.
 
-- [Implementation](../../ply/ply.ll#L1986): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2007): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L1253)
 
 ## lml_ply_triangle_mesh_compute_smooth_normals
@@ -55,7 +55,7 @@ declare i32 @lml_ply_triangle_mesh_compute_smooth_normals(ptr captures(address_i
 
 Update normals in a writable triangle-only LmlPlyMesh. Do not pass the mixed layout even though both use ptr.
 
-- [Implementation](../../ply/ply.ll#L2790): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2811): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L464)
 
 ## lml_ply_triquad_compute_smooth_normals
@@ -66,7 +66,7 @@ declare i32 @lml_ply_triquad_compute_smooth_normals(ptr captures(address_is_null
 
 Update normals in a writable LmlPlyTriQuadMesh with separate triangle and quad fields. Not a triangle-only descriptor.
 
-- [Implementation](../../ply/ply.ll#L2746): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2767): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L463)
 
 ## lml_ply_triquad_free
@@ -88,7 +88,7 @@ declare i32 @lml_ply_triquad_read_buf(ptr %data, i64 %len, ptr captures(address_
 
 Parse borrowed PLY bytes into a mixed LmlPlyTriQuadMesh. Check status before use, then release with `lml_ply_triquad_free`.
 
-- [Implementation](../../ply/ply.ll#L1993): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2014): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L457)
 
 ## lml_ply_triquad_read_file
@@ -99,7 +99,7 @@ declare i32 @lml_ply_triquad_read_file(ptr %path, ptr captures(address_is_null) 
 
 Parse a PLY path into a mixed LmlPlyTriQuadMesh. Check status before use, then release with `lml_ply_triquad_free`.
 
-- [Implementation](../../ply/ply.ll#L2000): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2021): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L516)
 
 ## lml_ply_triquad_read_file_with_flags
@@ -110,7 +110,7 @@ declare i32 @lml_ply_triquad_read_file_with_flags(ptr %path, ptr captures(addres
 
 Like `lml_ply_triquad_read_file` with flags 0. Flag 1 skips all but triangles and quads and requires a retained face. Other flags fail. Release successful output with `lml_ply_triquad_free`.
 
-- [Implementation](../../ply/ply.ll#L2007): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2028): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L1254)
 
 ## lml_ply_triquad_triangulate_inplace
@@ -121,7 +121,7 @@ declare i32 @lml_ply_triquad_triangulate_inplace(ptr captures(address_is_null) %
 
 Replace mixed index arrays with triangles. Retain the LmlPlyTriQuadMesh layout; reload pointers and use its destructor.
 
-- [Implementation](../../ply/ply.ll#L2472): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2493): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L529)
 
 ## lml_ply_triquad_write_file
@@ -132,7 +132,7 @@ declare i32 @lml_ply_triquad_write_file(ptr %path, ptr captures(address_is_null)
 
 Serialize a mixed LmlPlyTriQuadMesh to the specified path. The caller retains ownership of the mesh and its buffers.
 
-- [Implementation](../../ply/ply.ll#L2434): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2455): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L514)
 
 ## lml_ply_write_file
@@ -143,5 +143,5 @@ declare i32 @lml_ply_write_file(ptr %path, ptr captures(address_is_null) %mesh)
 
 Serialize a triangle-only LmlPlyMesh to the specified path. The caller retains ownership of the mesh and its buffers.
 
-- [Implementation](../../ply/ply.ll#L2410): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ply/ply.ll#L2431): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_ext.ll#L1035)

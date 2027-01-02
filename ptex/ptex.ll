@@ -665,12 +665,18 @@ copy_levels:
   br label %lv_loop
 
 lv_loop:
-  %li = phi i64 [ 0, %copy_levels ], [ %li1, %lv_loop ]
-  %lpos = phi i64 [ %ld_pos, %copy_levels ], [ %lpos1, %lv_loop ]
+  %li = phi i64 [ 0, %copy_levels ], [ %li1, %lv_next ]
+  %lpos = phi i64 [ %ld_pos, %copy_levels ], [ %lpos1, %lv_next ]
   %lop = getelementptr i64, ptr %lo_arr, i64 %li
   store i64 %lpos, ptr %lop, align 8
   %lip_sz = getelementptr %struct.LmlPtexLevelInfo, ptr %li_arr, i64 %li, i32 0
   %lv_sz = load i64, ptr %lip_sz, align 1
+  %lv_nn = icmp sge i64 %lv_sz, 0
+  %lv_rem = sub i64 %ld_end, %lpos
+  %lv_fit = icmp ule i64 %lv_sz, %lv_rem
+  %lv_ok = and i1 %lv_nn, %lv_fit
+  br i1 %lv_ok, label %lv_next, label %fail_free
+lv_next:
   %lpos1 = add i64 %lpos, %lv_sz
   %li1 = add i64 %li, 1
   %lmore = icmp slt i64 %li1, %nl64
@@ -736,7 +742,13 @@ off_loop:
   %next_off = add i64 %cur_off, %bsz64
   %oi1 = add i64 %oi, 1
   %omore = icmp slt i64 %oi1, %nf64
-  br i1 %omore, label %off_loop, label %scan_edits
+  br i1 %omore, label %off_loop, label %init_mip_store
+
+init_mip_store:
+  ; Build rfaceids from original on-disk FaceInfo before EditData overwrites fi_arr.
+  %mi_ok = call i32 @ptex_mip_store_init(ptr %out_ptex)
+  %mi_good = icmp ne i32 %mi_ok, 0
+  br i1 %mi_good, label %scan_edits, label %fail_free
 
 scan_edits:
   ; 5. Apply optional EditData section safely without signed overflow or negative offsets
@@ -856,10 +868,6 @@ ed_step_done:
   br label %ed_loop
 
 ok_ret:
-  %mi_ok = call i32 @ptex_mip_store_init(ptr %out_ptex)
-  %mi_good = icmp ne i32 %mi_ok, 0
-  br i1 %mi_good, label %ok_done, label %fail_free
-ok_done:
   ret i32 1
 
 fail_free:
@@ -1745,10 +1753,13 @@ ret_lv:
 load:
   %p_buf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 0
   %p_len = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 1
+  %p_nf = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 7
   %p_li = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 14
   %p_lo = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 15
   %fbuf = load ptr, ptr %p_buf, align 8
   %flen = load i64, ptr %p_len, align 8
+  %hdr_nf32 = load i32, ptr %p_nf, align 4
+  %hdr_nf = sext i32 %hdr_nf32 to i64
   %li_arr = load ptr, ptr %p_li, align 8
   %lo_arr = load ptr, ptr %p_lo, align 8
   %lhs_p = getelementptr %struct.LmlPtexLevelInfo, ptr %li_arr, i64 %li64, i32 1
@@ -1762,7 +1773,11 @@ load:
   %off_ok = icmp ule i64 %lof, %flen
   %rem = sub i64 %flen, %lof
   %sz_ok = icmp ule i64 %lhs, %rem
-  %nf_ok = icmp ule i64 %lnf, 67108864
+  %nf_gt0 = icmp ugt i64 %lnf, 0
+  %nf_le_hdr = icmp ule i64 %lnf, %hdr_nf
+  %nf_le_cap = icmp ule i64 %lnf, 67108864
+  %nf_ok0 = and i1 %nf_gt0, %nf_le_hdr
+  %nf_ok = and i1 %nf_ok0, %nf_le_cap
   %ok0 = and i1 %off_ok, %sz_ok
   %ok1 = and i1 %ok0, %nf_ok
   br i1 %ok1, label %alloc_lv, label %fail_lv
@@ -1790,10 +1805,13 @@ decomp_lv:
   br i1 %zg, label %offs_init, label %fail_free_lv
 offs_init:
   %data_start = add i64 %lof, %lhs
-  br label %offs_loop
-offs_loop:
+  br label %offs_chk
+offs_chk:
   %k = phi i64 [ 0, %offs_init ], [ %k1, %offs_loop ]
   %co = phi i64 [ %data_start, %offs_init ], [ %co1, %offs_loop ]
+  %k_in = icmp ult i64 %k, %lnf
+  br i1 %k_in, label %offs_loop, label %pub_lv
+offs_loop:
   %ko_p = getelementptr i64, ptr %off_a, i64 %k
   store i64 %co, ptr %ko_p, align 8
   %kf_p = getelementptr i32, ptr %fdh_a, i64 %k
@@ -1802,8 +1820,7 @@ offs_loop:
   %bsz = zext i32 %bsz32 to i64
   %co1 = add i64 %co, %bsz
   %k1 = add i64 %k, 1
-  %km = icmp ult i64 %k1, %lnf
-  br i1 %km, label %offs_loop, label %pub_lv
+  br label %offs_chk
 pub_lv:
   %f1 = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 1
   %f2 = getelementptr %struct.PtexMipLevel, ptr %lv_p, i64 0, i32 2
@@ -5474,6 +5491,12 @@ build_k:
   %fvl8 = load i8, ptr %fvl_p, align 1
   %ful32 = zext i8 %ful8 to i32
   %fvl32 = zext i8 %fvl8 to i32
+  %ful_ok = icmp ule i32 %ful32, 20
+  %fvl_ok = icmp ule i32 %fvl32, 20
+  %fres_ok = and i1 %ful_ok, %fvl_ok
+  br i1 %fres_ok, label %build_k_init, label %fail_zero
+
+build_k_init:
 
   %k0 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 0
   %k1 = getelementptr %struct.PtexKernel, ptr %k, i64 0, i32 1

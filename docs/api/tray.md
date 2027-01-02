@@ -14,7 +14,7 @@ declare i32 @lml_tray_add(ptr %tray, ptr %hicon, ptr %tip_w)
 Add the icon for the bound window with UTF-16 tooltip. Keep the icon handle valid and remove before destroying the window.
 
 - [Implementation](../../tray/tray.ll#L56): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L248)
+- [Direct test](../../tests/test_win.ll#L249)
 
 ## lml_tray_get_rect
 
@@ -24,8 +24,8 @@ declare i32 @lml_tray_get_rect(ptr captures(none) %tray, ptr %out_rect)
 
 Query a registered icon's screen rectangle. Ignore the output on failure (0).
 
-- [Implementation](../../tray/tray.ll#L198): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L252)
+- [Implementation](../../tray/tray.ll#L200): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L253)
 
 ## lml_tray_init
 
@@ -36,7 +36,7 @@ declare void @lml_tray_init(ptr captures(none) %tray, ptr %hwnd, i32 %uid, i32 %
 Bind a new descriptor to HWND, icon ID and callback message. This does not register an icon.
 
 - [Implementation](../../tray/tray.ll#L42): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L181)
+- [Direct test](../../tests/test_win.ll#L182)
 
 ## lml_tray_linux_create
 
@@ -46,8 +46,8 @@ declare ptr @lml_tray_linux_create(ptr %id_u8, ptr %title_u8, ptr %on_activate, 
 
 Create a status notifier with UTF-8 ID and title. Null on failure. Retain callbacks and context until tray_linux_destroy.
 
-- [Implementation](../../tray/tray_linux.ll#L933): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1319)
+- [Implementation](../../tray/tray_linux.ll#L941): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1370)
 
 ## lml_tray_linux_destroy
 
@@ -57,8 +57,8 @@ declare void @lml_tray_linux_destroy(ptr %tray)
 
 Unregister the notifier and release its owned state. No operations may race destruction.
 
-- [Implementation](../../tray/tray_linux.ll#L1204): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1287)
+- [Implementation](../../tray/tray_linux.ll#L1214): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1338)
 
 ## lml_tray_linux_set_icon_argb_be
 
@@ -68,8 +68,8 @@ declare void @lml_tray_linux_set_icon_argb_be(ptr %tray, i32 %w, i32 %h, ptr %pi
 
 Supply width × height pixels in big-endian ARGB byte order. This is not native little-endian u32 memory order.
 
-- [Implementation](../../tray/tray_linux.ll#L1035): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1285)
+- [Implementation](../../tray/tray_linux.ll#L1043): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1336)
 
 ## lml_tray_linux_set_menu
 
@@ -79,8 +79,8 @@ declare void @lml_tray_linux_set_menu(ptr %tray, i32 %count, ptr %items)
 
 Replace the menu using count LmlTrayMenuItem records. Keep callbacks and their targets valid while installed.
 
-- [Implementation](../../tray/tray_linux.ll#L1108): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1166)
+- [Implementation](../../tray/tray_linux.ll#L1118): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1170)
 
 ## lml_tray_linux_set_scroll_callback
 
@@ -90,8 +90,8 @@ declare void @lml_tray_linux_set_scroll_callback(ptr %tray, ptr %on_scroll_cb)
 
 Install a scroll callback for the notifier. Keep the callback live for as long as it is registered.
 
-- [Implementation](../../tray/tray_linux.ll#L1191): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1286)
+- [Implementation](../../tray/tray_linux.ll#L1201): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1337)
 
 ## lml_tray_linux_set_tooltip
 
@@ -101,8 +101,8 @@ declare void @lml_tray_linux_set_tooltip(ptr %tray, ptr %tip_u8)
 
 Update a live notifier's tooltip from terminated UTF-8 text. Use the desktop event thread.
 
-- [Implementation](../../tray/tray_linux.ll#L1082): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1197)
+- [Implementation](../../tray/tray_linux.ll#L1090): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1201)
 
 ## lml_tray_register_taskbar_created_message
 
@@ -112,8 +112,8 @@ declare i32 @lml_tray_register_taskbar_created_message(ptr %hwnd)
 
 Register the shell restart notification for this window. Use its message ID to re-add the icon.
 
-- [Implementation](../../tray/tray.ll#L224): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L182)
+- [Implementation](../../tray/tray.ll#L226): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L183)
 
 ## lml_tray_remove
 
@@ -123,8 +123,8 @@ declare i32 @lml_tray_remove(ptr captures(none) %tray)
 
 Remove the shell icon if registered. The caller retains ownership of the window and icon handle.
 
-- [Implementation](../../tray/tray.ll#L174): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L251)
+- [Implementation](../../tray/tray.ll#L176): windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_win.ll#L252)
 
 ## lml_tray_set_icon
 
@@ -135,7 +135,7 @@ declare i32 @lml_tray_set_icon(ptr captures(none) %tray, ptr %hicon)
 Update the cached borrowed HICON. An update before registration need not result in a visible icon.
 
 - [Implementation](../../tray/tray.ll#L103): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L249)
+- [Direct test](../../tests/test_win.ll#L250)
 
 ## lml_tray_set_tooltip
 
@@ -146,4 +146,4 @@ declare i32 @lml_tray_set_tooltip(ptr %tray, ptr %tip_w)
 Update the cached UTF-16 tooltip. An unregistered icon can accept text without a shell notification.
 
 - [Implementation](../../tray/tray.ll#L135): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L250)
+- [Direct test](../../tests/test_win.ll#L251)

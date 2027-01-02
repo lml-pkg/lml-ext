@@ -57,7 +57,7 @@ declare i16 @lml_bluenoise_texel_u16(ptr captures(none) %tex, i32 %tex_idx, i32 
 
 Fetch a raw blue-noise texel. Interpret the i16 as unsigned and keep the table alive.
 
-- [Implementation](../../sampling/sequences.ll#L1274): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1276): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L81)
 
 ## lml_bluenoise_unorm_f32
@@ -68,7 +68,7 @@ declare float @lml_bluenoise_unorm_f32(ptr captures(none) %tex, i32 %t, i32 %x, 
 
 Return a normalized FP32 blue-noise texel rather than the raw 16-bit pattern.
 
-- [Implementation](../../sampling/sequences.ll#L1292): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1294): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L82)
 
 ## lml_bluenoise_unorm_f64
@@ -112,7 +112,7 @@ declare i64 @lml_encode_morton2(i32 %x, i32 %y)
 
 Interleave two unsigned 32-bit coordinates into a 64-bit Morton code; not a row-major offset.
 
-- [Implementation](../../sampling/sequences.ll#L1323): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1325): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L161)
 
 ## lml_fast_owen_scramble
@@ -123,7 +123,7 @@ declare i32 @lml_fast_owen_scramble(i32 %v_in, i32 %seed)
 
 Apply the FastOwen integer permutation with the supplied seed. Not bit-equivalent to the full Owen algorithm.
 
-- [Implementation](../../sampling/sequences.ll#L953): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L955): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L311)
 
 ## lml_get_pmj02bn_sample
@@ -134,7 +134,7 @@ declare %struct.LmlVec2f @lml_get_pmj02bn_sample(ptr captures(none) %points, i32
 
 Read a normalized pair from the borrowed PMJ02BN table. Set and sample indices wrap at 5 and 65536.
 
-- [Implementation](../../sampling/sequences.ll#L1245): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1247): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L304)
 
 ## lml_get_pmj02bn_sample_f64
@@ -156,7 +156,7 @@ declare void @lml_halton_lut_init()
 
 Finish one-time digit table initialization before using the preinitialized sampling entry point.
 
-- [Implementation](../../sampling/sequences.ll#L603): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L605): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L154)
 
 ## lml_halton_scrambled_radical_inverse
@@ -167,7 +167,7 @@ declare float @lml_halton_scrambled_radical_inverse(i32 %base_idx, i64 %a_in, i3
 
 Use a prime index and a seed. This variant retains the lazy table initialization guard.
 
-- [Implementation](../../sampling/sequences.ll#L860): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L862): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L153)
 
 ## lml_halton_scrambled_radical_inverse_f64
@@ -178,7 +178,7 @@ declare double @lml_halton_scrambled_radical_inverse_f64(i32 %base_idx, i64 %a_i
 
 FP64: Compute Halton digit-permuted scrambled radical inverse in full double precision.
 
-- [Implementation](../../sampling/sequences.ll#L881): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L883): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L500)
 
 ## lml_halton_scrambled_radical_inverse_preinitialized
@@ -189,7 +189,7 @@ declare float @lml_halton_scrambled_radical_inverse_preinitialized(i32 %base_idx
 
 Call halton_lut_init first. This variant takes a prime index and skips the per-call initialization check.
 
-- [Implementation](../../sampling/sequences.ll#L845): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L847): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L155)
 
 ## lml_halton_scrambled_radical_inverse_preinitialized_f64
@@ -200,13 +200,13 @@ declare double @lml_halton_scrambled_radical_inverse_preinitialized_f64(i32 %bas
 
 FP64: Halton scrambled radical inverse entry point matching the preinitialized signature in double precision.
 
-- [Implementation](../../sampling/sequences.ll#L928): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L930): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L501)
 
 ## lml_invert_bilinear_sample
 
 ```llvm
-declare %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f %p, ptr captures(none) %w)
+declare %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f %p, ptr captures(address_is_null) %w)
 ```
 
 Recover a uniform pair for a sampled point and the same four bilinear weights. Not a density.
@@ -217,7 +217,7 @@ Recover a uniform pair for a sampled point and the same four bilinear weights. N
 ## lml_invert_bilinear_sample_f64
 
 ```llvm
-declare %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d %p, ptr captures(none) %w)
+declare %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d %p, ptr captures(address_is_null) %w)
 ```
 
 FP64: Recover a uniform double pair for a sampled bilinear point and corner weights.
@@ -321,7 +321,7 @@ declare i32 @lml_owen_scramble(i32 %v_in, i32 %seed)
 
 Scramble a 32-bit pattern recursively using its prefix and seed. Returns bits, not a normalized float.
 
-- [Implementation](../../sampling/sequences.ll#L961): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L963): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L309)
 
 ## lml_owen_scrambled_radical_inverse_base3_f32
@@ -332,7 +332,7 @@ declare float @lml_owen_scrambled_radical_inverse_base3_f32(i64 %a_in, i32 %hash
 
 Reverse and scramble base-three digits with the supplied hash and FP32 scaling.
 
-- [Implementation](../../sampling/sequences.ll#L1364): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1366): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L235)
 
 ## lml_owen_scrambled_radical_inverse_indexed
@@ -343,7 +343,7 @@ declare float @lml_owen_scrambled_radical_inverse_indexed(i32 %base_idx, i64 %a_
 
 Supply a prime-table index and a scramble hash. Reusing both gives a deterministic reversed-digit sequence.
 
-- [Implementation](../../sampling/sequences.ll#L241): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L242): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L86)
 
 ## lml_owen_scrambled_radical_inverse_indexed_f32
@@ -354,7 +354,7 @@ declare float @lml_owen_scrambled_radical_inverse_indexed_f32(i32 %base_idx, i64
 
 Scramble reversed digits with a hash and FP32 scaling. Pass the prime-table index, not the numeric base.
 
-- [Implementation](../../sampling/sequences.ll#L1418): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1420): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L234)
 
 ## lml_owen_scrambled_radical_inverse_indexed_f64
@@ -453,7 +453,7 @@ declare i32 @lml_permutation_element(i32 %i_in, i32 %l, i32 %p)
 
 Permute an unsigned index i below a positive length l with a fixed seed. The result stays below l.
 
-- [Implementation](../../sampling/sequences.ll#L175): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L176): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sample_geometry.ll#L321)
 
 ## lml_power_heuristic
@@ -497,7 +497,7 @@ declare float @lml_radical_inverse_indexed(i32 %base_idx, i64 %a_in)
 
 Pass a prime-table index, not the base. Map the integer's reversed digits to [0,1).
 
-- [Implementation](../../sampling/sequences.ll#L102): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L103): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L152)
 
 ## lml_radical_inverse_indexed_f32
@@ -508,7 +508,7 @@ declare float @lml_radical_inverse_indexed_f32(i32 %base_idx, i64 %a_in)
 
 Reverse digits using a prime index with FP32 scaling. The index is not the base itself.
 
-- [Implementation](../../sampling/sequences.ll#L1402): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1404): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L232)
 
 ## lml_radical_inverse_indexed_f64
@@ -530,7 +530,7 @@ declare float @lml_radical_inverse_with_base_f32(i64 %base, i64 %limit, float %i
 
 Supply the actual integer base, matching overflow limit and FP32 reciprocal. Do not substitute a prime-table index.
 
-- [Implementation](../../sampling/sequences.ll#L1336): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1338): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L158)
 
 ## lml_sample_bilinear
@@ -849,7 +849,7 @@ declare void @lml_sobol_prepare8(ptr noalias captures(none) %directions, ptr noa
 
 Transpose and reverse direction data for eight-wide evaluation. Supply distinct table buffers; do not pass raw tables to the prepared lookup.
 
-- [Implementation](../../sampling/sequences.ll#L1111): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1113): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L189)
 
 ## lml_sobol_sample
@@ -860,7 +860,7 @@ declare float @lml_sobol_sample(ptr captures(none) %directions, i64 %a_in, i32 %
 
 Supply a direction table, 52-bit index, dimension modulo 1024 and seed. Mode: 0 raw, 1 XOR, 2 FastOwen, 3 Owen.
 
-- [Implementation](../../sampling/sequences.ll#L1087): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1089): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L480)
 
 ## lml_sobol_sample_f64
@@ -871,7 +871,7 @@ declare double @lml_sobol_sample_f64(ptr captures(none) %directions, i64 %a_in, 
 
 FP64: Evaluate Sobol sample returning double with exact 32-bit resolution.
 
-- [Implementation](../../sampling/sequences.ll#L1098): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1100): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L468)
 
 ## lml_sobol_sample_prepared_block8
@@ -882,7 +882,7 @@ declare <8 x float> @lml_sobol_sample_prepared_block8(ptr captures(none) %revers
 
 Use reversed data from sobol_prepare8. The block index selects eight consecutive dimensions, with one seed per lane.
 
-- [Implementation](../../sampling/sequences.ll#L1224): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1226): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_sampling.ll#L191)
 
 ## lml_sobol_sample_prepared_block8_f64
@@ -893,7 +893,7 @@ declare <8 x double> @lml_sobol_sample_prepared_block8_f64(ptr captures(none) %r
 
 FP64: Evaluate an eight-wide prepared Sobol block returning eight doubles.
 
-- [Implementation](../../sampling/sequences.ll#L1235): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../sampling/sequences.ll#L1237): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L470)
 
 ## lml_uniform_cone_pdf

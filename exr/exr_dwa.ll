@@ -4172,6 +4172,7 @@ entry:
   %values = alloca [18 x ptr], align 8
   %sizes = alloca [18 x i32], align 4
   %scratch = alloca [64 x %struct.LmlExrChannelDesc], align 8
+  %meta_tmp = alloca %struct.LmlExrMetadata, align 4
   %nn = icmp ne ptr %buf, null
   %enough = icmp sge i64 %len, 16
   %in = and i1 %nn, %enough
@@ -4214,7 +4215,7 @@ maybe_copy:
   %collect = and i1 %requested, %first
   br i1 %collect, label %copy, label %check_part
 copy:
-  call void @copy_metadata(ptr %values, ptr %metadata)
+  call void @copy_metadata(ptr %values, ptr %meta_tmp)
   br label %check_part
 check_part:
   %list_p = getelementptr ptr, ptr %values, i64 0
@@ -4434,6 +4435,13 @@ success:
   %ep = getelementptr %struct.ExrHeader, ptr %header, i64 0, i32 1
   store i64 %offset, ptr %header, align 8
   store i64 %table_end, ptr %ep, align 8
+  %write_md = icmp ne ptr %metadata, null
+  br i1 %write_md, label %commit_md, label %ret_ok
+commit_md:
+  %md_val = load %struct.LmlExrMetadata, ptr %meta_tmp, align 4
+  store %struct.LmlExrMetadata %md_val, ptr %metadata, align 4
+  br label %ret_ok
+ret_ok:
   ret i32 1
 fail:
   ret i32 0

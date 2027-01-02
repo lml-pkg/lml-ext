@@ -17,7 +17,7 @@ declare float @llvm.fmuladd.f32(float, float, float)
 declare double @lml_rint(double) memory(none)
 declare float @lml_fclamp(float, float, float) memory(none)
 declare float @lml_safe_sqrtf(float) memory(none)
-declare i32 @lml_find_interval_f32(i32, ptr, float) memory(read)
+declare i32 @lml_find_interval_f32(i32, ptr captures(address_is_null), float) nounwind memory(argmem: read)
 declare %struct.LmlVec3f @lml_vec3_make(float, float, float) memory(none)
 
 ; Angle in radians (sampling azimuths, not arbitrary range reduction).
@@ -919,7 +919,7 @@ calc:
 }
 
 ; API: Recover a uniform pair for a sampled point and the same four bilinear weights. Not a density.
-define dso_local %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f %p, ptr captures(none) %w) nounwind memory(read) {
+define dso_local %struct.LmlVec2f @lml_invert_bilinear_sample(%struct.LmlVec2f %p, ptr captures(address_is_null) %w) nounwind memory(read) {
 entry:
   %px = extractvalue %struct.LmlVec2f %p, 0
   %py = extractvalue %struct.LmlVec2f %p, 1

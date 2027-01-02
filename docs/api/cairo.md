@@ -13,7 +13,7 @@ declare void @lml_cairo_clip_pop(ptr %cr)
 
 Restore the most recently pushed clip and drawing state. Only call after a matching push.
 
-- [Implementation](../../cairo/cairo.ll#L541): linux-aarch64, linux-x86_64
+- [Implementation](../../cairo/cairo.ll#L546): linux-aarch64, linux-x86_64
 - [Direct test](../../tests/test_linux_dyn.ll#L1002)
 
 ## lml_cairo_clip_push
@@ -35,7 +35,7 @@ declare void @lml_cairo_draw_text_u8(ptr %cr, ptr %family_u8, double %px_size, i
 
 Draw a UTF-8 byte span inside pixel bounds. Font family is UTF-8, size is pixels. The drawing context is borrowed.
 
-- [Implementation](../../cairo/cairo.ll#L673): linux-aarch64, linux-x86_64
+- [Implementation](../../cairo/cairo.ll#L683): linux-aarch64, linux-x86_64
 - [Direct test](../../tests/test_linux_dyn.ll#L928)
 
 ## lml_cairo_draw_text_w
@@ -46,8 +46,8 @@ declare void @lml_cairo_draw_text_w(ptr %cr, ptr %family_u8, double %px_size, i3
 
 Draw terminated UTF-16 text inside pixel bounds. Font family is UTF-8, size is pixels. The drawing context is borrowed.
 
-- [Implementation](../../cairo/cairo.ll#L807): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1434)
+- [Implementation](../../cairo/cairo.ll#L817): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1485)
 
 ## lml_cairo_measure_text_u8
 
@@ -57,7 +57,7 @@ declare void @lml_cairo_measure_text_u8(ptr %cr_in, ptr %family_u8, double %px_s
 
 Measure a UTF-8 byte span up to max_w pixels. Family is UTF-8. Supply separate width and height slots.
 
-- [Implementation](../../cairo/cairo.ll#L573): linux-aarch64, linux-x86_64
+- [Implementation](../../cairo/cairo.ll#L583): linux-aarch64, linux-x86_64
 - [Direct test](../../tests/test_linux_dyn.ll#L1047)
 
 ## lml_cairo_measure_text_w
@@ -68,7 +68,7 @@ declare void @lml_cairo_measure_text_w(ptr %cr_in, ptr %family_u8, double %px_si
 
 Measure terminated UTF-16 text up to max_w pixels. Family is UTF-8. Supply separate width and height slots.
 
-- [Implementation](../../cairo/cairo.ll#L628): linux-aarch64, linux-x86_64
+- [Implementation](../../cairo/cairo.ll#L638): linux-aarch64, linux-x86_64
 - [Direct test](../../tests/test_linux_dyn.ll#L1054)
 
 ## lml_cairo_shutdown
@@ -91,7 +91,7 @@ declare ptr @lml_cairo_surface_begin(ptr %cs, i32 %w, i32 %h, i32 %dpi, ptr %out
 Prepare width and height in pixels at the requested DPI. Borrow the returned context and canvas only while the backing surface remains live.
 
 - [Implementation](../../cairo/cairo.ll#L190): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1061)
+- [Direct test](../../tests/test_linux_dyn.ll#L1064)
 
 ## lml_cairo_surface_blit
 
@@ -102,7 +102,7 @@ declare void @lml_cairo_surface_blit(ptr %cs, ptr %dst_cr)
 Copy the current surface to the borrowed destination Cairo context, without transferring its ownership.
 
 - [Implementation](../../cairo/cairo.ll#L309): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1101)
+- [Direct test](../../tests/test_linux_dyn.ll#L1104)
 
 ## lml_cairo_surface_blit_rounded
 
@@ -146,4 +146,4 @@ declare void @lml_cairo_surface_init(ptr captures(none) %cs)
 Initialize fresh surface state. Pair with cairo_surface_destroy after the last use.
 
 - [Implementation](../../cairo/cairo.ll#L117): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1060)
+- [Direct test](../../tests/test_linux_dyn.ll#L1063)

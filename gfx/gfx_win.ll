@@ -9,7 +9,7 @@
 %struct.LmlFontCache = type { i32, i32, [4 x %struct.LmlFontSet] }
 
 ; lml/core & lml/gfx (canvas) imports
-declare ptr @memset(ptr, i32, i64)
+declare void @llvm.memset.p0.i64(ptr writeonly captures(none), i8, i64, i1 immarg)
 declare ptr @memcpy(ptr, ptr, i64)
 declare ptr @memmove(ptr, ptr, i64)
 declare i32 @lml_iclamp(i32, i32, i32)
@@ -51,7 +51,7 @@ declare dllimport i32 @DrawTextW(ptr, ptr, i32, ptr, i32)
 ; API: Initialize a fresh Win32 DIB descriptor. Call dib_ensure before drawing and dib_destroy at shutdown.
 define dso_local void @lml_dib_init(ptr captures(none) %dib) nounwind {
 entry:
-  %z = call ptr @memset(ptr %dib, i32 0, i64 40)
+  call void @llvm.memset.p0.i64(ptr align 8 %dib, i8 0, i64 40, i1 false)
   ret void
 }
 
@@ -159,7 +159,7 @@ create_dc:
   %dc_null = icmp eq ptr %dc, null
   br i1 %dc_null, label %ret0, label %create_dib
 create_dib:
-  %z = call ptr @memset(ptr %bmi, i32 0, i64 44)
+  call void @llvm.memset.p0.i64(ptr align 4 %bmi, i8 0, i64 44, i1 false)
   store i32 40, ptr %bmi, align 4
   %b4 = getelementptr i8, ptr %bmi, i64 4
   store i32 %nw, ptr %b4, align 4
@@ -291,7 +291,7 @@ mk_dc:
 have_dc:
   %use_dc = phi ptr [ %dc, %probe ], [ %ndc, %mk_dc ]
   store i32 1, ptr @g_lml_icon_checked, align 4
-  %z = call ptr @memset(ptr %lf, i32 0, i64 92)
+  call void @llvm.memset.p0.i64(ptr align 4 %lf, i8 0, i64 92, i1 false)
   %csp = getelementptr i8, ptr %lf, i64 23
   store i8 1, ptr %csp, align 1 ; DEFAULT_CHARSET
   %face = getelementptr i8, ptr %lf, i64 28
@@ -332,7 +332,7 @@ entry:
 define dso_local void @lml_font_cache_init(ptr captures(none) %fc) nounwind {
 entry:
   ; sizeof(LmlFontCache): i32(4) + i32(4) + 4 * (i32(4)+pad(4)+8*8(64) = 72) = 296 bytes
-  %z = call ptr @memset(ptr %fc, i32 0, i64 296)
+  call void @llvm.memset.p0.i64(ptr align 8 %fc, i8 0, i64 296, i1 false)
   ret void
 }
 

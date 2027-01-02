@@ -984,16 +984,6 @@ extract_screen:
   %atom_proto = call i32 @x11_intern_atom(i64 %fd, ptr @s_wm_protocols, i32 12)
   %atom_del = call i32 @x11_intern_atom(i64 %fd, ptr @s_wm_delete, i32 16)
 
-  ; Clamp initial width/height to 1..32767
-  %iw_lt1 = icmp slt i32 %init_w, 1
-  %w0 = select i1 %iw_lt1, i32 640, i32 %init_w
-  %w0_gt = icmp sgt i32 %w0, 32767
-  %w1 = select i1 %w0_gt, i32 32767, i32 %w0
-  %ih_lt1 = icmp slt i32 %init_h, 1
-  %h0 = select i1 %ih_lt1, i32 480, i32 %init_h
-  %h0_gt = icmp sgt i32 %h0, 32767
-  %h1 = select i1 %h0_gt, i32 32767, i32 %h0
-
   %wid = or i32 %res_base, 1
   %gcid = or i32 %res_base, 2
 
@@ -1009,8 +999,8 @@ extract_screen:
   call void @wr_u32_le(ptr %cw8, i32 %root_win)
   %cw16 = getelementptr i8, ptr %pkt, i64 16
   %cw18 = getelementptr i8, ptr %pkt, i64 18
-  %w16 = trunc i32 %w1 to i16
-  %h16 = trunc i32 %h1 to i16
+  %w16 = trunc i32 %init_w to i16
+  %h16 = trunc i32 %init_h to i16
   call void @wr_u16_le(ptr %cw16, i16 %w16)
   call void @wr_u16_le(ptr %cw18, i16 %h16)
   %cw22 = getelementptr i8, ptr %pkt, i64 22
@@ -1110,10 +1100,14 @@ send_min_hints:
   %mp24 = getelementptr i8, ptr %pkt, i64 24
   call void @wr_u32_le(ptr %mp24, i32 16)
   ; data[5] = min_width at offset 24 + 20 = 44; data[6] = min_height at offset 48
+  %mw_gt = icmp sgt i32 %min_w, 32767
+  %mw_c = select i1 %mw_gt, i32 32767, i32 %min_w
+  %mh_gt = icmp sgt i32 %min_h, 32767
+  %mh_c = select i1 %mh_gt, i32 32767, i32 %min_h
   %mp44 = getelementptr i8, ptr %pkt, i64 44
   %mp48 = getelementptr i8, ptr %pkt, i64 48
-  call void @wr_u32_le(ptr %mp44, i32 %min_w)
-  call void @wr_u32_le(ptr %mp48, i32 %min_h)
+  call void @wr_u32_le(ptr %mp44, i32 %mw_c)
+  call void @wr_u32_le(ptr %mp48, i32 %mh_c)
   %wr_mh = call i32 @x11_write_all(i64 %fd, ptr %pkt, i32 96)
   br label %create_gc
 
@@ -1165,8 +1159,8 @@ init_win:
   store i32 %maxr, ptr %f4, align 4
   store i32 %atom_proto, ptr %f5, align 4
   store i32 %atom_del, ptr %f6, align 4
-  store i32 %w1, ptr %f7, align 4
-  store i32 %h1, ptr %f8, align 4
+  store i32 %init_w, ptr %f7, align 4
+  store i32 %init_h, ptr %f8, align 4
   store i32 4096, ptr %f12, align 4
   store ptr %ev_buf, ptr %f13, align 8
   ret ptr %win
@@ -1318,7 +1312,7 @@ chk_extra:
   %too_many = icmp ugt i32 %ewords, 900
   %ebytes = shl i32 %ewords, 2
   %need_tot = add i32 32, %ebytes
-  br i1 %too_many, label %ret_fatal, label %chk_extra_avail
+  br i1 %too_many, label %mark_fatal, label %chk_extra_avail
 
 chk_extra_avail:
   %have_tot = icmp sge i32 %avail, %need_tot

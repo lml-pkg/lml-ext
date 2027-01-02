@@ -376,10 +376,10 @@ do_rrect:
   %x1 = fsub double %wd, %x0
   %y1 = fsub double %hd, %y0
   call void @cairo_new_sub_path(ptr %dst_cr)
-  call void @cairo_arc(ptr %dst_cr, double %x1, double %y0, double %rb, double -1.5707963267948966, double 0.0)
-  call void @cairo_arc(ptr %dst_cr, double %x1, double %y1, double %rb, double 0.0, double 1.5707963267948966)
-  call void @cairo_arc(ptr %dst_cr, double %x0, double %y1, double %rb, double 1.5707963267948966, double 3.141592653589793)
-  call void @cairo_arc(ptr %dst_cr, double %x0, double %y0, double %rb, double 3.141592653589793, double 4.71238898038469)
+  call void @cairo_arc(ptr %dst_cr, double %x1, double %y0, double %rb, double f0xBFF921FB54442D18, double 0.0)
+  call void @cairo_arc(ptr %dst_cr, double %x1, double %y1, double %rb, double 0.0, double f0x3FF921FB54442D18)
+  call void @cairo_arc(ptr %dst_cr, double %x0, double %y1, double %rb, double f0x3FF921FB54442D18, double f0x400921FB54442D18)
+  call void @cairo_arc(ptr %dst_cr, double %x0, double %y0, double %rb, double f0x400921FB54442D18, double f0x4012D97C7F3321D2)
   call void @cairo_close_path(ptr %dst_cr)
   br label %do_stroke
 do_stroke:
@@ -474,10 +474,10 @@ clip_arc:
   %crad = select i1 %cgt, double %chmin, double %rad
   %xr = fsub double %wd, %crad
   %yb = fsub double %hd, %crad
-  call void @cairo_arc(ptr %dst_cr, double %xr, double %crad, double %crad, double -1.5707963267948966, double 0.0)
-  call void @cairo_arc(ptr %dst_cr, double %xr, double %yb, double %crad, double 0.0, double 1.5707963267948966)
-  call void @cairo_arc(ptr %dst_cr, double %crad, double %yb, double %crad, double 1.5707963267948966, double 3.141592653589793)
-  call void @cairo_arc(ptr %dst_cr, double %crad, double %crad, double %crad, double 3.141592653589793, double 4.71238898038469)
+  call void @cairo_arc(ptr %dst_cr, double %xr, double %crad, double %crad, double f0xBFF921FB54442D18, double 0.0)
+  call void @cairo_arc(ptr %dst_cr, double %xr, double %yb, double %crad, double 0.0, double f0x3FF921FB54442D18)
+  call void @cairo_arc(ptr %dst_cr, double %crad, double %yb, double %crad, double f0x3FF921FB54442D18, double f0x400921FB54442D18)
+  call void @cairo_arc(ptr %dst_cr, double %crad, double %crad, double %crad, double f0x400921FB54442D18, double f0x4012D97C7F3321D2)
   call void @cairo_close_path(ptr %dst_cr)
   br label %do_clip
 do_clip:
@@ -509,6 +509,9 @@ entry:
 ; API: Save drawing state and apply the rectangular clip. Pair with cairo_clip_pop on the same context.
 define dso_local void @lml_cairo_clip_push(ptr %cr, i32 %l, i32 %t, i32 %r, i32 %b) nounwind {
 entry:
+  %ok = icmp ne ptr %cr, null
+  br i1 %ok, label %go, label %done
+go:
   call void @cairo_save(ptr %cr)
   %path = call ptr @begin_path(ptr %cr)
   %x_ok = icmp sgt i32 %r, %l
@@ -534,13 +537,20 @@ rect:
 clip:
   call void @cairo_clip(ptr %cr)
   call void @end_path(ptr %cr, ptr %path)
+  br label %done
+done:
   ret void
 }
 
 ; API: Restore the most recently pushed clip and drawing state. Only call after a matching push.
 define dso_local void @lml_cairo_clip_pop(ptr %cr) nounwind {
 entry:
+  %ok = icmp ne ptr %cr, null
+  br i1 %ok, label %go, label %done
+go:
   call void @cairo_restore(ptr %cr)
+  br label %done
+done:
   ret void
 }
 

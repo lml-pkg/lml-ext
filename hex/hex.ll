@@ -10,6 +10,7 @@ declare ptr @lml_alloc(i64) nounwind
 declare ptr @lml_realloc(ptr, i64) nounwind
 declare void @lml_free(ptr) nounwind
 declare ptr @memset(ptr, i32, i64) nounwind
+declare void @llvm.memset.p0.i64(ptr writeonly captures(none), i8, i64, i1 immarg)
 declare i32 @llvm.smin.i32(i32, i32) nounwind memory(none)
 declare i64 @llvm.abs.i64(i64, i1 immarg) nounwind memory(none)
 declare i64 @llvm.umax.i64(i64, i64) nounwind memory(none)
@@ -917,7 +918,7 @@ fail:
 ; API: Initialize a fresh empty field at the specified origin, without allocating nodes.
 define dso_local void @lml_hex_field_init(ptr captures(none) %f, i32 %sx, i32 %sy) nounwind memory(argmem: write) {
 entry:
-  %m = call ptr @memset(ptr %f, i32 0, i64 56)
+  call void @llvm.memset.p0.i64(ptr align 8 %f, i8 0, i64 56, i1 false)
   %p0 = getelementptr %struct.LmlHexField, ptr %f, i64 0, i32 0
   %p1 = getelementptr %struct.LmlHexField, ptr %f, i64 0, i32 1
   store i32 %sx, ptr %p0, align 4
@@ -940,7 +941,7 @@ entry:
   call void @lml_free(ptr %cost)
   call void @lml_free(ptr %prev)
   call void @lml_free(ptr %ht)
-  %m = call ptr @memset(ptr %f, i32 0, i64 56)
+  call void @llvm.memset.p0.i64(ptr align 8 %f, i8 0, i64 56, i1 false)
   ret void
 }
 

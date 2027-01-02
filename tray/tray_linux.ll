@@ -110,6 +110,8 @@ declare void @g_variant_unref(ptr)
 @s_p_is_menu = private unnamed_addr constant [11 x i8] c"ItemIsMenu\00", align 1
 @s_p_menu = private unnamed_addr constant [5 x i8] c"Menu\00", align 1
 @s_m_activate = private unnamed_addr constant [9 x i8] c"Activate\00", align 1
+@s_m_sec_act = private unnamed_addr constant [18 x i8] c"SecondaryActivate\00", align 1
+@s_m_ctx_menu = private unnamed_addr constant [12 x i8] c"ContextMenu\00", align 1
 @s_m_scroll = private unnamed_addr constant [7 x i8] c"Scroll\00", align 1
 
 @s_mp_ver = private unnamed_addr constant [8 x i8] c"Version\00", align 1
@@ -334,7 +336,13 @@ invoke_cb:
 chk_scr:
   %is_scr = call i32 @lml_str_eq(ptr %method, ptr @s_m_scroll)
   %scr_b = icmp ne i32 %is_scr, 0
-  br i1 %scr_b, label %do_scr, label %unsupported
+  br i1 %scr_b, label %do_scr, label %chk_noop
+chk_noop:
+  %is_sec = call i32 @lml_str_eq(ptr %method, ptr @s_m_sec_act)
+  %is_ctx = call i32 @lml_str_eq(ptr %method, ptr @s_m_ctx_menu)
+  %noop_i = or i32 %is_sec, %is_ctx
+  %noop_b = icmp ne i32 %noop_i, 0
+  br i1 %noop_b, label %reply, label %unsupported
 unsupported:
   call void @g_dbus_method_invocation_return_dbus_error(ptr %inv, ptr @s_unknown, ptr @s_unsupported)
   ret void
@@ -1081,17 +1089,19 @@ done:
 ; API: Update a live notifier's tooltip from terminated UTF-8 text. Use the desktop event thread.
 define dso_local void @lml_tray_linux_set_tooltip(ptr %tray, ptr %tip_u8) nounwind {
 entry:
+  %tip_tmp = alloca [256 x i8], align 1
   %ok1 = icmp ne ptr %tray, null
   %ok2 = icmp ne ptr %tip_u8, null
   %ok = and i1 %ok1, %ok2
   br i1 %ok, label %upd, label %done
 upd:
+  %c0 = call i32 @lml_str_copy(ptr %tip_tmp, i32 256, ptr %tip_u8)
   %tp = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 18, i64 0
-  %same = call i32 @lml_str_eq(ptr %tp, ptr %tip_u8)
+  %same = call i32 @lml_str_eq(ptr %tp, ptr %tip_tmp)
   %is_same = icmp ne i32 %same, 0
   br i1 %is_same, label %done, label %store_tip
 store_tip:
-  %c = call i32 @lml_str_copy(ptr %tp, i32 256, ptr %tip_u8)
+  %c = call i32 @lml_str_copy(ptr %tp, i32 256, ptr %tip_tmp)
   %cp = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 0
   %conn = load ptr, ptr %cp, align 8
   %hc = icmp ne ptr %conn, null

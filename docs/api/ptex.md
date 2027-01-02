@@ -13,8 +13,8 @@ declare i32 @lml_ptex_data_type(ptr captures(address_is_null) %ptex)
 
 Return stored scalar encoding: 0=u8, 1=u16, 2=binary16, 3=float. Evaluation outputs floats.
 
-- [Implementation](../../ptex/ptex.ll#L1059): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L91)
+- [Implementation](../../ptex/ptex.ll#L1067): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L100)
 
 ## lml_ptex_eval_bilinear
 
@@ -24,8 +24,8 @@ declare i32 @lml_ptex_eval_bilinear(ptr %ptex, i32 %faceid, float %u_in, float %
 
 Interpolate normalized face UVs into caller channel storage. Triangle faces use point lookup rather than quad adjacency.
 
-- [Implementation](../../ptex/ptex.ll#L3089): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L74)
+- [Implementation](../../ptex/ptex.ll#L3106): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L83)
 
 ## lml_ptex_eval_filtered
 
@@ -35,8 +35,8 @@ declare i32 @lml_ptex_eval_filtered(ptr %ptex, i32 %faceid, float %u_in, float %
 
 Filter normalized UV and its footprint into the selected channel range. Supply count floats and check success.
 
-- [Implementation](../../ptex/ptex.ll#L5332): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L182)
+- [Implementation](../../ptex/ptex.ll#L5349): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L191)
 
 ## lml_ptex_eval_point
 
@@ -46,8 +46,8 @@ declare i32 @lml_ptex_eval_point(ptr %ptex, i32 %faceid, float %u, float %v, i32
 
 Read at normalized face-local UV, not integer coordinates. Supply count floats for the chosen channel range.
 
-- [Implementation](../../ptex/ptex.ll#L2489): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L132)
+- [Implementation](../../ptex/ptex.ll#L2506): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L141)
 
 ## lml_ptex_eval_rgb
 
@@ -57,8 +57,8 @@ declare %struct.LmlVec3f @lml_ptex_eval_rgb(ptr captures(address_is_null) %ptex,
 
 Return three filtered floats for normalized face coordinates and derivatives. No caller array needed.
 
-- [Implementation](../../ptex/ptex.ll#L5611): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L93)
+- [Implementation](../../ptex/ptex.ll#L5634): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L102)
 
 ## lml_ptex_eval_scalar
 
@@ -68,8 +68,8 @@ declare float @lml_ptex_eval_scalar(ptr captures(address_is_null) %ptex, i32 %fa
 
 Return one filtered channel for normalized face UV and derivatives, not an RGB tuple.
 
-- [Implementation](../../ptex/ptex.ll#L5645): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L87)
+- [Implementation](../../ptex/ptex.ll#L5668): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L96)
 
 ## lml_ptex_face_is_constant
 
@@ -79,8 +79,8 @@ declare i32 @lml_ptex_face_is_constant(ptr %ptex, i32 %faceid)
 
 Test whether this face is encoded as constant data; this is not a content comparison.
 
-- [Implementation](../../ptex/ptex.ll#L1119): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L92)
+- [Implementation](../../ptex/ptex.ll#L1127): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L101)
 
 ## lml_ptex_face_resolution
 
@@ -90,8 +90,8 @@ declare i32 @lml_ptex_face_resolution(ptr %ptex, i32 %faceid, ptr %out_u, ptr %o
 
 Write U and V resolution to two i32 slots for the specified face. Pass a valid face index.
 
-- [Implementation](../../ptex/ptex.ll#L1072): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L138)
+- [Implementation](../../ptex/ptex.ll#L1080): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L147)
 
 ## lml_ptex_free
 
@@ -101,8 +101,8 @@ declare void @lml_ptex_free(ptr %ptex)
 
 Close the handle after all sampling threads finish. Cached face data becomes invalid.
 
-- [Implementation](../../ptex/ptex.ll#L907): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L107)
+- [Implementation](../../ptex/ptex.ll#L915): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L116)
 
 ## lml_ptex_get_face_constant
 
@@ -112,8 +112,8 @@ declare i32 @lml_ptex_get_face_constant(ptr %ptex, i32 %faceid, i32 %first_chan,
 
 Read a channel range of face-average data into count floats. Check status before reading output.
 
-- [Implementation](../../ptex/ptex.ll#L2379): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L82)
+- [Implementation](../../ptex/ptex.ll#L2396): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L91)
 
 ## lml_ptex_get_pixel
 
@@ -123,8 +123,8 @@ declare i32 @lml_ptex_get_pixel(ptr %ptex, i32 %faceid, i32 %u, i32 %v, i32 %fir
 
 Read a channel range at integer texel coordinates. Supply count floats and check status before use.
 
-- [Implementation](../../ptex/ptex.ll#L2416): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L67)
+- [Implementation](../../ptex/ptex.ll#L2433): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L76)
 
 ## lml_ptex_mesh_type
 
@@ -134,8 +134,8 @@ declare i32 @lml_ptex_mesh_type(ptr captures(address_is_null) %ptex)
 
 Identify triangle (0) versus quad (1) face layout; affects interpolation at boundaries.
 
-- [Implementation](../../ptex/ptex.ll#L1046): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L90)
+- [Implementation](../../ptex/ptex.ll#L1054): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L99)
 
 ## lml_ptex_num_channels
 
@@ -145,8 +145,8 @@ declare i32 @lml_ptex_num_channels(ptr captures(address_is_null) %ptex)
 
 Read the channel count (1–64) before choosing a channel range for lookup.
 
-- [Implementation](../../ptex/ptex.ll#L1033): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L89)
+- [Implementation](../../ptex/ptex.ll#L1041): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L98)
 
 ## lml_ptex_num_faces
 
@@ -156,8 +156,8 @@ declare i32 @lml_ptex_num_faces(ptr captures(address_is_null) %ptex)
 
 Return the number of faces in the open handle. Valid indices start at zero and exclude this count.
 
-- [Implementation](../../ptex/ptex.ll#L1020): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L163)
+- [Implementation](../../ptex/ptex.ll#L1028): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L172)
 
 ## lml_ptex_open
 
@@ -167,7 +167,7 @@ declare i32 @lml_ptex_open(ptr %path, ptr %out_ptex)
 
 Open a terminated UTF-8 path into a fresh 112-byte, 8-aligned handle. On success (1) close with `lml_ptex_free`.
 
-- [Implementation](../../ptex/ptex.ll#L886): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../ptex/ptex.ll#L894): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_image_contracts.ll#L428)
 
 ## lml_ptex_open_mem
@@ -178,8 +178,8 @@ declare i32 @lml_ptex_open_mem(ptr %buf, i64 %len, ptr %out_ptex)
 
 Copy borrowed bytes into a fresh 112-byte, 8-aligned handle. On success (1) close with `lml_ptex_free`.
 
-- [Implementation](../../ptex/ptex.ll#L879): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L128)
+- [Implementation](../../ptex/ptex.ll#L887): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_ptex.ll#L137)
 
 ## lml_ptex_set_global_yield_hook
 
@@ -190,4 +190,4 @@ declare void @lml_ptex_set_global_yield_hook(ptr %yield_fn)
 Register a shared non-reentrant callback for lazy face waits while idle. Pass null to reset.
 
 - [Implementation](../../ptex/ptex.ll#L81): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_ptex.ll#L127)
+- [Direct test](../../tests/test_ptex.ll#L136)

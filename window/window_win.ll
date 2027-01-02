@@ -589,18 +589,14 @@ after_reg:
   br i1 %w_ok, label %calc_rects, label %ret_null
 
 calc_rects:
-  %iw_lt1 = icmp slt i32 %init_w, 1
-  %iw = select i1 %iw_lt1, i32 640, i32 %init_w
-  %ih_lt1 = icmp slt i32 %init_h, 1
-  %ih = select i1 %ih_lt1, i32 480, i32 %init_h
   %r0 = getelementptr %struct.WinRect, ptr %rc, i64 0, i32 0
   %r1 = getelementptr %struct.WinRect, ptr %rc, i64 0, i32 1
   %r2 = getelementptr %struct.WinRect, ptr %rc, i64 0, i32 2
   %r3 = getelementptr %struct.WinRect, ptr %rc, i64 0, i32 3
   store i32 0, ptr %r0, align 4
   store i32 0, ptr %r1, align 4
-  store i32 %iw, ptr %r2, align 4
-  store i32 %ih, ptr %r3, align 4
+  store i32 %init_w, ptr %r2, align 4
+  store i32 %init_h, ptr %r3, align 4
   ; WS_OVERLAPPEDWINDOW = 0x00CF0000 = 13565952
   %ar1 = call i32 @AdjustWindowRectEx(ptr %rc, i32 13565952, i32 0, i32 0)
   %rl1 = load i32, ptr %r0, align 4
@@ -616,10 +612,14 @@ calc_rects:
   br i1 %has_min, label %calc_min, label %conv_title
 
 calc_min:
+  %mw_gt = icmp sgt i32 %min_w, 32767
+  %mw_c = select i1 %mw_gt, i32 32767, i32 %min_w
+  %mh_gt = icmp sgt i32 %min_h, 32767
+  %mh_c = select i1 %mh_gt, i32 32767, i32 %min_h
   store i32 0, ptr %r0, align 4
   store i32 0, ptr %r1, align 4
-  store i32 %min_w, ptr %r2, align 4
-  store i32 %min_h, ptr %r3, align 4
+  store i32 %mw_c, ptr %r2, align 4
+  store i32 %mh_c, ptr %r3, align 4
   %ar2 = call i32 @AdjustWindowRectEx(ptr %rc, i32 13565952, i32 0, i32 0)
   %ml = load i32, ptr %r0, align 4
   %mt = load i32, ptr %r1, align 4
@@ -655,8 +655,8 @@ finish_open:
   %f1 = getelementptr %struct.LmlWinGui, ptr %win, i64 0, i32 1
   %f2 = getelementptr %struct.LmlWinGui, ptr %win, i64 0, i32 2
   store ptr %hwnd, ptr %f0, align 8
-  store i32 %iw, ptr %f1, align 4
-  store i32 %ih, ptr %f2, align 4
+  store i32 %init_w, ptr %f1, align 4
+  store i32 %init_h, ptr %f2, align 4
   %win_i = ptrtoint ptr %win to i64
   %prev = call i64 @SetWindowLongPtrW(ptr %hwnd, i32 -21, i64 %win_i)
   %sw = call i32 @ShowWindow(ptr %hwnd, i32 5) ; SW_SHOW

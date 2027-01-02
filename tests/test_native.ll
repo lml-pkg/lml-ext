@@ -358,6 +358,7 @@ entry:
   call void @test_audio_loop()
   call void @test_audio_precision()
   call void @test_audio_reverse()
+  call void @test_audio_wide_mix()
   call void @test_wrap_width()
   call void @test_hex_arithmetic()
   call void @test_hex_line_ties()
@@ -650,5 +651,47 @@ entry:
   %bounds = and i1 %efgh, %ij
   %bounds_ok = zext i1 %bounds to i32
   call void @lml_test_record(ptr @a_bounds, i32 %bounds_ok)
+  ret void
+}
+
+@a_wide_mix = private constant [35 x i8] c"audio/wide_channel_mix_and_silence\00"
+
+define internal void @mix_fill_half(ptr %ctx, ptr %out, i32 %nsmp, i32 %rate, i32 %ch) nounwind {
+entry:
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %ni, %loop ]
+  %i64 = zext i32 %i to i64
+  %p = getelementptr float, ptr %out, i64 %i64
+  store float 0.5, ptr %p, align 4
+  %ni = add i32 %i, 1
+  %more = icmp slt i32 %ni, %nsmp
+  br i1 %more, label %loop, label %done
+done:
+  ret void
+}
+
+define internal void @test_audio_wide_mix() nounwind {
+entry:
+  %buf = alloca [260 x i16], align 2
+  ; Exercise the heap-backed channels > 256 path (260 channels, 1 frame).
+  call void @lml_audio_mix_s16(ptr @mix_fill_half, ptr null, ptr %buf, i32 1, i32 48000, i32 260)
+  %p0 = getelementptr [260 x i16], ptr %buf, i64 0, i64 0
+  %p259 = getelementptr [260 x i16], ptr %buf, i64 0, i64 259
+  %v0 = load i16, ptr %p0, align 2
+  %v259 = load i16, ptr %p259, align 2
+  ; Null mixer must zero-fill all 260 samples cleanly.
+  call void @lml_audio_mix_s16(ptr null, ptr null, ptr %buf, i32 1, i32 48000, i32 260)
+  %z0 = load i16, ptr %p0, align 2
+  %z259 = load i16, ptr %p259, align 2
+  %k0 = icmp eq i16 %v0, 16383
+  %k1 = icmp eq i16 %v259, 16383
+  %k2 = icmp eq i16 %z0, 0
+  %k3 = icmp eq i16 %z259, 0
+  %a0 = and i1 %k0, %k1
+  %a1 = and i1 %k2, %k3
+  %ok = and i1 %a0, %a1
+  %rc = zext i1 %ok to i32
+  call void @lml_test_record(ptr @a_wide_mix, i32 %rc)
   ret void
 }

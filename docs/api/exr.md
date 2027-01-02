@@ -24,7 +24,7 @@ declare i32 @lml_exr_decode_interleaved_f32_alloc(ptr %buf, i64 %len, ptr %out_w
 
 Decode to allocated interleaved floats, even for HALF input, in sorted channel order (plain RGB: B,G,R). On 1 free pixels with `lml_free`.
 
-- [Implementation](../../exr/exr_dwa.ll#L4447): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../exr/exr_dwa.ll#L4455): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2615)
 
 ## lml_exr_decode_with_metadata
@@ -189,7 +189,7 @@ declare i32 @lml_exr_read_metadata(ptr %buf, i64 %len, ptr %out)
 
 Inspect part-zero metadata in borrowed EXR bytes. Supply a writable LmlExrMetadata and check success before use.
 
-- [Implementation](../../exr/exr_dwa.ll#L4965): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../exr/exr_dwa.ll#L4973): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2613)
 
 ## lml_exr_read_transforms
@@ -200,7 +200,7 @@ declare i32 @lml_exr_read_transforms(ptr %buf, i64 %len, ptr captures(address_is
 
 Inspect the first header in borrowed EXR bytes. Return -1 on error or a presence mask (1 for worldToCamera, 2 for worldToNDC). Each output is null or 16 writable floats in file order. Absent attributes leave their outputs untouched.
 
-- [Implementation](../../exr/exr_dwa.ll#L4995): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../exr/exr_dwa.ll#L5003): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L3566)
 
 ## lml_exr_set_default_render_time_sec

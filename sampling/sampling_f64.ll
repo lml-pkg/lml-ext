@@ -14,7 +14,7 @@ declare void @lml_sincos(double, ptr captures(none), ptr captures(none))
 declare double @lml_log(double) memory(none)
 declare double @lml_dclamp(double, double, double) memory(none)
 declare double @lml_safe_sqrt_f64(double) memory(none)
-declare i32 @lml_find_interval_f64(i32, ptr, double) memory(read)
+declare i32 @lml_find_interval_f64(i32, ptr captures(address_is_null), double) nounwind memory(argmem: read)
 declare %struct.LmlVec3d @lml_vec3_make_f64(double, double, double) memory(none)
 
 ; Separate the low product without requiring a hardware FMA on baseline targets.
@@ -1297,7 +1297,7 @@ entry:
   ret double %r
 }
 
-declare ptr @memset(ptr, i32, i64) nounwind memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr writeonly captures(none), i8, i64, i1 immarg)
 
 ; Split a nonnegative finite double into an integer significand of at
 ; most 53 bits and an exponent. Subnormals have no implicit leading bit.
@@ -1409,7 +1409,7 @@ entry:
   %pdf = icmp eq i32 %mode, 0
   %marginal = icmp eq i32 %mode, 2
   %eighth = sub i32 %half, 2
-  %zeroed = call ptr @memset(ptr %acc, i32 0, i64 1408) nobuiltin
+  call void @llvm.memset.p0.i64(ptr align 8 %acc, i8 0, i64 1408, i1 false)
   br label %corners
 corners:
   %k = phi i32 [ 0, %entry ], [ %nk, %next ]
@@ -1702,7 +1702,7 @@ calc:
 }
 
 ; API: FP64: Recover a uniform double pair for a sampled bilinear point and corner weights.
-define dso_local %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d %p, ptr captures(none) %w) nounwind memory(read) {
+define dso_local %struct.LmlVec2d @lml_invert_bilinear_sample_f64(%struct.LmlVec2d %p, ptr captures(address_is_null) %w) nounwind memory(read) {
 entry:
   %px = extractvalue %struct.LmlVec2d %p, 0
   %py = extractvalue %struct.LmlVec2d %p, 1

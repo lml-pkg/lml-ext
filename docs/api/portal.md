@@ -14,7 +14,7 @@ declare i32 @lml_portal_accent_color_rgb(i32 %dark_mode)
 Query a packed RGB accent. Pass the current dark-mode preference for fallback selection.
 
 - [Implementation](../../portal/portal.ll#L596): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1337)
+- [Direct test](../../tests/test_linux_dyn.ll#L1388)
 
 ## lml_portal_color_scheme_dark
 
@@ -25,7 +25,7 @@ declare i32 @lml_portal_color_scheme_dark()
 Query the desktop preference. Unavailable portal falls back to a non-dark result.
 
 - [Implementation](../../portal/portal.ll#L459): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1329)
+- [Direct test](../../tests/test_linux_dyn.ll#L1380)
 
 ## lml_portal_rd_is_ready
 
@@ -36,7 +36,7 @@ declare i32 @lml_portal_rd_is_ready()
 Return whether the portal input session is ready now. State can change before the next call.
 
 - [Implementation](../../portal/portal.ll#L1456): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1288)
+- [Direct test](../../tests/test_linux_dyn.ll#L1339)
 
 ## lml_portal_rd_release_modifiers
 
@@ -47,7 +47,7 @@ declare void @lml_portal_rd_release_modifiers()
 Request modifier releases for an active portal session. No-op while disconnected.
 
 - [Implementation](../../portal/portal.ll#L1507): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1326)
+- [Direct test](../../tests/test_linux_dyn.ll#L1377)
 
 ## lml_portal_rd_send_ctrl_key
 
@@ -58,7 +58,7 @@ declare i32 @lml_portal_rd_send_ctrl_key(i32 %keycode)
 Submit a Control chord for an evdev key through the active session. Returns 0 when unavailable.
 
 - [Implementation](../../portal/portal.ll#L1521): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1325)
+- [Direct test](../../tests/test_linux_dyn.ll#L1376)
 
 ## lml_portal_rd_send_key
 
@@ -69,7 +69,7 @@ declare i32 @lml_portal_rd_send_key(i32 %keycode, i32 %state)
 Submit an evdev key code and press/release flag to the authorized session. Check status; no event without a ready session.
 
 - [Implementation](../../portal/portal.ll#L1463): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1324)
+- [Direct test](../../tests/test_linux_dyn.ll#L1375)
 
 ## lml_portal_rd_start
 
@@ -80,7 +80,7 @@ declare void @lml_portal_rd_start(ptr %restore_token_opt, ptr %on_token_cb, ptr 
 Request a remote-desktop session through the portal. An optional restore token does not guarantee readiness; retain callback and context.
 
 - [Implementation](../../portal/portal.ll#L1420): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1323)
+- [Direct test](../../tests/test_linux_dyn.ll#L1374)
 
 ## lml_portal_shortcuts_start
 
@@ -91,7 +91,7 @@ declare void @lml_portal_shortcuts_start(ptr %id_u8, ptr %desc_u8, ptr %trigger_
 Begin a portal shortcut request with UTF-8 arguments. Retain callback and context; completion and triggers are asynchronous.
 
 - [Implementation](../../portal/portal.ll#L1051): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1322)
+- [Direct test](../../tests/test_linux_dyn.ll#L1373)
 
 ## lml_portal_stop
 
@@ -102,7 +102,7 @@ declare void @lml_portal_stop()
 Stop shared portal activity before releasing callback storage. Do not race new registrations.
 
 - [Implementation](../../portal/portal.ll#L1543): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1289)
+- [Direct test](../../tests/test_linux_dyn.ll#L1340)
 
 ## lml_portal_watch_accent_color
 
@@ -113,7 +113,7 @@ declare void @lml_portal_watch_accent_color(ptr %on_accent_cb, ptr %userdata)
 Register a callback receiving packed RGB and borrowed user data. Keep both live through portal shutdown.
 
 - [Implementation](../../portal/portal.ll#L738): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1338)
+- [Direct test](../../tests/test_linux_dyn.ll#L1389)
 
 ## lml_portal_watch_color_scheme
 
@@ -124,4 +124,4 @@ declare void @lml_portal_watch_color_scheme(ptr %on_dark_cb, ptr %userdata)
 Register a callback receiving the dark flag and borrowed user data. Keep them live until portal_stop.
 
 - [Implementation](../../portal/portal.ll#L729): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1330)
+- [Direct test](../../tests/test_linux_dyn.ll#L1381)

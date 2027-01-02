@@ -1315,11 +1315,16 @@ ret_const:
 }
 
 ; API: Inspect the accessor's error state, not the sampled value. Do not share a mutable accessor across workers.
-define dso_local i32 @lml_nanovdb_accessor_error(ptr captures(none) %acc) nounwind memory(argmem: read) {
+define dso_local i32 @lml_nanovdb_accessor_error(ptr captures(address_is_null) %acc) nounwind memory(argmem: read) {
 entry:
+  %an = icmp eq ptr %acc, null
+  br i1 %an, label %ret_zero, label %read
+read:
   %err = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 10
   %status = load i32, ptr %err, align 4
   ret i32 %status
+ret_zero:
+  ret i32 0
 }
 
 ; Fast inline LeafNode cache probe (caller already validated acc/grid/data/gtype == 1)

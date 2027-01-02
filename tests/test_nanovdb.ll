@@ -51,8 +51,14 @@ entry:
   call void @lml_test_record(ptr @t_inactive, i32 %inactive)
   %box_safe = call i32 @test_box_safety()
   call void @lml_test_record(ptr @t_box_safe, i32 %box_safe)
+  %null_acc = call i32 @lml_nanovdb_accessor_error(ptr null)
+  %na_ok = icmp eq i32 %null_acc, 0
+  %na_i = zext i1 %na_ok to i32
+  call void @lml_test_record(ptr @t_null_acc, i32 %na_i)
   ret void
 }
+
+@t_null_acc = private constant [34 x i8] c"nanovdb/null accessor error guard\00"
 
 ; Tiny v32 density grid: a single root tile (0.75) over background 0.25.
 ; The malformed variant has a child offset past end-of-grid.

@@ -19,6 +19,7 @@ declare i32 @llvm.ctlz.i32(i32, i1)
 declare i64 @llvm.cttz.i64(i64, i1)
 declare i64 @lml_mix_bits(i64) memory(none)
 declare i64 @lml_hash_u64(i64, i64) memory(none)
+declare void @lml_cpu_relax()
 
 @g_halton_lut_ready = internal global i32 0, align 4
 @g_halton_b2_mask = internal global i64 0, align 8
@@ -584,6 +585,7 @@ chk_busy:
   br i1 %busy, label %wait_yield, label %try_claim
 wait_yield:
   ; Recheck the acquire load until the one-time table build is published.
+  call void @lml_cpu_relax()
   br label %check
 try_claim:
   %cx = cmpxchg ptr @g_halton_lut_ready, i32 0, i32 1 acq_rel acquire, align 4

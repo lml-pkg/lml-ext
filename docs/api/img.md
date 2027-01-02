@@ -13,7 +13,7 @@ declare i32 @lml_hdr_decode(ptr %buf, i64 %len, ptr %out_img)
 
 Decode HDR bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
-- [Implementation](../../img/pfm_qoi_hdr.ll#L1034): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/pfm_qoi_hdr.ll#L1030): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L1903)
 
 ## lml_hdr_encode
@@ -24,7 +24,7 @@ declare i32 @lml_hdr_encode(ptr %img, ptr %out_buf, ptr %out_len)
 
 Encode a borrowed image as HDR. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
-- [Implementation](../../img/pfm_qoi_hdr.ll#L1736): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/pfm_qoi_hdr.ll#L1728): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_image_contracts.ll#L306)
 
 ## lml_img_bytes_per_channel
@@ -244,5 +244,5 @@ declare i32 @lml_qoi_encode(ptr %img, ptr %out_buf, ptr %out_len)
 
 Encode a borrowed image as QOI. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
-- [Implementation](../../img/pfm_qoi_hdr.ll#L757): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../img/pfm_qoi_hdr.ll#L753): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_img.ll#L2265)

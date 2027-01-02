@@ -13,7 +13,7 @@ declare void @lml_window_close(ptr %win)
 
 Release an open window on its owning thread. Null is ignored.
 
-- [Implementation](../../window/window_linux.ll#L1192): linux-aarch64, linux-x86_64
+- [Implementation](../../window/window_linux.ll#L1186): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L12): macos-aarch64
 - [Implementation](../../window/window_win.ll#L695): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L30)
@@ -39,7 +39,7 @@ declare i32 @lml_window_poll_event(ptr %win, i32 %timeout_ms, ptr captures(none)
 
 Poll into a writable 56-byte event record with a millisecond timeout. Return 1 for an event, 0 for timeout, negative for failure.
 
-- [Implementation](../../window/window_linux.ll#L1256): linux-aarch64, linux-x86_64
+- [Implementation](../../window/window_linux.ll#L1250): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L26): macos-aarch64
 - [Implementation](../../window/window_win.ll#L762): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L140)
@@ -52,7 +52,7 @@ declare i32 @lml_window_present(ptr %win, ptr captures(address_is_null) %xrgb_u3
 
 Present width by height tightly packed XRGB8888 pixels. Return zero on failure.
 
-- [Implementation](../../window/window_linux.ll#L1428): linux-aarch64, linux-x86_64
+- [Implementation](../../window/window_linux.ll#L1422): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L33): macos-aarch64
 - [Implementation](../../window/window_win.ll#L844): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L141)
@@ -65,7 +65,7 @@ declare void @lml_window_size(ptr %win, ptr captures(none) %out_w, ptr captures(
 
 Write the current client size in pixels to two i32 outputs. Null handle yields zeros.
 
-- [Implementation](../../window/window_linux.ll#L1237): linux-aarch64, linux-x86_64
+- [Implementation](../../window/window_linux.ll#L1231): linux-aarch64, linux-x86_64
 - [Implementation](../../window/window_macos.ll#L18): macos-aarch64
 - [Implementation](../../window/window_win.ll#L717): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L139)

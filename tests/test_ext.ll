@@ -263,7 +263,7 @@ declare %struct.LmlBounds3f @lml_bounds3_empty() memory(none)
 declare %struct.LmlBounds3f @lml_bounds3_union_box(%struct.LmlBounds3f, %struct.LmlBounds3f) memory(none)
 declare float @lml_bounds3_surface_area(%struct.LmlBounds3f) memory(none)
 declare void @lml_xform_perspective_fov_deg(float, float, float, ptr captures(none))
-declare %struct.LmlBounds3f @lml_xform_apply_bounds(ptr captures(none), %struct.LmlBounds3f) memory(read)
+declare %struct.LmlBounds3f @lml_xform_apply_bounds(ptr captures(none), %struct.LmlBounds3f) nounwind memory(argmem: read)
 declare %struct.LmlVec3f @lml_eval_cubic_bezier(ptr captures(none), float, ptr)
 
 ; Duplicate rows can leave a nonzero pivot after rounded elimination.
@@ -1343,5 +1343,36 @@ entry:
   %broken3 = call i32 @ply_file_case(ptr %path, ptr @filter_bad, i64 200, i32 1, i1 false, i1 false)
   %broken3_ok = and i32 %broken2_ok, %broken3
   call void @lml_test_record(ptr @t_filter_broken, i32 %broken3_ok)
+  call void @test_ply_long_comment()
+  ret void
+}
+
+@t_ply_long_comment = private constant [37 x i8] c"ply/long comment and obj_info tokens\00"
+@ply_long_comment = private constant [407 x i8] c"ply\0Aformat ascii 1.0\0Acomment https://example.com/datasets/meshes/2026/very-long-single-token-url-exceeding-sixty-three-bytes-easily/model.ply\0Aobj_info provenance_token_without_spaces_012345678901234567890123456789012345678901234567890123456789_end\0Aelement vertex 3\0Aproperty float x\0Aproperty float y\0Aproperty float z\0Aelement face 1\0Aproperty list uchar int vertex_indices\0Aend_header\0A0 0 0\0A1 0 0\0A0 1 0\0A3 0 1 2\0A"
+@ply_nul_comment = private constant [196 x i8] c"ply\0Aformat ascii 1.0\0Acomment bad\00nul\0Aelement vertex 3\0Aproperty float x\0Aproperty float y\0Aproperty float z\0Aelement face 1\0Aproperty list uchar int vertex_indices\0Aend_header\0A0 0 0\0A1 0 0\0A0 1 0\0A3 0 1 2\0A"
+
+define internal void @test_ply_long_comment() nounwind {
+entry:
+  %mesh = alloca %struct.LmlPlyMesh, align 8
+  %bad = alloca %struct.LmlPlyMesh, align 8
+  store %struct.LmlPlyMesh zeroinitializer, ptr %mesh, align 8
+  store %struct.LmlPlyMesh zeroinitializer, ptr %bad, align 8
+  %ok_long = call i32 @lml_ply_read_buf(ptr @ply_long_comment, i64 407, ptr %mesh)
+  %nv_p = getelementptr %struct.LmlPlyMesh, ptr %mesh, i64 0, i32 0
+  %nt_p = getelementptr %struct.LmlPlyMesh, ptr %mesh, i64 0, i32 1
+  %nv = load i32, ptr %nv_p, align 4
+  %nt = load i32, ptr %nt_p, align 4
+  call void @lml_ply_free(ptr %mesh)
+  %ok_nul = call i32 @lml_ply_read_buf(ptr @ply_nul_comment, i64 196, ptr %bad)
+  call void @lml_ply_free(ptr %bad)
+  %c0 = icmp eq i32 %ok_long, 1
+  %c1 = icmp eq i32 %nv, 3
+  %c2 = icmp eq i32 %nt, 1
+  %c3 = icmp eq i32 %ok_nul, 0
+  %a0 = and i1 %c0, %c1
+  %a1 = and i1 %c2, %c3
+  %pass = and i1 %a0, %a1
+  %rc = zext i1 %pass to i32
+  call void @lml_test_record(ptr @t_ply_long_comment, i32 %rc)
   ret void
 }

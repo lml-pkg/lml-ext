@@ -8,6 +8,7 @@
 
 ; lml/core & lml/fs imports
 declare ptr @memset(ptr, i32, i64)
+declare void @lml_cpu_relax()
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_push_u8(ptr, i8)
@@ -270,7 +271,10 @@ entry:
 acquire:
   %busy = atomicrmw xchg ptr @list_busy, i8 1 acquire
   %locked = icmp eq i8 %busy, 0
-  br i1 %locked, label %start, label %acquire
+  br i1 %locked, label %start, label %spin
+spin:
+  call void @lml_cpu_relax()
+  br label %acquire
 start:
   %head = load ptr, ptr @listeners
   %add = icmp ne ptr %insert, null

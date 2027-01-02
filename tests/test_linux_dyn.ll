@@ -1055,6 +1055,9 @@ entry:
   %w_z2 = load i32, ptr %mw, align 4
   call void @lml_cairo_measure_text_w(ptr null, ptr @s_sans, double 1.400000e+01, i32 400, ptr null, i32 100, ptr null, ptr %mh)
   %h_z2 = load i32, ptr %mh, align 4
+  ; Null cr guards on clip push/pop must be safe no-ops.
+  call void @lml_cairo_clip_push(ptr null, i32 0, i32 0, i32 10, i32 10)
+  call void @lml_cairo_clip_pop(ptr null)
 
   ; 2. blit_rounded_at with rad=0.0, has_border=1 must draw full-opacity red border at (0,0) and (10,0)
   call void @lml_cairo_surface_init(ptr %cs)
@@ -1155,6 +1158,7 @@ define internal void @test_tray_regress() nounwind {
 entry:
   %tray = alloca %struct.LmlTrayLinux, align 8
   %tip_src = alloca [280 x i8], align 1
+  %tip4_src = alloca [264 x i8], align 1
   %lbl_src = alloca [140 x i8], align 1
   %item = alloca %struct.LmlTrayMenuItem, align 8
 
@@ -1198,13 +1202,56 @@ after_tip:
   %tray_tip = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 18, i64 0
   %tip_valid = call i32 @g_utf8_validate(ptr %tray_tip, i64 -1, ptr null)
   %tip_len = call i32 @lml_str_len(ptr %tray_tip)
+  ; Re-passing the same over-length UTF-8 tooltip must compare against the truncated copy
+  ; and skip D-Bus emission (invalid sentinel conn would crash if emit_signal ran).
+  %conn_p = getelementptr %struct.LmlTrayLinux, ptr %tray, i64 0, i32 0
+  store ptr inttoptr (i64 1 to ptr), ptr %conn_p, align 8
+  call void @lml_tray_linux_set_tooltip(ptr %tray, ptr %tip_src)
+  store ptr null, ptr %conn_p, align 8
   %tip_gv = call ptr @g_variant_new_string(ptr %tray_tip)
   %tip_gv_ok = icmp ne ptr %tip_gv, null
-  br i1 %tip_gv_ok, label %unref_tgv, label %prep_lbl
+  br i1 %tip_gv_ok, label %unref_tgv, label %prep_tip4
 
 unref_tgv:
   %tref = call ptr @g_variant_ref_sink(ptr %tip_gv)
   call void @g_variant_unref(ptr %tref)
+  br label %prep_tip4
+
+prep_tip4:
+  ; 2b. 261-byte 4-byte UTF-8 tooltip ("a" + 65 * U+1F600) must truncate to 253 bytes (1 + 63*4)
+  ;     and deduplicate on repeated calls without emitting D-Bus signals.
+  store i8 97, ptr %tip4_src, align 1
+  br label %fill_tip4
+
+fill_tip4:
+  %t4i = phi i32 [ 0, %prep_tip4 ], [ %t4i1, %fill_tip4 ]
+  %t4o0 = shl i32 %t4i, 2
+  %t4o1 = add i32 %t4o0, 1
+  %t4o1_64 = zext i32 %t4o1 to i64
+  %t4o2_64 = add i64 %t4o1_64, 1
+  %t4o3_64 = add i64 %t4o1_64, 2
+  %t4o4_64 = add i64 %t4o1_64, 3
+  %t4p1 = getelementptr i8, ptr %tip4_src, i64 %t4o1_64
+  %t4p2 = getelementptr i8, ptr %tip4_src, i64 %t4o2_64
+  %t4p3 = getelementptr i8, ptr %tip4_src, i64 %t4o3_64
+  %t4p4 = getelementptr i8, ptr %tip4_src, i64 %t4o4_64
+  store i8 -16, ptr %t4p1, align 1 ; 0xF0
+  store i8 -97, ptr %t4p2, align 1 ; 0x9F
+  store i8 -104, ptr %t4p3, align 1 ; 0x98
+  store i8 -128, ptr %t4p4, align 1 ; 0x80
+  %t4i1 = add i32 %t4i, 1
+  %t4more = icmp slt i32 %t4i1, 65
+  br i1 %t4more, label %fill_tip4, label %after_tip4
+
+after_tip4:
+  %t4end = getelementptr i8, ptr %tip4_src, i64 261
+  store i8 0, ptr %t4end, align 1
+  call void @lml_tray_linux_set_tooltip(ptr %tray, ptr %tip4_src)
+  %tip4_valid = call i32 @g_utf8_validate(ptr %tray_tip, i64 -1, ptr null)
+  %tip4_len = call i32 @lml_str_len(ptr %tray_tip)
+  store ptr inttoptr (i64 1 to ptr), ptr %conn_p, align 8
+  call void @lml_tray_linux_set_tooltip(ptr %tray, ptr %tip4_src)
+  store ptr null, ptr %conn_p, align 8
   br label %prep_lbl
 
 prep_lbl:
@@ -1264,15 +1311,19 @@ finish:
   %k5 = icmp eq i32 %cnt1, 1
   %k6 = icmp ne i32 %lbl_valid, 0
   %k7 = icmp eq i32 %lbl_len, 126
+  %k8 = icmp ne i32 %tip4_valid, 0
+  %k9 = icmp eq i32 %tip4_len, 253
   %a1 = and i1 %k1, %k2
   %a2 = and i1 %k3, %k4
   %a3 = and i1 %tip_gv_ok, %k5
   %a4 = and i1 %k6, %k7
+  %a5 = and i1 %k8, %k9
   %a12 = and i1 %a1, %a2
   %a34 = and i1 %a3, %a4
   %a14 = and i1 %a12, %a34
   %label_ok = and i1 %a14, %lbl_gv_ok
-  %ok = and i1 %label_ok, %empty
+  %tip4_ok = and i1 %label_ok, %a5
+  %ok = and i1 %tip4_ok, %empty
   %oki = zext i1 %ok to i32
   call void @lml_test_record(ptr @t_tray_reg, i32 %oki)
   ret void

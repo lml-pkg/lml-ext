@@ -19,7 +19,7 @@ declare dllimport i32 @SetProcessWorkingSetSize(ptr, i64, i64)
 declare dllimport i32 @GetModuleFileNameW(ptr, ptr, i32)
 declare dllimport ptr @GetModuleHandleW(ptr)
 declare dllimport i32 @CompareStringOrdinal(ptr, i32, ptr, i32, i32)
-declare dllimport ptr @LoadLibraryW(ptr)
+declare dllimport ptr @LoadLibraryExW(ptr, ptr, i32)
 declare dllimport ptr @GetProcAddress(ptr, ptr)
 declare dllimport ptr @CreateMutexW(ptr, i32, ptr)
 declare dllimport i32 @CloseHandle(ptr)
@@ -201,7 +201,7 @@ get_dpi:
   %dok2 = icmp ugt i32 %dpi0, 0
   %dok = and i1 %dok1, %dok2
   %dpi = select i1 %dok, i32 %dpi0, i32 96
-  %df = sitofp i32 %dpi to float
+  %df = uitofp i32 %dpi to float
   %scale = fdiv float %df, 9.600000e+01
   ; MONITORINFO.rcWork @ offset 20
   %pl = getelementptr i8, ptr %mi, i64 20
@@ -374,7 +374,8 @@ do_load:
   %supported = call i1 @supports_preferred_app_mode()
   br i1 %supported, label %load_ux, label %done
 load_ux:
-  %hm = call ptr @LoadLibraryW(ptr @w_lml_uxtheme)
+  ; LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x0800 (2048) prevents CWD DLL hijacking
+  %hm = call ptr @LoadLibraryExW(ptr @w_lml_uxtheme, ptr null, i32 2048)
   %hm_ok = icmp ne ptr %hm, null
   br i1 %hm_ok, label %resolve, label %done
 resolve:

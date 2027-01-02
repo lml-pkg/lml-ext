@@ -435,9 +435,11 @@ entry:
   %idx_arr = alloca [64 x i32], align 4
   %null_b = icmp eq ptr %buf, null
   %null_o = icmp eq ptr %out_img, null
+  br i1 %null_o, label %fail, label %clear
+clear:
+  call void @llvm.memset.p0.i8.i64(ptr %out_img, i8 0, i64 40, i1 false)
   %lt22 = icmp slt i64 %len, 22
-  %bad0 = or i1 %null_b, %null_o
-  %bad = or i1 %bad0, %lt22
+  %bad = or i1 %null_b, %lt22
   br i1 %bad, label %fail, label %chk_hdr
 
 chk_hdr:
@@ -734,12 +736,6 @@ fail_img:
   call void @lml_img_free(ptr %out_img)
   ret i32 0
 fail:
-  %has_o_f = icmp ne ptr %out_img, null
-  br i1 %has_o_f, label %zero_o_f, label %ret0_f
-zero_o_f:
-  call void @llvm.memset.p0.i8.i64(ptr %out_img, i8 0, i64 40, i1 false)
-  br label %ret0_f
-ret0_f:
   ret i32 0
 }
 
@@ -1039,9 +1035,11 @@ entry:
   %end_p = alloca ptr, align 8
   %null_b = icmp eq ptr %buf, null
   %null_o = icmp eq ptr %out_img, null
+  br i1 %null_o, label %fail, label %clear
+clear:
+  call void @llvm.memset.p0.i8.i64(ptr %out_img, i8 0, i64 40, i1 false)
   %lt12 = icmp slt i64 %len, 12
-  %bad0 = or i1 %null_b, %null_o
-  %bad = or i1 %bad0, %lt12
+  %bad = or i1 %null_b, %lt12
   br i1 %bad, label %fail, label %chk_magic
 
 chk_magic:
@@ -1723,12 +1721,6 @@ fail_img:
   call void @lml_img_free(ptr %out_img)
   ret i32 0
 fail:
-  %has_o_hf = icmp ne ptr %out_img, null
-  br i1 %has_o_hf, label %zero_o_hf, label %ret0_hf
-zero_o_hf:
-  call void @llvm.memset.p0.i8.i64(ptr %out_img, i8 0, i64 40, i1 false)
-  br label %ret0_hf
-ret0_hf:
   ret i32 0
 }
 

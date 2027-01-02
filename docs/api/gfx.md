@@ -168,7 +168,7 @@ declare void @lml_dib_begin_canvas(ptr captures(none) %dib, ptr captures(none) %
 Borrow the live bitmap in a canvas. Use dimensions within its allocation and stop drawing before resizing or destroying it.
 
 - [Implementation](../../gfx/gfx_win.ll#L222): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L261)
+- [Direct test](../../tests/test_win.ll#L262)
 
 ## lml_dib_destroy
 
@@ -179,7 +179,7 @@ declare void @lml_dib_destroy(ptr captures(none) %dib)
 Release owned drawing resources; stop using the borrowed pixel buffer and DC first.
 
 - [Implementation](../../gfx/gfx_win.ll#L59): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L103)
+- [Direct test](../../tests/test_win.ll#L104)
 
 ## lml_dib_ensure
 
@@ -190,7 +190,7 @@ declare i32 @lml_dib_ensure(ptr captures(none) %dib, i32 %w, i32 %h, i32 %grow_o
 Ensure the requested backing dimensions; grow_only permits reuse of larger storage. Reload borrowed views after a resize.
 
 - [Implementation](../../gfx/gfx_win.ll#L116): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L65)
+- [Direct test](../../tests/test_win.ll#L66)
 
 ## lml_dib_init
 
@@ -201,7 +201,7 @@ declare void @lml_dib_init(ptr captures(none) %dib)
 Initialize a fresh Win32 DIB descriptor. Call dib_ensure before drawing and dib_destroy at shutdown.
 
 - [Implementation](../../gfx/gfx_win.ll#L52): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L64)
+- [Direct test](../../tests/test_win.ll#L65)
 
 ## lml_dib_present
 
@@ -212,7 +212,7 @@ declare i32 @lml_dib_present(ptr captures(none) %dib, ptr %dst_dc, i32 %w, i32 %
 Copy the requested pixel dimensions to a borrowed destination DC. Check status; no ownership transfer.
 
 - [Implementation](../../gfx/gfx_win.ll#L243): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L264)
+- [Direct test](../../tests/test_win.ll#L265)
 
 ## lml_draw_glyph
 
@@ -223,7 +223,7 @@ declare void @lml_draw_glyph(ptr %dc, ptr %hfont, i16 %codepoint, i32 %l, i32 %t
 Draw one i16 character in the pixel rectangle, not an arbitrary Unicode string. Borrow the DC and font.
 
 - [Implementation](../../gfx/gfx_win.ll#L640): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L98)
+- [Direct test](../../tests/test_win.ll#L99)
 
 ## lml_fb_blit_rgba
 
@@ -432,7 +432,7 @@ declare ptr @lml_font_cache_borrow(ptr %fc, ptr %dc, i32 %dpi_in, ptr %specs, i3
 Borrow a cached font by slot. Keep immutable specs and strings alive. Do not DeleteObject or use the font across cache invalidation.
 
 - [Implementation](../../gfx/gfx_win.ll#L388): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L104)
+- [Direct test](../../tests/test_win.ll#L105)
 
 ## lml_font_cache_destroy
 
@@ -443,7 +443,7 @@ declare void @lml_font_cache_destroy(ptr captures(none) %fc)
 Release cache-owned fonts. Borrowed handles must no longer be selected into a DC.
 
 - [Implementation](../../gfx/gfx_win.ll#L370): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L106)
+- [Direct test](../../tests/test_win.ll#L107)
 
 ## lml_font_cache_init
 
@@ -454,7 +454,7 @@ declare void @lml_font_cache_init(ptr captures(none) %fc)
 Initialize a new cache before obtaining fonts. Destroy the cache when all borrowers have finished.
 
 - [Implementation](../../gfx/gfx_win.ll#L332): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L73)
+- [Direct test](../../tests/test_win.ll#L74)
 
 ## lml_font_create
 
@@ -465,7 +465,7 @@ declare ptr @lml_font_create(ptr %family_w, float %dip_size, i32 %weight, i32 %d
 Create a font from a UTF-16 family name, size in DIPs and DPI. On success release with DeleteObject after deselection.
 
 - [Implementation](../../gfx/gfx_win.ll#L316): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L97)
+- [Direct test](../../tests/test_win.ll#L98)
 
 ## lml_gfx_draw_text_w
 
@@ -476,7 +476,7 @@ declare void @lml_gfx_draw_text_w(ptr %dc, ptr %hfont, ptr %text_w, i32 %l, i32 
 Draw terminated UTF-16 text in the destination pixel rectangle with borrowed DC and font. Does not release either handle.
 
 - [Implementation](../../gfx/gfx_win.ll#L574): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L91)
+- [Direct test](../../tests/test_win.ll#L92)
 
 ## lml_gfx_measure_text_w
 
@@ -487,7 +487,7 @@ declare void @lml_gfx_measure_text_w(ptr %dc, ptr %hfont, ptr %text_w, i32 %max_
 Measure terminated UTF-16 text with a borrowed DC and font, constrained by pixel width. Supply width and height slots.
 
 - [Implementation](../../gfx/gfx_win.ll#L500): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L90)
+- [Direct test](../../tests/test_win.ll#L91)
 
 ## lml_gfx_srgb24_relative_luminance
 
@@ -520,7 +520,7 @@ declare ptr @lml_icon_font_family(ptr %dc)
 Borrow the selected UTF-16 family name for the supplied DC. Do not release it as a font object.
 
 - [Implementation](../../gfx/gfx_win.ll#L277): windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_win.ll#L96)
+- [Direct test](../../tests/test_win.ll#L97)
 
 ## lml_place_center
 

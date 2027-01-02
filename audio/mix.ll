@@ -2,7 +2,7 @@
 
 declare ptr @lml_alloc(i64) nounwind
 declare void @lml_free(ptr) nounwind
-declare ptr @memset(ptr, i32, i64) nounwind
+declare void @llvm.memset.p0.i64(ptr writeonly captures(none), i8, i64, i1 immarg)
 declare double @lml_lerp_f64(double, double, double) nounwind memory(none)
 declare double @llvm.fabs.f64(double)
 declare double @lml_fmod(double, double) nounwind memory(none)
@@ -123,7 +123,7 @@ zero_all:
   %ch64 = zext i32 %ch to i64
   %ns = mul i64 %f64, %ch64
   %nb = mul i64 %ns, 2
-  %zm = call ptr @memset(ptr %out_i16, i32 0, i64 %nb)
+  call void @llvm.memset.p0.i64(ptr align 2 %out_i16, i8 0, i64 %nb, i1 false)
   ret void
 chk_ch:
   %small_ch = icmp sle i32 %ch, 256
@@ -170,7 +170,7 @@ big_ch:
   %hb = mul i64 %ch_b64, 4
   %hbuf = call ptr @lml_alloc(i64 %hb)
   %hn = icmp eq ptr %hbuf, null
-  br i1 %hn, label %done, label %big_loop
+  br i1 %hn, label %zero_all, label %big_loop
 big_loop:
   %bf = phi i32 [ 0, %big_ch ], [ %nbf, %big_next ]
   call void %mix(ptr %eng, ptr %hbuf, i32 %ch, i32 %out_rate, i32 %ch)

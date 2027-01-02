@@ -10,7 +10,7 @@
 %struct.LmlTray = type { ptr, i32, i32, i32, i32, ptr, [128 x i16] }
 
 ; lml/core imports
-declare ptr @memset(ptr, i32, i64)
+declare void @llvm.memset.p0.i64(ptr writeonly captures(none), i8, i64, i1 immarg)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
 declare i32 @lml_wstr_eq(ptr, ptr)
 
@@ -25,7 +25,7 @@ declare dllimport i32 @ChangeWindowMessageFilterEx(ptr, i32, i32, ptr)
 
 define internal void @lml_tray_fill_nid_hdr(ptr captures(none) %nid, ptr captures(none) %tray) nounwind {
 entry:
-  %z = call ptr @memset(ptr %nid, i32 0, i64 976)
+  call void @llvm.memset.p0.i64(ptr align 8 %nid, i8 0, i64 976, i1 false)
   store i32 976, ptr %nid, align 4
   %hp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 0
   %up = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 1
@@ -42,7 +42,7 @@ entry:
 define dso_local void @lml_tray_init(ptr captures(none) %tray, ptr %hwnd, i32 %uid, i32 %cb_msg) nounwind {
 entry:
   ; sizeof(LmlTray): 8 + 4 + 4 + 4 + 4 + 8 + 256 = 288 bytes
-  %z = call ptr @memset(ptr %tray, i32 0, i64 288)
+  call void @llvm.memset.p0.i64(ptr align 8 %tray, i8 0, i64 288, i1 false)
   %p0 = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 0
   %p1 = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 1
   %p2 = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 2
@@ -135,8 +135,10 @@ ret1:
 define dso_local i32 @lml_tray_set_tooltip(ptr %tray, ptr %tip_w) nounwind {
 entry:
   %nid = alloca [976 x i8], align 8
+  %tip_tmp = alloca [128 x i16], align 2
   %tip_dst = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 6
-  %same = call i32 @lml_wstr_eq(ptr %tip_dst, ptr %tip_w)
+  %c1 = call i32 @lml_wstr_copy(ptr %tip_tmp, i32 128, ptr %tip_w)
+  %same = call i32 @lml_wstr_eq(ptr %tip_dst, ptr %tip_tmp)
   %is_same = icmp ne i32 %same, 0
   br i1 %is_same, label %ret1, label %upd
 upd:
@@ -147,7 +149,7 @@ upd:
   %ok1 = icmp ne i32 %shown, 0
   %ok2 = icmp ne ptr %hwnd, null
   %ok = and i1 %ok1, %ok2
-  br i1 %ok, label %mod, label %failed
+  br i1 %ok, label %mod, label %cache
 mod:
   call void @lml_tray_fill_nid_hdr(ptr %nid, ptr %tray)
   %vp = getelementptr %struct.LmlTray, ptr %tray, i64 0, i32 4
@@ -157,14 +159,14 @@ mod:
   %p20 = getelementptr i8, ptr %nid, i64 20
   store i32 %flags, ptr %p20, align 4
   %p40 = getelementptr i8, ptr %nid, i64 40
-  %c2 = call i32 @lml_wstr_copy(ptr %p40, i32 128, ptr %tip_w)
+  %c2 = call i32 @lml_wstr_copy(ptr %p40, i32 128, ptr %tip_tmp)
   %r = call i32 @Shell_NotifyIconW(i32 1, ptr %nid) ; NIM_MODIFY
   %rb = icmp ne i32 %r, 0
   br i1 %rb, label %cache, label %failed
 failed:
   ret i32 0
 cache:
-  call i32 @lml_wstr_copy(ptr %tip_dst, i32 128, ptr %p40)
+  %c3 = call i32 @lml_wstr_copy(ptr %tip_dst, i32 128, ptr %tip_tmp)
   br label %ret1
 ret1:
   ret i32 1
@@ -205,7 +207,7 @@ entry:
   br i1 %ok, label %query, label %fail
 query:
   %uid = load i32, ptr %up, align 4
-  %z = call ptr @memset(ptr %id, i32 0, i64 40)
+  call void @llvm.memset.p0.i64(ptr align 8 %id, i8 0, i64 40, i1 false)
   store i32 40, ptr %id, align 4
   %p8 = getelementptr i8, ptr %id, i64 8
   store ptr %hwnd, ptr %p8, align 8
