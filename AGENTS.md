@@ -28,6 +28,11 @@ This repository targets **LLVM/Clang 23+** exclusively. Do not maintain backward
   - Desktop packages (`linux`, `cairo`, `tray`, `portal`, `secret`, `wayland`) opt into `"allowCrt": true` and link only the exact system libraries listed in their `lml-pkg.json`.
 - **macOS** (`arm64-apple-macos11`): `lml-ext/gfx` and `lml-ext/img` link with `-nostdlib -lSystem` (`/usr/lib/libSystem.B.dylib` only; no `libc++`, `libstdc++`, `libgcc`, `/opt/homebrew`, or `/usr/local`).
 
+## Intentional Design Invariants (Do Not Revert Without Approval)
+
+- **`img/png.ll` low-bit `tRNS` key masking (`& %mask`)**: for 1/2/4-bit grayscale PNGs, masking the 16-bit `tRNS` sample to the low bit-depth bits (`& %mask`) is an intentional compatibility contract explicitly asserted by `tests/test_img.ll` (`png/lowbit_trns`).
+- **`imgproc/mipmap{,_f64}.ll` stripped-alpha 3-channel storage**: all-opaque 4-channel RGBA inputs are stored as 3-channel levels (asserted by `tests/test_img.ll` `mip_check_storage(mm, 4, 3, 0, 0)`) with bit 30 (`0x40000000`) set in the internal level `colorspace` field so scalar alpha lookups still return opaque/black-wrapped alpha.
+
 ## Verification
 
 With LLVM/Clang 23+ on `PATH`, every change MUST pass:
