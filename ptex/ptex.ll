@@ -420,8 +420,7 @@ b_f32:
 ; Open & Close Ptex File / Memory Buffer
 ; ============================================================================
 
-; API: Copy borrowed bytes into a fresh 112-byte, 8-aligned handle. On success (1) close with `lml_ptex_free`.
-define dso_local i32 @lml_ptex_open_mem(ptr %buf, i64 %len, ptr %out_ptex) nounwind {
+define internal i32 @ptex_open_impl(ptr %buf, i64 %len, ptr %out_ptex, i1 %take_ownership) nounwind {
 entry:
   %zlen = alloca i64, align 8
   %ext_buf = alloca [40 x i8], align 8
@@ -559,13 +558,23 @@ chk_ld_b:
 
 alloc_core:
   %ld_end = add i64 %ld_pos, %lds
+  br i1 %take_ownership, label %use_owned, label %copy_buf
+
+copy_buf:
   ; Copy input buffer so LmlPtex owns its backing bytes cleanly
-  %fcopy = call ptr @lml_alloc_zero(i64 %len)
-  %fc_null = icmp eq ptr %fcopy, null
-  br i1 %fc_null, label %fail, label %init_fields
+  %fcopy_alloc = call ptr @lml_alloc_zero(i64 %len)
+  %fc_null = icmp eq ptr %fcopy_alloc, null
+  br i1 %fc_null, label %fail, label %do_copy_buf
+
+do_copy_buf:
+  call void @llvm.memcpy.p0.p0.i64(ptr %fcopy_alloc, ptr %buf, i64 %len, i1 false)
+  br label %use_owned
+
+use_owned:
+  %fcopy = phi ptr [ %buf, %alloc_core ], [ %fcopy_alloc, %do_copy_buf ]
+  br label %init_fields
 
 init_fields:
-  call void @llvm.memcpy.p0.p0.i64(ptr %fcopy, ptr %buf, i64 %len, i1 false)
   %dsz = call i32 @ptex_data_size(i32 %dt)
   %pxsz = mul i32 %dsz, %nc
 
@@ -855,10 +864,22 @@ ok_done:
 
 fail_free:
   call void @lml_ptex_free(ptr %out_ptex)
-  br label %fail
+  ret i32 0
 
 fail:
+  br i1 %take_ownership, label %fail_owned, label %ret_fail0
+fail_owned:
+  call void @lml_free(ptr %buf)
+  br label %ret_fail0
+ret_fail0:
   ret i32 0
+}
+
+; API: Copy borrowed bytes into a fresh 112-byte, 8-aligned handle. On success (1) close with `lml_ptex_free`.
+define dso_local i32 @lml_ptex_open_mem(ptr %buf, i64 %len, ptr %out_ptex) nounwind {
+entry:
+  %ok = call i32 @ptex_open_impl(ptr %buf, i64 %len, ptr %out_ptex, i1 false)
+  ret i32 %ok
 }
 
 ; API: Open a terminated UTF-8 path into a fresh 112-byte, 8-aligned handle. On success (1) close with `lml_ptex_free`.
@@ -873,8 +894,7 @@ do_rd:
   br i1 %is_null, label %fail, label %do_open
 do_open:
   %len = load i64, ptr %flen, align 8
-  %ok = call i32 @lml_ptex_open_mem(ptr %buf, i64 %len, ptr %out_ptex)
-  call void @lml_free(ptr %buf)
+  %ok = call i32 @ptex_open_impl(ptr %buf, i64 %len, ptr %out_ptex, i1 true)
   ret i32 %ok
 fail:
   call void @llvm.memset.p0.i8.i64(ptr %out_ptex, i8 0, i64 112, i1 false)

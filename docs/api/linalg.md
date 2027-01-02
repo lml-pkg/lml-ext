@@ -319,7 +319,7 @@ declare i32 @lml_mat3_invert_compensated_f64(ptr captures(none) %m, ptr captures
 
 FP64: Invert a 3×3 double matrix with compensated arithmetic. Returns 1 on success.
 
-- [Implementation](../../linalg/matrix_f64.ll#L231): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L406): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L1241)
 
 ## lml_mat3_mul
@@ -374,7 +374,7 @@ declare %struct.LmlVec3d @lml_mat3_mul_vec3_f64(ptr captures(none) %m, %struct.L
 
 FP64: Multiply a row-major 3×3 double matrix by a double 3-vector.
 
-- [Implementation](../../linalg/matrix_f64.ll#L313): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L492): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L259)
 
 ## lml_mat4_apply_point
@@ -396,7 +396,7 @@ declare %struct.LmlVec3d @lml_mat4_apply_point_f64(ptr captures(none) %m, %struc
 
 FP64: Transform a double point (w=1) by a 4×4 matrix with homogeneous divide.
 
-- [Implementation](../../linalg/matrix_f64.ll#L582): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L765): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L270)
 
 ## lml_mat4_apply_vec
@@ -418,7 +418,7 @@ declare %struct.LmlVec3d @lml_mat4_apply_vec_f64(ptr captures(none) %m, %struct.
 
 FP64: Transform a double direction (w=0) by the upper-left 3×3 block of a 4×4 matrix.
 
-- [Implementation](../../linalg/matrix_f64.ll#L643): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L826): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L271)
 
 ## lml_mat4_identity
@@ -440,7 +440,7 @@ declare void @lml_mat4_identity_f64(ptr captures(none) %out)
 
 FP64: Write the 4×4 double identity matrix.
 
-- [Implementation](../../linalg/matrix_f64.ll#L336): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L515): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L266)
 
 ## lml_mat4_invert
@@ -473,7 +473,7 @@ declare i32 @lml_mat4_invert_compensated_f64(ptr captures(none) %m, ptr captures
 
 FP64: Invert a 4×4 double matrix with compensated arithmetic. Returns 1 on success.
 
-- [Implementation](../../linalg/matrix_f64.ll#L426): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L605): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L1244)
 
 ## lml_mat4_mul
@@ -506,7 +506,7 @@ declare void @lml_mat4_mul_compensated_f64(ptr captures(none) %a, ptr captures(n
 
 FP64: Multiply row-major 4×4 double matrices using compensated arithmetic.
 
-- [Implementation](../../linalg/matrix_f64.ll#L381): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L560): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L269)
 
 ## lml_mat4_swaps_handedness
@@ -539,7 +539,7 @@ declare i32 @lml_mat4_swaps_handedness_f64(ptr captures(none) %m)
 
 FP64: Test orientation using the compensated 3×3 determinant of a 4×4 double matrix.
 
-- [Implementation](../../linalg/matrix_f64.ll#L678): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L861): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L1257)
 
 ## lml_mat4_transpose
@@ -561,7 +561,7 @@ declare void @lml_mat4_transpose_f64(ptr captures(none) %m, ptr captures(none) %
 
 FP64: Write the transpose of a 4×4 double matrix (safe for in-place aliasing).
 
-- [Implementation](../../linalg/matrix_f64.ll#L351): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L530): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L267)
 
 ## lml_octahedral_decode
@@ -1001,7 +1001,7 @@ declare %struct.LmlBounds3d @lml_xform_apply_bounds_f64(ptr captures(none) %m, %
 
 FP64: Transform an axis-aligned double bounding box across all eight corners.
 
-- [Implementation](../../linalg/matrix_f64.ll#L1079): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L1262): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L288)
 
 ## lml_xform_apply_normal
@@ -1023,7 +1023,7 @@ declare %struct.LmlVec3d @lml_xform_apply_normal_f64(ptr captures(none) %xf, %st
 
 FP64: Transform a double surface normal using the transpose of the inverse matrix.
 
-- [Implementation](../../linalg/matrix_f64.ll#L1055): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L1238): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L287)
 
 ## lml_xform_identity
@@ -1045,7 +1045,7 @@ declare void @lml_xform_identity_f64(ptr captures(none) %out)
 
 FP64: Initialize an identity double transform (forward and inverse).
 
-- [Implementation](../../linalg/matrix_f64.ll#L700): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L883): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L280)
 
 ## lml_xform_look_at
@@ -1078,7 +1078,7 @@ declare void @lml_xform_look_at_compensated_f64(%struct.LmlVec3d %pos, %struct.L
 
 FP64: Build a compensated double view transform from position, target and up vectors.
 
-- [Implementation](../../linalg/matrix_f64.ll#L944): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L1127): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L1320)
 
 ## lml_xform_mul
@@ -1111,7 +1111,7 @@ declare void @lml_xform_mul_compensated_f64(ptr captures(none) %t1, ptr captures
 
 FP64: Compose two double transforms using compensated products and reversed inverse order.
 
-- [Implementation](../../linalg/matrix_f64.ll#L710): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L893): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L283)
 
 ## lml_xform_perspective_fov_deg
@@ -1144,7 +1144,7 @@ declare void @lml_xform_perspective_fov_deg_f64(double %fov_deg, double %n, doub
 
 FP64: Build a double perspective projection transform for FOV in degrees and near/far planes.
 
-- [Implementation](../../linalg/matrix_f64.ll#L872): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L1055): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L1192)
 
 ## lml_xform_rotate_deg
@@ -1177,7 +1177,7 @@ declare void @lml_xform_rotate_deg_f64(double %theta_deg, %struct.LmlVec3d %axis
 
 FP64: Rotate around a finite nonzero axis in degrees. An invalid axis or nonfinite angle yields identity.
 
-- [Implementation](../../linalg/matrix_f64.ll#L794): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L977): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L1368)
 
 ## lml_xform_scale
@@ -1199,7 +1199,7 @@ declare void @lml_xform_scale_f64(double %sx, double %sy, double %sz, ptr captur
 
 FP64: Use finite nonzero scales with finite reciprocals. Otherwise both matrices default to identity.
 
-- [Implementation](../../linalg/matrix_f64.ll#L760): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L943): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L1372)
 
 ## lml_xform_translate
@@ -1221,5 +1221,5 @@ declare void @lml_xform_translate_f64(%struct.LmlVec3d %d, ptr captures(none) %o
 
 FP64: Build a double translation transform and its inverse.
 
-- [Implementation](../../linalg/matrix_f64.ll#L724): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../linalg/matrix_f64.ll#L907): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L281)

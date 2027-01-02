@@ -1480,8 +1480,14 @@ alloc_all:
   %p1_bytes = extractvalue { i64, i1 } %p1_b_ov, 0
   %p1_ov1 = extractvalue { i64, i1 } %p1_b_ov, 1
   %p1_ov = or i1 %p1_ov0, %p1_ov1
-  %p1_alloc_sz = select i1 %p1_ov, i64 0, i64 %p1_bytes
-  %p1_pool = call ptr @lml_alloc_zero(i64 %p1_alloc_sz)
+  br i1 %p1_ov, label %p1_after, label %p1_do_alloc
+
+p1_do_alloc:
+  %p1_alloc = call ptr @lml_alloc_zero(i64 %p1_bytes)
+  br label %p1_after
+
+p1_after:
+  %p1_pool = phi ptr [ null, %alloc_all ], [ %p1_alloc, %p1_do_alloc ]
 
   ; Optional row_sums buffer for deterministic double-precision mean
   %want_mean = icmp ne ptr %out_mean, null
@@ -1493,7 +1499,7 @@ alloc_rsums:
   br label %chk_allocs
 
 chk_allocs:
-  %row_sums = phi ptr [ null, %alloc_all ], [ %rsums_alloc, %alloc_rsums ]
+  %row_sums = phi ptr [ null, %p1_after ], [ %rsums_alloc, %alloc_rsums ]
   %sn = icmp eq ptr %slab, null
   %kn = icmp eq ptr %k_slab, null
   %rn0 = icmp eq ptr %row_sums, null

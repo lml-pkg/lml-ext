@@ -578,6 +578,7 @@ entry:
   %bad_line = call i32 @lml_hex_line(i32 0, i32 0, i32 2147483647, i32 0, i32 0, ptr %cells, i32 1)
   %bad_disk = call i32 @lml_hex_area(i32 0, i32 0, i32 26755, ptr %cells, i32 1)
   %bad_ring = call i32 @lml_hex_ring(i32 0, i32 0, i32 357913942, ptr %cells, i32 1)
+  %neg_ring = call i32 @lml_hex_ring(i32 0, i32 0, i32 -1, ptr %cells, i32 1)
   %after = load i32, ptr %cells, align 4
   %line = icmp eq i32 %n, 2147483647
   %second = icmp eq i32 %x, 1
@@ -587,7 +588,8 @@ entry:
   %sentinel = icmp eq i32 %end, 99
   %preserved = icmp eq i32 %after, %prefix
   %bad = or i32 %bad_line, %bad_disk
-  %any = or i32 %bad, %bad_ring
+  %any0 = or i32 %bad, %bad_ring
+  %any = or i32 %any0, %neg_ring
   %rejected = icmp eq i32 %any, 0
   %b0 = and i1 %line, %second
   %b1 = and i1 %disk, %ring

@@ -13,8 +13,8 @@ declare ptr @lml_wl_clipboard_capture_trigger_u8_alloc(ptr %trigger_cb, ptr %use
 
 Capture text around a trigger callback with timeout in milliseconds. Free returned and previous UTF-8 allocations with `lml_free` when present.
 
-- [Implementation](../../wayland/wayland_datacontrol.ll#L942): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1301)
+- [Implementation](../../wayland/wayland_datacontrol.ll#L958): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1314)
 
 ## lml_wl_clipboard_read_u8_alloc
 
@@ -24,5 +24,5 @@ declare ptr @lml_wl_clipboard_read_u8_alloc(i32 %primary, ptr %out_len)
 
 Read primary selection for nonzero primary, otherwise clipboard. On success free the terminated UTF-8 allocation with `lml_free`.
 
-- [Implementation](../../wayland/wayland_datacontrol.ll#L932): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1297)
+- [Implementation](../../wayland/wayland_datacontrol.ll#L948): linux-aarch64, linux-x86_64
+- [Direct test](../../tests/test_linux_dyn.ll#L1310)

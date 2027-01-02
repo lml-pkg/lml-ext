@@ -718,47 +718,39 @@ comp_n:
   br i1 %cn_bad, label %ret_fail, label %save_tris
 
 save_tris:
-  %ntip = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 5
-  %tip = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 7
-  %old_nti = load i32, ptr %ntip, align 4
-  %old_ti_src = load ptr, ptr %tip, align 8
-  %old_bytes0 = sext i32 %old_nti to i64
-  %old_bytes = shl i64 %old_bytes0, 2
-  %oz = icmp sle i64 %old_bytes, 0
-  %alloc_b = select i1 %oz, i64 4, i64 %old_bytes
-  %old_ti = call ptr @lml_alloc_zero(i64 %alloc_b)
-  %oti_null = icmp eq ptr %old_ti, null
-  br i1 %oti_null, label %ret_fail, label %chk_copy
-chk_copy:
-  br i1 %oz, label %do_ref_prep, label %do_copy
-do_copy:
-  call void @llvm.memcpy.p0.p0.i64(ptr %old_ti, ptr %old_ti_src, i64 %old_bytes, i1 false)
-  br label %do_ref_prep
-do_ref_prep:
   %em_ok = call i32 @emap_init(ptr %em, i64 256)
   %em_bad = icmp eq i32 %em_ok, 0
-  br i1 %em_bad, label %fail_em, label %ref_start
-fail_em:
-  call void @lml_free(ptr %old_ti)
-  ret i32 0
+  br i1 %em_bad, label %ret_fail, label %ref_start
 ref_start:
+  %nvp = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 0
+  %ntip = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 5
+  %ticap_p = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 6
+  %tip = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 7
+  %nfip = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 11
+  %ficap_p = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 12
+  %fip = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 13
+  %old_nv = load i32, ptr %nvp, align 4
+  %old_nti = load i32, ptr %ntip, align 4
+  %old_ticap = load i32, ptr %ticap_p, align 4
+  %old_ti = load ptr, ptr %tip, align 8
+  %old_nfi = load i32, ptr %nfip, align 4
+  %old_ficap = load i32, ptr %ficap_p, align 4
+  %old_fi = load ptr, ptr %fip, align 8
   %positive = fcmp ogt float %edge_len, 0.0
   %finite = fcmp olt float %edge_len, +inf
   %enabled = and i1 %positive, %finite
   %length = fpext float %edge_len to double
   %sq = fmul double %length, %length
   %limit_sq = select i1 %enabled, double %sq, double 0.0
+  ; Detach original index/face arrays so mid-way OOM can restore them intact.
   store i32 0, ptr %ntip, align 4
-  store i32 0, ptr %ref_err, align 4
-  %ntris = sdiv i32 %old_nti, 3
-  %nfip = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 11
-  %ficap_p = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 12
-  %fip = getelementptr %struct.LmlPlyTriQuadMesh, ptr %m, i64 0, i32 13
-  %old_nfi = load i32, ptr %nfip, align 4
-  %old_fi = load ptr, ptr %fip, align 8
+  store i32 0, ptr %ticap_p, align 4
+  store ptr null, ptr %tip, align 8
   store i32 0, ptr %nfip, align 4
   store i32 0, ptr %ficap_p, align 4
   store ptr null, ptr %fip, align 8
+  store i32 0, ptr %ref_err, align 4
+  %ntris = sdiv i32 %old_nti, 3
   br label %ref_loop
 
 ref_loop:
@@ -808,13 +800,27 @@ ref_next:
   br label %ref_loop
 
 ref_done:
-  call void @lml_free(ptr %old_fi)
-  call void @lml_free(ptr %old_ti)
   call void @emap_free(ptr %em)
   %rerr = load i32, ptr %ref_err, align 4
   %ok = icmp eq i32 %rerr, 0
-  %rc = zext i1 %ok to i32
-  ret i32 %rc
+  br i1 %ok, label %ref_commit, label %ref_rollback
+ref_commit:
+  call void @lml_free(ptr %old_fi)
+  call void @lml_free(ptr %old_ti)
+  ret i32 1
+ref_rollback:
+  %new_ti = load ptr, ptr %tip, align 8
+  %new_fi = load ptr, ptr %fip, align 8
+  call void @lml_free(ptr %new_fi)
+  call void @lml_free(ptr %new_ti)
+  store i32 %old_nv, ptr %nvp, align 4
+  store i32 %old_nti, ptr %ntip, align 4
+  store i32 %old_ticap, ptr %ticap_p, align 4
+  store ptr %old_ti, ptr %tip, align 8
+  store i32 %old_nfi, ptr %nfip, align 4
+  store i32 %old_ficap, ptr %ficap_p, align 4
+  store ptr %old_fi, ptr %fip, align 8
+  ret i32 0
 ret_fail:
   ret i32 0
 }

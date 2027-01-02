@@ -45,7 +45,15 @@ entry:
   %partial = icmp ne i32 %remainder, 0
   %negative = icmp slt i32 %levels, 0
   %format_bad = or i1 %partial, %negative
-  %in_bad = or i1 %bounds_bad, %format_bad
+  %ov_null = icmp eq ptr %out_v_p, null
+  %onv_null = icmp eq ptr %out_nv_p, null
+  %oi_null = icmp eq ptr %out_i_p, null
+  %oni_null = icmp eq ptr %out_ni_p, null
+  %out_bad0 = or i1 %ov_null, %onv_null
+  %out_bad1 = or i1 %oi_null, %oni_null
+  %out_bad = or i1 %out_bad0, %out_bad1
+  %in_bad0 = or i1 %bounds_bad, %format_bad
+  %in_bad = or i1 %in_bad0, %out_bad
   br i1 %in_bad, label %ret_empty, label %chk_idx
 
 chk_idx:
@@ -77,10 +85,30 @@ ci_next:
   br label %ci_loop
 
 ret_empty:
+  %re_ov = icmp ne ptr %out_v_p, null
+  br i1 %re_ov, label %re_st_ov, label %re_chk_onv
+re_st_ov:
   store ptr null, ptr %out_v_p, align 8
+  br label %re_chk_onv
+re_chk_onv:
+  %re_onv = icmp ne ptr %out_nv_p, null
+  br i1 %re_onv, label %re_st_onv, label %re_chk_oi
+re_st_onv:
   store i32 0, ptr %out_nv_p, align 4
+  br label %re_chk_oi
+re_chk_oi:
+  %re_oi = icmp ne ptr %out_i_p, null
+  br i1 %re_oi, label %re_st_oi, label %re_chk_oni
+re_st_oi:
   store ptr null, ptr %out_i_p, align 8
+  br label %re_chk_oni
+re_chk_oni:
+  %re_oni = icmp ne ptr %out_ni_p, null
+  br i1 %re_oni, label %re_st_oni, label %re_done
+re_st_oni:
   store i32 0, ptr %out_ni_p, align 4
+  br label %re_done
+re_done:
   ret void
 
 copy_in:

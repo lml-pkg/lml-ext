@@ -2180,6 +2180,9 @@ alpha_keep4:
 
 cnt_init:
   %dst_ch = phi i32 [ %ch, %chk_strip_alpha ], [ 3, %alpha_all_one ], [ 4, %alpha_keep4 ]
+  %stripped_alpha = phi i1 [ false, %chk_strip_alpha ], [ true, %alpha_all_one ], [ false, %alpha_keep4 ]
+  %scs_marked = or i32 %scs, 1073741824 ; bit 30 preserves 4-ch opaque-alpha semantics for scalar queries
+  %lvl_cs = select i1 %stripped_alpha, i32 %scs_marked, i32 %scs
   ; Use compact U8 pyramid for all 8-bit sources (fmt == 0: both Linear enc==0 and sRGB enc==1)
   %s_is_u8 = icmp eq i32 %sfmt, 0
   %s_is_srgb = icmp eq i32 %senc, 1
@@ -2219,7 +2222,7 @@ init_l0:
 
 l0_start:
   %l0_p5 = getelementptr %struct.LmlImage, ptr %lvls, i64 0, i32 5
-  store i32 %scs, ptr %l0_p5, align 4
+  store i32 %lvl_cs, ptr %l0_p5, align 4
   %l0_p6 = getelementptr %struct.LmlImage, ptr %lvls, i64 0, i32 6
   %l0_pix = load ptr, ptr %l0_p6, align 8
   %lc0 = getelementptr %struct.MipL0Ctx, ptr %l0_ctx, i64 0, i32 0
@@ -2299,7 +2302,7 @@ pyr_loop:
 
 py_run:
   %cp5 = getelementptr %struct.LmlImage, ptr %cur_img, i64 0, i32 5
-  store i32 %scs, ptr %cp5, align 4
+  store i32 %lvl_cs, ptr %cp5, align 4
   %cp6 = getelementptr %struct.LmlImage, ptr %cur_img, i64 0, i32 6
   %cur_pix = load ptr, ptr %cp6, align 8
   %pc0 = getelementptr %struct.MipPyrCtx, ptr %pyr_ctx, i64 0, i32 0
@@ -3896,10 +3899,32 @@ load_mm:
   br i1 %bad1, label %ret0, label %load_ch
 load_ch:
   %p2 = getelementptr %struct.LmlImage, ptr %lvls, i64 0, i32 2
+  %p5 = getelementptr %struct.LmlImage, ptr %lvls, i64 0, i32 5
   %ch = load i32, ptr %p2, align 4
+  %cs_m = load i32, ptr %p5, align 4
   %ch_bad = icmp sle i32 %ch, 0
   br i1 %ch_bad, label %ret0, label %disp_ch
 disp_ch:
+  %st_bit = and i32 %cs_m, 1073741824
+  %was4 = icmp ne i32 %st_bit, 0
+  br i1 %was4, label %stripped_a, label %chk_ch1
+stripped_a:
+  %u_fin = call i1 @llvm.is.fpclass.f32(float %u, i32 504)
+  %v_fin = call i1 @llvm.is.fpclass.f32(float %v, i32 504)
+  %uv_fin = and i1 %u_fin, %v_fin
+  br i1 %uv_fin, label %stripped_wrap, label %ret0
+stripped_wrap:
+  %m1 = getelementptr %struct.LmlMIPMap, ptr %mm, i64 0, i32 1
+  %wrap_s = load i32, ptr %m1, align 4
+  %solid_a = icmp ne i32 %wrap_s, 0
+  br i1 %solid_a, label %ret_one, label %black_a
+ret_one:
+  ret float 1.0
+black_a:
+  %pa = call <4 x float> @mipmap_filter_f32(ptr %mm, float %u, float %v, float %du0, float %dv0, float %du1, float %dv1, i1 false, i1 false)
+  %av = extractelement <4 x float> %pa, i32 3
+  ret float %av
+chk_ch1:
   %is1 = icmp eq i32 %ch, 1
   br i1 %is1, label %ch1, label %chk4
 ch1:
@@ -4136,7 +4161,11 @@ rgb:
   ret <4 x float> %p
 select:
   %cp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
+  %csp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 5
   %n = load i32, ptr %cp, align 4
+  %cs_v = load i32, ptr %csp, align 4
+  %st_b = and i32 %cs_v, 1073741824
+  %was4 = icmp ne i32 %st_b, 0
   %r = extractelement <4 x float> %p, i32 0
   %g = extractelement <4 x float> %p, i32 1
   %b = extractelement <4 x float> %p, i32 2
@@ -4147,7 +4176,8 @@ select:
   %avg2 = fmul float %rg, 0.5
   %one = icmp eq i32 %n, 1
   %two = icmp eq i32 %n, 2
-  %four = icmp eq i32 %n, 4
+  %n4 = icmp eq i32 %n, 4
+  %four = or i1 %n4, %was4
   %color = select i1 %four, float %a, float %avg
   %multi = select i1 %two, float %avg2, float %color
   %ch = select i1 %one, float %r, float %multi

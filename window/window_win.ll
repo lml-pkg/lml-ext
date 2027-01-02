@@ -29,6 +29,7 @@ declare i64 @lml_time_monotonic_ns()
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1 immarg)
 declare dllimport ptr @GetModuleHandleW(ptr)
+declare dllimport i32 @GetLastError()
 declare dllimport i16 @RegisterClassExW(ptr)
 declare dllimport ptr @CreateWindowExW(i32, ptr, ptr, i32, i32, i32, i32, i32, ptr, ptr, ptr, ptr)
 declare dllimport i64 @DefWindowProcW(ptr, i32, i64, i64)
@@ -572,6 +573,13 @@ do_reg:
   store ptr %cur, ptr %c7, align 8
   store ptr @w_cls_name, ptr %c10, align 8
   %atom = call i16 @RegisterClassExW(ptr %wc)
+  %reg_ok = icmp ne i16 %atom, 0
+  br i1 %reg_ok, label %reg_done, label %reg_err
+reg_err:
+  %gle = call i32 @GetLastError()
+  %exists = icmp eq i32 %gle, 1410 ; ERROR_CLASS_ALREADY_EXISTS
+  br i1 %exists, label %reg_done, label %ret_null
+reg_done:
   store atomic i32 1, ptr @g_win_cls_reg release, align 4
   br label %after_reg
 

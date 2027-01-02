@@ -671,6 +671,9 @@ ret_neg:
 define dso_local i32 @lml_linux_ipc_accept_cmd(i32 %listen_fd, ptr %out_buf, i32 %buf_cap, i32 %timeout_ms) nounwind {
 entry:
   %pfd = alloca %struct.PollFd, align 4
+  %ucred = alloca [3 x i32], align 4
+  %ulen = alloca i32, align 4
+  %extra = alloca i8, align 1
   %ok1 = icmp sge i32 %listen_fd, 0
   %ok2 = icmp ne ptr %out_buf, null
   %ok3 = icmp sgt i32 %buf_cap, 0
@@ -680,31 +683,81 @@ prep_acc:
   store i8 0, ptr %out_buf, align 1
   %room = icmp sgt i32 %buf_cap, 1
   %valid = and i1 %ok1, %room
-  br i1 %valid, label %acc, label %ret0
+  br i1 %valid, label %acc_init, label %ret0
+acc_init:
+  %pf_fd = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
+  %pf_ev = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
+  %pf_re = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
+  %has_to = icmp sgt i32 %timeout_ms, 0
+  %t0_acc = call i64 @monotonic_ms()
+  %to64_acc = sext i32 %timeout_ms to i64
+  %acc_dead = add i64 %t0_acc, %to64_acc
+  br i1 %has_to, label %acc_wait, label %acc
+acc_wait:
+  %now_a = call i64 @monotonic_ms()
+  %diff_a = sub i64 %acc_dead, %now_a
+  %clk_a = icmp ne i64 %now_a, 0
+  %left_a = icmp sgt i64 %diff_a, 0
+  %still_a = and i1 %left_a, %clk_a
+  br i1 %still_a, label %acc_poll, label %ret0
+acc_poll:
+  %big_a = icmp sgt i64 %diff_a, 2147483647
+  %diff_ac = select i1 %big_a, i64 2147483647, i64 %diff_a
+  %rem_a = trunc i64 %diff_ac to i32
+  store i32 %listen_fd, ptr %pf_fd, align 4
+  store i16 1, ptr %pf_ev, align 2 ; POLLIN
+  store i16 0, ptr %pf_re, align 2
+  %pv_a = call i32 @poll(ptr %pfd, i64 1, i32 %rem_a)
+  %ready_a = icmp sgt i32 %pv_a, 0
+  br i1 %ready_a, label %acc, label %chk_ap_err
+chk_ap_err:
+  %ap_neg = icmp slt i32 %pv_a, 0
+  br i1 %ap_neg, label %chk_ap_eintr, label %ret0
+chk_ap_eintr:
+  %apep = call ptr @__errno_location()
+  %apev = load i32, ptr %apep, align 4
+  %ap_intr = icmp eq i32 %apev, 4 ; EINTR
+  br i1 %ap_intr, label %acc_wait, label %ret0
 acc:
   ; SOCK_NONBLOCK(2048)|SOCK_CLOEXEC(524288) = 526336
   %cfd = call i32 @accept4(i32 %listen_fd, ptr null, ptr null, i32 526336)
   %ok_c = icmp sge i32 %cfd, 0
-  br i1 %ok_c, label %wait_init, label %chk_acc_err
+  br i1 %ok_c, label %chk_cred, label %chk_acc_err
 chk_acc_err:
   %aep = call ptr @__errno_location()
   %aev = load i32, ptr %aep, align 4
   %a_intr = icmp eq i32 %aev, 4 ; EINTR
-  br i1 %a_intr, label %acc, label %ret0
+  br i1 %a_intr, label %acc, label %chk_acc_again
+chk_acc_again:
+  %a_ag = icmp eq i32 %aev, 11 ; EAGAIN
+  %retry_acc = and i1 %a_ag, %has_to
+  br i1 %retry_acc, label %acc_wait, label %ret0
+chk_cred:
+  ; Verify peer effective UID matches ours via SO_PEERCRED (SOL_SOCKET=1, SO_PEERCRED=17)
+  store i32 12, ptr %ulen, align 4
+  %gs = call i32 @getsockopt(i32 %cfd, i32 1, i32 17, ptr %ucred, ptr %ulen)
+  %ul_got = load i32, ptr %ulen, align 4
+  %uid_p = getelementptr [3 x i32], ptr %ucred, i64 0, i64 1
+  %peer_uid = load i32, ptr %uid_p, align 4
+  %my_uid = call i32 @geteuid()
+  %gs_ok = icmp eq i32 %gs, 0
+  %ul_ok = icmp eq i32 %ul_got, 12
+  %uid_ok = icmp eq i32 %peer_uid, %my_uid
+  %c_ok0 = and i1 %gs_ok, %ul_ok
+  %cred_ok = and i1 %c_ok0, %uid_ok
+  br i1 %cred_ok, label %wait_init, label %bad_peer
+bad_peer:
+  call i32 @close(i32 %cfd)
+  br i1 %has_to, label %acc_wait, label %ret0
 wait_init:
-  %has_to = icmp sgt i32 %timeout_ms, 0
-  %to = select i1 %has_to, i32 %timeout_ms, i32 50
-  %to64 = sext i32 %to to i64
-  %t0 = call i64 @monotonic_ms()
-  %dead = add i64 %t0, %to64
+  %t0_rd = call i64 @monotonic_ms()
+  %rd_def = add i64 %t0_rd, 50
+  %dead = select i1 %has_to, i64 %acc_dead, i64 %rd_def
   %max32 = sub i32 %buf_cap, 1
   %max64 = sext i32 %max32 to i64
-  %pf_fd = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 0
-  %pf_ev = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 1
-  %pf_re = getelementptr %struct.PollFd, ptr %pfd, i64 0, i32 2
   br label %wait_rd
 wait_rd:
-  %tot_w = phi i64 [ 0, %wait_init ], [ %tot_w, %poll_retry ], [ %tot_w, %rd_wait_more ], [ %tot_next, %rd_cont ], [ %tot_w, %rd_eintr ]
+  %tot_w = phi i64 [ 0, %wait_init ], [ %tot_w, %poll_retry ], [ %tot_w, %rd_wait_more ], [ %tot_next, %rd_cont ], [ %tot_w, %rd_eintr ], [ %tot_w, %ex_retry ]
   %now = call i64 @monotonic_ms()
   %diff = sub i64 %dead, %now
   %clock_ok = icmp ne i64 %now, 0
@@ -734,7 +787,30 @@ poll_retry:
 rd_loop:
   %rem_b = sub i64 %max64, %tot_w
   %has_room = icmp sgt i64 %rem_b, 0
-  br i1 %has_room, label %do_rd, label %rd_finish
+  br i1 %has_room, label %do_rd, label %rd_extra
+rd_extra:
+  ; Buffer holds exactly buf_cap - 1 bytes: accept only if terminated by EOF or '\n'.
+  %en = call i64 @read(i32 %cfd, ptr %extra, i64 1)
+  %en_eof = icmp eq i64 %en, 0
+  br i1 %en_eof, label %rd_finish, label %rd_extra_nz
+rd_extra_nz:
+  %en_pos = icmp sgt i64 %en, 0
+  br i1 %en_pos, label %rd_extra_ch, label %rd_extra_err
+rd_extra_ch:
+  %eb = load i8, ptr %extra, align 1
+  %ex_nl = icmp eq i8 %eb, 10 ; '\n'
+  br i1 %ex_nl, label %rd_finish, label %rd_oversize
+rd_oversize:
+  br label %rd_finish
+rd_extra_err:
+  %eep = call ptr @__errno_location()
+  %eev = load i32, ptr %eep, align 4
+  %ex_intr = icmp eq i32 %eev, 4 ; EINTR
+  %ex_ag = icmp eq i32 %eev, 11 ; EAGAIN
+  %ex_again = or i1 %ex_intr, %ex_ag
+  br i1 %ex_again, label %ex_retry, label %rd_oversize
+ex_retry:
+  br label %wait_rd
 do_rd:
   %dst_p = getelementptr i8, ptr %out_buf, i64 %tot_w
   %n = call i64 @read(i32 %cfd, ptr %dst_p, i64 %rem_b)
@@ -753,10 +829,7 @@ scan_nl:
 scan_nl_step:
   %si1 = add i64 %si, 1
   %smore = icmp slt i64 %si1, %n
-  br i1 %smore, label %scan_nl, label %chk_cap_full
-chk_cap_full:
-  %full = icmp sge i64 %tot_next, %max64
-  br i1 %full, label %rd_finish, label %rd_cont
+  br i1 %smore, label %scan_nl, label %rd_cont
 rd_cont:
   br label %wait_rd
 chk_rd_end:
@@ -775,7 +848,7 @@ chk_rd_eagain:
 rd_wait_more:
   br label %wait_rd
 rd_finish:
-  %tot_fin = phi i64 [ 0, %wait_rd ], [ 0, %chk_poll_err ], [ 0, %chk_poll_eintr ], [ 0, %rd_loop ], [ %line_len, %scan_nl ], [ 0, %chk_cap_full ], [ %tot_w, %chk_rd_end ], [ 0, %chk_rd_eagain ]
+  %tot_fin = phi i64 [ 0, %wait_rd ], [ 0, %chk_poll_err ], [ 0, %chk_poll_eintr ], [ %tot_w, %rd_extra ], [ %tot_w, %rd_extra_ch ], [ 0, %rd_oversize ], [ %line_len, %scan_nl ], [ %tot_w, %chk_rd_end ], [ 0, %chk_rd_eagain ]
   call i32 @close(i32 %cfd)
   %np = getelementptr i8, ptr %out_buf, i64 %tot_fin
   store i8 0, ptr %np, align 1
@@ -1019,7 +1092,8 @@ init:
   store i64 0, ptr %size
   br label %read
 read:
-  %active = phi i1 [ true, %init ], [ %group, %header ], [ %active, %key ], [ %active, %equal ], [ %active, %value ], [ %active, %tail ]
+  %active = phi i1 [ false, %init ], [ %group, %hdr_done ], [ %active, %key ], [ %active, %equal ], [ %active, %value ], [ %active, %tail ]
+  %saw_group = phi i1 [ false, %init ], [ %saw_g1, %hdr_done ], [ %saw_group, %key ], [ %saw_group, %equal ], [ %saw_group, %value ], [ %saw_group, %tail ]
   %n = call i64 @getline(ptr %line, ptr %size, ptr %stream)
   %end = icmp slt i64 %n, 0
   br i1 %end, label %eof, label %parse
@@ -1032,7 +1106,18 @@ parse:
   br i1 %bracket, label %header, label %key
 header:
   %cmp = call i32 @strncmp(ptr %start, ptr @s_group, i64 15)
-  %group = icmp eq i32 %cmp, 0
+  %eq15 = icmp eq i32 %cmp, 0
+  br i1 %eq15, label %hdr_tail, label %hdr_done
+hdr_tail:
+  %hrest = getelementptr i8, ptr %start, i64 15
+  %hws = call i64 @strspn(ptr %hrest, ptr @s_space)
+  %hend = getelementptr i8, ptr %hrest, i64 %hws
+  %hc = load i8, ptr %hend
+  %h_exact = icmp eq i8 %hc, 0
+  br label %hdr_done
+hdr_done:
+  %group = phi i1 [ false, %header ], [ %h_exact, %hdr_tail ]
+  %saw_g1 = or i1 %saw_group, %group
   br label %read
 key:
   %k = call i32 @strncmp(ptr %start, ptr @s_hidden, i64 6)
@@ -1063,9 +1148,10 @@ tail:
 eof:
   %status = call i32 @feof(ptr %stream)
   %clean = icmp ne i32 %status, 0
+  %has_de = and i1 %clean, %saw_group
   br label %close
 close:
-  %enabled = phi i1 [ false, %tail ], [ %clean, %eof ]
+  %enabled = phi i1 [ false, %tail ], [ %has_de, %eof ]
   %buf = load ptr, ptr %line
   call void @free(ptr %buf)
   call i32 @fclose(ptr %stream)

@@ -545,8 +545,11 @@ done:
 ; API: Enumerate the perimeter at radius. Write up to out_cap pairs and return the full count, or 0 without writing if it exceeds INT_MAX.
 define dso_local i32 @lml_hex_ring(i32 %cx, i32 %cy, i32 %radius, ptr captures(address_is_null) %out_buf, i32 %out_cap) nounwind memory(argmem: readwrite) {
 entry:
-  %le0 = icmp sle i32 %radius, 0
-  br i1 %le0, label %single, label %check
+  %neg = icmp slt i32 %radius, 0
+  br i1 %neg, label %ret0, label %chk_zero
+chk_zero:
+  %is0 = icmp eq i32 %radius, 0
+  br i1 %is0, label %single, label %check
 single:
   %one = call i32 @hex_output_len(i32 1, ptr %out_buf, i32 %out_cap)
   %write = icmp sgt i32 %one, 0
@@ -827,8 +830,12 @@ fail:
   ret i32 -1
 }
 
-define internal void @hex_bucket_push(ptr captures(none) %bp_arr, ptr captures(none) %bp_cnt, ptr captures(none) %bp_cap, i32 %bucket_idx, i32 %cx, i32 %cy) nounwind {
+define internal i32 @hex_bucket_push(ptr captures(none) %bp_arr, ptr captures(none) %bp_cnt, ptr captures(none) %bp_cap, i32 %bucket_idx, i32 %cx, i32 %cy) nounwind {
 entry:
+  ; Bound Dial buckets to <= 1M entries (16 MiB outer array) to prevent OOM DoS.
+  %oob = icmp ugt i32 %bucket_idx, 1048576
+  br i1 %oob, label %fail, label %chk_outer
+chk_outer:
   %cnt = load i32, ptr %bp_cnt, align 4
   %cap = load i32, ptr %bp_cap, align 4
   %need_outer = icmp sge i32 %bucket_idx, %cap
@@ -838,14 +845,16 @@ grow_outer:
   %b1 = add i32 %bucket_idx, 1
   %c2 = shl i32 %cap, 1
   %z = icmp eq i32 %cap, 0
-  %c_base = select i1 %z, i32 16, i32 %c2
+  %c_base0 = select i1 %z, i32 16, i32 %c2
+  %c_hi = icmp ugt i32 %c_base0, 1048577
+  %c_base = select i1 %c_hi, i32 1048577, i32 %c_base0
   %lt = icmp slt i32 %c_base, %b1
   %ncap = select i1 %lt, i32 %b1, i32 %c_base
   %nc64 = zext i32 %ncap to i64
   %nbytes = mul i64 %nc64, 16 ; sizeof(lmlHexBucket) = 16
   %narr = call ptr @lml_realloc(ptr %old_arr, i64 %nbytes)
   %ok = icmp ne ptr %narr, null
-  br i1 %ok, label %zero_new, label %done
+  br i1 %ok, label %zero_new, label %fail
 zero_new:
   %old_off64 = zext i32 %cap to i64
   %old_ptr = getelementptr %struct.LmlHexBucket, ptr %narr, i64 %old_off64
@@ -875,6 +884,9 @@ push_inner:
   %igrow = icmp sge i32 %ilen, %icap
   br i1 %igrow, label %grow_in, label %store_in
 grow_in:
+  %icap_ov = icmp sge i32 %icap, 134217728
+  br i1 %icap_ov, label %fail, label %grow_in_ok
+grow_in_ok:
   %oitems = load ptr, ptr %ip_items, align 8
   %iz = icmp eq i32 %icap, 0
   %ic2 = shl i32 %icap, 1
@@ -883,7 +895,7 @@ grow_in:
   %ibytes = mul i64 %nic64, 8
   %nitems = call ptr @lml_realloc(ptr %oitems, i64 %ibytes)
   %iok = icmp ne ptr %nitems, null
-  br i1 %iok, label %save_in, label %done
+  br i1 %iok, label %save_in, label %fail
 save_in:
   store ptr %nitems, ptr %ip_items, align 8
   store i32 %nicap, ptr %ip_cap, align 4
@@ -897,9 +909,9 @@ store_in:
   store i32 %cy, ptr %py, align 4
   %nilen = add i32 %ilen, 1
   store i32 %nilen, ptr %ip_len, align 4
-  br label %done
-done:
-  ret void
+  ret i32 1
+fail:
+  ret i32 0
 }
 
 ; API: Initialize a fresh empty field at the specified origin, without allocating nodes.
@@ -1042,11 +1054,15 @@ entry:
   store i32 0, ptr %b_cap, align 4
   call void @lml_hex_field_init(ptr %out_field, i32 %sx, i32 %sy)
   %u0 = call i32 @hex_field_upsert(ptr %out_field, i32 %sx, i32 %sy, i32 0, i32 -9999, i32 -9999)
-  call void @hex_bucket_push(ptr %b_arr, ptr %b_cnt, ptr %b_cap, i32 0, i32 %sx, i32 %sy)
-  br label %outer
+  %u0_ok = icmp sge i32 %u0, 0
+  br i1 %u0_ok, label %push0, label %fail_oom
+push0:
+  %bp0 = call i32 @hex_bucket_push(ptr %b_arr, ptr %b_cnt, ptr %b_cap, i32 0, i32 %sx, i32 %sy)
+  %bp0_ok = icmp ne i32 %bp0, 0
+  br i1 %bp0_ok, label %outer, label %fail_oom
 outer:
-  %c = phi i32 [ 0, %entry ], [ %nc, %outer_next ]
-  %visited = phi i32 [ 0, %entry ], [ %vis_end, %outer_next ]
+  %c = phi i32 [ 0, %push0 ], [ %nc, %outer_next ]
+  %visited = phi i32 [ 0, %push0 ], [ %vis_end, %outer_next ]
   %bcnt_now = load i32, ptr %b_cnt, align 4
   %cmore = icmp slt i32 %c, %bcnt_now
   br i1 %cmore, label %inner_init, label %cleanup
@@ -1122,8 +1138,12 @@ cmp_old:
   br i1 %worse, label %dir_next, label %relax
 relax:
   %ui = call i32 @hex_field_upsert(ptr %out_field, i32 %tox, i32 %toy, i32 %total, i32 %atx, i32 %aty)
-  call void @hex_bucket_push(ptr %b_arr, ptr %b_cnt, ptr %b_cap, i32 %total, i32 %tox, i32 %toy)
-  br label %dir_next
+  %ui_ok = icmp sge i32 %ui, 0
+  br i1 %ui_ok, label %relax_push, label %fail_oom
+relax_push:
+  %bpi = call i32 @hex_bucket_push(ptr %b_arr, ptr %b_cnt, ptr %b_cap, i32 %total, i32 %tox, i32 %toy)
+  %bpi_ok = icmp ne i32 %bpi, 0
+  br i1 %bpi_ok, label %dir_next, label %fail_oom
 dir_next:
   %nd = add i64 %d, 1
   %dmore = icmp ult i64 %nd, 6
@@ -1136,6 +1156,10 @@ outer_next:
   %vis_end = phi i32 [ %vis, %inner ]
   %nc = add i32 %c, 1
   br label %outer
+fail_oom:
+  call void @lml_hex_field_free(ptr %out_field)
+  call void @lml_hex_field_init(ptr %out_field, i32 %sx, i32 %sy)
+  br label %cleanup
 cleanup:
   %fcnt = load i32, ptr %b_cnt, align 4
   %farr = load ptr, ptr %b_arr, align 8

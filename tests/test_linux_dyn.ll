@@ -159,6 +159,7 @@ declare ptr @lml_wl_clipboard_capture_trigger_u8_alloc(ptr, ptr, i32, ptr, ptr)
 @s_nm_pct = private unnamed_addr constant [8 x i8] c"Pct App\00", align 1
 @s_auto_sub = private unnamed_addr constant [11 x i8] c"/autostart\00", align 1
 @hidden = private constant [46 x i8] c"[Desktop Entry]\0AType=Application\0AHidden=true\0A\00"
+@bad_group = private constant [21 x i8] c"[Desktop Entry Foo]\0A\00"
 @s_auto_file = private unnamed_addr constant [28 x i8] c"/autostart/ext-auto.desktop\00", align 1
 @s_pct_dir = private unnamed_addr constant [12 x i8] c"/dir%f_test\00", align 1
 @s_pct_app = private unnamed_addr constant [16 x i8] c"/dir%f_test/app\00", align 1
@@ -611,7 +612,19 @@ restore:
   %enabled = call i32 @lml_linux_startup_is_enabled(ptr @s_app_auto)
   %wrote = icmp eq i32 %wr_hidden, 1
   %disabled = icmp eq i32 %enabled, 0
-  %hidden = and i1 %wrote, %disabled
+  %wr_empty = call i32 @lml_fs_write_file_atomic(ptr %fpath, ptr @s_empty, i32 0, i32 384, ptr null)
+  %en_empty = call i32 @lml_linux_startup_is_enabled(ptr @s_app_auto)
+  %wr_bg = call i32 @lml_fs_write_file_atomic(ptr %fpath, ptr @bad_group, i32 20, i32 384, ptr null)
+  %en_bg = call i32 @lml_linux_startup_is_enabled(ptr @s_app_auto)
+  %empty_ok0 = icmp eq i32 %wr_empty, 1
+  %empty_ok1 = icmp eq i32 %en_empty, 0
+  %bg_ok0 = icmp eq i32 %wr_bg, 1
+  %bg_ok1 = icmp eq i32 %en_bg, 0
+  %e_ok = and i1 %empty_ok0, %empty_ok1
+  %g_ok = and i1 %bg_ok0, %bg_ok1
+  %hid0 = and i1 %wrote, %disabled
+  %hid1 = and i1 %e_ok, %g_ok
+  %hidden = and i1 %hid0, %hid1
   %dis = call i32 @lml_linux_startup_set_enabled(ptr @s_app_auto, ptr @s_app_name, i32 0)
   %is2 = call i32 @lml_linux_startup_is_enabled(ptr @s_app_auto)
 
@@ -1537,7 +1550,8 @@ parent_wait:
   %ready = call i1 @wait_readable(i32 %lfd)
   br i1 %ready, label %receive, label %join
 receive:
-  %n = call i32 @lml_linux_ipc_accept_cmd(i32 %lfd, ptr %rbuf, i32 64, i32 1000)
+  ; Exact-fit buf_cap=11 (10 bytes "helloworld" with no trailing newline) must succeed.
+  %n = call i32 @lml_linux_ipc_accept_cmd(i32 %lfd, ptr %rbuf, i32 11, i32 1000)
   br label %join
 join:
   %n_got = phi i32 [ 0, %parent_wait ], [ %n, %receive ]

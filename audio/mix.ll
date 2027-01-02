@@ -138,7 +138,9 @@ chunk_loop:
   %step_f = select i1 %gt_max, i32 %max_chunk, i32 %rem_f
   %nsmp = mul i32 %step_f, %ch
   call void %mix(ptr %eng, ptr %tmp, i32 %nsmp, i32 %out_rate, i32 %ch)
-  %base = mul i32 %done_f, %ch
+  %done_f64 = zext i32 %done_f to i64
+  %ch_f64 = zext i32 %ch to i64
+  %base64 = mul i64 %done_f64, %ch_f64
   br label %conv_loop
 conv_loop:
   %i = phi i32 [ 0, %chunk_loop ], [ %ni, %conv_loop ]
@@ -153,8 +155,7 @@ conv_loop:
   %v2 = select i1 %hi, float 1.0, float %v1
   %sc = fmul float %v2, 32767.0
   %q = fptosi float %sc to i16
-  %di = add i32 %base, %i
-  %di64 = zext i32 %di to i64
+  %di64 = add i64 %base64, %i64
   %dp = getelementptr i16, ptr %out_i16, i64 %di64
   store i16 %q, ptr %dp, align 2
   %ni = add i32 %i, 1
@@ -173,7 +174,8 @@ big_ch:
 big_loop:
   %bf = phi i32 [ 0, %big_ch ], [ %nbf, %big_next ]
   call void %mix(ptr %eng, ptr %hbuf, i32 %ch, i32 %out_rate, i32 %ch)
-  %bbase = mul i32 %bf, %ch
+  %bf64 = zext i32 %bf to i64
+  %bbase64 = mul i64 %bf64, %ch_b64
   br label %bconv
 bconv:
   %bi = phi i32 [ 0, %big_loop ], [ %nbi, %bconv ]
@@ -188,8 +190,7 @@ bconv:
   %bv2 = select i1 %bhi, float 1.0, float %bv1
   %bsc = fmul float %bv2, 32767.0
   %bq = fptosi float %bsc to i16
-  %bdi = add i32 %bbase, %bi
-  %bdi64 = zext i32 %bdi to i64
+  %bdi64 = add i64 %bbase64, %bi64
   %bdp = getelementptr i16, ptr %out_i16, i64 %bdi64
   store i16 %bq, ptr %bdp, align 2
   %nbi = add i32 %bi, 1

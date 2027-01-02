@@ -584,11 +584,7 @@ entry:
 chk_nm0:
   %nm0 = load i16, ptr %value_name_w, align 2
   %nm_ok = icmp ne i16 %nm0, 0
-  br i1 %nm_ok, label %validate, label %fail
-validate:
-  %bytes = call i32 @startup_command(ptr %cmd_w)
-  %valid = icmp ne i32 %bytes, 0
-  br i1 %valid, label %chk_en, label %fail
+  br i1 %nm_ok, label %chk_en, label %fail
 ; Never remove a disabled flag until Run has been updated successfully.
 clr_appr:
   %c1 = call i32 @RegDeleteKeyValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_approved_key, ptr %value_name_w)
@@ -611,6 +607,10 @@ do_disable:
   %rem = or i1 %c2_a, %c2_pnf
   br i1 %rem, label %clr_appr, label %fail
 do_enable:
+  %bytes = call i32 @startup_command(ptr %cmd_w)
+  %valid = icmp ne i32 %bytes, 0
+  br i1 %valid, label %set_run, label %fail
+set_run:
   ; REG_SZ = 1
   %w = call i32 @RegSetKeyValueW(ptr inttoptr (i64 -2147483647 to ptr), ptr @w_lml_run_key, ptr %value_name_w, i32 1, ptr %cmd_w, i32 %bytes)
   %w_ok = icmp eq i32 %w, 0

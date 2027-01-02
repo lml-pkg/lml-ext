@@ -221,7 +221,11 @@ rgb:
   ret <4 x double> %p
 select:
   %cp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 2
+  %csp = getelementptr %struct.LmlImage, ptr %img, i64 0, i32 5
   %n = load i32, ptr %cp, align 4
+  %cs_v = load i32, ptr %csp, align 4
+  %st_b = and i32 %cs_v, 1073741824
+  %was4 = icmp ne i32 %st_b, 0
   %r = extractelement <4 x double> %p, i32 0
   %g = extractelement <4 x double> %p, i32 1
   %b = extractelement <4 x double> %p, i32 2
@@ -232,7 +236,8 @@ select:
   %avg2 = fmul double %rg, 0.5
   %one = icmp eq i32 %n, 1
   %two = icmp eq i32 %n, 2
-  %four = icmp eq i32 %n, 4
+  %n4 = icmp eq i32 %n, 4
+  %four = or i1 %n4, %was4
   %color = select i1 %four, double %a, double %avg
   %multi = select i1 %two, double %avg2, double %color
   %ch = select i1 %one, double %r, double %multi

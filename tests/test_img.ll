@@ -1644,15 +1644,22 @@ chk_4ch:
 
 chk_strip:
   ; B. 4-ch all-opaque alpha stripped to 3-ch, fmt==0, enc==0, nl==4 (full pyramid for Bilinear)
+  ; Scalar lookup on stripped 4-ch opaque RGBA must still return alpha (1.0), not RGB average.
   %mop = call i32 @lml_mipmap_init(ptr %mm_u, ptr %src4_op, i32 2, i32 1, float 8.0)
   %mop_st = call i1 @mip_check_storage(ptr %mm_u, i32 4, i32 3, i32 0, i32 0)
   %cop = call { float, float, float } @lml_mipmap_lookup_rgb(ptr %mm_u, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  %sop = call float @lml_mipmap_lookup_scalar(ptr %mm_u, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
+  %sop32 = call float @lml_mipmap_lookup_scalar_f32(ptr %mm_u, float 0.5, float 0.5, float 0.0, float 0.0, float 0.0, float 0.0)
   call void @lml_mipmap_free(ptr %mm_u)
   %op_g = extractvalue { float, float, float } %cop, 1
   %op_gk = call i1 @img_near(float %op_g, float f0x3F008081, float f0x3727C5AC) ; 128/255 +- 1e-5
+  %op_sk = call i1 @img_near(float %sop, float 1.0, float f0x3727C5AC)
+  %op_s32k = call i1 @img_near(float %sop32, float 1.0, float f0x3727C5AC)
   %op_ok0 = icmp ne i32 %mop, 0
   %op_ok1 = and i1 %op_ok0, %mop_st
-  %op_ok = and i1 %op_ok1, %op_gk
+  %op_ok2 = and i1 %op_ok1, %op_gk
+  %op_ok3 = and i1 %op_ok2, %op_sk
+  %op_ok = and i1 %op_ok3, %op_s32k
   br i1 %op_ok, label %chk_npot, label %fail_free
 
 chk_npot:

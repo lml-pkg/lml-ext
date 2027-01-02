@@ -14,7 +14,7 @@ declare void @lml_cairo_clip_pop(ptr %cr)
 Restore the most recently pushed clip and drawing state. Only call after a matching push.
 
 - [Implementation](../../cairo/cairo.ll#L541): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L918)
+- [Direct test](../../tests/test_linux_dyn.ll#L1002)
 
 ## lml_cairo_clip_push
 
@@ -25,7 +25,7 @@ declare void @lml_cairo_clip_push(ptr %cr, i32 %l, i32 %t, i32 %r, i32 %b)
 Save drawing state and apply the rectangular clip. Pair with cairo_clip_pop on the same context.
 
 - [Implementation](../../cairo/cairo.ll#L510): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L916)
+- [Direct test](../../tests/test_linux_dyn.ll#L1001)
 
 ## lml_cairo_draw_text_u8
 
@@ -36,7 +36,7 @@ declare void @lml_cairo_draw_text_u8(ptr %cr, ptr %family_u8, double %px_size, i
 Draw a UTF-8 byte span inside pixel bounds. Font family is UTF-8, size is pixels. The drawing context is borrowed.
 
 - [Implementation](../../cairo/cairo.ll#L673): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L915)
+- [Direct test](../../tests/test_linux_dyn.ll#L928)
 
 ## lml_cairo_draw_text_w
 
@@ -47,7 +47,7 @@ declare void @lml_cairo_draw_text_w(ptr %cr, ptr %family_u8, double %px_size, i3
 Draw terminated UTF-16 text inside pixel bounds. Font family is UTF-8, size is pixels. The drawing context is borrowed.
 
 - [Implementation](../../cairo/cairo.ll#L807): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1421)
+- [Direct test](../../tests/test_linux_dyn.ll#L1434)
 
 ## lml_cairo_measure_text_u8
 
@@ -58,7 +58,7 @@ declare void @lml_cairo_measure_text_u8(ptr %cr_in, ptr %family_u8, double %px_s
 Measure a UTF-8 byte span up to max_w pixels. Family is UTF-8. Supply separate width and height slots.
 
 - [Implementation](../../cairo/cairo.ll#L573): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1034)
+- [Direct test](../../tests/test_linux_dyn.ll#L1047)
 
 ## lml_cairo_measure_text_w
 
@@ -69,7 +69,7 @@ declare void @lml_cairo_measure_text_w(ptr %cr_in, ptr %family_u8, double %px_si
 Measure terminated UTF-16 text up to max_w pixels. Family is UTF-8. Supply separate width and height slots.
 
 - [Implementation](../../cairo/cairo.ll#L628): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1041)
+- [Direct test](../../tests/test_linux_dyn.ll#L1054)
 
 ## lml_cairo_shutdown
 
@@ -80,7 +80,7 @@ declare void @lml_cairo_shutdown()
 Release shared drawing resources only after all rendering has stopped. Do not race active drawing or measurement.
 
 - [Implementation](../../cairo/cairo.ll#L168): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1018)
+- [Direct test](../../tests/test_linux_dyn.ll#L1010)
 
 ## lml_cairo_surface_begin
 
@@ -91,7 +91,7 @@ declare ptr @lml_cairo_surface_begin(ptr %cs, i32 %w, i32 %h, i32 %dpi, ptr %out
 Prepare width and height in pixels at the requested DPI. Borrow the returned context and canvas only while the backing surface remains live.
 
 - [Implementation](../../cairo/cairo.ll#L190): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1048)
+- [Direct test](../../tests/test_linux_dyn.ll#L1061)
 
 ## lml_cairo_surface_blit
 
@@ -102,7 +102,7 @@ declare void @lml_cairo_surface_blit(ptr %cs, ptr %dst_cr)
 Copy the current surface to the borrowed destination Cairo context, without transferring its ownership.
 
 - [Implementation](../../cairo/cairo.ll#L309): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1088)
+- [Direct test](../../tests/test_linux_dyn.ll#L1101)
 
 ## lml_cairo_surface_blit_rounded
 
@@ -113,7 +113,7 @@ declare void @lml_cairo_surface_blit_rounded(ptr %cs, ptr %dst_cr, i32 %w, i32 %
 Copy with rounded clipping at the default origin, using width, height and radius in pixels.
 
 - [Implementation](../../cairo/cairo.ll#L503): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L991)
+- [Direct test](../../tests/test_linux_dyn.ll#L1004)
 
 ## lml_cairo_surface_blit_rounded_at
 
@@ -124,7 +124,7 @@ declare void @lml_cairo_surface_blit_rounded_at(ptr %cs, ptr %dst_cr, double %dx
 Copy to an explicit pixel origin with rounded clipping. Set has_border to request a packed RGB outline.
 
 - [Implementation](../../cairo/cairo.ll#L411): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1055)
+- [Direct test](../../tests/test_linux_dyn.ll#L1005)
 
 ## lml_cairo_surface_destroy
 
@@ -135,7 +135,7 @@ declare void @lml_cairo_surface_destroy(ptr %cs)
 Release owned surface resources after drawing. Previously borrowed contexts and canvases become invalid.
 
 - [Implementation](../../cairo/cairo.ll#L133): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1017)
+- [Direct test](../../tests/test_linux_dyn.ll#L1009)
 
 ## lml_cairo_surface_init
 
@@ -146,4 +146,4 @@ declare void @lml_cairo_surface_init(ptr captures(none) %cs)
 Initialize fresh surface state. Pair with cairo_surface_destroy after the last use.
 
 - [Implementation](../../cairo/cairo.ll#L117): linux-aarch64, linux-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L1047)
+- [Direct test](../../tests/test_linux_dyn.ll#L1060)

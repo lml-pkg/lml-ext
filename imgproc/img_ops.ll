@@ -348,31 +348,61 @@ do_init:
 prep_cpy:
   %dp5 = getelementptr %struct.LmlImage, ptr %dst, i64 0, i32 5
   store i32 %cs, ptr %dp5, align 4
-  br label %yloop
-yloop:
-  %y = phi i32 [ 0, %prep_cpy ], [ %y1, %ynext ]
-  %ydone = icmp sge i32 %y, %h
-  br i1 %ydone, label %done, label %xloop
-xloop:
-  %x = phi i32 [ 0, %yloop ], [ %x1, %xnext ]
-  %xdone = icmp sge i32 %x, %w
-  br i1 %xdone, label %ynext, label %cloop
+  %sp6 = getelementptr %struct.LmlImage, ptr %src, i64 0, i32 6
+  %dp6 = getelementptr %struct.LmlImage, ptr %dst, i64 0, i32 6
+  %spix = load ptr, ptr %sp6, align 8
+  %dpix = load ptr, ptr %dp6, align 8
+  %w64 = sext i32 %w to i64
+  %h64 = sext i32 %h to i64
+  %npix = mul i64 %w64, %h64
+  %sch64 = sext i32 %sch to i64
+  %nch64 = sext i32 %n_ch to i64
+  br label %pxloop
+pxloop:
+  %px = phi i64 [ 0, %prep_cpy ], [ %px1, %pxnext ]
+  %pdone = icmp sge i64 %px, %npix
+  br i1 %pdone, label %done, label %pxbody
+pxbody:
+  %sbase = mul i64 %px, %sch64
+  %dbase = mul i64 %px, %nch64
+  br label %cloop
 cloop:
-  %c = phi i32 [ 0, %xloop ], [ %c1, %cloop ]
+  %c = phi i32 [ 0, %pxbody ], [ %c1, %cnext ]
   %c64 = sext i32 %c to i64
   %cp = getelementptr i32, ptr %ch_idx, i64 %c64
   %sc = load i32, ptr %cp, align 4
-  %v = call float @lml_img_get_channel(ptr %src, i32 %x, i32 %y, i32 %sc, i32 1)
-  call void @lml_img_set_channel(ptr %dst, i32 %x, i32 %y, i32 %c, float %v)
+  %sc64 = sext i32 %sc to i64
+  %sidx = add i64 %sbase, %sc64
+  %didx = add i64 %dbase, %c64
+  switch i32 %fmt, label %cpy_f32 [
+    i32 0, label %cpy_u8
+    i32 1, label %cpy_f16
+  ]
+cpy_u8:
+  %su8 = getelementptr i8, ptr %spix, i64 %sidx
+  %du8 = getelementptr i8, ptr %dpix, i64 %didx
+  %vu8 = load i8, ptr %su8, align 1
+  store i8 %vu8, ptr %du8, align 1
+  br label %cnext
+cpy_f16:
+  %sf16 = getelementptr i16, ptr %spix, i64 %sidx
+  %df16 = getelementptr i16, ptr %dpix, i64 %didx
+  %vf16 = load i16, ptr %sf16, align 2
+  store i16 %vf16, ptr %df16, align 2
+  br label %cnext
+cpy_f32:
+  %sf32 = getelementptr i32, ptr %spix, i64 %sidx
+  %df32 = getelementptr i32, ptr %dpix, i64 %didx
+  %vf32 = load i32, ptr %sf32, align 4
+  store i32 %vf32, ptr %df32, align 4
+  br label %cnext
+cnext:
   %c1 = add i32 %c, 1
   %cmore = icmp slt i32 %c1, %n_ch
-  br i1 %cmore, label %cloop, label %xnext
-xnext:
-  %x1 = add i32 %x, 1
-  br label %xloop
-ynext:
-  %y1 = add i32 %y, 1
-  br label %yloop
+  br i1 %cmore, label %cloop, label %pxnext
+pxnext:
+  %px1 = add i64 %px, 1
+  br label %pxloop
 done:
   ret i32 1
 fail_zero:

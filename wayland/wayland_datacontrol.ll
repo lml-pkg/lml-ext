@@ -8,8 +8,8 @@
 %struct.WlInterface = type { ptr, i32, i32, ptr, i32, ptr }
 %struct.WlOfferSlot = type { ptr, i32, [64 x i8] }
 ; 0: seat_name, 1: seat state (0 missing, 1 present, -1 stopped), 2: ext_name, 3: has_ext, 4: wlr_name, 5: wlr_ver, 6: has_wlr,
-; 7: offer_cnt, 8: prim_offer, 9: sel_offer, 10: selection generation, 11: bound manager, 12: evict_idx, 13: slots[64]
-%struct.WlCapState = type { i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, i32, i32, i32, [64 x %struct.WlOfferSlot] }
+; 7: offer_cnt, 8: prim_offer, 9: sel_offer, 10: selection generation, 11: bound manager, 12: evict_idx, 13: slots[64], 14: has_bound_mgr
+%struct.WlCapState = type { i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, i32, i32, i32, [64 x %struct.WlOfferSlot], i32 }
 
 ; lml/core imports
 declare ptr @memset(ptr, i32, i64)
@@ -194,10 +194,18 @@ done:
 define internal void @wl_on_reg_remove(ptr captures(none) %data, ptr captures(none) %reg, i32 %name) nounwind {
 entry:
   %seat = load i32, ptr %data
+  %hsp = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 1
+  %hs = load i32, ptr %hsp
   %mp = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 11
   %mgr = load i32, ptr %mp
-  %is_seat = icmp eq i32 %seat, %name
-  %is_mgr = icmp eq i32 %mgr, %name
+  %hmp = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 14
+  %hm = load i32, ptr %hmp
+  %has_seat = icmp eq i32 %hs, 1
+  %eq_seat = icmp eq i32 %seat, %name
+  %is_seat = and i1 %has_seat, %eq_seat
+  %has_mgr = icmp ne i32 %hm, 0
+  %eq_mgr = icmp eq i32 %mgr, %name
+  %is_mgr = and i1 %has_mgr, %eq_mgr
   %invalid = or i1 %is_seat, %is_mgr
   br i1 %invalid, label %stop, label %discovery
 stop:
@@ -205,21 +213,27 @@ stop:
   br label %done
 discovery:
   %ep = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 2
+  %hep = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 3
   %wp = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 4
+  %hwp = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 6
   %ext = load i32, ptr %ep
+  %he_v = load i32, ptr %hep
   %wlr = load i32, ptr %wp
-  %is_ext = icmp eq i32 %ext, %name
-  %is_wlr = icmp eq i32 %wlr, %name
+  %hw_v = load i32, ptr %hwp
+  %has_ext = icmp ne i32 %he_v, 0
+  %eq_ext = icmp eq i32 %ext, %name
+  %is_ext = and i1 %has_ext, %eq_ext
+  %has_wlr = icmp ne i32 %hw_v, 0
+  %eq_wlr = icmp eq i32 %wlr, %name
+  %is_wlr = and i1 %has_wlr, %eq_wlr
   br i1 %is_ext, label %clear_ext, label %check_wlr
 clear_ext:
-  %he = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 3
-  store i32 0, ptr %he
+  store i32 0, ptr %hep
   br label %done
 check_wlr:
   br i1 %is_wlr, label %clear_wlr, label %done
 clear_wlr:
-  %hw = getelementptr %struct.WlCapState, ptr %data, i32 0, i32 6
-  store i32 0, ptr %hw
+  store i32 0, ptr %hwp
   br label %done
 done:
   ret void
@@ -796,6 +810,8 @@ bind_objs:
 get_dev:
   %mv_p = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 11
   store i32 %m_name, ptr %mv_p, align 4
+  %hm_p = getelementptr %struct.WlCapState, ptr %st, i64 0, i32 14
+  store i32 1, ptr %hm_p, align 4
   %dev = call ptr (ptr, i32, ptr, i32, i32, ...) @wl_proxy_marshal_flags(ptr %mgr, i32 1, ptr %d_if, i32 %m_ver, i32 0, ptr null, ptr %seat)
   %hdev = icmp ne ptr %dev, null
   br i1 %hdev, label %dev_listen, label %cleanup_sm

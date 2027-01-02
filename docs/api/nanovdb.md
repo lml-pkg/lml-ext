@@ -135,7 +135,7 @@ declare i32 @lml_nanovdb_read_file(ptr %path, ptr %grid_name, ptr %out_grid)
 Read by path and optional name into a fresh grid. Returns 1 for success and 0 otherwise. Free successful grids with `lml_nanovdb_free`.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L672): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L403)
+- [Direct test](../../tests/test_image_contracts.ll#L424)
 
 ## lml_nanovdb_read_file_status
 
@@ -146,7 +146,7 @@ declare i32 @lml_nanovdb_read_file_status(ptr %path, ptr %grid_name, ptr %out_gr
 Open by path and optional name. Returns 1 (release with `lml_nanovdb_free`), 0 for no match or negative format/I/O status; see module table.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L650): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L402)
+- [Direct test](../../tests/test_image_contracts.ll#L423)
 
 ## lml_nanovdb_read_mem
 
@@ -278,7 +278,7 @@ declare i64 @lml_nanovdb_string_hash(ptr captures(address_is_null) %str)
 Return the NanoVDB name hash of terminated bytes. This is not a unique grid ID.
 
 - [Implementation](../../nanovdb/nanovdb.ll#L71): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L405)
+- [Direct test](../../tests/test_image_contracts.ll#L426)
 
 ## lml_nanovdb_world_bounds_f32
 

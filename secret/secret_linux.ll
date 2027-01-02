@@ -439,7 +439,8 @@ open_bus:
   br i1 %has_len, label %have_len, label %calc_len
 calc_len:
   %slen0 = call i32 @lml_str_len(ptr %secret_u8)
-  br label %have_len
+  %slen_ok = icmp sge i32 %slen0, 0
+  br i1 %slen_ok, label %have_len, label %ret0
 have_len:
   %use_len = phi i32 [ %secret_len, %open_bus ], [ %slen0, %calc_len ]
   %conn = call ptr @g_bus_get_sync(i32 2, ptr null, ptr null)

@@ -441,8 +441,8 @@ ret_neg:
 ; Parallel/serial scanline chunk decoder worker
 define internal void @exr_decode_chunk_range(i64 %c0, i64 %c1, i32 %tid, ptr captures(none) %vctx) nounwind {
 entry:
-  %stk_tmp = alloca [131072 x i8], align 16
-  %stk_raw = alloca [131072 x i8], align 16
+  %stk_tmp = alloca [4096 x i8], align 16
+  %stk_raw = alloca [4096 x i8], align 16
   %zlen = alloca i64, align 8
 
   %p0 = getelementptr %struct.ExrDecCtx, ptr %vctx, i64 0, i32 0
@@ -492,7 +492,7 @@ entry:
   %ch_descs = load ptr, ptr %p20, align 8
   %err_flag = load ptr, ptr %p21, align 8
 
-  %use_stk = icmp sle i64 %max_blk_bytes, 131072
+  %use_stk = icmp sle i64 %max_blk_bytes, 4096
   br i1 %use_stk, label %chunk_prep, label %alloc_heap
 
 alloc_heap:

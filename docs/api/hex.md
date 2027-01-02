@@ -57,7 +57,7 @@ declare i32 @lml_hex_field_cost_to(ptr captures(none) %f, i32 %cx, i32 %cy)
 
 Retrieve the accumulated cost of a reachable cell, or -1 if absent.
 
-- [Implementation](../../hex/hex.ll#L945): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../hex/hex.ll#L957): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L330)
 
 ## lml_hex_field_free
@@ -68,7 +68,7 @@ declare void @lml_hex_field_free(ptr captures(none) %f)
 
 Release storage owned by an initialized movement field.
 
-- [Implementation](../../hex/hex.ll#L917): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../hex/hex.ll#L929): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L323)
 
 ## lml_hex_field_has
@@ -79,7 +79,7 @@ declare i32 @lml_hex_field_has(ptr captures(none) %f, i32 %cx, i32 %cy)
 
 Return 1 if an offset cell has a record in the field, otherwise zero.
 
-- [Implementation](../../hex/hex.ll#L936): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../hex/hex.ll#L948): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L329)
 
 ## lml_hex_field_init
@@ -90,7 +90,7 @@ declare void @lml_hex_field_init(ptr captures(none) %f, i32 %sx, i32 %sy)
 
 Initialize a fresh empty field at the specified origin, without allocating nodes.
 
-- [Implementation](../../hex/hex.ll#L906): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../hex/hex.ll#L918): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L322)
 
 ## lml_hex_field_path_to
@@ -101,7 +101,7 @@ declare i32 @lml_hex_field_path_to(ptr captures(none) %f, i32 %gx, i32 %gy, ptr 
 
 Recover a route excluding the source. Use a buffer of out_cap cell pairs. Return zero if absent or at the source.
 
-- [Implementation](../../hex/hex.ll#L962): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../hex/hex.ll#L974): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L331)
 
 ## lml_hex_field_to_grid
@@ -112,7 +112,7 @@ declare i32 @lml_hex_field_to_grid(ptr %f, i32 %cols, i32 %rows, ptr %costs, ptr
 
 Project a valid field to cols*rows i32 costs (-1 for absent cells) and parallel x/y arrays in visit order. Supply separate arrays with room for all cells. Return count or -1 for invalid dimensions.
 
-- [Implementation](../../hex/hex.ll#L1197): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../hex/hex.ll#L1221): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L325)
 
 ## lml_hex_flood
@@ -123,7 +123,7 @@ declare void @lml_hex_flood(i32 %sx, i32 %sy, i32 %budget, ptr %step_cost_fn, pt
 
 Build a fresh weighted field up to a budget or goal. The step cost callback takes four coordinates and ctx. Negative cost blocks an edge. Free the resulting field.
 
-- [Implementation](../../hex/hex.ll#L1035): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../hex/hex.ll#L1047): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L324)
 
 ## lml_hex_floor_div
@@ -255,7 +255,7 @@ declare i32 @lml_hex_path_cost(i32 %fx, i32 %fy, ptr captures(none) %path, i32 %
 
 Sum step costs along path_len cell pairs from the specified origin. Negative cost indicates a blocked edge.
 
-- [Implementation](../../hex/hex.ll#L1161): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../hex/hex.ll#L1185): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_native.ll#L332)
 
 ## lml_hex_rem_euclid

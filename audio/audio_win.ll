@@ -58,8 +58,14 @@ entry:
   ; Prime both ping-pong buffers
   call void %mix_cb(ptr %user_ctx, ptr %buf0, i32 1024, i32 %rate, i32 %channels)
   %w0 = call i32 @waveOutWrite(ptr %hwo, ptr %hdr0, i32 48)
+  %w0_ok = icmp eq i32 %w0, 0
+  br i1 %w0_ok, label %prime_b1, label %done
+prime_b1:
   call void %mix_cb(ptr %user_ctx, ptr %buf1, i32 1024, i32 %rate, i32 %channels)
   %w1 = call i32 @waveOutWrite(ptr %hwo, ptr %hdr1, i32 48)
+  %w1_ok = icmp eq i32 %w1, 0
+  br i1 %w1_ok, label %loop_init, label %done
+loop_init:
   %fl0_p = getelementptr %struct.WinWaveHdr, ptr %hdr0, i64 0, i32 4
   %fl1_p = getelementptr %struct.WinWaveHdr, ptr %hdr1, i64 0, i32 4
   br label %loop
@@ -78,7 +84,8 @@ chk_b0:
 fill_b0:
   call void %mix_cb(ptr %user_ctx, ptr %buf0, i32 1024, i32 %rate, i32 %channels)
   %wr0 = call i32 @waveOutWrite(ptr %hwo, ptr %hdr0, i32 48)
-  br label %chk_b1
+  %wr0_ok = icmp eq i32 %wr0, 0
+  br i1 %wr0_ok, label %chk_b1, label %done
 
 chk_b1:
   %st2 = load atomic i32, ptr %stop_p acquire, align 4
@@ -94,7 +101,8 @@ chk_b1_fl:
 fill_b1:
   call void %mix_cb(ptr %user_ctx, ptr %buf1, i32 1024, i32 %rate, i32 %channels)
   %wr1 = call i32 @waveOutWrite(ptr %hwo, ptr %hdr1, i32 48)
-  br label %wait_ev
+  %wr1_ok = icmp eq i32 %wr1, 0
+  br i1 %wr1_ok, label %wait_ev, label %done
 
 wait_ev:
   %wf = call i32 @WaitForSingleObject(ptr %wake_ev, i32 20)

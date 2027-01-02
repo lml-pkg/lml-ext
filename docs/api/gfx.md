@@ -14,7 +14,7 @@ declare i32 @lml_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov)
 Composite RGB using opacity times coverage; zero effective alpha preserves the existing destination pixel.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L280): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L385)
+- [Direct test](../../tests/test_image_contracts.ll#L406)
 
 ## lml_canvas_clear
 
@@ -36,7 +36,7 @@ declare void @lml_canvas_fill_circle(ptr %c, float %cx, float %cy, float %radius
 Fill a circle centered on the given pixel coordinates. Radius is not a diameter.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L1086): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L837)
+- [Direct test](../../tests/test_linux_dyn.ll#L850)
 
 ## lml_canvas_fill_rect
 
@@ -58,7 +58,7 @@ declare void @lml_canvas_fill_rrect(ptr %c, float %rl, float %rt, float %rr, flo
 Fill a rounded rectangle; radius and edges are in canvas pixels. Color and alpha are separate.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L701): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L817)
+- [Direct test](../../tests/test_linux_dyn.ll#L830)
 
 ## lml_canvas_init
 
@@ -80,7 +80,7 @@ declare void @lml_canvas_reset_clip(ptr captures(none) %c)
 Restore the entire canvas as the active clip. Does not undo previous drawing.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L511): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L381)
+- [Direct test](../../tests/test_image_contracts.ll#L402)
 
 ## lml_canvas_set_clip
 
@@ -102,7 +102,7 @@ declare void @lml_canvas_stroke_circle(ptr %c, float %cx, float %cy, float %radi
 Draw a clipped circular outline with pixel radius and stroke width, using separate RGB and opacity.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L1187): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_linux_dyn.ll#L839)
+- [Direct test](../../tests/test_linux_dyn.ll#L852)
 
 ## lml_canvas_stroke_rrect
 
@@ -575,4 +575,4 @@ declare float @lml_rounded_box_sdf(float %dx, float %dy, float %radius)
 Compute the rounded-corner signed distance from box-relative offsets and radius; negative is inside.
 
 - [Implementation](../../gfx/gfx_canvas.ll#L435): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_image_contracts.ll#L389)
+- [Direct test](../../tests/test_image_contracts.ll#L410)

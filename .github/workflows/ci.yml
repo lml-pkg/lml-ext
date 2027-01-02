@@ -11,7 +11,7 @@ permissions:
 
 # Bootstrap with this compiler's own lml.lock, never the library under test.
 env:
-  LML_BOOTSTRAP: a02b259bbcbe09dc24138a5ca4ff5e8efa9e6a5a
+  LML_BOOTSTRAP: fbed41dfa13309359067a767d07cacf8f20babd8
 
 jobs:
   windows:

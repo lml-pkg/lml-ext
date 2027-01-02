@@ -216,10 +216,13 @@ write:
   ret i1 %pass4
 }
 
+@alpha_ch = private constant [1 x i32] [i32 3], align 4
+
 define internal i1 @check_ops() nounwind {
 entry:
   %image = alloca %struct.LmlImage, align 8
   %copy = alloca %struct.LmlImage, align 8
+  %srgb_src = alloca %struct.LmlImage, align 8
   %new = call i32 @lml_img_init(ptr %image, i32 2, i32 1, i32 3, i32 2, i32 0)
   %allocated = icmp eq i32 %new, 1
   br i1 %allocated, label %write, label %fail
@@ -243,6 +246,24 @@ write:
   %v_select_channels = call float @lml_img_get_channel(ptr %copy, i32 0, i32 0, i32 0, i32 1)
   %select_channels = fcmp oeq float %v_select_channels, 1.0
   call void @lml_img_free(ptr %copy)
+  ; Verify raw sample copy on U8 sRGB RGBA selecting alpha (byte 128 must stay 128, not gamma-encoded).
+  %srgb_ok = call i32 @lml_img_init(ptr %srgb_src, i32 1, i32 1, i32 4, i32 0, i32 1)
+  %srgb_p6 = getelementptr %struct.LmlImage, ptr %srgb_src, i64 0, i32 6
+  %srgb_pix = load ptr, ptr %srgb_p6, align 8
+  %srgb_a = getelementptr i8, ptr %srgb_pix, i64 3
+  store i8 -128, ptr %srgb_a, align 1
+  %rc_sel_u8 = call i32 @lml_img_select_channels(ptr %srgb_src, ptr @alpha_ch, i32 1, ptr %copy)
+  %copy_p6 = getelementptr %struct.LmlImage, ptr %copy, i64 0, i32 6
+  %copy_pix = load ptr, ptr %copy_p6, align 8
+  %raw_b = load i8, ptr %copy_pix, align 1
+  call void @lml_img_free(ptr %copy)
+  call void @lml_img_free(ptr %srgb_src)
+  %raw_ok0 = icmp eq i32 %srgb_ok, 1
+  %raw_ok1 = icmp eq i32 %rc_sel_u8, 1
+  %raw_ok2 = icmp eq i8 %raw_b, -128
+  %raw_ok01 = and i1 %raw_ok0, %raw_ok1
+  %raw_ok = and i1 %raw_ok01, %raw_ok2
+  %select_all = and i1 %select_channels, %raw_ok
   %rc_convert_format = call i32 @lml_img_convert_format(ptr %image, i32 1, i32 0, ptr %copy)
   %ok_convert_format = icmp eq i32 %rc_convert_format, 1
   %v_convert_format = call float @lml_img_get_channel(ptr %copy, i32 1, i32 0, i32 1, i32 1)
@@ -256,7 +277,7 @@ write:
   call void @lml_img_free(ptr %image)
   %pass1 = and i1 %ok_crop, %crop
   %pass2 = and i1 %pass1, %ok_select_channels
-  %pass3 = and i1 %pass2, %select_channels
+  %pass3 = and i1 %pass2, %select_all
   %pass4 = and i1 %pass3, %ok_convert_format
   %pass5 = and i1 %pass4, %convert_format
   %pass6 = and i1 %pass5, %ok_gaussian_filter

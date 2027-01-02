@@ -13,8 +13,8 @@ declare i32 @lml_mesh_displace_triquad_from_image_inplace(ptr %m, ptr %img, floa
 
 Refine and displace an exclusively owned LmlPlyTriQuadMesh using UVs. The image is borrowed; mesh buffers may move.
 
-- [Implementation](../../mesh/displace.ll#L824): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_mesh.ll#L104)
+- [Implementation](../../mesh/displace.ll#L830): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_mesh.ll#L106)
 
 ## lml_mesh_loop_subdivide
 
@@ -47,7 +47,7 @@ declare i32 @lml_mesh_refine_triquad_inplace(ptr %m, float %edge_len)
 Refine an exclusively owned LmlPlyTriQuadMesh to the edge length. Buffers may move; use `lml_ply_triquad_free` after use.
 
 - [Implementation](../../mesh/displace.ll#L703): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_mesh.ll#L111)
+- [Direct test](../../tests/test_mesh.ll#L113)
 
 ## lml_mesh_smooth_normals_alloc
 
@@ -57,8 +57,8 @@ declare ptr @lml_mesh_smooth_normals_alloc(ptr %verts, i32 %nv, ptr %idx, i32 %n
 
 Compute packed normals from borrowed positions and triangle indices; ni counts indices. Check null and free results with `lml_free`.
 
-- [Implementation](../../mesh/loop.ll#L747): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_mesh.ll#L266)
+- [Implementation](../../mesh/loop.ll#L775): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_mesh.ll#L268)
 
 ## lml_mesh_smooth_normals_alloc_f64
 
@@ -68,5 +68,5 @@ declare ptr @lml_mesh_smooth_normals_alloc_f64(ptr %verts, i32 %nv, ptr %idx, i3
 
 FP64: Compute packed double normals from borrowed double positions and triangle indices; ni counts indices. Check null and free results with `lml_free`.
 
-- [Implementation](../../mesh/loop_f64.ll#L667): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../mesh/loop_f64.ll#L695): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_f64.ll#L1073)

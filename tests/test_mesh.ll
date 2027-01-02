@@ -54,6 +54,8 @@ entry:
   call void @lml_mesh_loop_subdivide(ptr @positions, i32 3, ptr @invalid, i32 3, i32 1, ptr %v, ptr %nv, ptr %i, ptr %ni)
   %empty = load ptr, ptr %v, align 8
   %reject = icmp eq ptr %empty, null
+  ; Null output pointers must return cleanly without dereferencing.
+  call void @lml_mesh_loop_subdivide(ptr @positions, i32 3, ptr @indices, i32 3, i32 1, ptr null, ptr null, ptr null, ptr null)
   call void @lml_mesh_loop_subdivide(ptr @positions, i32 3, ptr @indices, i32 3, i32 1, ptr %v, ptr %nv, ptr %i, ptr %ni)
   %p = load ptr, ptr %v, align 8
   %idx = load ptr, ptr %i, align 8

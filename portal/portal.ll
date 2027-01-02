@@ -905,6 +905,13 @@ predict:
   ; Subscribe before sending and match the token-derived path even if a
   ; Response is dispatched before the async method completion callback.
   %unique = call ptr @g_dbus_connection_get_unique_name(ptr %conn)
+  %has_u = icmp ne ptr %unique, null
+  br i1 %has_u, label %chk_u0, label %fail
+chk_u0:
+  %u0 = load i8, ptr %unique, align 1
+  %u_ne = icmp ne i8 %u0, 0
+  br i1 %u_ne, label %chk_ulen, label %fail
+chk_ulen:
   %tail = getelementptr i8, ptr %unique, i64 1
   %len = call i64 @strlen(ptr %tail)
   %fits = icmp ult i64 %len, 128

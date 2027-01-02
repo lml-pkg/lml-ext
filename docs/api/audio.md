@@ -37,7 +37,7 @@ Start a worker calling mix(ctx,pcm16,frames,rate,channels) with 1 to 8 channels.
 
 - [Implementation](../../audio/audio_linux.ll#L443): linux-aarch64, linux-x86_64
 - [Implementation](../../audio/audio_macos.ll#L4): macos-aarch64
-- [Implementation](../../audio/audio_win.ll#L108): windows-aarch64, windows-x86_64
+- [Implementation](../../audio/audio_win.ll#L116): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L34)
 
 ## lml_audio_stop
@@ -50,7 +50,7 @@ Stop and join the worker and release its handle, or ignore null. Never call insi
 
 - [Implementation](../../audio/audio_linux.ll#L489): linux-aarch64, linux-x86_64
 - [Implementation](../../audio/audio_macos.ll#L10): macos-aarch64
-- [Implementation](../../audio/audio_win.ll#L240): windows-aarch64, windows-x86_64
+- [Implementation](../../audio/audio_win.ll#L248): windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_macos.ll#L35)
 
 ## lml_audio_wrap_position

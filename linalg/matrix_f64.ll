@@ -227,6 +227,181 @@ done:
   ret void
 }
 
+; Scaled Gauss-Jordan fallback in binary64 (n = 3 or 4) for compensated inversion.
+define internal i32 @mat_invert_f64(ptr captures(none) %m, ptr captures(none) %out, i64 %n) nounwind memory(argmem: readwrite) {
+entry:
+  %aug = alloca [32 x double], align 16
+  %scales = alloca [4 x double], align 8
+  %candidate = alloca [16 x double], align 16
+  store [32 x double] zeroinitializer, ptr %aug, align 16
+  br label %init_r
+init_r:
+  %ir = phi i64 [ 0, %entry ], [ %ir1, %advance ]
+  br label %init_c
+init_c:
+  %ic = phi i64 [ 0, %init_r ], [ %ic1, %init_store ]
+  %scale = phi double [ 0.0, %init_r ], [ %scale1, %init_store ]
+  %src_idx = mul i64 %ir, %n
+  %src_i = add i64 %src_idx, %ic
+  %sp = getelementptr double, ptr %m, i64 %src_i
+  %dv = load double, ptr %sp, align 8
+  %abs = call double @llvm.fabs.f64(double %dv)
+  %scale1 = call double @llvm.maxnum.f64(double %scale, double %abs)
+  %finite = fcmp olt double %abs, f0x7FF0000000000000
+  br i1 %finite, label %init_store, label %fail
+init_store:
+  %row_off = mul i64 %ir, 8
+  %dst_l = add i64 %row_off, %ic
+  %dlp = getelementptr [32 x double], ptr %aug, i64 0, i64 %dst_l
+  store double %dv, ptr %dlp, align 8
+  %eq_rc = icmp eq i64 %ir, %ic
+  %id_v = select i1 %eq_rc, double 1.0, double 0.0
+  %dst_r = add i64 %dst_l, 4
+  %drp = getelementptr [32 x double], ptr %aug, i64 0, i64 %dst_r
+  store double %id_v, ptr %drp, align 8
+  %ic1 = add i64 %ic, 1
+  %icm = icmp ult i64 %ic1, %n
+  br i1 %icm, label %init_c, label %init_r_next
+init_r_next:
+  %scale_p = getelementptr double, ptr %scales, i64 %ir
+  store double %scale1, ptr %scale_p, align 8
+  %nonzero = fcmp ogt double %scale1, 0.0
+  br i1 %nonzero, label %advance, label %fail
+advance:
+  %ir1 = add i64 %ir, 1
+  %irm = icmp ult i64 %ir1, %n
+  br i1 %irm, label %init_r, label %gj_col
+
+gj_col:
+  %col = phi i64 [ 0, %advance ], [ %col1, %gj_col_next ]
+  br label %piv_loop
+piv_loop:
+  %pr = phi i64 [ %col, %gj_col ], [ %pr1, %piv_loop ]
+  %best_r = phi i64 [ %col, %gj_col ], [ %best_r1, %piv_loop ]
+  %best_v = phi double [ -1.0, %gj_col ], [ %best_v1, %piv_loop ]
+  %pr8 = mul i64 %pr, 8
+  %pi = add i64 %pr8, %col
+  %pp = getelementptr [32 x double], ptr %aug, i64 0, i64 %pi
+  %pv = load double, ptr %pp, align 8
+  %apv = call double @llvm.fabs.f64(double %pv)
+  %norm_p = getelementptr double, ptr %scales, i64 %pr
+  %norm = load double, ptr %norm_p, align 8
+  %ratio = fdiv double %apv, %norm
+  %better = fcmp oge double %ratio, %best_v
+  %best_r1 = select i1 %better, i64 %pr, i64 %best_r
+  %best_v1 = select i1 %better, double %ratio, double %best_v
+  %pr1 = add i64 %pr, 1
+  %pmore = icmp ult i64 %pr1, %n
+  br i1 %pmore, label %piv_loop, label %chk_piv
+chk_piv:
+  %sing = fcmp ule double %best_v1, f0x3D10000000000000
+  br i1 %sing, label %fail, label %chk_swap
+fail:
+  ret i32 0
+chk_swap:
+  %old_sp = getelementptr double, ptr %scales, i64 %col
+  %new_sp = getelementptr double, ptr %scales, i64 %best_r1
+  %old_scale = load double, ptr %old_sp, align 8
+  store double %old_scale, ptr %new_sp, align 8
+  %need_sw = icmp ne i64 %best_r1, %col
+  br i1 %need_sw, label %swap_loop, label %scale_row
+swap_loop:
+  %sc = phi i64 [ 0, %chk_swap ], [ %sc1, %swap_loop ]
+  %c8 = mul i64 %col, 8
+  %b8 = mul i64 %best_r1, 8
+  %si0 = add i64 %c8, %sc
+  %si1 = add i64 %b8, %sc
+  %sp0 = getelementptr [32 x double], ptr %aug, i64 0, i64 %si0
+  %sp1 = getelementptr [32 x double], ptr %aug, i64 0, i64 %si1
+  %sv0 = load double, ptr %sp0, align 8
+  %sv1 = load double, ptr %sp1, align 8
+  store double %sv1, ptr %sp0, align 8
+  store double %sv0, ptr %sp1, align 8
+  %sc1 = add i64 %sc, 1
+  %smore = icmp ult i64 %sc1, 8
+  br i1 %smore, label %swap_loop, label %scale_row
+scale_row:
+  %col8 = mul i64 %col, 8
+  %diag_i = add i64 %col8, %col
+  %diag_p = getelementptr [32 x double], ptr %aug, i64 0, i64 %diag_i
+  %diag = load double, ptr %diag_p, align 8
+  %inv_d = fdiv double 1.0, %diag
+  br label %sc_loop
+sc_loop:
+  %k = phi i64 [ 0, %scale_row ], [ %k1, %sc_loop ]
+  %ki = add i64 %col8, %k
+  %kp = getelementptr [32 x double], ptr %aug, i64 0, i64 %ki
+  %kv = load double, ptr %kp, align 8
+  %kn = fmul double %kv, %inv_d
+  store double %kn, ptr %kp, align 8
+  %k1 = add i64 %k, 1
+  %kmore = icmp ult i64 %k1, 8
+  br i1 %kmore, label %sc_loop, label %elim_row
+elim_row:
+  %er = phi i64 [ 0, %sc_loop ], [ %er1, %elim_next ]
+  %is_self = icmp eq i64 %er, %col
+  br i1 %is_self, label %elim_next, label %elim_do
+elim_do:
+  %er8 = mul i64 %er, 8
+  %fac_i = add i64 %er8, %col
+  %fac_p = getelementptr [32 x double], ptr %aug, i64 0, i64 %fac_i
+  %fac = load double, ptr %fac_p, align 8
+  br label %ec_loop
+ec_loop:
+  %ec = phi i64 [ 0, %elim_do ], [ %ec1, %ec_loop ]
+  %ei = add i64 %er8, %ec
+  %pi2 = add i64 %col8, %ec
+  %ep = getelementptr [32 x double], ptr %aug, i64 0, i64 %ei
+  %pp2 = getelementptr [32 x double], ptr %aug, i64 0, i64 %pi2
+  %ev = load double, ptr %ep, align 8
+  %pv2 = load double, ptr %pp2, align 8
+  %prod = fmul double %fac, %pv2
+  %en = fsub double %ev, %prod
+  store double %en, ptr %ep, align 8
+  %ec1 = add i64 %ec, 1
+  %ecmore = icmp ult i64 %ec1, 8
+  br i1 %ecmore, label %ec_loop, label %elim_next
+elim_next:
+  %er1 = add i64 %er, 1
+  %ermore = icmp ult i64 %er1, %n
+  br i1 %ermore, label %elim_row, label %gj_col_next
+gj_col_next:
+  %col1 = add i64 %col, 1
+  %cmore2 = icmp ult i64 %col1, %n
+  br i1 %cmore2, label %gj_col, label %store_res
+
+store_res:
+  br label %sr_loop
+sr_loop:
+  %sr = phi i64 [ 0, %store_res ], [ %sr1, %sr_next ]
+  br label %sc2_loop
+sc2_loop:
+  %sc2 = phi i64 [ 0, %sr_loop ], [ %sc2_1, %stage ]
+  %sr8 = mul i64 %sr, 8
+  %ai = add i64 %sr8, %sc2
+  %ai_r = add i64 %ai, 4
+  %ap = getelementptr [32 x double], ptr %aug, i64 0, i64 %ai_r
+  %av = load double, ptr %ap, align 8
+  %sr4 = mul i64 %sr, %n
+  %oi = add i64 %sr4, %sc2
+  %fits = call i1 @finite_double(double %av)
+  br i1 %fits, label %stage, label %fail
+stage:
+  %op = getelementptr double, ptr %candidate, i64 %oi
+  store double %av, ptr %op, align 8
+  %sc2_1 = add i64 %sc2, 1
+  %sc2m = icmp ult i64 %sc2_1, %n
+  br i1 %sc2m, label %sc2_loop, label %sr_next
+sr_next:
+  %sr1 = add i64 %sr, 1
+  %srm = icmp ult i64 %sr1, %n
+  br i1 %srm, label %sr_loop, label %check_row
+
+check_row:
+  %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 %n, i1 true, double f0x3E10000000000000)
+  ret i32 %result
+}
+
 ; API: FP64: Invert a 3×3 double matrix with compensated arithmetic. Returns 1 on success.
 define dso_local i32 @lml_mat3_invert_compensated_f64(ptr captures(none) %m, ptr captures(none) %out) nounwind memory(argmem: readwrite) {
 entry:
@@ -304,9 +479,13 @@ solve:
   %dst8 = getelementptr double, ptr %candidate, i64 8
   store double %unscaled8, ptr %dst8, align 8
   %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 3, i1 true, double f0x3E10000000000000)
-  ret i32 %result
+  %valid = icmp ne i32 %result, 0
+  br i1 %valid, label %done, label %fail
+done:
+  ret i32 1
 fail:
-  ret i32 0
+  %retry = call i32 @mat_invert_f64(ptr %m, ptr %out, i64 3)
+  ret i32 %retry
 }
 
 ; API: FP64: Multiply a row-major 3×3 double matrix by a double 3-vector.
@@ -573,9 +752,13 @@ solve:
   %dst15 = getelementptr double, ptr %candidate, i64 15
   store double %unscaled15, ptr %dst15, align 8
   %result = call i32 @lml_matrix_checked_copy(ptr %m, ptr %candidate, ptr %out, i64 4, i1 true, double f0x3E10000000000000)
-  ret i32 %result
+  %valid = icmp ne i32 %result, 0
+  br i1 %valid, label %done, label %fail
+done:
+  ret i32 1
 fail:
-  ret i32 0
+  %retry = call i32 @mat_invert_f64(ptr %m, ptr %out, i64 4)
+  ret i32 %retry
 }
 
 ; API: FP64: Transform a double point (w=1) by a 4×4 matrix with homogeneous divide.
