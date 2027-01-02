@@ -669,7 +669,7 @@ entry:
 
 declare hidden i1 @lml_sampling_above_half_min(double, double, <4 x double>, i32, i32) nounwind memory(none)
 
-define internal float @invert_linear_sample_core(float %x, %struct.LmlLinearWeights %weights, ptr captures(none) %raw, float %y, i32 %mode) nounwind memory(argmem: read) alwaysinline {
+define internal float @invert_linear_sample_core(float %x, %struct.LmlLinearWeights %weights, ptr captures(address_is_null) %raw, float %y, i32 %mode) nounwind memory(argmem: read) alwaysinline {
 entry:
   %a = extractvalue %struct.LmlLinearWeights %weights, 0
   %b = extractvalue %struct.LmlLinearWeights %weights, 1

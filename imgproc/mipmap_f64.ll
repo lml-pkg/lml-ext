@@ -143,7 +143,7 @@ entry:
 define internal i1 @texel_index_in_range_f64(double %x) nounwind memory(none) alwaysinline {
 entry:
   %a = call double @llvm.fabs.f64(double %x)
-  %ok = fcmp olt double %a, 2147483648.0
+  %ok = fcmp ole double %a, 2147483646.0
   ret i1 %ok
 }
 

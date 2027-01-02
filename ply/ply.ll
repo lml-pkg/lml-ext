@@ -43,8 +43,8 @@ declare void @lml_fmt_i64(ptr captures(none), i64)
 declare i64 @lml_fs_open(ptr, i32, i32)
 declare i32 @lml_fs_write_all(i64, ptr, i64, ptr captures(address_is_null)) nounwind
 declare i32 @lml_fs_close(i64)
-declare ptr @lml_fs_read_file_alloc(ptr captures(address_is_null), ptr captures(address_is_null))
-declare i32 @lml_gzip_decompress_alloc(ptr, i64, ptr captures(address_is_null), ptr captures(address_is_null))
+declare ptr @lml_fs_read_file_alloc(ptr, ptr)
+declare i32 @lml_gzip_decompress_alloc(ptr, i64, ptr, ptr)
 declare double @llvm.sqrt.f64(double)
 declare double @llvm.fabs.f64(double)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
@@ -831,7 +831,7 @@ done:
 
 ; Unified scalar read -> double (fmt: 0=ascii, 1=binary LE, 2=binary BE).
 ; Strictly bounds-checked and safe on non-NUL buffers; returns 1 on success, 0 on error.
-define internal i32 @ply_read_scalar_f64(ptr %buf, i64 %len, ptr captures(none) %pos_p, i32 %fmt, i32 %tid, ptr captures(none) %out_val) nounwind memory(argmem: readwrite) {
+define internal i32 @ply_read_scalar_f64(ptr %buf, i64 %len, ptr captures(none) %pos_p, i32 %fmt, i32 %tid, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %int_value = alloca i64, align 8
   %end_p = alloca ptr, align 8
@@ -947,7 +947,7 @@ fail:
 
 ; Integer properties, list counts and indices use only type IDs 0..5.
 ; Returns 1 on success, 0 on error.
-define internal i32 @ply_read_scalar_i64(ptr %buf, i64 %len, ptr captures(none) %pos_p, i32 %fmt, i32 %tid, ptr captures(none) %out_val) nounwind memory(argmem: readwrite) {
+define internal i32 @ply_read_scalar_i64(ptr %buf, i64 %len, ptr captures(none) %pos_p, i32 %fmt, i32 %tid, ptr captures(address_is_null) %out_val) nounwind memory(argmem: readwrite) {
 entry:
   %end_p = alloca ptr, align 8
   %integer = icmp ult i32 %tid, 6

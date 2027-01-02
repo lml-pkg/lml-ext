@@ -112,7 +112,7 @@ entry:
   ret void
 }
 
-define internal i32 @x11_write_all(i64 %fd, ptr captures(none) %buf, i32 %len) nounwind {
+define internal i32 @x11_write_all(i64 %fd, ptr %buf, i32 %len) nounwind {
 entry:
   br label %loop
 loop:
@@ -144,7 +144,7 @@ fail:
   ret i32 0
 }
 
-define internal i32 @x11_read_exact(i64 %fd, ptr captures(none) %buf, i32 %len) nounwind {
+define internal i32 @x11_read_exact(i64 %fd, ptr %buf, i32 %len) nounwind {
 entry:
   br label %loop
 loop:
@@ -324,7 +324,7 @@ fail:
   ret i64 -1
 }
 
-define internal i32 @x11_find_xauth_cookie(ptr captures(none) %data, i32 %len, ptr captures(none) %num_str, i32 %num_len, ptr captures(none) %out_cookie) nounwind {
+define internal i32 @x11_find_xauth_cookie(ptr captures(address_is_null) %data, i32 %len, ptr captures(address_is_null) %num_str, i32 %num_len, ptr captures(none) %out_cookie) nounwind {
 entry:
   br label %loop
 loop:
@@ -432,7 +432,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @x11_load_xauth(ptr captures(none) %num_str, i32 %num_len, ptr captures(none) %out_cookie) nounwind {
+define internal i32 @x11_load_xauth(ptr captures(address_is_null) %num_str, i32 %num_len, ptr captures(none) %out_cookie) nounwind {
 entry:
   %path = alloca [512 x i8], align 1
   %fbuf = alloca %struct.LmlByteBuf, align 8
@@ -1425,13 +1425,19 @@ ret_fatal:
 }
 
 ; API: Present width by height tightly packed XRGB8888 pixels. Return zero on failure.
-define dso_local i32 @lml_window_present(ptr %win, ptr captures(none) %xrgb_u32, i32 %w, i32 %h) nounwind {
+define dso_local i32 @lml_window_present(ptr %win, ptr captures(address_is_null) %xrgb_u32, i32 %w, i32 %h) nounwind {
 entry:
   %is_null = icmp eq ptr %win, null
-  %bad_w = icmp sle i32 %w, 0
-  %bad_h = icmp sle i32 %h, 0
+  %pix_null = icmp eq ptr %xrgb_u32, null
+  %bad_w0 = icmp sle i32 %w, 0
+  %bad_w1 = icmp sgt i32 %w, 32767
+  %bad_w = or i1 %bad_w0, %bad_w1
+  %bad_h0 = icmp sle i32 %h, 0
+  %bad_h1 = icmp sgt i32 %h, 32767
+  %bad_h = or i1 %bad_h0, %bad_h1
+  %bad_ptr = or i1 %is_null, %pix_null
   %bad_sz = or i1 %bad_w, %bad_h
-  %bad = or i1 %is_null, %bad_sz
+  %bad = or i1 %bad_ptr, %bad_sz
   br i1 %bad, label %ret0, label %chk_open
 
 chk_open:

@@ -78,7 +78,7 @@ declare i32 @lml_bounds3_intersects_ray_f64(ptr captures(none) %bounds_p, %struc
 FP64: Test double bounds against a ray with gamma(3) padding and NaN-safe grazing handling.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L630): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1477)
+- [Direct test](../../tests/test_f64.ll#L1488)
 
 ## lml_bounds3_longest_axis
 
@@ -100,7 +100,7 @@ declare i32 @lml_bounds3_longest_axis_f64(%struct.LmlBounds3d %b)
 FP64: Return the longest axis index (0=x, 1=y, 2=z) of a double bounding box.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L561): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1491)
+- [Direct test](../../tests/test_f64.ll#L1502)
 
 ## lml_bounds3_surface_area
 
@@ -122,7 +122,7 @@ declare double @lml_bounds3_surface_area_f64(%struct.LmlBounds3d %b)
 FP64: Return the surface area of an ordered double bounding box.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L487): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1492)
+- [Direct test](../../tests/test_f64.ll#L1503)
 
 ## lml_bounds3_union_box
 
@@ -199,7 +199,7 @@ declare %struct.LmlVec3d @lml_eval_cubic_bezier_f64(ptr captures(none) %cp4, dou
 FP64: Evaluate four double cubic Bezier control points at parameter u with optional derivative.
 
 - [Implementation](../../linalg/noise_splines_f64.ll#L337): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1421)
+- [Direct test](../../tests/test_f64.ll#L1432)
 
 ## lml_frame_from_local
 
@@ -320,7 +320,7 @@ declare i32 @lml_mat3_invert_compensated_f64(ptr captures(none) %m, ptr captures
 FP64: Invert a 3×3 double matrix with compensated arithmetic. Returns 1 on success.
 
 - [Implementation](../../linalg/matrix_f64.ll#L231): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1230)
+- [Direct test](../../tests/test_f64.ll#L1241)
 
 ## lml_mat3_mul
 
@@ -474,7 +474,7 @@ declare i32 @lml_mat4_invert_compensated_f64(ptr captures(none) %m, ptr captures
 FP64: Invert a 4×4 double matrix with compensated arithmetic. Returns 1 on success.
 
 - [Implementation](../../linalg/matrix_f64.ll#L426): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1233)
+- [Direct test](../../tests/test_f64.ll#L1244)
 
 ## lml_mat4_mul
 
@@ -540,7 +540,7 @@ declare i32 @lml_mat4_swaps_handedness_f64(ptr captures(none) %m)
 FP64: Test orientation using the compensated 3×3 determinant of a 4×4 double matrix.
 
 - [Implementation](../../linalg/matrix_f64.ll#L678): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1246)
+- [Direct test](../../tests/test_f64.ll#L1257)
 
 ## lml_mat4_transpose
 
@@ -661,7 +661,7 @@ declare double @lml_perlin_noise3_f64(double %x, double %y, double %z)
 FP64: Evaluate coherent 3D gradient Perlin noise at double coordinates.
 
 - [Implementation](../../linalg/noise_splines_f64.ll#L98): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1408)
+- [Direct test](../../tests/test_f64.ll#L1419)
 
 ## lml_quadratic_compensated
 
@@ -760,7 +760,7 @@ declare %struct.LmlVec3d @lml_vec3_cross_compensated_f64(%struct.LmlVec3d %a, %s
 FP64: Return the oriented cross product using compensated double product differences.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L109): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1504)
+- [Direct test](../../tests/test_f64.ll#L1515)
 
 ## lml_vec3_dot
 
@@ -837,7 +837,7 @@ declare double @lml_vec3_len_f64(%struct.LmlVec3d %a)
 FP64: Return the Euclidean length of a double vector.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L183): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1087)
+- [Direct test](../../tests/test_f64.ll#L1098)
 
 ## lml_vec3_len_sq
 
@@ -936,7 +936,7 @@ declare %struct.LmlVec3d @lml_vec3_normalize_f64(%struct.LmlVec3d %a)
 FP64: Normalize a nonzero finite double vector, even if its length overflows. Zero and nonfinite inputs yield zero.
 
 - [Implementation](../../linalg/vecmath_f64.ll#L193): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1266)
+- [Direct test](../../tests/test_f64.ll#L1277)
 
 ## lml_vec3_scale
 
@@ -1079,7 +1079,7 @@ declare void @lml_xform_look_at_compensated_f64(%struct.LmlVec3d %pos, %struct.L
 FP64: Build a compensated double view transform from position, target and up vectors.
 
 - [Implementation](../../linalg/matrix_f64.ll#L944): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1309)
+- [Direct test](../../tests/test_f64.ll#L1320)
 
 ## lml_xform_mul
 
@@ -1145,7 +1145,7 @@ declare void @lml_xform_perspective_fov_deg_f64(double %fov_deg, double %n, doub
 FP64: Build a double perspective projection transform for FOV in degrees and near/far planes.
 
 - [Implementation](../../linalg/matrix_f64.ll#L872): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1181)
+- [Direct test](../../tests/test_f64.ll#L1192)
 
 ## lml_xform_rotate_deg
 
@@ -1178,7 +1178,7 @@ declare void @lml_xform_rotate_deg_f64(double %theta_deg, %struct.LmlVec3d %axis
 FP64: Rotate around a finite nonzero axis in degrees. An invalid axis or nonfinite angle yields identity.
 
 - [Implementation](../../linalg/matrix_f64.ll#L794): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1357)
+- [Direct test](../../tests/test_f64.ll#L1368)
 
 ## lml_xform_scale
 
@@ -1200,7 +1200,7 @@ declare void @lml_xform_scale_f64(double %sx, double %sy, double %sz, ptr captur
 FP64: Use finite nonzero scales with finite reciprocals. Otherwise both matrices default to identity.
 
 - [Implementation](../../linalg/matrix_f64.ll#L760): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1361)
+- [Direct test](../../tests/test_f64.ll#L1372)
 
 ## lml_xform_translate
 

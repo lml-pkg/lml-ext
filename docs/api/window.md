@@ -47,7 +47,7 @@ Poll into a writable 56-byte event record with a millisecond timeout. Return 1 f
 ## lml_window_present
 
 ```llvm
-declare i32 @lml_window_present(ptr %win, ptr captures(none) %xrgb_u32, i32 %w, i32 %h)
+declare i32 @lml_window_present(ptr %win, ptr captures(address_is_null) %xrgb_u32, i32 %w, i32 %h)
 ```
 
 Present width by height tightly packed XRGB8888 pixels. Return zero on failure.

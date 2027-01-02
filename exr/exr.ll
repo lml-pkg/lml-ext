@@ -11,7 +11,7 @@
 ; Table start/end, width, height, ymin, channel count, compression, tile width/height
 ; (zero for scanlines), multipart flag, preferred image format.
 %struct.LmlExrMetadata = type { i32, i32, [4 x i32], [4 x i32], [8 x float], float, i32, float }
-%struct.ExrHeader = type { i64, i64, i32, i32, i32, i32, i32, i32, i32, i32, i32 }
+%struct.ExrHeader = type { i64, i64, i32, i32, i32, i32, i32, i32, i32, i32, i32, i64 }
 %struct.LmlExrChannelDesc = type { ptr, i32, i32 }
 %struct.ExrDecCtx = type {
   ptr, i64, i64, i64,
@@ -607,6 +607,7 @@ blk_rle:
   br i1 %r_good, label %do_recon, label %set_err
 
 blk_zip:
+  store i64 0, ptr %zlen, align 8
   %zok = call i32 @lml_zlib_decompress(ptr %blk_data, i64 %psize, ptr %tmp_buf, i64 %uncomp_sz, ptr %zlen)
   %zl_dec = load i64, ptr %zlen, align 8
   %z_good0 = icmp ne i32 %zok, 0
@@ -1498,6 +1499,7 @@ comp_blk:
 
 comp_zlib:
   call void @exr_predict_encode(ptr %raw_blk, ptr %tmp_blk, i64 %uncomp)
+  store i64 0, ptr %zlen, align 8
   %zok = call i32 @lml_zlib_compress(ptr %tmp_blk, i64 %uncomp, ptr %zbuf, i64 %zcap, ptr %zlen)
   %zl = load i64, ptr %zlen, align 8
   %z_ok = icmp ne i32 %zok, 0

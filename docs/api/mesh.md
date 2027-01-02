@@ -36,7 +36,7 @@ declare void @lml_mesh_loop_subdivide_f64(ptr %verts_in, i32 %nv_in, ptr %idx_in
 FP64: Borrow manifold triangle data (double Vec3d vertices) with ni indices, not faces. Inspect output pointers and counts, then free new vertex and index arrays with `lml_free`.
 
 - [Implementation](../../mesh/loop_f64.ll#L30): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1048)
+- [Direct test](../../tests/test_f64.ll#L1059)
 
 ## lml_mesh_refine_triquad_inplace
 
@@ -69,4 +69,4 @@ declare ptr @lml_mesh_smooth_normals_alloc_f64(ptr %verts, i32 %nv, ptr %idx, i3
 FP64: Compute packed double normals from borrowed double positions and triangle indices; ni counts indices. Check null and free results with `lml_free`.
 
 - [Implementation](../../mesh/loop_f64.ll#L667): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1062)
+- [Direct test](../../tests/test_f64.ll#L1073)

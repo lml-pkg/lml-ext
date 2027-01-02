@@ -868,6 +868,16 @@ sample:
   %ok_cl1 = fcmp olt double %cl_ag, 1.0e-5
   %ok_cl = and i1 %ok_cl0, %ok_cl1
 
+  ; Near-INT32_MAX Black-wrap coordinates must fail texel_index_in_range_f64 cleanly (no wrap/UB).
+  %ed0 = call double @lml_img_bilerp_channel_f64(ptr %img, double 536870912.0, double 0.5, i32 0, i32 0)
+  %ed1 = call double @lml_img_bilerp_channel_f64(ptr %img, double 536870912.125, double 0.5, i32 0, i32 0)
+  %ed2 = call double @lml_img_bilerp_channel_f64(ptr %img, double -536870911.75, double 0.5, i32 0, i32 0)
+  %ok_ed0 = fcmp oeq double %ed0, 0.0
+  %ok_ed1 = fcmp oeq double %ed1, 0.0
+  %ok_ed2 = fcmp oeq double %ed2, 0.0
+  %ok_ed01 = and i1 %ok_ed0, %ok_ed1
+  %ok_ed = and i1 %ok_ed01, %ok_ed2
+
   call void @lml_mipmap_free(ptr %mm_cl)
   call void @lml_mipmap_free(ptr %mm_rep)
   call void @lml_img_free(ptr %img)
@@ -877,7 +887,8 @@ sample:
   %p2 = and i1 %p1, %ok_me
   %p3 = and i1 %p2, %ok_ms
   %p4 = and i1 %p3, %ok_cl
-  ret i1 %p4
+  %p5 = and i1 %p4, %ok_ed
+  ret i1 %p5
 
 cleanup_fail:
   br i1 %m1_ok, label %free_m1, label %chk_m0

@@ -18,6 +18,7 @@ declare void @lml_test_record(ptr, i32)
 @t_ymm = private unnamed_addr constant [35 x i8] c"nanovdb/boundary preserves ymm f64\00", align 1
 @t_limits = private unnamed_addr constant [30 x i8] c"nanovdb/signed stencil limits\00", align 1
 @t_inactive = private unnamed_addr constant [38 x i8] c"nanovdb/inactive values in box maxima\00", align 1
+@t_box_safe = private unnamed_addr constant [45 x i8] c"nanovdb/bounded box scan, acc grid and error\00", align 1
 @t_f64 = private unnamed_addr constant [33 x i8] c"nanovdb/f64 transform and sample\00", align 1
 %struct.LmlVec3d = type { double, double, double }
 declare %struct.LmlVec3d @lml_nanovdb_world_to_index_point_f64(ptr, %struct.LmlVec3d)
@@ -48,6 +49,8 @@ entry:
   call void @lml_test_record(ptr @t_limits, i32 %limits)
   %inactive = call i32 @test_inactive_max()
   call void @lml_test_record(ptr @t_inactive, i32 %inactive)
+  %box_safe = call i32 @test_box_safety()
+  call void @lml_test_record(ptr @t_box_safe, i32 %box_safe)
   ret void
 }
 
@@ -556,5 +559,68 @@ sample:
   ret i32 %result
 
 fail:
+  ret i32 0
+}
+
+define internal i32 @test_box_safety() nounwind {
+entry:
+  %ga = alloca %struct.LmlNanoVDBGrid, align 8
+  %gb = alloca %struct.LmlNanoVDBGrid, align 8
+  %gc = alloca %struct.LmlNanoVDBGrid, align 8
+  %acc_a = alloca [9 x i64], align 8
+  %acc_c = alloca [9 x i64], align 8
+  %oa = call i32 @lml_nanovdb_read_mem(ptr @leaf_file, i64 628, ptr @density, ptr %ga)
+  %ob = call i32 @lml_nanovdb_read_mem(ptr @raw, i64 1032, ptr @density, ptr %gb)
+  %oc = call i32 @lml_nanovdb_read_mem(ptr @corrupt, i64 274, ptr @density, ptr %gc)
+  %ok_a = icmp eq i32 %oa, 1
+  %ok_b = icmp eq i32 %ob, 1
+  %ok_c = icmp eq i32 %oc, 1
+  %ok_ab = and i1 %ok_a, %ok_b
+  %ok_all = and i1 %ok_ab, %ok_c
+  br i1 %ok_all, label %run, label %cleanup_fail
+
+run:
+  call void @lml_nanovdb_accessor_init(ptr %acc_a, ptr %ga)
+  ; 1. Huge [INT32_MIN, INT32_MAX]^3 box must scan the root table in O(tiles) time.
+  %m_huge = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %ga, ptr %acc_a, i32 -2147483648, i32 -2147483648, i32 -2147483648, i32 2147483647, i32 2147483647, i32 2147483647)
+  %m_miss = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %ga, ptr %acc_a, i32 -2147483648, i32 -2147483648, i32 -2147483648, i32 -4097, i32 -4097, i32 -4097)
+  ; 2. Prime acc_a's upper-node cache on ga (307 KiB), then pass acc_a with gb (832 B).
+  %m_prime = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %ga, ptr %acc_a, i32 0, i32 0, i32 0, i32 7, i32 7, i32 7)
+  %m_xgrid = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %gb, ptr %acc_a, i32 0, i32 0, i32 0, i32 7, i32 7, i32 7)
+  %err_a = call i32 @lml_nanovdb_accessor_error(ptr %acc_a)
+  ; 3. Corrupt child offset must set acc_c error on both small-box and root-scan paths.
+  call void @lml_nanovdb_accessor_init(ptr %acc_c, ptr %gc)
+  %m_c1 = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %gc, ptr %acc_c, i32 0, i32 0, i32 0, i32 7, i32 7, i32 7)
+  %err_c1 = call i32 @lml_nanovdb_accessor_error(ptr %acc_c)
+  call void @lml_nanovdb_accessor_init(ptr %acc_c, ptr %gc)
+  %m_c2 = call float @lml_nanovdb_max_nonnegative_in_index_box(ptr %gc, ptr %acc_c, i32 -8192, i32 0, i32 0, i32 8192, i32 0, i32 0)
+  %err_c2 = call i32 @lml_nanovdb_accessor_error(ptr %acc_c)
+  call void @lml_nanovdb_free(ptr %ga)
+  call void @lml_nanovdb_free(ptr %gb)
+  call void @lml_nanovdb_free(ptr %gc)
+  %k0 = fcmp oeq float %m_huge, 0.75
+  %k1 = fcmp oeq float %m_miss, 0.25
+  %k2 = fcmp oeq float %m_prime, 0.75
+  %k3 = fcmp oeq float %m_xgrid, 0.75
+  %k4 = icmp eq i32 %err_a, 0
+  %k5 = fcmp oeq float %m_c1, 0.25
+  %k6 = icmp ne i32 %err_c1, 0
+  %k7 = fcmp oeq float %m_c2, 0.25
+  %k8 = icmp ne i32 %err_c2, 0
+  %p0 = and i1 %k0, %k1
+  %p1 = and i1 %k2, %k3
+  %p2 = and i1 %k4, %k5
+  %p3 = and i1 %k6, %k7
+  %p01 = and i1 %p0, %p1
+  %p23 = and i1 %p2, %p3
+  %p03 = and i1 %p01, %p23
+  %pass = and i1 %p03, %k8
+  %res = zext i1 %pass to i32
+  ret i32 %res
+
+cleanup_fail:
+  call void @lml_nanovdb_free(ptr %ga)
+  call void @lml_nanovdb_free(ptr %gb)
+  call void @lml_nanovdb_free(ptr %gc)
   ret i32 0
 }

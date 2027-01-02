@@ -199,6 +199,7 @@ entry:
 define internal i32 @test_bspline_mip() nounwind {
 entry:
   %h = alloca [112 x i8], align 8
+  %bad_out = alloca [3 x float], align 4
   %open = call i32 @lml_ptex_open_mem(ptr @c_ptex_bspline, i64 466, ptr %h)
   %ok = icmp eq i32 %open, 1
   br i1 %ok, label %check, label %fail
@@ -209,11 +210,31 @@ check:
   %c2 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.25, float 0.0, float 0.0, float 0.0625, float f0x3E838384, float f0x3E8731DD, float f0x3F09898A)
   %c3 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 0.5, float 0.5, float 0.0625, float 0.0, float 0.0, float 0.25, float f0x3E77F7FA, float f0x3E923CE7, float f0x3F09898A)
   %c4 = call i1 @ptex_check_rgb(ptr %h, i32 0, float 1.0, float 0.5, float f0x3DCCCCCD, float 0.0, float 0.0, float f0x3DCCCCCD, float f0x3F49292B, float f0x3EA5E5E7, float f0x3F3D7D7E)
+  ; Non-finite UV must fail cleanly and zero outputs without UB.
+  store float 1.0, ptr %bad_out, align 4
+  %r_nan = call i32 @lml_ptex_eval_filtered(ptr %h, i32 0, float f0x7FC00000, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25, i32 0, i32 3, ptr %bad_out)
+  %z_nan = load float, ptr %bad_out, align 4
+  store float 1.0, ptr %bad_out, align 4
+  %r_pinf = call i32 @lml_ptex_eval_filtered(ptr %h, i32 0, float 0.5, float f0x7F800000, float 0.25, float 0.0, float 0.0, float 0.25, i32 0, i32 3, ptr %bad_out)
+  %z_pinf = load float, ptr %bad_out, align 4
+  store float 1.0, ptr %bad_out, align 4
+  %r_ninf = call i32 @lml_ptex_eval_filtered(ptr %h, i32 0, float f0xFF800000, float 0.5, float 0.25, float 0.0, float 0.0, float 0.25, i32 0, i32 3, ptr %bad_out)
+  %z_ninf = load float, ptr %bad_out, align 4
   call void @lml_ptex_free(ptr %h)
+  %nf_rc0 = or i32 %r_nan, %r_pinf
+  %nf_rc = or i32 %nf_rc0, %r_ninf
+  %ok_nfrc = icmp eq i32 %nf_rc, 0
+  %ok_zn0 = fcmp oeq float %z_nan, 0.0
+  %ok_zn1 = fcmp oeq float %z_pinf, 0.0
+  %ok_zn2 = fcmp oeq float %z_ninf, 0.0
+  %ok_z01 = and i1 %ok_zn0, %ok_zn1
+  %ok_z = and i1 %ok_z01, %ok_zn2
+  %ok_nf = and i1 %ok_nfrc, %ok_z
   %a0 = and i1 %c0, %c1
   %a1 = and i1 %c2, %c3
   %a2 = and i1 %a0, %a1
-  %all = and i1 %a2, %c4
+  %a3 = and i1 %a2, %c4
+  %all = and i1 %a3, %ok_nf
   %res = zext i1 %all to i32
   ret i32 %res
 fail:

@@ -71,7 +71,7 @@ declare void @lml_test_record(ptr %name, i32 %ok) nounwind
 declare void @lml_window_close(ptr %win) nounwind
 declare ptr @lml_window_open(ptr captures(address_is_null) %title, i32 %init_w, i32 %init_h, i32 %min_w, i32 %min_h) nounwind
 declare i32 @lml_window_poll_event(ptr %win, i32 %timeout_ms, ptr captures(none) %out_ev) nounwind
-declare i32 @lml_window_present(ptr %win, ptr captures(none) %xrgb_u32, i32 %w, i32 %h) nounwind
+declare i32 @lml_window_present(ptr %win, ptr captures(address_is_null) %xrgb_u32, i32 %w, i32 %h) nounwind
 declare void @lml_window_size(ptr %win, ptr captures(none) %out_w, ptr captures(none) %out_h) nounwind
 
 @a_native = private unnamed_addr constant [27 x i8] c"native: device guard paths\00"
@@ -139,12 +139,19 @@ entry:
   call void @lml_window_size(ptr %win, ptr %w, ptr %h)
   %evrc = call i32 @lml_window_poll_event(ptr %win, i32 0, ptr %ev)
   %prc = call i32 @lml_window_present(ptr %win, ptr @pixel, i32 1, i32 1)
+  ; Non-null dummy handle must still reject null pixels and overflow widths before dereferencing win.
+  %prc_np = call i32 @lml_window_present(ptr @pixel, ptr null, i32 1, i32 1)
+  %prc_ov = call i32 @lml_window_present(ptr @pixel, ptr @pixel, i32 1073741824, i32 1)
+  %prc_ov2 = call i32 @lml_window_present(ptr @pixel, ptr @pixel, i32 1073741825, i32 1)
   call void @lml_window_close(ptr %win)
   %audio = call ptr @lml_audio_start(ptr null, ptr null, i32 0, i32 0)
   call void @lml_audio_stop(ptr %audio)
   %wa = icmp eq ptr %win, null
   %aa = icmp eq ptr %audio, null
-  %ps = icmp eq i32 %prc, 0
+  %p_or0 = or i32 %prc, %prc_np
+  %p_or1 = or i32 %prc_ov, %prc_ov2
+  %p_or = or i32 %p_or0, %p_or1
+  %ps = icmp eq i32 %p_or, 0
   %es = icmp slt i32 %evrc, 1
   %native0 = and i1 true, %wa
   %native1 = and i1 %native0, %aa

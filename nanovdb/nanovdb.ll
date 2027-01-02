@@ -375,14 +375,18 @@ prep_any:
 
 prep_named:
   %wlen32 = call i32 @lml_str_len(ptr %grid_name)
+  %wlen_ok = icmp sge i32 %wlen32, 0
+  br i1 %wlen_ok, label %prep_named_ok, label %fail
+
+prep_named_ok:
   %wlen = zext i32 %wlen32 to i64
   %wkey = call i64 @lml_nanovdb_string_hash(ptr %grid_name)
   br label %seg_start
 
 seg_start:
-  %want_any = phi i1 [ true, %prep_any ], [ false, %prep_named ]
-  %want_len = phi i64 [ 0, %prep_any ], [ %wlen, %prep_named ]
-  %want_key = phi i64 [ 0, %prep_any ], [ %wkey, %prep_named ]
+  %want_any = phi i1 [ true, %prep_any ], [ false, %prep_named_ok ]
+  %want_len = phi i64 [ 0, %prep_any ], [ %wlen, %prep_named_ok ]
+  %want_key = phi i64 [ 0, %prep_any ], [ %wkey, %prep_named_ok ]
   br label %seg_loop
 
 seg_loop:
@@ -1490,7 +1494,7 @@ scan_done:
   ret float %sfin
 }
 
-define internal float @nvdb_lower_box_max(ptr noalias captures(none) %data, i64 %dsz, i64 %l_node, i64 %lx_base, i64 %ly_base, i64 %lz_base, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %cur_max) nounwind memory(argmem: read) {
+define internal float @nvdb_lower_box_max(ptr noalias captures(none) %data, i64 %dsz, i64 %l_node, i64 %lx_base, i64 %ly_base, i64 %lz_base, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %cur_max, ptr captures(address_is_null) %acc) nounwind memory(argmem: readwrite) {
 entry:
   %lx_hi = add i64 %lx_base, 127
   %ly_hi = add i64 %ly_base, 127
@@ -1591,6 +1595,15 @@ lk_child:
   br i1 %lf_ok, label %lk_leaf, label %lk_bad
 
 lk_bad:
+  %lk_ha = icmp ne ptr %acc, null
+  br i1 %lk_ha, label %lk_mark_err, label %lk_bad_mx
+
+lk_mark_err:
+  %lk_ep = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 10
+  store i32 1, ptr %lk_ep, align 4
+  br label %lk_bad_mx
+
+lk_bad_mx:
   %mx_b = call float @llvm.maxnum.f32(float %mx_k, float %bg_pos)
   br label %lk_merge
 
@@ -1606,7 +1619,7 @@ lk_leaf:
   br label %lk_merge
 
 lk_merge:
-  %mx_kn = phi float [ %mx_t, %lk_tile ], [ %mx_b, %lk_bad ], [ %mx_lf, %lk_leaf ]
+  %mx_kn = phi float [ %mx_t, %lk_tile ], [ %mx_b, %lk_bad_mx ], [ %mx_lf, %lk_leaf ]
   %lk_n = add i64 %lk, 1
   br label %lk_loop
 
@@ -1622,7 +1635,7 @@ done:
   ret float %mx_i
 }
 
-define internal float @nvdb_upper_box_max(ptr noalias captures(none) %data, i64 %dsz, i64 %u_node, i64 %ux, i64 %uy, i64 %uz, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %cur_max) nounwind memory(argmem: read) {
+define internal float @nvdb_upper_box_max(ptr noalias captures(none) %data, i64 %dsz, i64 %u_node, i64 %ux, i64 %uy, i64 %uz, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %cur_max, ptr captures(address_is_null) %acc) nounwind memory(argmem: readwrite) {
 entry:
   %ux_hi = add i64 %ux, 4095
   %uy_hi = add i64 %uy, 4095
@@ -1713,17 +1726,26 @@ uk_child:
   br i1 %l_ok, label %uk_lower, label %uk_bad
 
 uk_bad:
+  %uk_ha = icmp ne ptr %acc, null
+  br i1 %uk_ha, label %uk_mark_err, label %uk_bad_mx
+
+uk_mark_err:
+  %uk_ep = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 10
+  store i32 1, ptr %uk_ep, align 4
+  br label %uk_bad_mx
+
+uk_bad_mx:
   %mx_b = call float @llvm.maxnum.f32(float %mx_k, float %bg_pos)
   br label %uk_merge
 
 uk_lower:
   %lz_rel = shl i64 %uk, 7
   %lz_base = add i64 %uz, %lz_rel
-  %mx_lo = call float @nvdb_lower_box_max(ptr %data, i64 %dsz, i64 %l_node, i64 %lx_base, i64 %ly_base, i64 %lz_base, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %mx_k)
+  %mx_lo = call float @nvdb_lower_box_max(ptr %data, i64 %dsz, i64 %l_node, i64 %lx_base, i64 %ly_base, i64 %lz_base, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %mx_k, ptr %acc)
   br label %uk_merge
 
 uk_merge:
-  %mx_kn = phi float [ %mx_t, %uk_tile ], [ %mx_b, %uk_bad ], [ %mx_lo, %uk_lower ]
+  %mx_kn = phi float [ %mx_t, %uk_tile ], [ %mx_b, %uk_bad_mx ], [ %mx_lo, %uk_lower ]
   %uk_n = add i64 %uk, 1
   br label %uk_loop
 
@@ -1760,6 +1782,7 @@ ld_grid:
   %dsp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 1
   %rop = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 2
   %gtp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 3
+  %tsp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 5
   %bgp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 6
   %htp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 10
   %hmp = getelementptr %struct.LmlNanoVDBGrid, ptr %grid, i64 0, i32 11
@@ -1767,6 +1790,7 @@ ld_grid:
   %dsz = load i64, ptr %dsp, align 8
   %ro = load i64, ptr %rop, align 8
   %gtype = load i32, ptr %gtp, align 4
+  %ts32 = load i32, ptr %tsp, align 4
   %bg = load float, ptr %bgp, align 4
   %htbl = load ptr, ptr %htp, align 8
   %hmask32 = load i32, ptr %hmp, align 4
@@ -1800,11 +1824,162 @@ prep_root:
   %u_dsz_ok = icmp sge i64 %dsz, 270400
   %u_max_off = sub i64 %dsz, 270400
   %has_acc = icmp ne ptr %acc, null
-  br label %ux_loop
+  br i1 %has_acc, label %chk_acc_grid, label %acc_checked
+
+chk_acc_grid:
+  %ag = load ptr, ptr %acc, align 8
+  %acc_same = icmp eq ptr %ag, %grid
+  br label %acc_checked
+
+acc_checked:
+  %acc_match = phi i1 [ false, %prep_root ], [ %acc_same, %chk_acc_grid ]
+  %acc_use = select i1 %acc_match, ptr %acc, ptr null
+  ; Total root cells in box: each axis <= 2^20, product <= 2^60 (overflow-free).
+  %dx_u = sub i64 %ux1, %ux0
+  %dy_u = sub i64 %uy1, %uy0
+  %dz_u = sub i64 %uz1, %uz0
+  %nx_0 = lshr i64 %dx_u, 12
+  %ny_0 = lshr i64 %dy_u, 12
+  %nz_0 = lshr i64 %dz_u, 12
+  %nx_c = add i64 %nx_0, 1
+  %ny_c = add i64 %ny_0, 1
+  %nz_c = add i64 %nz_0, 1
+  %nxy_c = mul i64 %nx_c, %ny_c
+  %tot_cells = mul i64 %nxy_c, %nz_c
+  %ts64 = zext i32 %ts32 to i64
+  %use_scan = icmp ugt i64 %tot_cells, %ts64
+  br i1 %use_scan, label %tscan_loop, label %ux_loop
+
+tscan_loop:
+  %ti = phi i64 [ 0, %acc_checked ], [ %ti_n, %tscan_next ]
+  %mx_t = phi float [ 0.0, %acc_checked ], [ %mx_tn, %tscan_next ]
+  %matched = phi i64 [ 0, %acc_checked ], [ %matched_n, %tscan_next ]
+  %ti_done = icmp uge i64 %ti, %ts64
+  br i1 %ti_done, label %tscan_fin, label %tscan_load
+
+tscan_load:
+  %ts_rel0 = shl i64 %ti, 5
+  %ts_rel = add i64 64, %ts_rel0
+  %ts_off = add i64 %ro, %ts_rel
+  %tk_p = getelementptr i8, ptr %data, i64 %ts_off
+  %tkey = load i64, ptr %tk_p, align 1
+  ; Bits 20, 41, 62, 63 are always 0 in keys encoded from i32 coordinates.
+  %tk_bad_bits = and i64 %tkey, -4611683819403083776
+  %tk_valid = icmp eq i64 %tk_bad_bits, 0
+  br i1 %tk_valid, label %tscan_bbox, label %tscan_skip
+
+tscan_bbox:
+  %tk_xs = lshr i64 %tkey, 42
+  %tk_ys = lshr i64 %tkey, 21
+  %tk_x20 = trunc i64 %tk_xs to i32
+  %tk_y20 = trunc i64 %tk_ys to i32
+  %tk_z20 = trunc i64 %tkey to i32
+  %tux32 = shl i32 %tk_x20, 12
+  %tuy32 = shl i32 %tk_y20, 12
+  %tuz32 = shl i32 %tk_z20, 12
+  %tux = sext i32 %tux32 to i64
+  %tuy = sext i32 %tuy32 to i64
+  %tuz = sext i32 %tuz32 to i64
+  %in_x0 = icmp sge i64 %tux, %ux0
+  %in_x1 = icmp sle i64 %tux, %ux1
+  %in_y0 = icmp sge i64 %tuy, %uy0
+  %in_y1 = icmp sle i64 %tuy, %uy1
+  %in_z0 = icmp sge i64 %tuz, %uz0
+  %in_z1 = icmp sle i64 %tuz, %uz1
+  %in_x = and i1 %in_x0, %in_x1
+  %in_y = and i1 %in_y0, %in_y1
+  %in_z = and i1 %in_z0, %in_z1
+  %in_xy = and i1 %in_x, %in_y
+  %in_box = and i1 %in_xy, %in_z
+  br i1 %in_box, label %tscan_dedup, label %tscan_skip
+
+tscan_dedup:
+  %thv = call i64 @nvdb_hash_key(i64 %tkey)
+  %tsl0 = and i64 %thv, %hmask
+  br label %ts_probe
+
+ts_probe:
+  %tsl = phi i64 [ %tsl0, %tscan_dedup ], [ %tsl_n, %ts_probe_next ]
+  %tsp_k = getelementptr %struct.NanoRootSlot, ptr %htbl, i64 %tsl, i32 0
+  %tsp_v = getelementptr %struct.NanoRootSlot, ptr %htbl, i64 %tsl, i32 1
+  %tsp_o = getelementptr %struct.NanoRootSlot, ptr %htbl, i64 %tsl, i32 2
+  %tocc = load i32, ptr %tsp_o, align 4
+  %temp = icmp eq i32 %tocc, 0
+  br i1 %temp, label %tscan_skip, label %ts_probe_chk
+
+ts_probe_chk:
+  %tek = load i64, ptr %tsp_k, align 8
+  %teq = icmp eq i64 %tek, %tkey
+  br i1 %teq, label %ts_probe_hit, label %ts_probe_next
+
+ts_probe_next:
+  %tsl1 = add i64 %tsl, 1
+  %tsl_n = and i64 %tsl1, %hmask
+  br label %ts_probe
+
+ts_probe_hit:
+  %tv_idx32 = load i32, ptr %tsp_v, align 4
+  %tv_idx = zext i32 %tv_idx32 to i64
+  %is_canon = icmp eq i64 %tv_idx, %ti
+  br i1 %is_canon, label %tscan_eval, label %tscan_skip
+
+tscan_eval:
+  %matched_inc = add i64 %matched, 1
+  %tch_off = add i64 %ts_off, 8
+  %tch_p = getelementptr i8, ptr %data, i64 %tch_off
+  %tchild = load i64, ptr %tch_p, align 1
+  %tis_rtile = icmp eq i64 %tchild, 0
+  br i1 %tis_rtile, label %tscan_rtile, label %tscan_upper
+
+tscan_rtile:
+  %ttv_off = add i64 %ts_off, 20
+  %ttv_p = getelementptr i8, ptr %data, i64 %ttv_off
+  %ttv = load float, ptr %ttv_p, align 1
+  %mx_trt = call float @llvm.maxnum.f32(float %mx_t, float %ttv)
+  br label %tscan_next
+
+tscan_upper:
+  %tu_new = add i64 %ro, %tchild
+  %tu_ge = icmp uge i64 %tu_new, 672
+  %tu_le = icmp ule i64 %tu_new, %u_max_off
+  %tu_ok0 = and i1 %u_dsz_ok, %tu_ge
+  %tu_ok = and i1 %tu_ok0, %tu_le
+  br i1 %tu_ok, label %tscan_call_up, label %tscan_bad
+
+tscan_bad:
+  br i1 %acc_match, label %tscan_bad_mark, label %tscan_bad_mx
+
+tscan_bad_mark:
+  %a10_ts = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc_use, i64 0, i32 10
+  store i32 1, ptr %a10_ts, align 4
+  br label %tscan_bad_mx
+
+tscan_bad_mx:
+  %mx_tb = call float @llvm.maxnum.f32(float %mx_t, float %bg_pos)
+  br label %tscan_next
+
+tscan_call_up:
+  %mx_tup = call float @nvdb_upper_box_max(ptr %data, i64 %dsz, i64 %tu_new, i64 %tux, i64 %tuy, i64 %tuz, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %mx_t, ptr %acc_use)
+  br label %tscan_next
+
+tscan_skip:
+  br label %tscan_next
+
+tscan_next:
+  %mx_tn = phi float [ %mx_t, %tscan_skip ], [ %mx_trt, %tscan_rtile ], [ %mx_tb, %tscan_bad_mx ], [ %mx_tup, %tscan_call_up ]
+  %matched_n = phi i64 [ %matched, %tscan_skip ], [ %matched_inc, %tscan_rtile ], [ %matched_inc, %tscan_bad_mx ], [ %matched_inc, %tscan_call_up ]
+  %ti_n = add i64 %ti, 1
+  br label %tscan_loop
+
+tscan_fin:
+  %has_miss = icmp ult i64 %matched, %tot_cells
+  %mx_tbg = call float @llvm.maxnum.f32(float %mx_t, float %bg_pos)
+  %mx_tfin = select i1 %has_miss, float %mx_tbg, float %mx_t
+  br label %done
 
 ux_loop:
-  %ux = phi i64 [ %ux0, %prep_root ], [ %ux_n, %ux_next ]
-  %mx_x = phi float [ 0.0, %prep_root ], [ %mx_y, %ux_next ]
+  %ux = phi i64 [ %ux0, %acc_checked ], [ %ux_n, %ux_next ]
+  %mx_x = phi float [ 0.0, %acc_checked ], [ %mx_y, %ux_next ]
   %ux_d = icmp sgt i64 %ux, %ux1
   br i1 %ux_d, label %done, label %uy_init
 
@@ -1837,7 +2012,7 @@ uz_loop:
 
 uz_chk_acc:
   %uz32 = trunc i64 %uz to i32
-  br i1 %has_acc, label %acc_try, label %do_rhash
+  br i1 %acc_match, label %acc_try, label %do_rhash
 
 acc_try:
   %a7 = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 7
@@ -1915,16 +2090,24 @@ r_upper:
   %u_le = icmp ule i64 %u_new, %u_max_off
   %u_ok0 = and i1 %u_dsz_ok, %u_ge
   %u_ok = and i1 %u_ok0, %u_le
-  br i1 %u_ok, label %r_st_acc, label %r_miss
+  br i1 %u_ok, label %r_st_acc, label %r_bad
+
+r_bad:
+  br i1 %acc_match, label %r_bad_mark, label %r_miss
+
+r_bad_mark:
+  %a10_r = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc_use, i64 0, i32 10
+  store i32 1, ptr %a10_r, align 4
+  br label %r_miss
 
 r_st_acc:
-  br i1 %has_acc, label %do_st_acc, label %call_upper
+  br i1 %acc_match, label %do_st_acc, label %call_upper
 
 do_st_acc:
-  %a7s = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 7
-  %a8s = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 8
-  %a9s = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 9
-  %a13s = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc, i64 0, i32 13
+  %a7s = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc_use, i64 0, i32 7
+  %a8s = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc_use, i64 0, i32 8
+  %a9s = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc_use, i64 0, i32 9
+  %a13s = getelementptr %struct.LmlNanoVDBAccessor, ptr %acc_use, i64 0, i32 13
   store i64 %u_new, ptr %a13s, align 8
   store i32 %ux32, ptr %a7s, align 4
   store i32 %uy32, ptr %a8s, align 4
@@ -1933,7 +2116,7 @@ do_st_acc:
 
 call_upper:
   %u_node = phi i64 [ %u_cached, %acc_hit ], [ %u_new, %r_st_acc ], [ %u_new, %do_st_acc ]
-  %mx_up = call float @nvdb_upper_box_max(ptr %data, i64 %dsz, i64 %u_node, i64 %ux, i64 %uy, i64 %uz, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %mx_z)
+  %mx_up = call float @nvdb_upper_box_max(ptr %data, i64 %dsz, i64 %u_node, i64 %ux, i64 %uy, i64 %uz, i64 %bx0, i64 %by0, i64 %bz0, i64 %bx1, i64 %by1, i64 %bz1, float %bg_pos, float %mx_z, ptr %acc_use)
   br label %uz_merge
 
 uz_merge:
@@ -1950,7 +2133,8 @@ ux_next:
   br label %ux_loop
 
 done:
-  ret float %mx_x
+  %mx_fin = phi float [ %mx_x, %ux_loop ], [ %mx_tfin, %tscan_fin ]
+  ret float %mx_fin
 }
 
 ; ============================================================================

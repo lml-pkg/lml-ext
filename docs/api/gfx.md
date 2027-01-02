@@ -124,7 +124,7 @@ declare %struct.LmlClipRect @lml_clip_intersect(%struct.LmlClipRect %a, %struct.
 Intersect two half-open rectangles in pixel coordinates, clamping empty extents to zero.
 
 - [Implementation](../../gfx/raster.ll#L124): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L229)
+- [Direct test](../../tests/test_native.ll#L236)
 
 ## lml_color_over
 
@@ -234,7 +234,7 @@ declare void @lml_fb_blit_rgba(ptr captures(none) %fb, ptr captures(none) %rgba,
 Draw tightly packed RGBA8 texels with integer magnification and alpha masking.
 
 - [Implementation](../../gfx/raster.ll#L1061): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L242)
+- [Direct test](../../tests/test_native.ll#L249)
 
 ## lml_fb_blit_rgba_silhouette
 
@@ -245,7 +245,7 @@ declare void @lml_fb_blit_rgba_silhouette(ptr captures(none) %fb, ptr captures(n
 Replace visible RGBA8 texels by a flat XRGB tint at positive integer scale.
 
 - [Implementation](../../gfx/raster.ll#L1068): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L243)
+- [Direct test](../../tests/test_native.ll#L250)
 
 ## lml_fb_clear
 
@@ -256,7 +256,7 @@ declare void @lml_fb_clear(ptr captures(none) %fb, i32 %xrgb)
 Overwrite the entire pixel storage with a packed XRGB value, ignoring clipping.
 
 - [Implementation](../../gfx/raster.ll#L339): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L177)
+- [Direct test](../../tests/test_native.ll#L184)
 
 ## lml_fb_draw_hline
 
@@ -267,7 +267,7 @@ declare void @lml_fb_draw_hline(ptr captures(none) %fb, i32 %x, i32 %y, i32 %len
 Draw a clipped horizontal run starting at x,y with a positive pixel count.
 
 - [Implementation](../../gfx/raster.ll#L629): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L235)
+- [Direct test](../../tests/test_native.ll#L242)
 
 ## lml_fb_draw_line
 
@@ -278,7 +278,7 @@ declare void @lml_fb_draw_line(ptr captures(none) %fb, i32 %x0, i32 %y0, i32 %x1
 Draw a clipped integer segment including both endpoints.
 
 - [Implementation](../../gfx/raster.ll#L728): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L238)
+- [Direct test](../../tests/test_native.ll#L245)
 
 ## lml_fb_draw_line_dashed
 
@@ -289,7 +289,7 @@ declare void @lml_fb_draw_line_dashed(ptr captures(none) %fb, i32 %x0, i32 %y0, 
 Draw a clipped segment with dash phase anchored at the first endpoint. Clamp on to at least one and off to at least zero.
 
 - [Implementation](../../gfx/raster.ll#L735): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L239)
+- [Direct test](../../tests/test_native.ll#L246)
 
 ## lml_fb_draw_rect_outline
 
@@ -300,7 +300,7 @@ declare void @lml_fb_draw_rect_outline(ptr captures(none) %fb, i32 %x, i32 %y, i
 Stroke the inside edge of a rectangle with a one pixel line.
 
 - [Implementation](../../gfx/raster.ll#L653): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L237)
+- [Direct test](../../tests/test_native.ll#L244)
 
 ## lml_fb_draw_vline
 
@@ -311,7 +311,7 @@ declare void @lml_fb_draw_vline(ptr captures(none) %fb, i32 %x, i32 %y, i32 %len
 Draw a clipped vertical run starting at x,y with a positive pixel count.
 
 - [Implementation](../../gfx/raster.ll#L641): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L236)
+- [Direct test](../../tests/test_native.ll#L243)
 
 ## lml_fb_fill_polygon
 
@@ -322,7 +322,7 @@ declare void @lml_fb_fill_polygon(ptr captures(none) %fb, ptr captures(none) %pt
 Fill vertex pairs using even-odd spans at y + 0.5 with inclusive, nearest-integer endpoints (ties away from zero). Supply at least three vertices.
 
 - [Implementation](../../gfx/raster.ll#L905): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L213)
+- [Direct test](../../tests/test_native.ll#L220)
 
 ## lml_fb_fill_rect
 
@@ -333,7 +333,7 @@ declare void @lml_fb_fill_rect(ptr captures(none) %fb, i32 %x, i32 %y, i32 %w, i
 Paint a clipped rectangle specified by origin and positive extents.
 
 - [Implementation](../../gfx/raster.ll#L448): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L232)
+- [Direct test](../../tests/test_native.ll#L239)
 
 ## lml_fb_fill_rect_checker
 
@@ -344,7 +344,7 @@ declare void @lml_fb_fill_rect_checker(ptr captures(none) %fb, i32 %x, i32 %y, i
 Paint alternate pixels of a clipped rectangle, leaving remaining pixels untouched.
 
 - [Implementation](../../gfx/raster.ll#L501): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L233)
+- [Direct test](../../tests/test_native.ll#L240)
 
 ## lml_fb_fill_rect_dither
 
@@ -355,7 +355,7 @@ declare void @lml_fb_fill_rect_dither(ptr captures(none) %fb, i32 %x, i32 %y, i3
 Fill a clipped rectangle using a 4 by 4 ordered threshold matrix, blend in [0,1] and phase offset.
 
 - [Implementation](../../gfx/raster.ll#L561): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L234)
+- [Direct test](../../tests/test_native.ll#L241)
 
 ## lml_fb_free
 
@@ -366,7 +366,7 @@ declare void @lml_fb_free(ptr captures(none) %fb)
 Release the pixel allocation and clear the framebuffer fields.
 
 - [Implementation](../../gfx/raster.ll#L197): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L174)
+- [Direct test](../../tests/test_native.ll#L181)
 
 ## lml_fb_get_pixel
 
@@ -377,7 +377,7 @@ declare i32 @lml_fb_get_pixel(ptr captures(none) %fb, i32 %x, i32 %y)
 Read an XRGB pixel regardless of the drawing clip. Return -1 outside the framebuffer or when storage is absent.
 
 - [Implementation](../../gfx/raster.ll#L414): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L181)
+- [Direct test](../../tests/test_native.ll#L188)
 
 ## lml_fb_init
 
@@ -388,7 +388,7 @@ declare void @lml_fb_init(ptr captures(none) %fb, i32 %w, i32 %h)
 Initialize fresh LmlFrameBuffer storage and allocate zeroed XRGB pixels. Free once after use.
 
 - [Implementation](../../gfx/raster.ll#L154): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L171)
+- [Direct test](../../tests/test_native.ll#L178)
 
 ## lml_fb_put_pixel
 
@@ -399,7 +399,7 @@ declare void @lml_fb_put_pixel(ptr captures(none) %fb, i32 %x, i32 %y, i32 %xrgb
 Set a single in-bounds pixel inside the current clip.
 
 - [Implementation](../../gfx/raster.ll#L371): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L241)
+- [Direct test](../../tests/test_native.ll#L248)
 
 ## lml_fb_resize
 
@@ -410,7 +410,7 @@ declare void @lml_fb_resize(ptr captures(none) %fb, i32 %w, i32 %h)
 Resize an initialized framebuffer and reset its clip. Pixel storage can move.
 
 - [Implementation](../../gfx/raster.ll#L220): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L176)
+- [Direct test](../../tests/test_native.ll#L183)
 
 ## lml_fb_set_clip
 
@@ -421,7 +421,7 @@ declare void @lml_fb_set_clip(ptr captures(none) %fb, ptr captures(address_is_nu
 Limit subsequent drawing to the intersection with a pixel rectangle. Pass null to reset.
 
 - [Implementation](../../gfx/raster.ll#L315): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_native.ll#L231)
+- [Direct test](../../tests/test_native.ll#L238)
 
 ## lml_font_cache_borrow
 

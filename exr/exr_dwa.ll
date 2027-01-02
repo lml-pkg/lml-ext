@@ -10,7 +10,7 @@
 ; Table start/end, width, height, ymin, channel count, compression, tile width/height
 ; (zero for scanlines), multipart flag, preferred image format.
 %struct.LmlExrMetadata = type { i32, i32, [4 x i32], [4 x i32], [8 x float], float, i32, float }
-%struct.ExrHeader = type { i64, i64, i32, i32, i32, i32, i32, i32, i32, i32, i32 }
+%struct.ExrHeader = type { i64, i64, i32, i32, i32, i32, i32, i32, i32, i32, i32, i64 }
 
 ; Channel descriptor passed to DWA & unified block decompressor (16 bytes, align 8)
 %struct.LmlExrChannelDesc = type { ptr, i32, i32 }
@@ -1662,6 +1662,7 @@ alloc_scr:
   br i1 %s_null, label %fail, label %run_inf
 
 run_inf:
+  store i64 0, ptr %zlen, align 8
   %inf = call i32 @lml_zlib_decompress(ptr %src, i64 %src_len, ptr %scr, i64 %dec_sz, ptr %zlen)
   %dl = load i64, ptr %zlen, align 8
   %ig0 = icmp ne i32 %inf, 0
@@ -2943,10 +2944,16 @@ v2_cval:
   %is_u_r = icmp eq i32 %ct32, 0
   %bad_ldu = and i1 %is_ld_r, %is_u_r
   %ok_ldu = xor i1 %bad_ldu, true
+  ; Reject CSC index (0..2) on non-LossyDct scheme (0=Unknown, 2=Rle)
+  %has_csc_r = icmp sge i32 %ccsc, 0
+  %not_ld_r = icmp ne i32 %cvsch, 1
+  %bad_csc_sch = and i1 %has_csc_r, %not_ld_r
+  %ok_csc_sch = xor i1 %bad_csc_sch, true
   %cok_01 = and i1 %cok_c0, %cok_c1
   %cok_23 = and i1 %cok_s, %cok_t
   %cok_vt0 = and i1 %cok_01, %cok_23
-  %cok_vt = and i1 %cok_vt0, %ok_ldu
+  %cok_vt1 = and i1 %cok_vt0, %ok_ldu
+  %cok_vt = and i1 %cok_vt1, %ok_csc_sch
   br i1 %cok_vt, label %v2_cnext, label %fail
 
 v2_cnext:
@@ -3173,12 +3180,16 @@ rm_apply:
   %csp = getelementptr i32, ptr %ch_schemes, i64 %c64
   store i32 %r_sch, ptr %csp, align 4
   %has_csc = icmp sge i32 %r_csc, 0
-  br i1 %has_csc, label %rm_set_csc, label %rm_next
+  br i1 %has_csc, label %rm_set_csc, label %cls_next
 rm_set_csc:
   %rcsc64 = sext i32 %r_csc to i64
   %idx_p = getelementptr %struct.DwaPrefixSlot, ptr %pfx_slots, i64 %slot64, i32 2, i64 %rcsc64
+  %prev_c = load i32, ptr %idx_p, align 4
+  %slot_free = icmp slt i32 %prev_c, 0
+  br i1 %slot_free, label %rm_store_csc, label %cls_next
+rm_store_csc:
   store i32 %c, ptr %idx_p, align 4
-  br label %rm_next
+  br label %cls_next
 
 rm_next:
   %ri1 = add i32 %ri, 1
@@ -3303,6 +3314,7 @@ chk_unk_z:
   br i1 %unk_z, label %prep_ac, label %fail_s1
 
 dec_unk:
+  store i64 0, ptr %zlen, align 8
   %unk_src = getelementptr i8, ptr %src, i64 %off_unk
   %uinf = call i32 @lml_zlib_decompress(ptr %unk_src, i64 %unk_comp, ptr %planar_unk, i64 %unk_uncomp, ptr %zlen)
   %udl = load i64, ptr %zlen, align 8
@@ -3350,6 +3362,7 @@ chk_ac_def:
   br i1 %is_def, label %ac_def, label %fail_s2
 
 ac_def:
+  store i64 0, ptr %zlen, align 8
   %ad_ok = call i32 @lml_zlib_decompress(ptr %ac_src, i64 %ac_comp, ptr %packed_ac, i64 %ac_bytes, ptr %zlen)
   %adl = load i64, ptr %zlen, align 8
   %adg0 = icmp ne i32 %ad_ok, 0
@@ -3385,6 +3398,7 @@ do_dec_dc:
   %dct_null = icmp eq ptr %dc_tmp, null
   br i1 %dct_null, label %fail_s3, label %do_dec_dc_run
 do_dec_dc_run:
+  store i64 0, ptr %zlen, align 8
   %dc_src = getelementptr i8, ptr %src, i64 %off_dc
   %dinf = call i32 @lml_zlib_decompress(ptr %dc_src, i64 %dc_comp, ptr %dc_tmp, i64 %dc_bytes, ptr %zlen)
   %ddl = load i64, ptr %zlen, align 8
@@ -3426,6 +3440,7 @@ do_dec_rle:
   %rt_null = icmp eq ptr %rle_tmp, null
   br i1 %rt_null, label %fail_s4, label %do_dec_rle_run
 do_dec_rle_run:
+  store i64 0, ptr %zlen, align 8
   %rle_src = getelementptr i8, ptr %src, i64 %off_rle
   %rinf = call i32 @lml_zlib_decompress(ptr %rle_src, i64 %rle_comp, ptr %rle_tmp, i64 %rle_uncomp, ptr %zlen)
   %rdl = load i64, ptr %zlen, align 8
@@ -3831,6 +3846,7 @@ do_zip:
   %zt_null = icmp eq ptr %ztmp, null
   br i1 %zt_null, label %fail, label %do_zip_run
 do_zip_run:
+  store i64 0, ptr %zlen, align 8
   %zok = call i32 @lml_zlib_decompress(ptr %src, i64 %src_len, ptr %ztmp, i64 %dst_len, ptr %zlen)
   %zdl = load i64, ptr %zlen, align 8
   %zg0 = icmp ne i32 %zok, 0
@@ -4384,7 +4400,8 @@ save:
   %h8 = insertvalue %struct.ExrHeader %h7, i32 %tile_h, 8
   %h9 = insertvalue %struct.ExrHeader %h8, i32 %multi, 9
   %h10 = insertvalue %struct.ExrHeader %h9, i32 %fmt, 10
-  store %struct.ExrHeader %h10, ptr %header, align 8
+  %h11 = insertvalue %struct.ExrHeader %h10, i64 %entries, 11
+  store %struct.ExrHeader %h11, ptr %header, align 8
   br label %part_done
 part_done:
   br i1 %mp, label %peek, label %table
@@ -4496,6 +4513,7 @@ entry:
   %f_tw = extractvalue %struct.ExrHeader %meta, 7
   %f_th = extractvalue %struct.ExrHeader %meta, 8
   %multi = extractvalue %struct.ExrHeader %meta, 9
+  %part0_entries = extractvalue %struct.ExrHeader %meta, 11
   %is_mp = icmp ne i32 %multi, 0
   %is_tiled = icmp ne i32 %f_tw, 0
   %mapped = icmp ne ptr %map, null
@@ -4562,13 +4580,13 @@ ck_init:
   br label %ck_loop
 
 ck_loop:
-  %ck = phi i32 [ 0, %ck_init ], [ %ck1, %ck_next ]
-  %ck_done = icmp sge i32 %ck, %n_chunks
-  br i1 %ck_done, label %decode_ok, label %ck_read
+  %ck = phi i64 [ 0, %ck_init ], [ %ck1, %ck_next ]
+  %seen_l0 = phi i64 [ 0, %ck_init ], [ %seen_l0_n, %ck_next ]
+  %ck_done = icmp sge i64 %ck, %part0_entries
+  br i1 %ck_done, label %chk_complete, label %ck_read
 
 ck_read:
-  %ck64 = sext i32 %ck to i64
-  %ck8 = shl i64 %ck64, 3
+  %ck8 = shl i64 %ck, 3
   %op_off = add i64 %otbl_off, %ck8
   %op_p = getelementptr i8, ptr %buf, i64 %op_off
   %boff0 = load i64, ptr %op_p, align 1
@@ -4617,13 +4635,28 @@ ck_tile_rd:
   %lx0 = icmp eq i32 %lx, 0
   %ly0 = icmp eq i32 %ly, 0
   %l0_a = and i1 %lx0, %ly0
+  br i1 %l0_a, label %ck_tile_l0, label %ck_tile_nonl0
+ck_tile_nonl0:
+  ; Non-zero MIP/RIP level tile (e.g. RANDOM_Y order): validate bounds and skip.
+  %nl_lx = icmp sge i32 %lx, 0
+  %nl_ly = icmp sge i32 %ly, 0
+  %nl_tx = icmp sge i32 %tx, 0
+  %nl_ty = icmp sge i32 %ty, 0
+  %nl_psz = sext i32 %tsz32 to i64
+  %nl_rem = sub i64 %len, %th_end
+  %nl_fit = icmp ule i64 %nl_psz, %nl_rem
+  %nl_0 = and i1 %nl_lx, %nl_ly
+  %nl_1 = and i1 %nl_tx, %nl_ty
+  %nl_01 = and i1 %nl_0, %nl_1
+  %nl_ok = and i1 %nl_01, %nl_fit
+  br i1 %nl_ok, label %ck_next, label %fail_free
+ck_tile_l0:
   %tx64 = sext i32 %tx to i64
   %ty64 = sext i32 %ty to i64
   %tx_ok = icmp ult i64 %tx64, %nx_t64
   %ty_ok = icmp ult i64 %ty64, %ny_t64
   %txy_ok = and i1 %tx_ok, %ty_ok
-  %l0 = and i1 %l0_a, %txy_ok
-  br i1 %l0, label %ck_tile_seen, label %fail_free
+  br i1 %txy_ok, label %ck_tile_seen, label %fail_free
 ck_tile_seen:
   %ty_nx = mul i64 %ty64, %nx_t64
   %tidx = add i64 %ty_nx, %tx64
@@ -4639,6 +4672,7 @@ ck_tile_seen:
 ck_tile_mark:
   %seen_new = or i8 %seen_b, %tmask
   store i8 %seen_new, ptr %seen_p, align 1
+  %seen_l0_inc = add i64 %seen_l0, 1
   br label %ck_tile_ok
 ck_tile_ok:
   %tx0_64 = mul i64 %tx64, %bw64
@@ -4660,7 +4694,7 @@ ck_scan_rd:
   %ssz32 = load i32, ptr %ssp, align 1
   %sy_raw64 = sext i32 %sy_raw to i64
   %sy0_64 = sub i64 %sy_raw64, %fy0_64
-  %expected_row = mul i64 %ck64, %bh64
+  %expected_row = mul i64 %ck, %bh64
   %sy_in = icmp eq i64 %sy0_64, %expected_row
   br i1 %sy_in, label %ck_scan_ok, label %fail_free
 ck_scan_ok:
@@ -4672,6 +4706,7 @@ ck_decomp:
   %y0 = phi i32 [ %ty0, %ck_tile_ok ], [ %sy0, %ck_scan_ok ]
   %psize32 = phi i32 [ %tsz32, %ck_tile_ok ], [ %ssz32, %ck_scan_ok ]
   %d_off = phi i64 [ %th_end, %ck_tile_ok ], [ %sh_end, %ck_scan_ok ]
+  %seen_l0_d = phi i64 [ %seen_l0_inc, %ck_tile_ok ], [ %seen_l0, %ck_scan_ok ]
   %psize = sext i32 %psize32 to i64
   %d_rem = sub i64 %len, %d_off
   %d_fit = icmp ule i64 %psize, %d_rem
@@ -4796,8 +4831,14 @@ sc_ynext:
   br label %sc_y
 
 ck_next:
-  %ck1 = add i32 %ck, 1
+  %seen_l0_n = phi i64 [ %seen_l0, %ck_tile_nonl0 ], [ %seen_l0_d, %sc_y ]
+  %ck1 = add i64 %ck, 1
   br label %ck_loop
+
+chk_complete:
+  %l0_all = icmp eq i64 %seen_l0, %n_chunks64
+  %complete = select i1 %is_tiled, i1 %l0_all, i1 true
+  br i1 %complete, label %decode_ok, label %fail_free
 
 decode_ok:
   call void @lml_free(ptr %seen)

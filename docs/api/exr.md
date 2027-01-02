@@ -13,8 +13,8 @@ declare i32 @lml_exr_decode(ptr %buf, i64 %len, ptr %out_img)
 
 Decode EXR bytes into a fresh LmlImage. On success (1) release pixels with `lml_img_free`; input bytes remain caller-owned.
 
-- [Implementation](../../exr/exr.ll#L746): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2353)
+- [Implementation](../../exr/exr.ll#L747): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L2354)
 
 ## lml_exr_decode_interleaved_f32_alloc
 
@@ -24,8 +24,8 @@ declare i32 @lml_exr_decode_interleaved_f32_alloc(ptr %buf, i64 %len, ptr %out_w
 
 Decode to allocated interleaved floats, even for HALF input, in sorted channel order (plain RGB: B,G,R). On 1 free pixels with `lml_free`.
 
-- [Implementation](../../exr/exr_dwa.ll#L4430): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2607)
+- [Implementation](../../exr/exr_dwa.ll#L4447): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L2608)
 
 ## lml_exr_decode_with_metadata
 
@@ -35,8 +35,8 @@ declare i32 @lml_exr_decode_with_metadata(ptr %buf, i64 %len, ptr %out_img, ptr 
 
 Decode bytes into a fresh image plus EXR metadata. On success release the pixels with `lml_img_free`.
 
-- [Implementation](../../exr/exr.ll#L753): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2797)
+- [Implementation](../../exr/exr.ll#L754): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L2809)
 
 ## lml_exr_decompress_block
 
@@ -46,7 +46,7 @@ declare i32 @lml_exr_decompress_block(i32 %comp, ptr %src, i64 %src_len, ptr %ds
 
 Decode one block using compression code and channel descriptors. Supply the exact output byte size and block dimensions. Use output only on success.
 
-- [Implementation](../../exr/exr_dwa.ll#L3756): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../exr/exr_dwa.ll#L3771): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_image_contracts.ll#L366)
 
 ## lml_exr_dwa_decompress
@@ -57,8 +57,8 @@ declare i32 @lml_exr_dwa_decompress(ptr %src, i64 %src_len, ptr %dst, i64 %dst_l
 
 Decode DWA with channel descriptors. Supply the exact output byte size and block dimensions. Use output only on success.
 
-- [Implementation](../../exr/exr_dwa.ll#L2756): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2745)
+- [Implementation](../../exr/exr_dwa.ll#L2757): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L2748)
 
 ## lml_exr_dwa_idct8x8_inplace
 
@@ -68,7 +68,7 @@ declare void @lml_exr_dwa_idct8x8_inplace(ptr captures(none) %data, i32 %zeroed_
 
 Overwrite one 8×8 coefficient block with its inverse transform. Only mark rows zeroed if they contain no data.
 
-- [Implementation](../../exr/exr_dwa.ll#L1989): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../exr/exr_dwa.ll#L1990): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_image_contracts.ll#L471)
 
 ## lml_exr_dwa_set_global_csc_sort_mode
@@ -79,8 +79,8 @@ declare void @lml_exr_dwa_set_global_csc_sort_mode(i32 %mode)
 
 Select Core default (0) or legacy C++ ordering (1) while idle. A mismatch can swap layers.
 
-- [Implementation](../../exr/exr_dwa.ll#L2716): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2767)
+- [Implementation](../../exr/exr_dwa.ll#L2717): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L2771)
 
 ## lml_exr_dwa_to_linear
 
@@ -90,7 +90,7 @@ declare i16 @lml_exr_dwa_to_linear(i16 %h)
 
 Convert DWA nonlinear half bits to linear half bits. The i16 result is not an integer intensity.
 
-- [Implementation](../../exr/exr_dwa.ll#L1914): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Implementation](../../exr/exr_dwa.ll#L1915): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
 - [Direct test](../../tests/test_image_contracts.ll#L362)
 
 ## lml_exr_encode
@@ -101,8 +101,8 @@ declare i32 @lml_exr_encode(ptr %img, ptr %out_buf, ptr %out_len)
 
 Encode a borrowed image as EXR. On success (1) use the byte length and release the resulting allocation with `lml_free`.
 
-- [Implementation](../../exr/exr.ll#L1583): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2598)
+- [Implementation](../../exr/exr.ll#L1585): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L2599)
 
 ## lml_exr_encode_with_compression_and_time
 
@@ -112,8 +112,8 @@ declare i32 @lml_exr_encode_with_compression_and_time(ptr %img, i32 %compression
 
 Select compression and seconds for this call only. On success free the allocated bytes with `lml_free`.
 
-- [Implementation](../../exr/exr.ll#L1017): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2295)
+- [Implementation](../../exr/exr.ll#L1018): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L2296)
 
 ## lml_exr_encode_with_metadata
 
@@ -123,8 +123,8 @@ declare i32 @lml_exr_encode_with_metadata(ptr %img, i32 %compression, ptr %metad
 
 Borrow the image and initialized metadata with explicit compression. Check success and free the encoded allocation with `lml_free`.
 
-- [Implementation](../../exr/exr.ll#L1048): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2785)
+- [Implementation](../../exr/exr.ll#L1049): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L2797)
 
 ## lml_exr_encode_with_transforms
 
@@ -134,8 +134,8 @@ declare i32 @lml_exr_encode_with_transforms(ptr %img, i32 %compression, ptr %met
 
 Encode with optional metadata and camera transforms. Supply null or 16 borrowed floats in file order for each of `worldToCamera` and `worldToNDC`. Free the result with `lml_free` on success (1).
 
-- [Implementation](../../exr/exr.ll#L1055): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L3451)
+- [Implementation](../../exr/exr.ll#L1056): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L3485)
 
 ## lml_exr_huffman_decompress_u16
 
@@ -189,8 +189,8 @@ declare i32 @lml_exr_read_metadata(ptr %buf, i64 %len, ptr %out)
 
 Inspect part-zero metadata in borrowed EXR bytes. Supply a writable LmlExrMetadata and check success before use.
 
-- [Implementation](../../exr/exr_dwa.ll#L4924): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2605)
+- [Implementation](../../exr/exr_dwa.ll#L4965): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L2606)
 
 ## lml_exr_read_transforms
 
@@ -200,8 +200,8 @@ declare i32 @lml_exr_read_transforms(ptr %buf, i64 %len, ptr captures(address_is
 
 Inspect the first header in borrowed EXR bytes. Return -1 on error or a presence mask (1 for worldToCamera, 2 for worldToNDC). Each output is null or 16 writable floats in file order. Absent attributes leave their outputs untouched.
 
-- [Implementation](../../exr/exr_dwa.ll#L4954): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L3525)
+- [Implementation](../../exr/exr_dwa.ll#L4995): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
+- [Direct test](../../tests/test_img.ll#L3559)
 
 ## lml_exr_set_default_render_time_sec
 
@@ -212,7 +212,7 @@ declare void @lml_exr_set_default_render_time_sec(float %sec)
 Change the persistent default for exr_encode while idle. Use seconds, or -1 to omit the attribute.
 
 - [Implementation](../../exr/exr.ll#L90): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2597)
+- [Direct test](../../tests/test_img.ll#L2598)
 
 ## lml_exr_set_global_parallel_hooks
 
@@ -223,7 +223,7 @@ declare void @lml_exr_set_global_parallel_hooks(ptr %parallel_for_fn, ptr %num_t
 Install process-wide parallel, thread-count and yield callbacks while idle. Pass three nulls to reset; keep callbacks live during use.
 
 - [Implementation](../../exr/exr.ll#L63): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2687)
+- [Direct test](../../tests/test_img.ll#L2688)
 
 ## lml_exr_wav2d_decode_inplace
 
@@ -234,7 +234,7 @@ declare void @lml_exr_wav2d_decode_inplace(ptr %buf, i64 %i0, i32 %nx, i32 %ox, 
 Overwrite the strided wavelet buffer with reconstructed values. Supply element offsets and strides, not byte counts.
 
 - [Implementation](../../exr/exr_dwa.ll#L1314): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2653)
+- [Direct test](../../tests/test_img.ll#L2654)
 
 ## lml_exr_yield
 
@@ -245,4 +245,4 @@ declare void @lml_exr_yield()
 Invoke the configured EXR yield policy during a wait. Does not synchronize access to data.
 
 - [Implementation](../../exr/exr.ll#L72): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2688)
+- [Direct test](../../tests/test_img.ll#L2689)

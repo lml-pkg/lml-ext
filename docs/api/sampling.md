@@ -773,7 +773,7 @@ declare %struct.LmlVec3d @lml_sample_uniform_sphere_f64(%struct.LmlVec2d %u)
 FP64: Map a uniform unit-square double pair uniformly to the unit sphere.
 
 - [Implementation](../../sampling/sampling_f64.ll#L989): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1555)
+- [Direct test](../../tests/test_f64.ll#L1566)
 
 ## lml_sample_uniform_triangle_barycentric
 
@@ -828,7 +828,7 @@ declare { double, double } @lml_sampling_sincos_f64(double %x)
 FP64: Return sine and cosine of a radian angle as a double pair.
 
 - [Implementation](../../sampling/sampling_f64.ll#L591): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_f64.ll#L1539)
+- [Direct test](../../tests/test_f64.ll#L1550)
 
 ## lml_sampling_sincosf
 

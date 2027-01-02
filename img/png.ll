@@ -98,7 +98,7 @@ entry:
 
 ; Unfilter one PNG scanline from %src into %dst using prior reconstructed row %prev (may be null).
 ; Safe for both in-place (%dst == %src) and backward compaction (%dst < %src, disjoint from %prev).
-define internal void @png_unfilter_row(ptr captures(none) %dst, ptr captures(none) %src, ptr noalias captures(address_is_null) %prev, i64 %row_bytes, i64 %bpp, i8 %ftype) nounwind memory(argmem: readwrite) {
+define internal void @png_unfilter_row(ptr captures(address) %dst, ptr captures(address) %src, ptr noalias captures(address_is_null) %prev, i64 %row_bytes, i64 %bpp, i8 %ftype) nounwind memory(argmem: readwrite) {
 entry:
   %empty = icmp sle i64 %row_bytes, 0
   br i1 %empty, label %done, label %dispatch

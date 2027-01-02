@@ -604,6 +604,7 @@ init_fields:
   br i1 %fi_null, label %fail_free, label %decomp_fi
 
 decomp_fi:
+  store i64 0, ptr %zlen, align 8
   %fi_src = getelementptr i8, ptr %fcopy, i64 %fi_pos
   %fi_ok = call i32 @lml_zlib_decompress(ptr %fi_src, i64 %fis64, ptr %fi_arr, i64 %fi_uncomp, ptr %zlen)
   %fi_dl = load i64, ptr %zlen, align 8
@@ -626,6 +627,7 @@ alloc_cd:
   br i1 %cd_null, label %fail_free, label %decomp_cd
 
 decomp_cd:
+  store i64 0, ptr %zlen, align 8
   %cd_src = getelementptr i8, ptr %fcopy, i64 %cd_pos
   %cd_ok = call i32 @lml_zlib_decompress(ptr %cd_src, i64 %cds64, ptr %cd_arr, i64 %cd_uncomp, ptr %zlen)
   %cd_dl = load i64, ptr %zlen, align 8
@@ -702,6 +704,7 @@ decomp_l0:
   br i1 %al_all, label %decomp_l0_run, label %fail_free
 
 decomp_l0_run:
+  store i64 0, ptr %zlen, align 8
   %l0_src = getelementptr i8, ptr %fcopy, i64 %ld_pos
   %fdh_ok = call i32 @lml_zlib_decompress(ptr %l0_src, i64 %l0_lhs, ptr %fdh_arr, i64 %fdh_bytes, ptr %zlen)
   %fdh_dl = load i64, ptr %zlen, align 8
@@ -966,10 +969,11 @@ f16:
   br label %s17
 s17:
   %c17 = icmp ne ptr %v17, null
-  br i1 %c17, label %f17, label %s18
+  br i1 %c17, label %f17, label %s17_mip
 f17:
   call void @lml_free(ptr %v17)
-  br label %s18
+  br label %s17_mip
+s17_mip:
   %p_nl_f = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 6
   %nl_f = load i32, ptr %p_nl_f, align 4
   br i1 %has_f, label %free_mip_tr, label %s18
@@ -1196,6 +1200,7 @@ do_zip:
   br i1 %t_null, label %fail, label %run_inf
 
 run_inf:
+  store i64 0, ptr %zlen, align 8
   %inf_ok = call i32 @lml_zlib_decompress(ptr %src, i64 %bsz, ptr %tmp, i64 %unpacked, ptr %zlen)
   %dl = load i64, ptr %zlen, align 8
   %ig0 = icmp ne i32 %inf_ok, 0
@@ -1367,6 +1372,7 @@ decomp_tfdh:
   br i1 %tf_al, label %decomp_tfdh_run, label %tile_fail
 
 decomp_tfdh_run:
+  store i64 0, ptr %zlen, align 8
   %th_src = getelementptr i8, ptr %fbuf, i64 %th_hdr_end
   %th_inf = call i32 @lml_zlib_decompress(ptr %th_src, i64 %ths64, ptr %tfdh_arr, i64 %tfdh_bytes, ptr %zlen)
   %th_dl = load i64, ptr %zlen, align 8
@@ -1754,6 +1760,7 @@ alloc_lv:
   %a_ok = and i1 %a01, %a2
   br i1 %a_ok, label %decomp_lv, label %fail_free_lv
 decomp_lv:
+  store i64 0, ptr %zlen, align 8
   %src = getelementptr i8, ptr %fbuf, i64 %lof
   %z_ok = call i32 @lml_zlib_decompress(ptr %src, i64 %lhs, ptr %fdh_a, i64 %fdh_b, ptr %zlen)
   %dl = load i64, ptr %zlen, align 8
@@ -5315,7 +5322,16 @@ entry:
   %b0 = or i1 %pn, %on
   %b1 = or i1 %bad_nc, %bad_fc
   %bad_in = or i1 %b0, %b1
-  br i1 %bad_in, label %fail, label %chk_face
+  br i1 %bad_in, label %fail, label %chk_fin
+
+chk_fin:
+  ; Reject NaN / +-Inf UV with ordered predicates before border/fptosi
+  %au_f = call float @llvm.fabs.f32(float %u_in)
+  %av_f = call float @llvm.fabs.f32(float %v_in)
+  %ufin_f = fcmp olt float %au_f, f0x7F800000
+  %vfin_f = fcmp olt float %av_f, f0x7F800000
+  %uvfin_f = and i1 %ufin_f, %vfin_f
+  br i1 %uvfin_f, label %chk_face, label %fail_zero
 
 chk_face:
   %p_mt = getelementptr %struct.LmlPtex, ptr %ptex, i64 0, i32 2

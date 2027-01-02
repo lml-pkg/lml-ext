@@ -1460,7 +1460,7 @@ sign:
   ret i1 %up
 }
 
-define internal double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights, ptr captures(none) %raw, double %y, i32 %mode) nounwind memory(argmem: read) alwaysinline {
+define internal double @invert_linear_sample_core(double %x, %struct.LmlLinearWeightsd %weights, ptr captures(address_is_null) %raw, double %y, i32 %mode) nounwind memory(argmem: read) alwaysinline {
 entry:
   %a = extractvalue %struct.LmlLinearWeightsd %weights, 0
   %b = extractvalue %struct.LmlLinearWeightsd %weights, 1

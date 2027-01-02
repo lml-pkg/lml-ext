@@ -28,6 +28,9 @@ declare i32 @lml_thread_spawn(ptr, ptr, ptr, i64)
 declare void @lml_thread_join(ptr)
 declare i64 @lml_linux_sys_ppoll(i64, i64, i64, i64, i64)
 declare i64 @lml_linux_sys_fcntl(i64, i64, i64)
+declare hidden i64 @lml_pipe_sigmask(i64, ptr, ptr) nounwind
+declare hidden i64 @lml_pipe_pending(ptr) nounwind
+declare hidden i64 @lml_pipe_consume(ptr, ptr) nounwind
 
 @s_devnull      = private unnamed_addr constant [10 x i8] c"/dev/null\00", align 1
 @s_dash         = private unnamed_addr constant [2 x i8]  c"-\00", align 1
@@ -108,6 +111,10 @@ entry:
   %wstatus = alloca i32, align 4
   %pfd = alloca %struct.PollFd, align 4
   %ts = alloca %struct.TimeSpec, align 8
+  %sig_set = alloca i64, align 8
+  %sig_old = alloca i64, align 8
+  %sig_pend = alloca i64, align 8
+  %sig_zero = alloca [2 x i64], align 8
 
   %cb_p = getelementptr %struct.LmlLinuxAudio, ptr %arg, i64 0, i32 0
   %ctx_p = getelementptr %struct.LmlLinuxAudio, ptr %arg, i64 0, i32 1
@@ -349,12 +356,42 @@ w_chk_rev:
   %has_bad = icmp ne i16 %wbad, 0
   br i1 %has_bad, label %free_pcm, label %w_do
 w_do:
+  ; Mask SIGPIPE around the raw pipe write to avoid killing the process on backend exit.
+  store i64 4096, ptr %sig_set, align 8
+  %sm_rc = call i64 @lml_pipe_sigmask(i64 0, ptr %sig_set, ptr %sig_old)
+  %sm_ok = icmp eq i64 %sm_rc, 0
+  br i1 %sm_ok, label %w_pend, label %free_pcm
+w_pend:
+  store i64 0, ptr %sig_pend, align 8
+  %sp_rc = call i64 @lml_pipe_pending(ptr %sig_pend)
+  %sp_ok = icmp eq i64 %sp_rc, 0
+  br i1 %sp_ok, label %w_sys, label %w_restore_abort
+w_restore_abort:
+  %sr_ab = call i64 @lml_pipe_sigmask(i64 2, ptr %sig_old, ptr null)
+  br label %free_pcm
+w_sys:
+  %sp_bits = load i64, ptr %sig_pend, align 8
+  %sp_bit = and i64 %sp_bits, 4096
+  %sig_fresh = icmp eq i64 %sp_bit, 0
   %wo64 = zext i32 %woff to i64
   %wp = getelementptr i8, ptr %pcm, i64 %wo64
   %wpi = ptrtoint ptr %wp to i64
   %wrem = sub i32 %chunk_bytes, %woff
   %wr64 = zext i32 %wrem to i64
   %wn = call i64 @lml_linux_syscall3_by_id(i32 1, i64 %in_wr, i64 %wpi, i64 %wr64)
+  %is_epipe = icmp eq i64 %wn, -32
+  %drain_sig = and i1 %is_epipe, %sig_fresh
+  br i1 %drain_sig, label %w_consume_sig, label %w_restore_sig
+w_consume_sig:
+  store [2 x i64] zeroinitializer, ptr %sig_zero, align 8
+  %sc_rc = call i64 @lml_pipe_consume(ptr %sig_set, ptr %sig_zero)
+  %sc_ei = icmp eq i64 %sc_rc, -4
+  br i1 %sc_ei, label %w_consume_sig, label %w_restore_sig
+w_restore_sig:
+  %sr_ok = call i64 @lml_pipe_sigmask(i64 2, ptr %sig_old, ptr null)
+  %sr_good = icmp eq i64 %sr_ok, 0
+  br i1 %sr_good, label %w_chk_ei, label %free_pcm
+w_chk_ei:
   %wn_ei = icmp eq i64 %wn, -4
   br i1 %wn_ei, label %w_retry, label %w_chk_n
 w_chk_n:

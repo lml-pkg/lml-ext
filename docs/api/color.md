@@ -25,7 +25,7 @@ declare ptr @lml_color_chromaticities(i32 %id)
 Borrow eight static xy floats for color space IDs 1 through 4. Invalid IDs return null. Do not free the array.
 
 - [Implementation](../../color/color.ll#L64): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2848)
+- [Direct test](../../tests/test_img.ll#L2860)
 
 ## lml_color_identify
 
@@ -36,7 +36,7 @@ declare i32 @lml_color_identify(ptr captures(none) %vp)
 Compare eight chromaticity floats to the standard spaces and return their ID, or 0 if unknown.
 
 - [Implementation](../../color/color.ll#L74): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2849)
+- [Direct test](../../tests/test_img.ll#L2861)
 
 ## lml_color_init
 
@@ -47,7 +47,7 @@ declare i32 @lml_color_init(ptr %input, ptr %out)
 Construct a color space from chromaticities; use fresh output and check success before applying matrices.
 
 - [Implementation](../../color/color.ll#L334): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2843)
+- [Direct test](../../tests/test_img.ll#L2855)
 
 ## lml_color_matrices
 
@@ -80,7 +80,7 @@ declare void @lml_color_rgb_conversion_matrix(ptr %src_cs, ptr %dst_cs, ptr %out
 Write the 3×3 linear RGB conversion between two initialized color spaces. Does not apply a transfer curve.
 
 - [Implementation](../../color/color.ll#L160): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2856)
+- [Direct test](../../tests/test_img.ll#L2868)
 
 ## lml_color_rgb_to_xyz
 
@@ -91,7 +91,7 @@ declare %struct.LmlVec3f @lml_color_rgb_to_xyz(ptr captures(none) %cs, %struct.L
 Transform linear RGB using the initialized color space. No sRGB decoding or clamping.
 
 - [Implementation](../../color/color.ll#L434): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2860)
+- [Direct test](../../tests/test_img.ll#L2872)
 
 ## lml_color_white_balance_matrix
 
@@ -102,7 +102,7 @@ declare void @lml_color_white_balance_matrix(float %sx, float %sy, float %tx, fl
 Write a 3×3 adaptation matrix from source xy white to target xy white, not transformed color samples.
 
 - [Implementation](../../color/color.ll#L124): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2881)
+- [Direct test](../../tests/test_img.ll#L2893)
 
 ## lml_color_xy_to_xyz
 
@@ -124,4 +124,4 @@ declare %struct.LmlVec3f @lml_color_xyz_to_rgb(ptr captures(none) %cs, %struct.L
 Transform XYZ into linear RGB. Values can be out of gamut; no transfer function is applied.
 
 - [Implementation](../../color/color.ll#L442): linux-aarch64, linux-x86_64, macos-aarch64, windows-aarch64, windows-x86_64
-- [Direct test](../../tests/test_img.ll#L2861)
+- [Direct test](../../tests/test_img.ll#L2873)

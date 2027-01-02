@@ -833,14 +833,20 @@ ret_fatal:
 }
 
 ; API: Present width by height tightly packed XRGB8888 pixels. Return zero on failure.
-define dso_local i32 @lml_window_present(ptr %win, ptr captures(none) %xrgb_u32, i32 %w, i32 %h) nounwind {
+define dso_local i32 @lml_window_present(ptr %win, ptr captures(address_is_null) %xrgb_u32, i32 %w, i32 %h) nounwind {
 entry:
   %bmi = alloca %struct.WinBitmapInfo, align 4
-  %bad_w = icmp sle i32 %w, 0
-  %bad_h = icmp sle i32 %h, 0
+  %bad_w0 = icmp sle i32 %w, 0
+  %bad_w1 = icmp sgt i32 %w, 32767
+  %bad_w = or i1 %bad_w0, %bad_w1
+  %bad_h0 = icmp sle i32 %h, 0
+  %bad_h1 = icmp sgt i32 %h, 32767
+  %bad_h = or i1 %bad_h0, %bad_h1
   %is_null = icmp eq ptr %win, null
+  %pix_null = icmp eq ptr %xrgb_u32, null
   %bad0 = or i1 %bad_w, %bad_h
-  %bad = or i1 %bad0, %is_null
+  %bad1 = or i1 %is_null, %pix_null
+  %bad = or i1 %bad0, %bad1
   br i1 %bad, label %ret0, label %get_dc
 
 get_dc:

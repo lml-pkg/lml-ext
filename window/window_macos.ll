@@ -30,7 +30,7 @@ entry:
 }
 
 ; API: Present width by height tightly packed XRGB8888 pixels. Return zero on failure.
-define dso_local i32 @lml_window_present(ptr %win, ptr captures(none) %xrgb_u32, i32 %w, i32 %h) nounwind {
+define dso_local i32 @lml_window_present(ptr %win, ptr captures(address_is_null) %xrgb_u32, i32 %w, i32 %h) nounwind {
 entry:
   ret i32 0
 }
